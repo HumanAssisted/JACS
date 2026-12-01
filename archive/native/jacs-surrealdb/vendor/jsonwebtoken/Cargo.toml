@@ -178,7 +178,7 @@ features = ["std"]
 default-features = false
 
 [dev-dependencies.rand_core]
-version = "0.6.4"
+version = "0.10.1"
 
 [dev-dependencies.wasm-bindgen-test]
 version = "0.3.1"
