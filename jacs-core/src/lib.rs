@@ -10,6 +10,7 @@
 pub mod agent;
 pub mod agreements;
 pub mod canonical;
+pub mod dns_pubkey;
 pub mod envelope;
 pub mod errors;
 pub mod human_approval;
@@ -25,6 +26,7 @@ pub mod schema;
 pub mod sign;
 pub mod signing;
 pub mod signing_context;
+pub mod slh_dsa;
 pub mod strict_json;
 mod timestamp;
 pub mod transfer;
@@ -57,6 +59,7 @@ pub use signing_context::{
     SigningInputEncodingV1, SigningKeyRoleV1, SigningOperationContextV1,
     SigningRequestAuthClaimsV2, SigningRequestContextV1, SigningSchemaBindingV1,
 };
+pub use slh_dsa::{SlhDsaSha2_128sSigner, SlhDsaSha2_256sSigner};
 pub use verify::VerificationOutcome;
 
 /// Test helper: generate a fresh Ed25519 signer for fixture builders. Kept

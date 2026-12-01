@@ -65,6 +65,27 @@ pub fn resolve(raw: &str, kind: PathKind) -> Result<PathBuf, JacsError> {
     )
 }
 
+/// Resolve an optional `key_dir` override for non-Rust MCP adapters (e.g., Python).
+///
+/// Mirrors [`CapturedPathPolicy::key_dir`]: requires explicit operator opt-in
+/// via `JACS_MCP_ALLOW_KEY_DIR=true` (or `1`) and confines the directory within
+/// the MCP base directory via [`resolve`].
+pub fn resolve_key_dir(raw: Option<&str>) -> Result<Option<PathBuf>, JacsError> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let allow_key_dir = std::env::var("JACS_MCP_ALLOW_KEY_DIR")
+        .ok()
+        .is_some_and(|v| v.eq_ignore_ascii_case("true") || v == "1");
+    if !allow_key_dir {
+        return Err(JacsError::ValidationError(
+            "key_dir override is disabled; the operator must select JACS_MCP_ALLOW_KEY_DIR=true before startup"
+                .into(),
+        ));
+    }
+    resolve(raw, PathKind::Input).map(Some)
+}
+
 fn resolve_with_policy(
     raw: &str,
     kind: PathKind,
@@ -78,43 +99,51 @@ fn resolve_with_policy(
     })?;
 
     // Layer 1: base directory + canonicalisation.
-    let candidate = base_dir.join(raw);
-
-    // Layer 4: symlink rejection (defence-in-depth — even if the resolved
-    // canonical path stays inside base_dir, refuse if any segment is a
-    // symlink). Only applies when the file already exists; non-existent
-    // outputs cannot be symlinks yet.
-    if candidate.exists()
-        && !follow_symlinks
-        && let Err(e) = reject_symlinks(&candidate)
-    {
-        return Err(JacsError::ValidationError(format!(
-            "MCP path policy rejected '{}': {}",
-            raw, e
-        )));
-    }
-
-    // Canonical-path confinement. We canonicalise the deepest existing
-    // ancestor (the candidate itself if it exists, else the parent we are
-    // about to write into) and assert it is inside the canonicalised base.
-    let canon_anchor = if candidate.exists() {
-        candidate.clone()
-    } else {
-        candidate
-            .parent()
-            .filter(|p| p.exists())
-            .map(|p| p.to_path_buf())
-            .unwrap_or_else(|| base_dir.to_path_buf())
-    };
-    let canon_anchor = std::fs::canonicalize(&canon_anchor).map_err(|e| {
-        JacsError::ValidationError(format!(
-            "MCP path policy could not canonicalise '{}': {}",
-            canon_anchor.display(),
-            e
-        ))
-    })?;
     let canon_base = std::fs::canonicalize(base_dir).map_err(|e| {
         JacsError::ValidationError(format!("MCP path policy base directory unreadable: {}", e))
+    })?;
+
+    // Layer 4: symlink rejection across every relative component from base_dir,
+    // including dangling symlinks (whose `.exists()` returns false).
+    if !follow_symlinks {
+        let mut cursor = canon_base.clone();
+        for component in Path::new(raw).components() {
+            cursor.push(component);
+            if let Err(e) = reject_symlinks(&cursor) {
+                return Err(JacsError::ValidationError(format!(
+                    "MCP path policy rejected '{}': {}",
+                    raw, e
+                )));
+            }
+        }
+    }
+
+    let candidate = canon_base.join(raw);
+
+    // Canonical-path confinement: walk up to the deepest existing ancestor
+    // (never silently falling back past existing intermediate directories),
+    // verify it stays inside `canon_base`, and re-anchor any non-existent
+    // output tail onto that canonical ancestor.
+    let mut existing_ancestor = candidate.as_path();
+    let mut missing_tail: Vec<std::ffi::OsString> = Vec::new();
+    while !existing_ancestor.exists() {
+        match (existing_ancestor.file_name(), existing_ancestor.parent()) {
+            (Some(name), Some(parent)) => {
+                missing_tail.push(name.to_os_string());
+                existing_ancestor = parent;
+            }
+            _ => {
+                existing_ancestor = canon_base.as_path();
+                break;
+            }
+        }
+    }
+    let canon_anchor = std::fs::canonicalize(existing_ancestor).map_err(|e| {
+        JacsError::ValidationError(format!(
+            "MCP path policy could not canonicalise '{}': {}",
+            existing_ancestor.display(),
+            e
+        ))
     })?;
     if !canon_anchor.starts_with(&canon_base) {
         return Err(JacsError::ValidationError(format!(
@@ -122,9 +151,16 @@ fn resolve_with_policy(
             raw
         )));
     }
+    let mut resolved = canon_anchor;
+    for component in missing_tail.into_iter().rev() {
+        resolved.push(component);
+    }
 
-    // Layer 5: output-overwrite policy.
-    if kind == PathKind::Output && candidate.exists() && !overwrite {
+    // Layer 5: output-overwrite policy (also catch dangling symlinks via symlink_metadata).
+    if kind == PathKind::Output
+        && (resolved.exists() || std::fs::symlink_metadata(&resolved).is_ok())
+        && !overwrite
+    {
         return Err(JacsError::ValidationError(format!(
             "MCP path policy rejected output path '{}': already exists. \
              Set JACS_MCP_OVERWRITE_OK=1 to allow overwrite.",
@@ -132,18 +168,15 @@ fn resolve_with_policy(
         )));
     }
 
-    // Layer 6: backup-file placement. The shared write_backup_or_err helper
-    // already enforces sibling placement; here we just surface a clean error
-    // if the input has no parent directory (shouldn't happen because Layer 2
-    // would have rejected it, but defence-in-depth).
-    if kind == PathKind::Output && candidate.parent().is_none() {
+    // Layer 6: backup-file placement.
+    if kind == PathKind::Output && resolved.parent().is_none() {
         return Err(JacsError::ValidationError(format!(
             "MCP path policy rejected '{}': cannot determine parent directory for .bak placement",
             raw
         )));
     }
 
-    Ok(candidate)
+    Ok(resolved)
 }
 
 /// Immutable operator-selected policy for the five local text/image tools.
@@ -614,6 +647,41 @@ mod tests {
             unsafe {
                 std::env::remove_var("JACS_MCP_OVERWRITE_OK");
             }
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[serial_test::serial(mcp_path_policy_env)]
+    fn plat_h3_rejects_dangling_symlink_and_windows_drive_relative_path() {
+        use std::os::unix::fs::symlink;
+        let dir = TempDir::new().unwrap();
+        let dangling = dir.path().join("dangling.txt");
+        symlink(dir.path().join("does-not-exist-anywhere"), &dangling).unwrap();
+        assert!(!dangling.exists(), "sanity: symlink must be dangling");
+
+        with_base_dir(dir.path(), || {
+            unsafe {
+                std::env::remove_var("JACS_MCP_OVERWRITE_OK");
+                std::env::remove_var("JACS_MCP_FOLLOW_SYMLINKS");
+            }
+            assert!(
+                resolve_input_path("dangling.txt").is_err(),
+                "dangling symlink must be rejected on input"
+            );
+            assert!(
+                resolve_output_path("dangling.txt").is_err(),
+                "dangling symlink must be rejected on output"
+            );
+            assert!(
+                resolve_input_path("D:secret.pem").is_err(),
+                "drive-relative Windows path must be rejected"
+            );
+            // Missing multi-level output path inside base_dir must still anchor to canon_base.
+            let nested =
+                resolve_output_path("nested/dir/out.png").expect("valid missing nested output");
+            assert!(nested.starts_with(dir.path().canonicalize().unwrap()));
+            assert!(nested.ends_with("nested/dir/out.png"));
         });
     }
 }

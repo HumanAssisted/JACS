@@ -476,9 +476,9 @@ fn jwk_to_verifier(jwk: &Jwk) -> Result<(Vec<u8>, &'static str), String> {
     }
 }
 
-struct VerifiedAgentCardSignature {
-    public_key: Vec<u8>,
-    algorithm: &'static str,
+pub(crate) struct VerifiedAgentCardSignature {
+    pub(crate) public_key: Vec<u8>,
+    pub(crate) algorithm: &'static str,
     jwk: Jwk,
 }
 
@@ -662,10 +662,22 @@ fn verify_explicit_trusted_identity_binding(
 /// A `TrustAssessment` indicating whether the agent is allowed and at what
 /// trust level.
 pub fn assess_a2a_agent(
-    _agent: &Agent,
+    agent: &Agent,
     remote_card: &AgentCard,
     policy: A2ATrustPolicy,
 ) -> TrustAssessment {
+    assess_a2a_agent_with_key(agent, remote_card, policy).0
+}
+
+pub(crate) fn assess_a2a_agent_with_key(
+    _agent: &Agent,
+    remote_card: &AgentCard,
+    policy: A2ATrustPolicy,
+) -> (
+    TrustAssessment,
+    Option<VerifiedAgentCardSignature>,
+    Option<String>,
+) {
     let jacs_registered = has_jacs_extension(remote_card);
     let agent_id = extract_agent_id(remote_card);
     let trust_store_key = build_trust_store_key(remote_card);
@@ -897,15 +909,20 @@ pub fn assess_a2a_agent(
         },
     };
 
-    TrustAssessment {
-        allowed,
-        trust_level,
-        reason,
-        jacs_registered,
-        agent_id,
-        policy,
-        first_contact,
-    }
+    let verified_sig = signature_verification.ok();
+    (
+        TrustAssessment {
+            allowed,
+            trust_level,
+            reason,
+            jacs_registered,
+            agent_id,
+            policy,
+            first_contact,
+        },
+        verified_sig,
+        trust_store_key,
+    )
 }
 
 #[cfg(test)]

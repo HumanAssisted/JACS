@@ -96,6 +96,56 @@ fn drop_handle(id: u32) {
 
 /// Inbound request shape. The main thread posts this as plain JSON;
 /// `worker_handle_message` deserializes it via `serde_wasm_bindgen`.
+fn zeroize_secret_json_values(value: &mut Value) {
+    use zeroize::Zeroize as _;
+    match value {
+        Value::Object(map) => {
+            for (k, v) in map.iter_mut() {
+                let lower = k.to_ascii_lowercase();
+                if matches!(
+                    lower.as_str(),
+                    "password"
+                        | "passphrase"
+                        | "secret"
+                        | "code"
+                        | "storagepassword"
+                        | "newpassword"
+                        | "oldpassword"
+                        | "recoverycode"
+                        | "transfercode"
+                ) {
+                    if let Value::String(s) = v {
+                        s.zeroize();
+                    }
+                } else {
+                    zeroize_secret_json_values(v);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items.iter_mut() {
+                zeroize_secret_json_values(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+struct ZeroizingArgs(Value);
+
+impl std::ops::Deref for ZeroizingArgs {
+    type Target = Value;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl Drop for ZeroizingArgs {
+    fn drop(&mut self) {
+        zeroize_secret_json_values(&mut self.0);
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub(crate) struct WorkerRequest {
     id: u64,
@@ -186,12 +236,13 @@ impl WorkerError {
 /// protocol logic is exercised independently of the wasm-bindgen layer.
 pub(crate) fn dispatch_request(req: WorkerRequest) -> WorkerReply {
     let reply_id = req.id;
+    let args = ZeroizingArgs(req.args);
     let result = match req.op.as_str() {
-        "createEphemeral" => op_create_ephemeral(req.args),
+        "createEphemeral" => op_create_ephemeral(&args),
         "createHuman" => store_created_handle(create_human().map_err(WorkerError::from_js)),
-        "importRecovery" => op_import_recovery(req.args),
-        "verifyRecovery" => op_verify_recovery(req.args),
-        "normalizeRecoveryCode" => require_str(&req.args, "code").and_then(|code| {
+        "importRecovery" => op_import_recovery(&args),
+        "verifyRecovery" => op_verify_recovery(&args),
+        "normalizeRecoveryCode" => require_str(&args, "code").and_then(|code| {
             normalize_recovery_code(code.to_string())
                 .map(|code| json!({"code": code}))
                 .map_err(WorkerError::from_js)
@@ -199,11 +250,11 @@ pub(crate) fn dispatch_request(req: WorkerRequest) -> WorkerReply {
         "generateRecoveryCode" => generate_recovery_code()
             .map(|code| json!({ "code": code }))
             .map_err(WorkerError::from_js),
-        "signMessage" => op_sign_message(req.args),
-        "verify" => op_verify(req.args),
-        "importEncryptedAgent" => op_import_encrypted_agent(req.args),
-        "importEncryptedAgentPinned" => op_import_encrypted_agent_pinned(req.args),
-        "reencryptTransferredAgent" => op_reencrypt_transferred_agent(req.args),
+        "signMessage" => op_sign_message(&args),
+        "verify" => op_verify(&args),
+        "importEncryptedAgent" => op_import_encrypted_agent(&args),
+        "importEncryptedAgentPinned" => op_import_encrypted_agent_pinned(&args),
+        "reencryptTransferredAgent" => op_reencrypt_transferred_agent(&args),
         "generateTransferCode" => generate_transfer_code()
             .map(|code| json!({ "code": code }))
             .map_err(WorkerError::from_js),
@@ -223,9 +274,9 @@ pub(crate) fn dispatch_request(req: WorkerRequest) -> WorkerReply {
         | "commitKeyRotation"
         | "getPublicKeyPem"
         | "getPublicKeyPemBase64"
-        | "getPublicKeyHash" => op_agent_method(&req.op, req.args),
-        "clearSecrets" => op_clear_secrets(req.args),
-        "dropHandle" => op_drop_handle(req.args),
+        | "getPublicKeyHash" => op_agent_method(&req.op, &args),
+        "clearSecrets" => op_clear_secrets(&args),
+        "dropHandle" => op_drop_handle(&args),
         other => Err(WorkerError::unsupported_op(other)),
     };
 
@@ -271,33 +322,33 @@ fn store_created_handle(
     Ok(json!({ "handleId": store_handle(handle), "publicKeyBase64": key, "algorithm": algorithm }))
 }
 
-fn op_verify_recovery(args: Value) -> Result<Value, WorkerError> {
+fn op_verify_recovery(args: &Value) -> Result<Value, WorkerError> {
     verify_recovery(
-        require_str(&args, "materialJson")?,
-        require_str(&args, "code")?.to_string(),
-        require_str(&args, "expectedAgentId")?,
-        require_str(&args, "expectedPublicKeyBase64")?,
-        require_str(&args, "expectedAlgorithm")?,
+        require_str(args, "materialJson")?,
+        require_str(args, "code")?.to_string(),
+        require_str(args, "expectedAgentId")?,
+        require_str(args, "expectedPublicKeyBase64")?,
+        require_str(args, "expectedAlgorithm")?,
     )
     .map(|identity| json!({"identityJson": identity}))
     .map_err(WorkerError::from_js)
 }
 
-fn op_import_recovery(args: Value) -> Result<Value, WorkerError> {
+fn op_import_recovery(args: &Value) -> Result<Value, WorkerError> {
     store_created_handle(
         import_recovery(
-            require_str(&args, "materialJson")?,
-            require_str(&args, "code")?.to_string(),
-            require_str(&args, "expectedAgentId")?,
-            require_str(&args, "expectedPublicKeyBase64")?,
-            require_str(&args, "expectedAlgorithm")?,
+            require_str(args, "materialJson")?,
+            require_str(args, "code")?.to_string(),
+            require_str(args, "expectedAgentId")?,
+            require_str(args, "expectedPublicKeyBase64")?,
+            require_str(args, "expectedAlgorithm")?,
         )
         .map_err(WorkerError::from_js),
     )
 }
 
-fn op_create_ephemeral(args: Value) -> Result<Value, WorkerError> {
-    let algorithm = require_str(&args, "algorithm")?;
+fn op_create_ephemeral(args: &Value) -> Result<Value, WorkerError> {
+    let algorithm = require_str(args, "algorithm")?;
     // `create_ephemeral` returns a `Result<CoreAgentHandle, JsError>`;
     // we can't decode JsError's body, so we re-run the algorithm parse
     // here to produce a structured `CoreError` for the failure path.
@@ -330,9 +381,9 @@ fn op_create_ephemeral(args: Value) -> Result<Value, WorkerError> {
     }))
 }
 
-fn op_sign_message(args: Value) -> Result<Value, WorkerError> {
-    let handle_id = require_u32(&args, "handleId")?;
-    let data_json = require_str(&args, "dataJson")?.to_string();
+fn op_sign_message(args: &Value) -> Result<Value, WorkerError> {
+    let handle_id = require_u32(args, "handleId")?;
+    let data_json = require_str(args, "dataJson")?.to_string();
     with_handle(handle_id, |handle| {
         let signed = handle.sign_message_json(&data_json).map_err(|_| {
             WorkerError::new("Locked", "signMessage failed (likely handle is locked)")
@@ -341,9 +392,9 @@ fn op_sign_message(args: Value) -> Result<Value, WorkerError> {
     })
 }
 
-fn op_verify(args: Value) -> Result<Value, WorkerError> {
-    let handle_id = require_u32(&args, "handleId")?;
-    let signed_json = require_str(&args, "signedJson")?.to_string();
+fn op_verify(args: &Value) -> Result<Value, WorkerError> {
+    let handle_id = require_u32(args, "handleId")?;
+    let signed_json = require_str(args, "signedJson")?.to_string();
     with_handle(handle_id, |handle| {
         let outcome = handle.verify_json(&signed_json).map_err(|_| {
             WorkerError::new(
@@ -355,10 +406,10 @@ fn op_verify(args: Value) -> Result<Value, WorkerError> {
     })
 }
 
-fn op_import_encrypted_agent(args: Value) -> Result<Value, WorkerError> {
-    let material_json = require_str(&args, "materialJson")?.to_string();
-    let password = require_str(&args, "password")?.to_string();
-    let handle = import_encrypted_agent(&material_json, &password).map_err(|_| {
+fn op_import_encrypted_agent(args: &Value) -> Result<Value, WorkerError> {
+    let material_json = require_str(args, "materialJson")?;
+    let password = require_str(args, "password")?;
+    let handle = import_encrypted_agent(material_json, password).map_err(|_| {
         WorkerError::new(
             "InvalidPassword",
             "importEncryptedAgent failed (wrong password or malformed material)",
@@ -378,13 +429,13 @@ fn op_import_encrypted_agent(args: Value) -> Result<Value, WorkerError> {
     }))
 }
 
-fn op_import_encrypted_agent_pinned(args: Value) -> Result<Value, WorkerError> {
+fn op_import_encrypted_agent_pinned(args: &Value) -> Result<Value, WorkerError> {
     let handle = import_encrypted_agent_pinned(
-        require_str(&args, "materialJson")?,
-        require_str(&args, "password")?.to_string(),
-        require_str(&args, "expectedAgentId")?,
-        require_str(&args, "expectedPublicKeyBase64")?,
-        require_str(&args, "expectedAlgorithm")?,
+        require_str(args, "materialJson")?,
+        require_str(args, "password")?.to_string(),
+        require_str(args, "expectedAgentId")?,
+        require_str(args, "expectedPublicKeyBase64")?,
+        require_str(args, "expectedAlgorithm")?,
     )
     .map_err(WorkerError::from_js)?;
     let public_key_base64 = handle
@@ -397,24 +448,24 @@ fn op_import_encrypted_agent_pinned(args: Value) -> Result<Value, WorkerError> {
     )
 }
 
-fn op_reencrypt_transferred_agent(args: Value) -> Result<Value, WorkerError> {
+fn op_reencrypt_transferred_agent(args: &Value) -> Result<Value, WorkerError> {
     let material = reencrypt_transferred_agent(
-        require_str(&args, "materialJson")?,
-        require_str(&args, "code")?.to_string(),
-        require_str(&args, "expectedAgentId")?,
-        require_str(&args, "expectedPublicKeyBase64")?,
-        require_str(&args, "expectedAlgorithm")?,
-        require_str(&args, "storagePassword")?.to_string(),
+        require_str(args, "materialJson")?,
+        require_str(args, "code")?.to_string(),
+        require_str(args, "expectedAgentId")?,
+        require_str(args, "expectedPublicKeyBase64")?,
+        require_str(args, "expectedAlgorithm")?,
+        require_str(args, "storagePassword")?.to_string(),
     )
     .map_err(WorkerError::from_js)?;
     Ok(json!({ "materialJson": material }))
 }
 
-fn op_agent_method(op: &str, args: Value) -> Result<Value, WorkerError> {
-    let handle_id = require_u32(&args, "handleId")?;
+fn op_agent_method(op: &str, args: &Value) -> Result<Value, WorkerError> {
+    let handle_id = require_u32(args, "handleId")?;
     with_handle(handle_id, |handle| {
         let value = match op {
-            "signString" => handle.sign_string(require_str(&args, "message")?),
+            "signString" => handle.sign_string(require_str(args, "message")?),
             "buildRequestAuthHeader" => {
                 let body: Vec<u8> = serde_json::from_value(
                     args.get("body")
@@ -423,45 +474,45 @@ fn op_agent_method(op: &str, args: Value) -> Result<Value, WorkerError> {
                 )
                 .map_err(|_| WorkerError::malformed_input("'body' must be an array of bytes"))?;
                 handle.build_request_auth_header(
-                    require_str(&args, "method")?,
-                    require_str(&args, "url")?,
+                    require_str(args, "method")?,
+                    require_str(args, "url")?,
                     &body,
-                    require_str(&args, "audience")?,
+                    require_str(args, "audience")?,
                 )
             }
-            "updateAgent" => handle.update_agent_json(require_str(&args, "agentJson")?),
+            "updateAgent" => handle.update_agent_json(require_str(args, "agentJson")?),
             "prepareAgentUpdate" => {
-                handle.prepare_agent_update_json(require_str(&args, "updatesJson")?)
+                handle.prepare_agent_update_json(require_str(args, "updatesJson")?)
             }
             "commitAgentUpdate" => {
-                handle.commit_agent_update_json(require_str(&args, "preparedJson")?)
+                handle.commit_agent_update_json(require_str(args, "preparedJson")?)
             }
             "exportAgent" => handle.export_agent(),
             "exportRecovery" => handle.export_recovery(),
             "prepareKeyRotation" => {
-                handle.prepare_key_rotation(require_str(&args, "password")?.to_string())
+                handle.prepare_key_rotation(require_str(args, "password")?.to_string())
             }
             "signRotationDocument" => handle.sign_rotation_document(
-                require_str(&args, "materialJson")?,
-                require_str(&args, "password")?.to_string(),
-                require_str(&args, "dataJson")?,
+                require_str(args, "materialJson")?,
+                require_str(args, "password")?.to_string(),
+                require_str(args, "dataJson")?,
             ),
             "exportRotationRecovery" => handle.export_rotation_recovery(
-                require_str(&args, "materialJson")?,
-                require_str(&args, "password")?.to_string(),
+                require_str(args, "materialJson")?,
+                require_str(args, "password")?.to_string(),
             ),
             "commitKeyRotation" => handle.commit_key_rotation(
-                require_str(&args, "materialJson")?,
-                require_str(&args, "password")?.to_string(),
-                require_str(&args, "acceptedIdentityJson")?,
-                require_str(&args, "acceptedPublicKeyBase64")?,
+                require_str(args, "materialJson")?,
+                require_str(args, "password")?.to_string(),
+                require_str(args, "acceptedIdentityJson")?,
+                require_str(args, "acceptedPublicKeyBase64")?,
             ),
-            "signDocument" => handle.sign_document_json(require_str(&args, "dataJson")?),
+            "signDocument" => handle.sign_document_json(require_str(args, "dataJson")?),
             "signPreparedDocument" => {
-                handle.sign_prepared_document(require_str(&args, "preparedJson")?)
+                handle.sign_prepared_document(require_str(args, "preparedJson")?)
             }
             "exportEncryptedAgent" => {
-                handle.export_encrypted_agent(require_str(&args, "password")?.to_string())
+                handle.export_encrypted_agent(require_str(args, "password")?.to_string())
             }
             "getPublicKeyHash" => handle.get_public_key_hash(),
             "getPublicKeyPem" => handle.get_public_key_pem(),
@@ -473,8 +524,8 @@ fn op_agent_method(op: &str, args: Value) -> Result<Value, WorkerError> {
     })
 }
 
-fn op_clear_secrets(args: Value) -> Result<Value, WorkerError> {
-    let handle_id = require_u32(&args, "handleId")?;
+fn op_clear_secrets(args: &Value) -> Result<Value, WorkerError> {
+    let handle_id = require_u32(args, "handleId")?;
     with_handle(handle_id, |handle| {
         handle
             .clear_secrets()
@@ -483,8 +534,8 @@ fn op_clear_secrets(args: Value) -> Result<Value, WorkerError> {
     })
 }
 
-fn op_drop_handle(args: Value) -> Result<Value, WorkerError> {
-    let handle_id = require_u32(&args, "handleId")?;
+fn op_drop_handle(args: &Value) -> Result<Value, WorkerError> {
+    let handle_id = require_u32(args, "handleId")?;
     drop_handle(handle_id);
     Ok(json!({ "ok": true }))
 }

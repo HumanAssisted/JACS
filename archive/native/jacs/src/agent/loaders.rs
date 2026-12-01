@@ -164,11 +164,8 @@ impl FileLoader for Agent {
         let binding = self.get_private_key()?;
         let borrowed_key = binding.expose_secret();
         // Use secure decryption - ZeroizingVec will be zeroized when it goes out of scope
-        let key_vec = super::decrypt_with_agent_password(
-            borrowed_key,
-            self.password.as_deref(),
-            self.id.as_deref(),
-        )?;
+        let key_vec =
+            super::decrypt_with_agent_password(borrowed_key, self.password(), self.id.as_deref())?;
 
         self.save_private_key(&absolute_private_key_path, key_vec.as_slice())?;
 
@@ -599,7 +596,7 @@ impl FileLoader for Agent {
         })?;
         if filename.ends_with(".enc") {
             // Use secure decryption - the ZeroizingVec will be zeroized after we extract the bytes
-            let decrypted = super::decrypt_with_agent_password(&loaded_key, self.password.as_deref(), self.id.as_deref()).map_err(|e| {
+            let decrypted = super::decrypt_with_agent_password(&loaded_key, self.password(), self.id.as_deref()).map_err(|e| {
                 format!(
                     "Failed to decrypt private key from '{}': {}. \
                     Verify that JACS_PRIVATE_KEY_PASSWORD is set to the correct password used during key generation.",
@@ -623,7 +620,7 @@ impl FileLoader for Agent {
         // SECURITY: Require encryption password. Never write private keys unencrypted.
         // Use agent-scoped password if available, otherwise resolve from env/jenv/keychain.
         let resolved_pw = crate::crypt::aes_encrypt::resolve_private_key_password(
-            self.password.as_deref(),
+            self.password(),
             self.id.as_deref(),
         )
         .map_err(|_| {
@@ -821,7 +818,7 @@ pub(crate) fn decode_remote_key_response(
     } else {
         crate::crypt::hash::hash_public_key(&public_key)
     };
-    if !declared.is_empty() && declared != expected {
+    if declared.is_empty() || declared != expected {
         return Err(JacsError::SignatureVerificationFailed {
             reason: "Registry transport public_key_hash does not match its declared representation"
                 .into(),

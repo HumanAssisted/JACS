@@ -53,10 +53,14 @@ public struct JacsBiometricRecovery: CustomStringConvertible, CustomDebugStringC
 }
 
 /// Display the code directly to the receiver; send only encrypted material to
-/// the relay. Neither field should be logged or included in diagnostics.
-public struct JacsBiometricTransfer {
+/// the relay. Diagnostic descriptions and ordinary reflection expose neither
+/// code nor encrypted material.
+public struct JacsBiometricTransfer: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
     public let code: String
     public let material: EncryptedAgentMaterial
+    public var description: String { "JacsBiometricTransfer(<redacted>)" }
+    public var debugDescription: String { description }
+    public var customMirror: Mirror { Mirror(self, children: [:]) }
 }
 
 

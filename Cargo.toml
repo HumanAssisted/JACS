@@ -19,3 +19,11 @@ categories = ["cryptography", "text-processing", "data-structures"]
 [workspace.metadata.dev-requirements]
 cargo-audit = "0.22.1"
 
+# Optimize hash-based FIPS 205 (SLH-DSA) and SHA-2 primitives in dev/test builds so
+# debug test suites run in seconds rather than minutes.
+[profile.dev.package.fips205]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3
+

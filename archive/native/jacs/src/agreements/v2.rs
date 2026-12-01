@@ -888,6 +888,15 @@ pub fn resolve_branch_conflict_with_agent(
                 .to_string(),
         ));
     }
+    if let AgreementV2Mutation::SetSignaturePolicy { signature_policy } = &resolution
+        && signature_policy_past_point_of_reliance(&previous.value)
+        && signature_policy_is_weaker(&previous.value, signature_policy)
+    {
+        return Err(JacsError::DocumentError(
+            "signaturePolicy cannot be loosened after proposal or signatures (consent-scope quorum); create a superseding agreement instead"
+                .to_string(),
+        ));
+    }
 
     let analysis = analyze_branch_values(&base.value, &previous.value, &side_branch.value)?;
     if !analysis.same_document || !analysis.same_parent {

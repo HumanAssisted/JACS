@@ -170,7 +170,31 @@ pub(crate) fn sign_es256_jose(
     let signing_key = p256::ecdsa::SigningKey::from_pkcs8_der(private_pkcs8_der)
         .map_err(|e| JacsError::CryptoError(format!("ES256 PKCS#8 private parse failed: {e}")))?;
     let signature: p256::ecdsa::Signature = signing_key.sign(signing_input);
-    Ok(signature.to_bytes().to_vec())
+    let normalized = signature.normalize_s();
+    Ok(normalized.to_bytes().to_vec())
+}
+
+/// Verify a JOSE-form (64-byte `r || s`) ES256 signature against a SPKI
+/// PEM public key, rejecting malleable high-S signatures.
+pub fn verify_es256_jose_strict(
+    public_spki_pem: &str,
+    signing_input: &[u8],
+    signature_rs: &[u8],
+) -> Result<(), JacsError> {
+    use p256::ecdsa::signature::Verifier;
+    use p256::pkcs8::DecodePublicKey;
+    let verifying_key = p256::ecdsa::VerifyingKey::from_public_key_pem(public_spki_pem)
+        .map_err(|e| JacsError::CryptoError(format!("ES256 SPKI PEM parse failed: {e}")))?;
+    let signature = p256::ecdsa::Signature::from_slice(signature_rs)
+        .map_err(|e| JacsError::CryptoError(format!("ES256 signature parse failed: {e}")))?;
+    if signature.normalize_s() != signature {
+        return Err(JacsError::CryptoError(
+            "ES256 signature is malleable (high-S); canonical low-S required".to_string(),
+        ));
+    }
+    verifying_key
+        .verify(signing_input, &signature)
+        .map_err(|e| JacsError::CryptoError(format!("ES256 verification failed: {e}")))
 }
 
 /// Verify a JOSE-form (64-byte `r || s`) ES256 signature against a SPKI
@@ -225,6 +249,40 @@ mod tests {
         assert_eq!(a.kid, again);
         let b = generate_es256_keypair().expect("keygen");
         assert_ne!(a.kid, b.kid);
+    }
+
+    #[test]
+    fn core_m3_sign_es256_jose_always_emits_low_s_and_strict_rejects_high_s() {
+        let kp = generate_es256_keypair().expect("keygen");
+        for i in 0u32..32 {
+            let msg = format!("canonical-low-s-message-{i}");
+            let sig_bytes = sign_es256_jose(&kp.private_pkcs8_der, msg.as_bytes()).expect("sign");
+            let sig = p256::ecdsa::Signature::from_slice(&sig_bytes).expect("parse sig");
+            assert_eq!(
+                sig.normalize_s(),
+                sig,
+                "sign_es256_jose must always output canonical low-S"
+            );
+            verify_es256_jose(&kp.public_spki_pem, msg.as_bytes(), &sig_bytes)
+                .expect("standard verify");
+            verify_es256_jose_strict(&kp.public_spki_pem, msg.as_bytes(), &sig_bytes)
+                .expect("strict low-S verify");
+
+            // Compute malleable high-S counterpart: s' = n - s.
+            let (r, s) = sig.split_scalars();
+            let neg_s = -*s;
+            let high_s_sig = p256::ecdsa::Signature::from_scalars(r, neg_s).expect("high-S");
+            assert_ne!(high_s_sig.normalize_s(), high_s_sig);
+            assert!(
+                verify_es256_jose_strict(
+                    &kp.public_spki_pem,
+                    msg.as_bytes(),
+                    high_s_sig.to_bytes().as_slice()
+                )
+                .is_err(),
+                "strict verifier must reject high-S malleable signature"
+            );
+        }
     }
 
     #[test]

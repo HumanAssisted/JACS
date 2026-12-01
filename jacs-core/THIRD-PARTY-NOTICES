@@ -47,7 +47,7 @@ Source graph: locked all-feature active portable workspace; archived native inte
 First-party workspace packages are excluded by exact Cargo package ID.
 License expressions are reproduced exactly from Cargo package metadata.
 
-Third-party packages: 304
+Third-party packages: 306
 License expressions: 21
 Distinct Cargo license files: 0
 
@@ -211,7 +211,7 @@ Used by 47 package(s):
 
 -------------------------------------------------------------------------------
 License expression: MIT OR Apache-2.0
-Used by 154 package(s):
+Used by 156 package(s):
 
   - aead 0.6.1 (https://github.com/RustCrypto/traits)
   - aes 0.9.3 (https://github.com/RustCrypto/block-ciphers)
@@ -259,6 +259,7 @@ Used by 154 package(s):
   - errno 0.3.14 (https://github.com/lambda-fairy/rust-errno)
   - find-msvc-tools 0.1.12 (https://github.com/rust-lang/cc-rs)
   - fips204 0.5.0 (https://github.com/integritychain/fips204)
+  - fips205 0.5.0 (https://github.com/integritychain/fips205)
   - form_urlencoded 1.2.3 (https://github.com/servo/rust-url)
   - fraction 0.17.0 (https://github.com/dnsl48/fraction.git)
   - fs-err 3.3.1 (https://github.com/andrewhickman/fs-err)
@@ -327,6 +328,7 @@ Used by 154 package(s):
   - serde_derive_internals 0.30.0 (https://github.com/serde-rs/serde)
   - serde_json 1.0.154 (https://github.com/serde-rs/json)
   - serde_spanned 1.1.1 (https://github.com/toml-rs/toml)
+  - sha2 0.10.9 (https://github.com/RustCrypto/hashes)
   - sha2 0.11.1 (https://github.com/RustCrypto/hashes)
   - sha3 0.10.9 (https://github.com/RustCrypto/hashes)
   - shlex 2.0.1 (https://github.com/comex/rust-shlex)

@@ -198,6 +198,38 @@ pub fn verify_request_proof_value_for_request(
     }
     let canonical = canonicalize_json_try(&request).map_err(JacsError::from)?;
     let (public_key, algorithm) = public_key_for_method(did_document, verification_method)?;
+    if let Some(proof_alg) = proof.get("signingAlgorithm") {
+        let proof_alg = proof_alg
+            .as_str()
+            .ok_or_else(|| JacsError::DocumentMalformed {
+                field: "signingAlgorithm".to_string(),
+                reason: "Request proof signingAlgorithm must be a string".to_string(),
+            })?;
+        if proof_alg != algorithm {
+            return Err(JacsError::SignatureVerificationFailed {
+                reason: format!(
+                    "Request proof signingAlgorithm '{}' does not match DID method algorithm '{}'",
+                    proof_alg, algorithm
+                ),
+            });
+        }
+    }
+    if let Some(proof_type) = proof.get("type")
+        && proof_type.as_str() != Some("JacsW3cRequestProof")
+    {
+        return Err(JacsError::DocumentMalformed {
+            field: "type".to_string(),
+            reason: "Unsupported request proof type".to_string(),
+        });
+    }
+    if let Some(proof_scheme) = proof.get("scheme")
+        && proof_scheme.as_str() != Some("DIDWba")
+    {
+        return Err(JacsError::DocumentMalformed {
+            field: "scheme".to_string(),
+            reason: "Unsupported request proof scheme".to_string(),
+        });
+    }
     verifier.verify_string(&canonical, signature, public_key, Some(algorithm.clone()))?;
     let replay_ttl =
         crate::protocol::replay_ttl_from_rfc3339(created, max_age_seconds, "W3C request proof")?;
@@ -212,7 +244,7 @@ pub fn verify_request_proof_value_for_request(
         "signingAlgorithm": algorithm,
         "created": created,
         "nonce": nonce,
-        "expectedRequestChecked": expected_method.is_some() || expected_url.is_some()
+        "expectedRequestChecked": expected_method.is_some() && expected_url.is_some()
     }))
 }
 
@@ -404,10 +436,17 @@ fn public_key_for_method(
         Ok((public_key, algorithm.into()))
     } else {
         // The legacy base64 representation has no standard algorithm metadata.
+        // Restrict to the documented native authentication profile (pq2025 or legacy ring-Ed25519).
         let algorithm = declared_algorithm.ok_or_else(|| JacsError::DocumentMalformed {
             field: "verificationMethod.jacsSigningAlgorithm".into(),
             reason: "Legacy DID verification method must declare its signing algorithm".into(),
         })?;
+        if !matches!(algorithm, "pq2025" | "ring-Ed25519") {
+            return Err(JacsError::CryptoError(format!(
+                "Unsupported DID authentication signing algorithm '{}' in publicKeyBase64 method",
+                algorithm
+            )));
+        }
         let public_key_b64 =
             method["publicKeyBase64"]
                 .as_str()

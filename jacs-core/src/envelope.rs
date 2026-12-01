@@ -22,7 +22,6 @@ use aes_gcm::{Aes256Gcm, Nonce};
 use argon2::{Algorithm, Argon2, Params, Version};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use pbkdf2::pbkdf2_hmac;
-use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use zeroize::{Zeroize, ZeroizeOnDrop};
@@ -231,7 +230,8 @@ fn validate_argon2id_kdf_policy(kdf: &KdfEnvelope) -> Result<(), CoreError> {
 /// (`validate_password` in `jacs/src/crypt/aes_encrypt.rs`).
 pub fn encrypt_v2_envelope(data: &[u8], password: &str) -> Result<Vec<u8>, CoreError> {
     let mut salt = [0u8; PBKDF2_SALT_SIZE];
-    rand::rng().fill(&mut salt[..]);
+    rand::TryRng::try_fill_bytes(&mut rand::rngs::SysRng, &mut salt)
+        .map_err(|_| CoreError::EncryptionFailed("secure randomness unavailable".into()))?;
     let kdf = default_argon2id_kdf();
     let mut key = derive_argon2id_key(password, &salt, &kdf)?;
     let cipher_key = (&key).into();
@@ -447,14 +447,34 @@ pub fn decrypt_private_key(
             MAX_ENCRYPTED_PRIVATE_KEY_BYTES
         )));
     }
-    if let Some(decrypted) = decrypt_v2_envelope(encrypted_key_with_salt_and_nonce, password)? {
-        return Ok(ZeroizingVec::new(decrypted));
-    }
+    let v2_error = match decrypt_v2_envelope(encrypted_key_with_salt_and_nonce, password) {
+        Ok(Some(decrypted)) => return Ok(ZeroizingVec::new(decrypted)),
+        Ok(None) => None,
+        Err(err @ CoreError::MalformedEnvelope(_)) => {
+            // A legacy binary PBKDF2 blob whose random 16-byte salt starts with
+            // `{` (or ASCII whitespace followed by `{`, ~0.4% of random salts)
+            // triggers the V2 JSON sniffer. If the raw bytes are NOT valid UTF-8
+            // JSON and meet the legacy minimum size, try legacy PBKDF2 before
+            // failing closed with the original V2 error.
+            let is_valid_json = std::str::from_utf8(encrypted_key_with_salt_and_nonce)
+                .ok()
+                .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok())
+                .is_some();
+            if is_valid_json || encrypted_key_with_salt_and_nonce.len() < MIN_ENCRYPTED_HEADER_SIZE
+            {
+                return Err(err);
+            }
+            Some(err)
+        }
+        Err(err) => return Err(err),
+    };
 
     // Reject reserved 4-byte magic prefixes (e.g. `JAA1`) before the
     // legacy PBKDF2 reader sees them. See `reserved_magic_prefix` doc.
-    if let Some(prefix) = reserved_magic_prefix(encrypted_key_with_salt_and_nonce) {
-        return Err(CoreError::UnsupportedAlgorithm(prefix.to_string()));
+    if v2_error.is_none() {
+        if let Some(prefix) = reserved_magic_prefix(encrypted_key_with_salt_and_nonce) {
+            return Err(CoreError::UnsupportedAlgorithm(prefix.to_string()));
+        }
     }
 
     if encrypted_key_with_salt_and_nonce.len() < MIN_ENCRYPTED_HEADER_SIZE {
@@ -486,6 +506,6 @@ pub fn decrypt_private_key(
     legacy_key.zeroize();
     let decrypted = legacy_cipher
         .decrypt(nonce_slice, encrypted_data)
-        .map_err(|_| CoreError::InvalidPassword)?;
+        .map_err(|_| v2_error.unwrap_or(CoreError::InvalidPassword))?;
     Ok(ZeroizingVec::new(decrypted))
 }

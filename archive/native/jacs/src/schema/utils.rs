@@ -1,6 +1,5 @@
 use crate::config::{NetworkCapability, ensure_network_access};
 use crate::error::JacsError;
-use crate::storage::MultiStorage;
 use jsonschema::Retrieve;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -522,7 +521,7 @@ fn normalize_access_path(path: &str) -> Result<std::path::PathBuf, JacsError> {
 fn check_filesystem_schema_access(
     path: &str,
     config: Option<&crate::config::Config>,
-) -> Result<std::path::PathBuf, JacsError> {
+) -> Result<(std::path::PathBuf, std::path::PathBuf), JacsError> {
     // Check if filesystem schemas are enabled (process-level feature gate, stays as env read)
     let fs_enabled = std::env::var("JACS_ALLOW_FILESYSTEM_SCHEMAS")
         .map(|v| v.eq_ignore_ascii_case("true") || v == "1")
@@ -548,38 +547,215 @@ fn check_filesystem_schema_access(
     // Get allowed directories — prefer Config values, fall back to env
     let data_dir = config
         .and_then(|c| c.jacs_data_directory().clone())
-        .or_else(|| std::env::var("JACS_DATA_DIRECTORY").ok());
-    let schema_dir = std::env::var("JACS_SCHEMA_DIRECTORY").ok();
+        .or_else(|| std::env::var("JACS_DATA_DIRECTORY").ok())
+        .filter(|d| !d.trim().is_empty());
+    let schema_dir = std::env::var("JACS_SCHEMA_DIRECTORY")
+        .ok()
+        .filter(|d| !d.trim().is_empty());
 
-    // If specific directories are configured, check that the path is within them
+    // Fail closed if filesystem schemas are enabled without at least one explicit root.
+    if data_dir.is_none() && schema_dir.is_none() {
+        return Err(JacsError::SchemaError(format!(
+            "Filesystem schema access requires JACS_DATA_DIRECTORY or JACS_SCHEMA_DIRECTORY to be configured before loading '{}'.",
+            path
+        )));
+    }
+
     let candidate = normalize_access_path(path)?;
-    if data_dir.is_some() || schema_dir.is_some() {
-        let mut allowed = false;
+    let mut matched_root: Option<std::path::PathBuf> = None;
 
-        if let Some(ref data) = data_dir {
-            let allowed_root = normalize_access_path(data)?;
-            if candidate.starts_with(&allowed_root) {
-                allowed = true;
-            }
-        }
-
-        if let Some(ref schema) = schema_dir {
-            let allowed_root = normalize_access_path(schema)?;
-            if candidate.starts_with(&allowed_root) {
-                allowed = true;
-            }
-        }
-
-        if !allowed {
-            return Err(JacsError::SchemaError(format!(
-                "Schema path '{}' is outside allowed directories. \
-                Schemas must be within JACS_DATA_DIRECTORY ({:?}) or JACS_SCHEMA_DIRECTORY ({:?}).",
-                path, data_dir, schema_dir
-            )));
+    if let Some(ref data) = data_dir {
+        let allowed_root = normalize_access_path(data)?;
+        if candidate.starts_with(&allowed_root) {
+            matched_root = Some(allowed_root);
         }
     }
 
-    Ok(candidate)
+    if matched_root.is_none()
+        && let Some(ref schema) = schema_dir
+    {
+        let allowed_root = normalize_access_path(schema)?;
+        if candidate.starts_with(&allowed_root) {
+            matched_root = Some(allowed_root);
+        }
+    }
+
+    let Some(allowed_root) = matched_root else {
+        return Err(JacsError::SchemaError(format!(
+            "Schema path '{}' is outside allowed directories. \
+            Schemas must be within JACS_DATA_DIRECTORY ({:?}) or JACS_SCHEMA_DIRECTORY ({:?}).",
+            path, data_dir, schema_dir
+        )));
+    };
+
+    Ok((allowed_root, candidate))
+}
+
+const MAX_FILESYSTEM_SCHEMA_BYTES: usize = 1024 * 1024;
+const MAX_DYNAMIC_SCHEMA_CACHE_ENTRIES: usize = 256;
+
+#[cfg(unix)]
+fn open_regular_file_anchored_unix(
+    root: &std::path::Path,
+    rel_path: &std::path::Path,
+) -> std::io::Result<std::fs::File> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt as _;
+    use std::os::unix::io::FromRawFd as _;
+
+    struct OwnedFd(libc::c_int);
+    impl Drop for OwnedFd {
+        fn drop(&mut self) {
+            if self.0 >= 0 {
+                unsafe {
+                    libc::close(self.0);
+                }
+            }
+        }
+    }
+
+    let root_c = CString::new(root.as_os_str().as_bytes())
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "NUL in root path"))?;
+    let root_fd = unsafe {
+        libc::open(
+            root_c.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+        )
+    };
+    if root_fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let mut current = OwnedFd(root_fd);
+
+    let components: Vec<&std::ffi::OsStr> = rel_path
+        .components()
+        .map(|c| match c {
+            std::path::Component::Normal(name) => Ok(name),
+            _ => Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "schema relative path contains non-normal component",
+            )),
+        })
+        .collect::<std::io::Result<_>>()?;
+    if components.is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "schema path points to root directory",
+        ));
+    }
+
+    for dir_name in &components[..components.len() - 1] {
+        let name_c = CString::new(dir_name.as_bytes()).map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "NUL in path component")
+        })?;
+        let next_fd = unsafe {
+            libc::openat(
+                current.0,
+                name_c.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            )
+        };
+        if next_fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        current = OwnedFd(next_fd);
+    }
+
+    let file_c = CString::new(components[components.len() - 1].as_bytes())
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "NUL in file name"))?;
+    let file_fd = unsafe {
+        libc::openat(
+            current.0,
+            file_c.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+        )
+    };
+    if file_fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let file = unsafe { std::fs::File::from_raw_fd(file_fd) };
+    let meta = file.metadata()?;
+    if !meta.file_type().is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "schema path is not a regular file",
+        ));
+    }
+    Ok(file)
+}
+
+fn read_bounded_schema_file(
+    allowed_root: &std::path::Path,
+    path: &std::path::Path,
+) -> Result<Vec<u8>, JacsError> {
+    use std::io::Read as _;
+    let rel_path = path.strip_prefix(allowed_root).map_err(|_| {
+        JacsError::SchemaError(format!(
+            "Schema path '{}' escapes authorized root '{}'",
+            path.display(),
+            allowed_root.display()
+        ))
+    })?;
+    #[cfg(unix)]
+    let file = open_regular_file_anchored_unix(allowed_root, rel_path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            JacsError::FileNotFound {
+                path: path.to_string_lossy().into_owned(),
+            }
+        } else {
+            JacsError::SchemaError(format!(
+                "Failed to securely open schema file '{}': {}",
+                path.display(),
+                e
+            ))
+        }
+    })?;
+    #[cfg(not(unix))]
+    let file = {
+        let metadata = std::fs::symlink_metadata(path).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                JacsError::FileNotFound {
+                    path: path.to_string_lossy().into_owned(),
+                }
+            } else {
+                JacsError::SchemaError(format!(
+                    "Failed to inspect schema file '{}': {}",
+                    path.display(),
+                    e
+                ))
+            }
+        })?;
+        if metadata.file_type().is_symlink() || !metadata.file_type().is_file() {
+            return Err(JacsError::SchemaError(format!(
+                "Schema path '{}' must be a regular non-symlink file",
+                path.display()
+            )));
+        }
+        std::fs::File::open(path).map_err(|e| {
+            JacsError::SchemaError(format!(
+                "Failed to open schema file '{}': {}",
+                path.display(),
+                e
+            ))
+        })?
+    };
+    let mut buf = Vec::new();
+    let limit = (MAX_FILESYSTEM_SCHEMA_BYTES as u64) + 1;
+    file.take(limit).read_to_end(&mut buf).map_err(|e| {
+        JacsError::SchemaError(format!(
+            "Failed to read schema file '{}': {}",
+            path.display(),
+            e
+        ))
+    })?;
+    if buf.len() > MAX_FILESYSTEM_SCHEMA_BYTES {
+        return Err(JacsError::SchemaError(format!(
+            "Schema file '{}' exceeds maximum allowed size of {} bytes",
+            path.display(),
+            MAX_FILESYSTEM_SCHEMA_BYTES
+        )));
+    }
+    Ok(buf)
 }
 
 /// Resolve a schema without an agent config context.
@@ -605,77 +781,64 @@ pub fn resolve_schema_with_config(
         "Resolving schema"
     );
     let embedded_alias = rawpath.strip_prefix('/');
-    let cache_key = schema_cache_key(
-        DEFAULT_SCHEMA_STRINGS
-            .get(rawpath)
-            .map(|_| rawpath)
-            .or_else(|| {
-                embedded_alias.and_then(|alias| DEFAULT_SCHEMA_STRINGS.get(alias).map(|_| alias))
-            })
-            .unwrap_or(rawpath),
-    );
 
-    if let Some(cached) = get_cached_schema(&cache_key) {
+    // 1. Check immutable embedded schemas first (always allowed; separate cache namespace).
+    let embedded_key = DEFAULT_SCHEMA_STRINGS
+        .get(rawpath)
+        .map(|_| rawpath)
+        .or_else(|| {
+            embedded_alias.and_then(|alias| DEFAULT_SCHEMA_STRINGS.get(alias).map(|_| alias))
+        })
+        .or_else(|| {
+            rawpath
+                .strip_prefix("https://hai.ai/")
+                .and_then(|rel| DEFAULT_SCHEMA_STRINGS.get(rel).map(|_| rel))
+        });
+    if let Some(key) = embedded_key {
+        let cache_key = format!("embedded:{key}");
+        if let Some(cached) = get_cached_schema(&cache_key) {
+            return Ok(cached);
+        }
+        let schema_json = DEFAULT_SCHEMA_STRINGS[key];
+        let schema_value: Value = serde_json::from_str(schema_json)?;
+        return Ok(cache_schema(cache_key, Arc::new(schema_value)));
+    }
+
+    // 2. Remote schemas (allowlisted in get_remote_schema).
+    if is_remote {
+        debug!("Attempting to fetch allowlisted remote schema");
+        if rawpath.starts_with("https://hai.ai") {
+            return Err(JacsError::SchemaError(format!(
+                "Remote HAI schema path was not found in embedded schemas. Available schemas: {:?}",
+                DEFAULT_SCHEMA_STRINGS.keys().collect::<Vec<_>>()
+            )));
+        }
+        let cache_key = format!("remote:{}", schema_cache_key(rawpath));
+        if let Some(cached) = get_cached_schema(&cache_key) {
+            return Ok(cached);
+        }
+        let resolved = get_remote_schema(rawpath)?;
+        return Ok(cache_schema(cache_key, resolved));
+    }
+
+    // 3. Filesystem schemas: MUST authorize against current gate & roots BEFORE any cache lookup.
+    let (allowed_root, checked_path) = check_filesystem_schema_access(rawpath, config)?;
+    run_schema_access_test_hook(rawpath);
+    let canonical_key = format!("fs:{}", checked_path.to_string_lossy());
+    if let Some(cached) = get_cached_schema(&canonical_key) {
         return Ok(cached);
     }
 
-    // Check embedded schemas first (always allowed, no security concerns)
-    let resolved = if let Some(schema_json) = DEFAULT_SCHEMA_STRINGS.get(rawpath) {
-        let schema_value: Value = serde_json::from_str(schema_json)?;
-        Arc::new(schema_value)
-    } else if let Some(schema_json) =
-        embedded_alias.and_then(|alias| DEFAULT_SCHEMA_STRINGS.get(alias))
-    {
-        let schema_value: Value = serde_json::from_str(schema_json)?;
-        Arc::new(schema_value)
-    } else if is_remote {
-        debug!("Attempting to fetch allowlisted remote schema");
-        if rawpath.starts_with("https://hai.ai") {
-            let relative_path = rawpath.trim_start_matches("https://hai.ai/");
-            if let Some(schema_json) = DEFAULT_SCHEMA_STRINGS.get(relative_path) {
-                let schema_value: Value = serde_json::from_str(schema_json)?;
-                Arc::new(schema_value)
-            } else {
-                return Err(JacsError::SchemaError(format!(
-                    "Remote HAI schema path was not found in embedded schemas. Available schemas: {:?}",
-                    DEFAULT_SCHEMA_STRINGS.keys().collect::<Vec<_>>()
-                )));
-            }
-        } else {
-            // get_remote_schema already checks the domain allowlist
-            get_remote_schema(rawpath)?
-        }
-    } else {
-        // Filesystem path - check security restrictions
-        let checked_path = check_filesystem_schema_access(rawpath, config)?;
-        run_schema_access_test_hook(rawpath);
-        let checked_path = checked_path.to_string_lossy().into_owned();
-
-        let storage = MultiStorage::default_new()
-            .map_err(|e| JacsError::SchemaError(format!("Failed to initialize storage: {}", e)))?;
-        if storage.file_exists(&checked_path, None).map_err(|e| {
-            JacsError::SchemaError(format!("Failed to check schema file existence: {}", e))
-        })? {
-            let file_bytes = storage.get_file(&checked_path, None).map_err(|e| {
-                JacsError::SchemaError(format!(
-                    "Failed to read schema file '{}': {}",
-                    checked_path, e
-                ))
-            })?;
-            let schema_json = String::from_utf8(file_bytes).map_err(|e| {
-                JacsError::SchemaError(format!(
-                    "Schema file '{}' contains invalid UTF-8: {}",
-                    checked_path, e
-                ))
-            })?;
-            let schema_value: Value = jacs_core::strict_json::parse_strict_json(&schema_json)?;
-            Arc::new(schema_value)
-        } else {
-            return Err(JacsError::FileNotFound { path: checked_path });
-        }
-    };
-
-    Ok(cache_schema(cache_key, resolved))
+    let file_bytes = read_bounded_schema_file(&allowed_root, &checked_path)?;
+    let schema_json = String::from_utf8(file_bytes).map_err(|e| {
+        JacsError::SchemaError(format!(
+            "Schema file '{}' contains invalid UTF-8: {}",
+            checked_path.display(),
+            e
+        ))
+    })?;
+    let schema_value: Value = jacs_core::strict_json::parse_strict_json(&schema_json)?;
+    Ok(cache_schema(canonical_key, Arc::new(schema_value)))
 }
 
 fn schema_cache_key(path: &str) -> String {
@@ -742,6 +905,12 @@ fn cache_schema(key: String, schema: Arc<Value>) -> Arc<Value> {
     if let Ok(mut cache) = schema_cache().write() {
         if let Some(existing) = cache.get(&key) {
             return existing.clone();
+        }
+        if !key.starts_with("embedded:") {
+            let dynamic_count = cache.keys().filter(|k| !k.starts_with("embedded:")).count();
+            if dynamic_count >= MAX_DYNAMIC_SCHEMA_CACHE_ENTRIES {
+                cache.retain(|k, _| k.starts_with("embedded:"));
+            }
         }
         cache.insert(key, schema.clone());
     }

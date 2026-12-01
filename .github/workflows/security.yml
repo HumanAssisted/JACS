@@ -78,7 +78,9 @@ jobs:
           cargo deny --manifest-path tools/jacs-mobile-bindgen/Cargo.toml --all-features check --config deny.toml advisories licenses
 
       - name: Audit archived native lock
-        run: cargo audit --file archive/native/Cargo.lock
+        run: |
+          cargo audit --file archive/native/Cargo.lock
+          cargo deny --manifest-path archive/native/Cargo.toml --all-features check --config archive/native/deny.toml licenses
 
       - name: Audit separate SurrealDB lock
         run: |

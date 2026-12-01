@@ -28,7 +28,10 @@ class JacsVaultRequest internal constructor(private val cancelAction: () -> Unit
 }
 
 data class JacsVaultIdentity(val agentJson: String, val publicKeyBase64: String)
-data class JacsEncryptedTransfer(val code: String, val materialJson: String)
+/** Preserve Kotlin data-class value semantics while redacting transfer code from toString(). */
+data class JacsEncryptedTransfer(val code: String, val materialJson: String) {
+    override fun toString(): String = "JacsEncryptedTransfer(<redacted>)"
+}
 /** Deliberately no data-class toString/copy: code must not appear in diagnostics. */
 class JacsEncryptedRecovery(val code: String, val materialJson: String)
 enum class JacsVaultRecordState { ABSENT, PRESENT_LOCKED, UNREADABLE }

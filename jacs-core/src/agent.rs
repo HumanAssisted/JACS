@@ -57,6 +57,12 @@ pub struct CoreAgent {
     pub(crate) agent_json: Value,
 }
 
+impl Drop for CoreAgent {
+    fn drop(&mut self) {
+        self.clear_secrets();
+    }
+}
+
 impl std::fmt::Debug for CoreAgent {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CoreAgent")
@@ -752,7 +758,7 @@ pub fn ephemeral_agent_json(algorithm: SigningAlgorithm, public_key: &[u8]) -> V
     })
 }
 
-fn verification_claim_level(value: &Value) -> u8 {
+pub(crate) fn verification_claim_level(value: &Value) -> u8 {
     match value.get("jacsVerificationClaim").and_then(Value::as_str) {
         Some("verified-registry" | "verified-hai.ai") => 2,
         Some("verified") => 1,

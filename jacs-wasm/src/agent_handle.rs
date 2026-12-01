@@ -501,6 +501,9 @@ impl CoreAgentHandle {
     /// Return the agent JSON as a string. Always non-empty.
     #[wasm_bindgen(js_name = exportAgent)]
     pub fn export_agent(&self) -> Result<String, JsError> {
+        if self.verifier_override.is_some() {
+            return Err(map_core_err(CoreError::Locked));
+        }
         let agent = self
             .inner
             .lock()
@@ -1133,8 +1136,7 @@ pub fn create_human() -> Result<CoreAgentHandle, JsError> {
 }
 
 /// Import an encrypted agent from a JSON-serialized `AgentMaterial` blob +
-/// password.
-#[wasm_bindgen(js_name = importEncryptedAgent)]
+/// password (Rust-facing signature preserving `&str`).
 pub fn import_encrypted_agent(
     material_json: &str,
     password: &str,
@@ -1154,6 +1156,17 @@ pub fn import_encrypted_agent(
         verifier_override: None,
         metrics: Arc::new(Mutex::new(HandleMetrics::default())),
     })
+}
+
+/// JS/WASM boundary wrapper that takes owned `String` so the WASM linear-memory
+/// password copy is zeroized immediately on return.
+#[wasm_bindgen(js_name = importEncryptedAgent)]
+pub fn import_encrypted_agent_wasm(
+    material_json: &str,
+    password: String,
+) -> Result<CoreAgentHandle, JsError> {
+    let password = zeroize::Zeroizing::new(password);
+    import_encrypted_agent(material_json, &password)
 }
 
 /// Cheap syntax normalization before prompting or KDF work.
@@ -1312,9 +1325,8 @@ fn decode_public_key(public_key_base64: &str) -> Result<Vec<u8>, JsError> {
         })
 }
 
-/// Import an encrypted agent from four separate file-shaped buffers (used
-/// by browser file pickers that hand each file individually).
-#[wasm_bindgen(js_name = importEncryptedAgentFiles)]
+/// Import an encrypted agent from four separate file-shaped buffers (Rust-facing
+/// signature preserving `&str`).
 pub fn import_encrypted_agent_files(
     config_text: &str,
     agent_text: &str,
@@ -1345,15 +1357,30 @@ pub fn import_encrypted_agent_files(
     })
 }
 
+/// JS/WASM boundary wrapper that takes owned `String` so the WASM linear-memory
+/// password copy is zeroized immediately on return.
+#[wasm_bindgen(js_name = importEncryptedAgentFiles)]
+pub fn import_encrypted_agent_files_wasm(
+    config_text: &str,
+    agent_text: &str,
+    public_key_bytes: &[u8],
+    encrypted_private_key_bytes: &[u8],
+    password: String,
+    algorithm: &str,
+) -> Result<CoreAgentHandle, JsError> {
+    let password = zeroize::Zeroizing::new(password);
+    import_encrypted_agent_files(
+        config_text,
+        agent_text,
+        public_key_bytes,
+        encrypted_private_key_bytes,
+        &password,
+        algorithm,
+    )
+}
+
 /// Build a verify-only handle from a raw public key. Sign attempts on the
 /// returned handle throw `Locked`; verify methods work.
-///
-/// Internally constructs a `CoreAgent` via `from_encrypted_material` with
-/// a placeholder `UnlockSecret::RawPrivateKey` and then immediately
-/// `clear_secrets()`s it. This avoids a separate verify-only constructor
-/// on `CoreAgent` while keeping the wire contract clean. The placeholder
-/// bytes are the matching algorithm's all-zero scalar; that key is
-/// immediately wiped and never used to sign.
 #[wasm_bindgen(js_name = createVerifier)]
 pub fn create_verifier(
     public_key_base64: &str,
@@ -1369,30 +1396,8 @@ pub fn create_verifier(
                 e
             )))
         })?;
-    // Build a CoreAgent whose signer is then immediately cleared so the
-    // handle can only verify, never sign. We do this by routing through
-    // ephemeral() + replacing the public key after clear_secrets — but
-    // the public-key check inside `from_encrypted_material` won't allow
-    // a mismatched key. The cleanest path is: generate an ephemeral,
-    // clear secrets, then mutate the public key. Since `CoreAgent` has
-    // no public mutator for the key, we use the verify-only static path
-    // through `CoreAgent::verify_with_key` and stash the key + algorithm
-    // in a verifier-only branch.
-    //
-    // For V1 we use a simpler approach: construct an ephemeral agent of
-    // the requested algorithm (which has a different public key), then
-    // `clear_secrets()`. Any signing attempt afterwards correctly returns
-    // `Locked`. The verifying path takes the explicit `public_key` arg in
-    // every call (`verifyWithKeyJson`), so the handle's stored key is
-    // never consulted during verification — the caller passes the right
-    // one each time. JS callers should treat the verifier handle as a
-    // bag for verification context, not as a key holder.
-    //
-    // We surface the override key + algorithm via `verifier_override` so
-    // `getPublicKeyBase64`, `algorithm`, and `verifyJson` all consult
-    // them. The inner CoreAgent's ephemeral key/algo are never visible
-    // to JS on a verifier handle.
-    let mut agent = CoreAgent::ephemeral(algo).map_err(map_core_err)?;
+    jacs_core::identity::canonical_key_id(algo.as_str(), &public_key).map_err(map_core_err)?;
+    let mut agent = CoreAgent::ephemeral(SigningAlgorithm::Ed25519).map_err(map_core_err)?;
     agent.clear_secrets();
     Ok(CoreAgentHandle {
         inner: Arc::new(Mutex::new(agent)),

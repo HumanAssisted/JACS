@@ -11,7 +11,7 @@
 
 use crate::CoreError;
 use ed25519_dalek::pkcs8::{DecodePrivateKey, EncodePrivateKey};
-use ed25519_dalek::{Signer as DalekSigner, SigningKey, Verifier as DalekVerifier, VerifyingKey};
+use ed25519_dalek::{Signer as DalekSigner, SigningKey, VerifyingKey};
 use fips204::ml_dsa_87;
 use fips204::traits::{KeyGen, SerDes, Signer, Verifier};
 use zeroize::{Zeroize, ZeroizeOnDrop};
@@ -162,12 +162,12 @@ pub struct Pq2025Signer {
     public_key: Vec<u8>,
 }
 
-/// Newtype around the ML-DSA-87 private-key bytes that zeroizes on drop.
-/// Wrapping the bytes (rather than the `PrivateKey` itself) keeps us out
-/// of `fips204`'s internal representation while still ensuring the
-/// secret material is wiped from memory.
+/// Newtype around the ML-DSA-87 private key and its serialized bytes, both
+/// zeroized on drop. Caching the parsed `ml_dsa_87::PrivateKey` avoids copying
+/// the 4,896-byte serialized secret onto the stack on every `sign()` call.
 struct ZeroizingPq2025Private {
-    bytes: [u8; ML_DSA_87_PRIVATE_KEY_SIZE],
+    sk: ml_dsa_87::PrivateKey,
+    bytes: Box<[u8; ML_DSA_87_PRIVATE_KEY_SIZE]>,
 }
 
 impl Zeroize for ZeroizingPq2025Private {
@@ -190,11 +190,18 @@ impl Pq2025Signer {
         let (pk, sk) = ml_dsa_87::KG::try_keygen().map_err(|e| {
             CoreError::EncryptionFailed(format!("ML-DSA-87 key generation failed: {e}"))
         })?;
-        let sk_bytes_arr = sk.into_bytes();
+        let mut sk_bytes_arr = zeroize::Zeroizing::new(sk.into_bytes());
+        let sk_cached = ml_dsa_87::PrivateKey::try_from_bytes(*sk_bytes_arr).map_err(|e| {
+            CoreError::MalformedKey(format!("ML-DSA-87 private key deserialization failed: {e}"))
+        })?;
+        let mut boxed = Box::new([0u8; ML_DSA_87_PRIVATE_KEY_SIZE]);
+        boxed.copy_from_slice(&*sk_bytes_arr);
+        sk_bytes_arr.zeroize();
         let pk_bytes_vec = pk.into_bytes().to_vec();
         Ok(Self {
             private_key: Some(ZeroizingPq2025Private {
-                bytes: sk_bytes_arr,
+                sk: sk_cached,
+                bytes: boxed,
             }),
             public_key: pk_bytes_vec,
         })
@@ -210,16 +217,19 @@ impl Pq2025Signer {
                 private_key.len()
             )));
         }
-        let mut bytes = [0u8; ML_DSA_87_PRIVATE_KEY_SIZE];
+        let mut bytes = zeroize::Zeroizing::new([0u8; ML_DSA_87_PRIVATE_KEY_SIZE]);
         bytes.copy_from_slice(private_key);
         // Derive the public key by running the private key through fips204.
-        let sk = ml_dsa_87::PrivateKey::try_from_bytes(bytes).map_err(|e| {
+        let sk = ml_dsa_87::PrivateKey::try_from_bytes(*bytes).map_err(|e| {
             CoreError::MalformedKey(format!("ML-DSA-87 private key deserialization failed: {e}"))
         })?;
         let pk = sk.get_public_key();
         let public_key = pk.into_bytes().to_vec();
+        let mut boxed = Box::new([0u8; ML_DSA_87_PRIVATE_KEY_SIZE]);
+        boxed.copy_from_slice(&*bytes);
+        bytes.zeroize();
         Ok(Self {
-            private_key: Some(ZeroizingPq2025Private { bytes }),
+            private_key: Some(ZeroizingPq2025Private { sk, bytes: boxed }),
             public_key,
         })
     }
@@ -290,11 +300,9 @@ impl DetachedSigner for Pq2025Signer {
     }
 
     fn sign(&self, message: &[u8]) -> Result<Vec<u8>, CoreError> {
-        let priv_bytes = self.private_key.as_ref().ok_or(CoreError::Locked)?.bytes;
-        let sk = ml_dsa_87::PrivateKey::try_from_bytes(priv_bytes).map_err(|e| {
-            CoreError::MalformedKey(format!("ML-DSA-87 private key deserialization failed: {e}"))
-        })?;
-        let sig = sk
+        let inner = self.private_key.as_ref().ok_or(CoreError::Locked)?;
+        let sig = inner
+            .sk
             .try_sign(message, b"")
             .map_err(|e| CoreError::EncryptionFailed(format!("ML-DSA-87 signing failed: {e}")))?;
         Ok(sig.to_vec())
@@ -408,11 +416,16 @@ impl Ed25519DalekSigner {
         let verifying_key = VerifyingKey::from_bytes(&pk_arr).map_err(|e| {
             CoreError::MalformedKey(format!("Ed25519 public key deserialization failed: {e}"))
         })?;
+        if verifying_key.is_weak() {
+            return Err(CoreError::MalformedKey(
+                "Ed25519 public key is a weak small-order point".into(),
+            ));
+        }
         let mut sig_arr = [0u8; ED25519_SIGNATURE_SIZE];
         sig_arr.copy_from_slice(signature);
         let sig = ed25519_dalek::Signature::from_bytes(&sig_arr);
         verifying_key
-            .verify(message, &sig)
+            .verify_strict(message, &sig)
             .map_err(|e| CoreError::SignatureInvalid(format!("Ed25519 verification failed: {e}")))
     }
 

@@ -47,7 +47,7 @@ Source graphs: locked all-feature archived workspace plus excluded archived crat
 First-party packages are excluded by exact workspace IDs or the local core manifest.
 License expressions are reproduced exactly from Cargo package metadata.
 
-Third-party packages: 1059
+Third-party packages: 1060
 License expressions: 44
 Distinct Cargo license files: 3
 
@@ -608,7 +608,7 @@ Used by 1 package(s):
 
 -------------------------------------------------------------------------------
 License expression: MIT OR Apache-2.0
-Used by 474 package(s):
+Used by 475 package(s):
 
   - aead 0.6.1 (https://github.com/RustCrypto/traits)
   - aes 0.9.3 (https://github.com/RustCrypto/block-ciphers)
@@ -734,6 +734,7 @@ Used by 474 package(s):
   - find-msvc-tools 0.1.9 (https://github.com/rust-lang/cc-rs)
   - fips203 0.5.0 (https://github.com/integritychain/fips203)
   - fips204 0.5.0 (https://github.com/integritychain/fips204)
+  - fips205 0.5.0 (https://github.com/integritychain/fips205)
   - flate2 1.1.11 (https://github.com/rust-lang/flate2-rs)
   - flate2 1.1.9 (https://github.com/rust-lang/flate2-rs)
   - form_urlencoded 1.2.3 (https://github.com/servo/rust-url)

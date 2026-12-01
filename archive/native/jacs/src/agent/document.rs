@@ -381,10 +381,36 @@ impl DocumentTraits for Agent {
         // Calculate the SHA256 hash of the contents
         let sha256_hash = hash_bytes(base64_contents.as_bytes());
 
+        // Never disclose an absolute server path in signed `jacsFiles[].path`:
+        // normalize to a data-directory-relative POSIX path when under the
+        // configured data directory, or fall back to the file basename.
+        let recorded_path = if std::path::Path::new(filepath).is_absolute() {
+            let rel_to_data = self
+                .config
+                .as_ref()
+                .and_then(|c| c.jacs_data_directory().as_deref())
+                .and_then(|data_dir| {
+                    let canon_dir = std::fs::canonicalize(data_dir).ok()?;
+                    let canon_file = std::fs::canonicalize(filepath).ok()?;
+                    canon_file
+                        .strip_prefix(&canon_dir)
+                        .ok()
+                        .map(|p| p.to_string_lossy().replace('\\', "/"))
+                });
+            rel_to_data.unwrap_or_else(|| {
+                std::path::Path::new(filepath)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| filepath.to_string())
+            })
+        } else {
+            filepath.to_string()
+        };
+
         // Create the JSON object
         let file_json = json!({
             "mimetype": mime_type,
-            "path": filepath,
+            "path": recorded_path,
             "embed": embed,
             "sha256": sha256_hash
         });

@@ -273,20 +273,10 @@ fn secret_leak_walk_after_typical_flow() {
         use base64::Engine;
         base64::engine::general_purpose::STANDARD.encode(raw_private_key)
     };
-    let encrypted_material = r#"{
-        "config": {},
-        "agent": {},
-        "public_key": [1,2,3],
-        "encrypted_private_key": {
-            "jacsEncryptedPrivateKeyVersion": 2,
-            "cipher": "AES-256-GCM",
-            "ciphertext": "deadbeef",
-            "salt": "aaaa",
-            "nonce": "bbbb"
-        },
-        "algorithm": "ed25519"
-    }"#;
-    save_encrypted_agent("agent-1", encrypted_material).expect("save material");
+    let encrypted_material = agent
+        .export_encrypted_agent(password.to_owned())
+        .expect("export encrypted material");
+    save_encrypted_agent("agent-1", &encrypted_material).expect("save material");
     save_document("doc-1", &signed).expect("save doc");
 
     // Walk every JS-facing key and assert no banned substring appears —

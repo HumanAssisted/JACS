@@ -204,6 +204,11 @@ fn validate_number_token(token: &[u8], profile: NumericProfile) -> Result<(), Co
             "non-finite number is not valid JSON".into(),
         ));
     }
+    if binary.fract() == 0.0
+        && (binary > MAX_I_JSON_SAFE_INTEGER as f64 || binary < MIN_I_JSON_SAFE_INTEGER as f64)
+    {
+        return Err(CoreError::MalformedDocument(unsafe_integer_message(text)));
+    }
     if profile == NumericProfile::ExactDecimalV1 {
         let canonical = serde_json_canonicalizer::to_string(&binary)
             .map_err(|error| CoreError::MalformedDocument(error.to_string()))?;

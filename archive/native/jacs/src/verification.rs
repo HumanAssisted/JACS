@@ -211,7 +211,9 @@ impl NonSigningVerifier {
         expected_signer: Option<ExpectedSigner<'_>>,
     ) -> Result<IntegrityVerificationReport, JacsError> {
         let algorithm = algorithm_from_alias(algorithm).ok_or_else(|| {
-            JacsError::CryptoError("Explicit verifier requires ed25519, pq2025 or es256".to_string())
+            JacsError::CryptoError(
+                "Explicit verifier requires ed25519, pq2025 or es256".to_string(),
+            )
         })?;
         let expected_length = match algorithm {
             SigningAlgorithm::Ed25519 => jacs_core::sign::ED25519_PUBLIC_KEY_SIZE,

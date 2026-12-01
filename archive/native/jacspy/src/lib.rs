@@ -2886,6 +2886,14 @@ fn jacs_mcp_resolve_input_path(raw: &str, kind: &str) -> PyResult<String> {
         .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(format!("{}", e)))
 }
 
+#[pyfunction]
+#[pyo3(signature = (raw=None))]
+fn jacs_mcp_resolve_key_dir(raw: Option<&str>) -> PyResult<Option<String>> {
+    jacs_mcp::path_policy::resolve_key_dir(raw)
+        .map(|opt| opt.map(|p| p.display().to_string()))
+        .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(format!("{}", e)))
+}
+
 // Hoisted out of the `#[pymodule]` body: the inline `#[pyfn]` form is
 // deprecated (removal planned upstream); registered below via add_function.
 #[pyfunction]
@@ -2990,6 +2998,7 @@ fn jacs(_py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     // MCP path policy delegate (PRD §4.2.6, Issue 022).
     m.add_function(wrap_pyfunction!(jacs_mcp_resolve_input_path, m)?)?;
+    m.add_function(wrap_pyfunction!(jacs_mcp_resolve_key_dir, m)?)?;
 
     Ok(())
 }

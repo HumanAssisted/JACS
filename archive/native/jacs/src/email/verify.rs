@@ -250,6 +250,7 @@ pub fn verify_signed_email(
     public_key: &[u8],
     _mode: VerificationMode,
 ) -> Result<SignedEmailVerificationResult, EmailError> {
+    check_email_size(raw_eml)?;
     match detect_signed_email_transport(raw_eml)? {
         SignedEmailTransport::AttachmentJacs => {
             let result = verify_email(raw_eml, verifier, public_key)?;
@@ -286,6 +287,12 @@ pub fn verify_signed_email(
 
             let logo = match extract_inline_logo_part(raw_eml) {
                 Ok(logo) => logo,
+                Err(EmailError::InvalidEmailFormat(_)) => {
+                    return Ok(SignedEmailVerificationResult::failed(
+                        SignedEmailTransport::HtmlInline,
+                        EmailVerificationReason::CanonicalPreimageHashMismatch,
+                    ));
+                }
                 Err(_) => {
                     return Ok(SignedEmailVerificationResult::non_crypto_transport_failure(
                         _mode,
