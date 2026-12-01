@@ -56,7 +56,12 @@ That upstream patch targets jsonwebtoken 11, which cannot satisfy SurrealDB's
 WASM enables the appropriate JavaScript entropy features for both getrandom
 0.2 and the new 0.4 dependency. The latter is optional with `rust_crypto`.
 The local PEM reader uses pem 4.0.0. The standalone tests exercise PEM keys
-with both RustCrypto and the adapter's locked AWS-LC 1.19.0 backend.
+with both RustCrypto and the adapter's locked AWS-LC 1.19.0 backend. The
+backport also upgrades its optional `ed25519-dalek` dependency from 2.x to
+3.0.0 (bridging `ed25519_dalek`'s `signature` 3 traits to `jsonwebtoken`'s
+`signature` 2 API in `src/crypto/rust_crypto/eddsa.rs`) so both the adapter
+and vendor test lockfiles resolve `curve25519-dalek` 5.1.0 and eliminate
+`RUSTSEC-2026-0620`.
 
 `wasmtimer` removes its unmaintained pin-utils dependency following
 [RUSTSEC-2026-0441's migration guidance](https://rustsec.org/advisories/RUSTSEC-2026-0441.html).

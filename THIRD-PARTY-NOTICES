@@ -153,7 +153,7 @@ Used by 2 package(s):
 License expression: BSD-3-Clause
 Used by 3 package(s):
 
-  - curve25519-dalek 5.0.0 (https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek)
+  - curve25519-dalek 5.1.0 (https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek)
   - ed25519-dalek 3.0.0 (https://github.com/dalek-cryptography/curve25519-dalek/tree/main/ed25519-dalek)
   - subtle 2.6.1 (https://github.com/dalek-cryptography/subtle)
 

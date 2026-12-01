@@ -5,7 +5,9 @@ use crate::crypto::{JwtSigner, JwtVerifier};
 use crate::errors::{ErrorKind, Result, new_error};
 use crate::{Algorithm, DecodingKey, EncodingKey};
 use ed25519_dalek::pkcs8::DecodePrivateKey;
-use ed25519_dalek::{Signature, SigningKey, VerifyingKey};
+use ed25519_dalek::{
+    Signature, Signer as EddsaSigner, SigningKey, Verifier as EddsaVerifier, VerifyingKey,
+};
 use signature::{Error, Signer, Verifier};
 
 pub struct EdDSASigner(SigningKey);
@@ -25,7 +27,7 @@ impl EdDSASigner {
 
 impl Signer<Vec<u8>> for EdDSASigner {
     fn try_sign(&self, msg: &[u8]) -> std::result::Result<Vec<u8>, Error> {
-        Ok(self.0.sign(msg).to_bytes().to_vec())
+        Ok(EddsaSigner::sign(&self.0, msg).to_bytes().to_vec())
     }
 }
 
@@ -55,7 +57,8 @@ impl EdDSAVerifier {
 
 impl Verifier<Vec<u8>> for EdDSAVerifier {
     fn verify(&self, msg: &[u8], signature: &Vec<u8>) -> std::result::Result<(), Error> {
-        self.0.verify(msg, &Signature::from_slice(signature)?)?;
+        let signature = Signature::from_slice(signature).map_err(Error::from_source)?;
+        EddsaVerifier::verify(&self.0, msg, &signature).map_err(Error::from_source)?;
         Ok(())
     }
 }
