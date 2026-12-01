@@ -125,7 +125,7 @@ P-256. The adapter audit covers the complete lock across targets.
 All vendored crates retain separate, locked upstream test graphs, which CI
 audits continuously. The object_store test lock has no advisory waiver. The
 JWT test lock shares only the existing RSA advisory disposition and its
-2026-11-26 deadline: upstream RSA regression tests use public synthetic private
+2026-12-26 deadline: upstream RSA regression tests use public synthetic private
 keys, never service secrets. Its exact `rsa <- jsonwebtoken` parent is checked;
 the waiver cannot apply to object_store or either main workspace. This extends
 the reviewed RSA scope to the upstream tests without adding an ignored advisory

@@ -54,7 +54,7 @@ Holding a crate does not remove its security gate. Every release workflow's
 `scripts/check-security-exceptions.py` at the tagged commit. That check fails
 after any review date in `archive/native/SECURITY_AUDIT.md`. The SurrealDB
 exceptions RUSTSEC-2023-0071, RUSTSEC-2023-0089 and RUSTSEC-2025-0141 are due
-2026-11-26. Finish every 0.16.1 tag by then, including retries, which re-push
+2026-12-26. Finish every 0.16.1 tag by then, including retries, which re-push
 the original tag. Otherwise complete a fresh reachability review and renew the
 dates in the release commit before tagging. Review dates are deadlines, not
 automatic renewals.
