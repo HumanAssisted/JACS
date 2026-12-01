@@ -213,12 +213,20 @@ impl KeyPaths {
     }
 }
 
-#[derive(Debug)]
 pub struct FsEncryptedStore {
     paths: KeyPaths,
     /// Agent-scoped password for encrypt/decrypt operations.
     /// When `Some`, used directly instead of resolving from env/jenv.
-    password: Option<String>,
+    password: Option<zeroize::Zeroizing<String>>,
+}
+
+impl std::fmt::Debug for FsEncryptedStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FsEncryptedStore")
+            .field("paths", &self.paths)
+            .field("password", &self.password.as_ref().map(|_| "[REDACTED]"))
+            .finish()
+    }
 }
 
 impl FsEncryptedStore {
@@ -232,6 +240,17 @@ impl FsEncryptedStore {
 
     /// Create a new `FsEncryptedStore` with explicit key paths and agent-scoped password.
     pub fn with_password(paths: KeyPaths, password: Option<String>) -> Self {
+        Self {
+            paths,
+            password: password.map(zeroize::Zeroizing::new),
+        }
+    }
+
+    /// Create a new `FsEncryptedStore` carrying an already-zeroizing password without cloning into a plain `String`.
+    pub fn with_zeroizing_password(
+        paths: KeyPaths,
+        password: Option<zeroize::Zeroizing<String>>,
+    ) -> Self {
         Self { paths, password }
     }
 }
@@ -409,10 +428,11 @@ impl KeyStore for FsEncryptedStore {
         let pub_path = self.paths.public_key_path();
         let final_priv_path = self.paths.private_key_enc_path();
 
-        let resolved_pw = crate::crypt::aes_encrypt::resolve_private_key_password(
-            self.password.as_deref(),
-            None,
-        )?;
+        let resolved_pw =
+            zeroize::Zeroizing::new(crate::crypt::aes_encrypt::resolve_private_key_password(
+                self.password.as_deref().map(String::as_str),
+                None,
+            )?);
         let enc = crate::crypt::aes_encrypt::encrypt_private_key_with_password(&priv_key, &resolved_pw).map_err(|e| {
             format!(
                 "Failed to encrypt private key for storage: {}. Check your JACS_PRIVATE_KEY_PASSWORD meets the security requirements.",
@@ -450,10 +470,11 @@ impl KeyStore for FsEncryptedStore {
         let storage = Self::storage_for_key_dir(key_dir)?;
         let priv_path = self.paths.private_key_path();
         let enc_path = self.paths.private_key_enc_path();
-        let _password = crate::crypt::aes_encrypt::resolve_private_key_password(
-            self.password.as_deref(),
-            None,
-        )?;
+        let resolved_pw =
+            zeroize::Zeroizing::new(crate::crypt::aes_encrypt::resolve_private_key_password(
+                self.password.as_deref().map(String::as_str),
+                None,
+            )?);
 
         let bytes = storage.get_file(&priv_path, None).or_else(|e1| {
             storage.get_file(&enc_path, None).map_err(|e2| {
@@ -466,11 +487,7 @@ impl KeyStore for FsEncryptedStore {
             })
         })?;
 
-        // Use secure decryption with agent-scoped password if available
-        let resolved_pw = crate::crypt::aes_encrypt::resolve_private_key_password(
-            self.password.as_deref(),
-            None,
-        )?;
+        // Use the single resolved password to decrypt.
         let decrypted = crate::crypt::aes_encrypt::decrypt_private_key_secure_with_password(
             &bytes,
             &resolved_pw,

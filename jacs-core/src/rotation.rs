@@ -426,6 +426,11 @@ pub fn verify_key_rotation(
             return Err(invalid("rotation changes immutable identity provenance"));
         }
     }
+    if crate::agent::verification_claim_level(candidate)
+        < crate::agent::verification_claim_level(old_identity)
+    {
+        return Err(invalid("rotation cannot downgrade verification claim"));
+    }
     let signed_fields = candidate["jacsSignature"]["fields"]
         .as_array()
         .ok_or_else(|| invalid("rotation self-signature has no authenticated field set"))?;

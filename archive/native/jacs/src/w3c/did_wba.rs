@@ -222,13 +222,36 @@ pub(crate) fn resolve_origin(
     let parsed = Url::parse(&origin).map_err(|e| {
         JacsError::ValidationError(format!("Invalid W3C origin '{}': {}", origin, e))
     })?;
-    if parsed.host_str().is_none() {
+    let host = parsed.host_str().ok_or_else(|| {
+        JacsError::ValidationError(format!("W3C origin '{}' must include a host", origin))
+    })?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(JacsError::ValidationError(
+            "W3C origin must not contain credentials".to_string(),
+        ));
+    }
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return Err(JacsError::ValidationError(
+            "W3C origin must not contain a query or fragment".to_string(),
+        ));
+    }
+    if parsed.path() != "/" && !parsed.path().is_empty() {
         return Err(JacsError::ValidationError(format!(
-            "W3C origin '{}' must include a host",
+            "W3C origin '{}' must not contain a path component",
             origin
         )));
     }
-    Ok(origin)
+    let is_loopback = matches!(
+        host.trim_matches(['[', ']']).to_ascii_lowercase().as_str(),
+        "localhost" | "127.0.0.1" | "::1"
+    );
+    if parsed.scheme() != "https" && !(parsed.scheme() == "http" && is_loopback) {
+        return Err(JacsError::ValidationError(format!(
+            "W3C origin '{}' must use https (http is allowed only for loopback development)",
+            origin
+        )));
+    }
+    Ok(parsed.origin().ascii_serialization())
 }
 
 fn verification_method_for_projection(

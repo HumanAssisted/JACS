@@ -27,6 +27,7 @@ Requires: pip install jacs[mcp]   (fastmcp>=3.4.10,<4)
 import json
 import logging
 import os
+import stat
 from typing import Any, List, Optional
 
 from .base import BaseJacsAdapter
@@ -45,8 +46,8 @@ def _is_untrust_allowed() -> bool:
     return os.environ.get("JACS_MCP_ALLOW_UNTRUST", "").lower() in ("true", "1")
 
 
-def _validate_mcp_file_path(file_path: str, kind: str = "input") -> None:
-    """Validate that a file path is safe for MCP tool use.
+def _validate_mcp_file_path(file_path: str, kind: str = "input") -> str:
+    """Validate that a file path is safe for MCP tool use and return the resolved path.
 
     Delegates to the Rust ``jacs_mcp_resolve_input_path`` PyO3 export so that
     Python enforcement matches Rust byte-for-byte (PRD §4.2.6, Issue 022).
@@ -59,6 +60,9 @@ def _validate_mcp_file_path(file_path: str, kind: str = "input") -> None:
         file_path: caller-supplied path.
         kind: ``"input"`` (default) or ``"output"``. ``"output"`` triggers
             the overwrite-policy gate.
+
+    Returns:
+        The authorized, base-directory-resolved filesystem path returned by Rust.
 
     Raises:
         ValueError: If the path is unsafe per the Rust path policy.
@@ -75,9 +79,29 @@ def _validate_mcp_file_path(file_path: str, kind: str = "input") -> None:
         ) from e
 
     try:
-        jacs_mcp_resolve_input_path(file_path, kind)
+        resolved = jacs_mcp_resolve_input_path(file_path, kind)
+        return str(resolved)
     except ValueError:
         raise
+
+
+def _validate_mcp_key_dir(key_dir: Optional[str]) -> Optional[str]:
+    """Validate optional key_dir override via the Rust PathPolicy delegate.
+
+    Mirrors Rust `jacs_mcp::path_policy::resolve_key_dir`, requiring explicit
+    operator opt-in and base-directory confinement so callers cannot redirect
+    verification key lookups arbitrarily.
+    """
+    if key_dir is None:
+        return None
+    try:
+        from jacs.jacs import jacs_mcp_resolve_key_dir
+    except ImportError as e:  # pragma: no cover
+        raise ValueError(
+            f"Rust key_dir path policy delegate unavailable; rebuild jacspy: {e}"
+        ) from e
+    resolved = jacs_mcp_resolve_key_dir(key_dir)
+    return str(resolved) if resolved is not None else None
 
 
 # ---------------------------------------------------------------------------
@@ -233,8 +257,13 @@ def _make_sign_file(mcp, cl, *, strict=False):
     def jacs_sign_file(file_path: str, embed: bool = False) -> str:
         """Sign a file. Returns signed JACS document."""
         try:
-            _validate_mcp_file_path(file_path)
-            signed = cl.sign_file(file_path, embed=embed)
+            resolved_path = _validate_mcp_file_path(file_path)
+            st = os.lstat(resolved_path)
+            if not stat.S_ISREG(st.st_mode):
+                raise ValueError(
+                    "jacs_sign_file requires a regular file (directories and special files are not allowed)"
+                )
+            signed = cl.sign_file(resolved_path, embed=embed)
             return require_portable_v2_signed_raw(
                 signed.raw,
                 context="jacs_sign_file",
@@ -456,8 +485,8 @@ def _make_sign_text(mcp, cl, *, strict=False):
     )
     def jacs_sign_text(file_path: str, no_backup: bool = False) -> str:
         try:
-            _validate_mcp_file_path(file_path)
-            outcome = cl.sign_text(file_path, backup=not no_backup)
+            resolved_path = _validate_mcp_file_path(file_path)
+            outcome = cl.sign_text(resolved_path, no_backup=no_backup)
             return json.dumps(
                 {
                     "success": True,
@@ -492,8 +521,11 @@ def _make_verify_text(mcp, cl, *, strict=False):
         key_dir: Optional[str] = None,
     ) -> str:
         try:
-            _validate_mcp_file_path(file_path)
-            result = cl.verify_text(file_path, strict=strict, key_dir=key_dir)
+            resolved_path = _validate_mcp_file_path(file_path)
+            resolved_key_dir = _validate_mcp_key_dir(key_dir)
+            result = cl.verify_text(
+                resolved_path, strict=strict, key_dir=resolved_key_dir
+            )
             return json.dumps(
                 {
                     "success": True,
@@ -530,11 +562,11 @@ def _make_sign_image(mcp, cl, *, strict=False):
         refuse_overwrite: bool = False,
     ) -> str:
         try:
-            _validate_mcp_file_path(input_path, "input")
-            _validate_mcp_file_path(output_path, "output")
+            resolved_input = _validate_mcp_file_path(input_path, "input")
+            resolved_output = _validate_mcp_file_path(output_path, "output")
             outcome = cl.sign_image(
-                input_path,
-                output_path,
+                resolved_input,
+                resolved_output,
                 robust=robust,
                 refuse_overwrite=refuse_overwrite,
             )
@@ -570,8 +602,11 @@ def _make_verify_image(mcp, cl, *, strict=False):
         key_dir: Optional[str] = None,
     ) -> str:
         try:
-            _validate_mcp_file_path(file_path)
-            result = cl.verify_image(file_path, strict=strict, key_dir=key_dir)
+            resolved_path = _validate_mcp_file_path(file_path)
+            resolved_key_dir = _validate_mcp_key_dir(key_dir)
+            result = cl.verify_image(
+                resolved_path, strict=strict, key_dir=resolved_key_dir
+            )
             return json.dumps(
                 {
                     "success": True,
@@ -604,8 +639,8 @@ def _make_extract_media_signature(mcp, cl, *, strict=False):
     )
     def jacs_extract_media_signature(file_path: str, raw_payload: bool = False) -> str:
         try:
-            _validate_mcp_file_path(file_path)
-            payload = cl.extract_media_signature(file_path, raw_payload=raw_payload)
+            resolved_path = _validate_mcp_file_path(file_path)
+            payload = cl.extract_media_signature(resolved_path, raw_payload=raw_payload)
             return json.dumps(
                 {
                     "success": True,

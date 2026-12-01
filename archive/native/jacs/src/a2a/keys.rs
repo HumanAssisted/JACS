@@ -391,6 +391,20 @@ pub fn verify_jws(jws: &str, public_key: &[u8], algorithm: &str) -> Result<Vec<u
         )));
     }
 
+    if header.get("crit").is_some() {
+        return Err(JacsError::CryptoError(
+            "JWS protected header contains unsupported critical ('crit') extensions".to_string(),
+        ));
+    }
+    if let Some(b64) = header.get("b64")
+        && b64.as_bool() != Some(true)
+    {
+        return Err(JacsError::CryptoError(
+            "JWS protected header 'b64' must be omitted or true (RFC 7797 unencoded payloads unsupported)"
+                .to_string(),
+        ));
+    }
+
     // Reconstruct signing input
     let signing_input = format!("{}.{}", header_b64, payload_b64);
 

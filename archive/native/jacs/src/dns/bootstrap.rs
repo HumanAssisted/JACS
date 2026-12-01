@@ -196,6 +196,48 @@ fn is_jacs_record(record: &str) -> bool {
         .is_some_and(|tag| tag.trim() == "v=jacs")
 }
 
+fn is_jacs_v2_record(record: &str) -> bool {
+    record
+        .split(';')
+        .next()
+        .is_some_and(|tag| tag.trim() == "v=jacs2")
+}
+
+fn is_any_jacs_txt_record(record: &str) -> bool {
+    is_jacs_record(record) || is_jacs_v2_record(record)
+}
+
+/// Select `v=jacs2` inline cold-root public-key records matching `agent_id`
+/// from an authenticated DNSSEC TXT RRset. Distinct from `v=jacs` operational
+/// key fingerprint/URI records.
+pub fn select_inline_root_txt_records(
+    records: &[String],
+    domain: &str,
+    agent_id: &str,
+) -> Result<Vec<jacs_core::dns_pubkey::DnsInlinePublicKeyRecord>, JacsError> {
+    let mut selected = Vec::new();
+    for record in records.iter().filter(|r| is_jacs_v2_record(r)) {
+        let claims_agent = record.split(';').any(|part| {
+            part.split_once('=')
+                .is_some_and(|(name, value)| name.trim() == "id" && value.trim() == agent_id)
+        });
+        if claims_agent {
+            let parsed = jacs_core::dns_pubkey::DnsInlinePublicKeyRecord::parse_txt(record)
+                .map_err(|err| JacsError::DnsRecordInvalid {
+                    domain: domain.to_string(),
+                    reason: format!("Invalid v=jacs2 inline public-key TXT record: {err}"),
+                })?;
+            selected.push(parsed);
+        }
+    }
+    if selected.is_empty() {
+        return Err(JacsError::DnsRecordMissing {
+            domain: domain.to_string(),
+        });
+    }
+    Ok(selected)
+}
+
 /// Select one agent's complete rotation set; unrelated agents do not create ambiguity.
 pub fn select_agent_txt_records(
     records: &[String],
@@ -384,13 +426,45 @@ pub fn build_dns_record(
     DnsRecord { owner, ttl, txt }
 }
 
+/// Split a TXT value into RFC 1035 character-strings of at most 255 octets each,
+/// escaping embedded backslashes and double quotes so every chunk stays within
+/// the 255-octet wire limit.
+fn split_txt_chunks(txt: &str) -> Vec<String> {
+    if txt.is_empty() {
+        return vec![String::new()];
+    }
+    let mut chunks = Vec::new();
+    let mut start = 0;
+    while start < txt.len() {
+        let mut end = (start + 255).min(txt.len());
+        while end > start && !txt.is_char_boundary(end) {
+            end -= 1;
+        }
+        chunks.push(txt[start..end].replace('\\', "\\\\").replace('"', "\\\""));
+        start = end;
+    }
+    chunks
+}
+
 pub fn emit_plain_bind(rr: &DnsRecord) -> String {
-    format!("{} {} IN TXT \"{}\"", rr.owner, rr.ttl, rr.txt)
+    let chunks = split_txt_chunks(&rr.txt)
+        .into_iter()
+        .map(|chunk| format!("\"{chunk}\""))
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!("{} {} IN TXT {}", rr.owner, rr.ttl, chunks)
 }
 
 pub fn emit_route53_change_batch(rr: &DnsRecord) -> String {
-    // Inner value must be quoted and escaped for JSON
-    let val = format!("\\\"{}\\\"", rr.txt);
+    // Route53 TXT values represent multiple RFC 1035 character-strings as
+    // space-separated quoted strings inside a single JSON string value.
+    let quoted = split_txt_chunks(&rr.txt)
+        .into_iter()
+        .map(|chunk| format!("\"{chunk}\""))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let json_val =
+        serde_json::to_string(&quoted).unwrap_or_else(|_| format!("\"\\\"{}\\\"\"", rr.txt));
     format!(
         r#"{{
   "Comment": "UPSERT JACS agent TXT",
@@ -400,23 +474,29 @@ pub fn emit_route53_change_batch(rr: &DnsRecord) -> String {
       "Name": "{}",
       "Type": "TXT",
       "TTL": {},
-      "ResourceRecords": [{{ "Value": "{}" }}]
+      "ResourceRecords": [{{ "Value": {} }}]
     }}
   }}]
 }}"#,
-        rr.owner, rr.ttl, val
+        rr.owner, rr.ttl, json_val
     )
 }
 
 pub fn emit_gcloud_dns(rr: &DnsRecord, zone: &str) -> String {
+    let chunks = split_txt_chunks(&rr.txt)
+        .into_iter()
+        .map(|chunk| format!("\"{chunk}\""))
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace('\'', "'\\''");
     format!(
         "gcloud dns record-sets transaction start --zone {zone}\n\
-gcloud dns record-sets transaction add --zone {zone} \\\n+  --name {owner} --ttl {ttl} --type TXT \\\n+  --txt-data \"{txt}\"\n\
+gcloud dns record-sets transaction add --zone {zone} \\\n  --name {owner} --ttl {ttl} --type TXT \\\n  '{txt}'\n\
 gcloud dns record-sets transaction execute --zone {zone}",
         zone = zone,
         owner = rr.owner,
         ttl = rr.ttl,
-        txt = rr.txt
+        txt = chunks
     )
 }
 
@@ -428,7 +508,7 @@ pub fn emit_azure_cli(
 ) -> String {
     format!(
         "az network dns record-set txt create -g {rg} -z {zone} -n {short} --ttl {ttl}\n\
-az network dns record-set txt add-record -g {rg} -z {zone} -n {short} \\\n+  --value \"{txt}\"",
+az network dns record-set txt add-record -g {rg} -z {zone} -n {short} \\\n  --value \"{txt}\"",
         rg = resource_group,
         zone = dns_zone,
         short = short_name,
@@ -439,11 +519,16 @@ az network dns record-set txt add-record -g {rg} -z {zone} -n {short} \\\n+  --v
 
 pub fn emit_cloudflare_curl(rr: &DnsRecord, zone_id_hint: &str) -> String {
     let owner_no_dot = rr.owner.trim_end_matches('.');
+    let content = split_txt_chunks(&rr.txt)
+        .into_iter()
+        .map(|chunk| format!("\\\"{chunk}\\\""))
+        .collect::<Vec<_>>()
+        .join(" ");
     format!(
-        "curl -X POST \"https://api.cloudflare.com/client/v4/zones/{zone_id}/dns_records\" \\n+  -H \"Authorization: Bearer ${{API_TOKEN}}\" -H \"Content-Type: application/json\" \\\n+  --data '{{\n    \"type\":\"TXT\",\n    \"name\":\"{name}\",\n    \"content\":\"{content}\",\n    \"ttl\":{ttl},\n    \"proxied\":false\n  }}'",
+        "curl -X POST \"https://api.cloudflare.com/client/v4/zones/{zone_id}/dns_records\" \\\n  -H \"Authorization: Bearer ${{API_TOKEN}}\" -H \"Content-Type: application/json\" \\\n  --data '{{\n    \"type\":\"TXT\",\n    \"name\":\"{name}\",\n    \"content\":\"{content}\",\n    \"ttl\":{ttl},\n    \"proxied\":false\n  }}'",
         zone_id = zone_id_hint,
         name = owner_no_dot,
-        content = rr.txt,
+        content = content,
         ttl = rr.ttl
     )
 }
@@ -630,7 +715,7 @@ pub fn verify_pubkey_via_dns_or_embedded(
     if let Some(domain) = jacs_agent_domain {
         let owner = record_owner(domain);
         let lookup = resolve_txt_records(&owner, strict_dns).and_then(|records| {
-            if records.iter().any(|record| is_jacs_record(record)) {
+            if records.iter().any(|record| is_any_jacs_txt_record(record)) {
                 Ok(records)
             } else {
                 Err(JacsError::DnsRecordMissing {
@@ -640,8 +725,28 @@ pub fn verify_pubkey_via_dns_or_embedded(
         });
         match lookup {
             Ok(records) => {
-                match_agent_txt_record(&records, domain, agent_id, agent_public_key)?;
-                return Ok(());
+                // Version-aware verification preserving the distinction between
+                // `v=jacs` operational-key fingerprint records and `v=jacs2`
+                // inline cold-root public-key records.
+                match match_agent_txt_record(&records, domain, agent_id, agent_public_key) {
+                    Ok(_) => return Ok(()),
+                    Err(JacsError::DnsRecordMissing { .. }) => {
+                        let inline_roots =
+                            select_inline_root_txt_records(&records, domain, agent_id)?;
+                        if inline_roots
+                            .iter()
+                            .any(|rec| rec.public_key.as_slice() == agent_public_key)
+                        {
+                            return Ok(());
+                        }
+                        return Err(JacsError::DnsRecordInvalid {
+                            domain: domain.to_string(),
+                            reason: "DNS v=jacs2 inline root public key does not match candidate public key"
+                                .to_string(),
+                        });
+                    }
+                    Err(err) => return Err(err),
+                }
             }
             Err(error) => {
                 if strict_dns {

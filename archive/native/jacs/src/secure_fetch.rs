@@ -156,6 +156,46 @@ fn normalized_host(url: &Url) -> Result<String, JacsError> {
         .ok_or_else(|| network_error(format!("URL '{}' has no host", safe_url(url))))
 }
 
+/// Exact DNS/IP host string as hyper/reqwest will pass to the DNS resolver.
+/// Preserves any trailing dot so pre-connection DNS resolution and the
+/// fail-closed pinned resolver always match the exact host hyper queries.
+fn exact_connect_host(url: &Url) -> Result<String, JacsError> {
+    url.host_str()
+        .map(|host| host.trim_matches(['[', ']']).to_ascii_lowercase())
+        .filter(|host| !host.is_empty())
+        .ok_or_else(|| network_error(format!("URL '{}' has no host", safe_url(url))))
+}
+
+/// Fail-closed reqwest DNS resolver that serves ONLY pre-validated socket
+/// addresses for the single expected hostname and refuses any fallback to the
+/// OS resolver.
+struct PinnedDnsResolver {
+    expected_host: String,
+    addresses: Vec<SocketAddr>,
+}
+
+impl reqwest::dns::Resolve for PinnedDnsResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let requested = name.as_str().to_string();
+        let expected = self.expected_host.clone();
+        let addresses = self.addresses.clone();
+        Box::pin(async move {
+            if !requested.eq_ignore_ascii_case(&expected) {
+                return Err(Box::new(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    format!(
+                        "Refusing unpinned DNS resolution for host '{}' (expected '{}')",
+                        requested, expected
+                    ),
+                ))
+                    as Box<dyn std::error::Error + Send + Sync>);
+            }
+            let iter: reqwest::dns::Addrs = Box::new(addresses.into_iter());
+            Ok(iter)
+        })
+    }
+}
+
 fn is_textual_loopback_host(host: &str) -> bool {
     let host = host
         .trim_matches(['[', ']'])
@@ -650,7 +690,7 @@ pub(crate) fn secure_get(
             )));
         }
 
-        let host = normalized_host(&current)?;
+        let connect_host = exact_connect_host(&current)?;
         let port = current.port_or_known_default().ok_or_else(|| {
             network_error(format!(
                 "{} URL '{}' has no port",
@@ -659,7 +699,7 @@ pub(crate) fn secure_get(
             ))
         })?;
         let dns_timeout = policy.dns_timeout.min(remaining);
-        let addresses = resolve_with_deadline(&host, port, dns_timeout)?;
+        let addresses = resolve_with_deadline(&connect_host, port, dns_timeout)?;
         let addresses =
             validate_resolved_addresses(&current, addresses, allowed_loopback_origin.as_ref())?;
 
@@ -670,13 +710,17 @@ pub(crate) fn secure_get(
                 policy.surface, policy.total_timeout
             )));
         }
+        let pinned_resolver = std::sync::Arc::new(PinnedDnsResolver {
+            expected_host: connect_host,
+            addresses,
+        });
         let client = Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(remaining)
             .connect_timeout(policy.connect_timeout.min(remaining))
             .danger_accept_invalid_certs(policy.accept_invalid_certs)
-            .resolve_to_addrs(&host, &addresses)
+            .dns_resolver(pinned_resolver)
             .build()
             .map_err(|e| {
                 network_error(format!(
@@ -985,5 +1029,37 @@ mod tests {
             read_body_capped(std::io::Cursor::new(b"1234"), 4).unwrap(),
             b"1234"
         );
+    }
+
+    #[test]
+    fn id_h1_pinned_dns_resolver_fails_closed_on_mismatched_or_dotted_host() {
+        use reqwest::dns::Resolve as _;
+        use std::str::FromStr as _;
+
+        let expected_addr: SocketAddr = "127.0.0.1:8443".parse().unwrap();
+        let resolver = PinnedDnsResolver {
+            expected_host: "example.com.".to_string(),
+            addresses: vec![expected_addr],
+        };
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+
+        let matched: Vec<SocketAddr> = rt
+            .block_on(resolver.resolve(reqwest::dns::Name::from_str("example.com.").unwrap()))
+            .expect("exact dotted host must resolve to pinned addresses")
+            .collect();
+        assert_eq!(matched, vec![expected_addr]);
+
+        let mismatched =
+            rt.block_on(resolver.resolve(reqwest::dns::Name::from_str("example.com").unwrap()));
+        assert!(
+            mismatched.is_err(),
+            "mismatched host must fail closed rather than falling back to OS DNS"
+        );
+
+        let url_with_dot = Url::parse("https://example.com./key").unwrap();
+        assert_eq!(exact_connect_host(&url_with_dot).unwrap(), "example.com.");
+        assert_eq!(normalized_host(&url_with_dot).unwrap(), "example.com");
     }
 }

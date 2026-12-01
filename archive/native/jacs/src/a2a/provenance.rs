@@ -163,30 +163,47 @@ pub fn wrap_a2a_message_with_provenance(
 /// is resolved via configured key resolution order (`local`, `dns`, `registry`).
 /// DNS discovery fetches an HTTPS key pinned to the raw DNS digest. Discovery
 /// supplies integrity candidates and does not enroll or authorize an identity.
+const MAX_PROVENANCE_DEPTH: usize = 32;
+const MAX_PROVENANCE_NODES: usize = 256;
+
 pub fn verify_wrapped_artifact(
     agent: &Agent,
     wrapped_artifact: &Value,
 ) -> Result<VerificationResult, JacsError> {
+    let mut remaining_nodes = MAX_PROVENANCE_NODES;
+    verify_wrapped_artifact_bounded(agent, wrapped_artifact, 0, &mut remaining_nodes)
+        .map(|(result, _)| result)
+}
+
+fn verify_wrapped_artifact_bounded(
+    agent: &Agent,
+    wrapped_artifact: &Value,
+    depth: usize,
+    remaining_nodes: &mut usize,
+) -> Result<(VerificationResult, Option<(Vec<u8>, String)>), JacsError> {
     // First verify the hash
     if let Err(e) = agent.verify_hash(wrapped_artifact) {
-        return Ok(VerificationResult {
-            status: VerificationStatus::Invalid {
-                reason: format!("Hash verification failed: {}", e),
+        return Ok((
+            VerificationResult {
+                status: VerificationStatus::Invalid {
+                    reason: format!("Hash verification failed: {}", e),
+                },
+                valid: false,
+                signer_id: String::new(),
+                signer_version: String::new(),
+                artifact_type: wrapped_artifact.get_str_or("jacsType", "unknown"),
+                timestamp: wrapped_artifact.get_str_or("jacsVersionDate", ""),
+                parent_signatures_valid: false,
+                parent_verification_results: vec![],
+                original_artifact: wrapped_artifact
+                    .get("a2aArtifact")
+                    .cloned()
+                    .unwrap_or(Value::Null),
+                trust_level: None,
+                trust_assessment: None,
             },
-            valid: false,
-            signer_id: String::new(),
-            signer_version: String::new(),
-            artifact_type: wrapped_artifact.get_str_or("jacsType", "unknown"),
-            timestamp: wrapped_artifact.get_str_or("jacsVersionDate", ""),
-            parent_signatures_valid: false,
-            parent_verification_results: vec![],
-            original_artifact: wrapped_artifact
-                .get("a2aArtifact")
-                .cloned()
-                .unwrap_or(Value::Null),
-            trust_level: None,
-            trust_assessment: None,
-        });
+            None,
+        ));
     }
 
     // Get the signer's public key info
@@ -203,36 +220,38 @@ pub fn verify_wrapped_artifact(
 
     // Check if this is a self-signed document
     let current_agent_id = agent.get_id().ok();
-    let (status, valid) = match resolve_foreign_public_key(agent, wrapped_artifact) {
-        Ok((public_key, algorithm)) => {
-            let is_self_signed = current_agent_id.as_deref() == Some(agent_id.as_str())
-                && agent.get_public_key().ok().as_ref() == Some(&public_key);
-            match verify_with_resolved_key(
-                agent,
-                wrapped_artifact,
-                signature_info,
-                public_key,
-                algorithm,
-            ) {
-                Ok(()) => (
-                    if is_self_signed {
-                        VerificationStatus::SelfSigned
-                    } else {
-                        VerificationStatus::Verified
-                    },
-                    true,
-                ),
-                Err(reason) => (VerificationStatus::Invalid { reason }, false),
+    let (status, valid, verified_key_and_alg) =
+        match resolve_foreign_public_key(agent, wrapped_artifact) {
+            Ok((public_key, algorithm)) => {
+                let is_self_signed = current_agent_id.as_deref() == Some(agent_id.as_str())
+                    && agent.get_public_key().ok().as_ref() == Some(&public_key);
+                match verify_with_resolved_key(
+                    agent,
+                    wrapped_artifact,
+                    signature_info,
+                    public_key.clone(),
+                    algorithm.clone(),
+                ) {
+                    Ok(()) => (
+                        if is_self_signed {
+                            VerificationStatus::SelfSigned
+                        } else {
+                            VerificationStatus::Verified
+                        },
+                        true,
+                        Some((public_key, algorithm)),
+                    ),
+                    Err(reason) => (VerificationStatus::Invalid { reason }, false, None),
+                }
             }
-        }
-        Err(reason) => {
-            warn!(
-                "Could not resolve signature key for agent {}: {}",
-                agent_id, reason
-            );
-            (VerificationStatus::Unverified { reason }, false)
-        }
-    };
+            Err(reason) => {
+                warn!(
+                    "Could not resolve signature key for agent {}: {}",
+                    agent_id, reason
+                );
+                (VerificationStatus::Unverified { reason }, false, None)
+            }
+        };
 
     // Extract the original A2A artifact
     let original_artifact = wrapped_artifact
@@ -241,28 +260,74 @@ pub fn verify_wrapped_artifact(
 
     // Verify parent signatures if present
     let (parent_signatures_valid, parent_verification_results) =
-        verify_parent_signatures(agent, wrapped_artifact)?;
+        verify_parent_signatures_bounded(agent, wrapped_artifact, depth, remaining_nodes)?;
 
-    Ok(VerificationResult {
-        status,
-        valid,
-        signer_id: agent_id.clone(),
-        signer_version: agent_version.clone(),
-        artifact_type: wrapped_artifact.get_str_or("jacsType", "unknown"),
-        timestamp: wrapped_artifact.get_str_or("jacsVersionDate", ""),
-        parent_signatures_valid,
-        parent_verification_results,
-        original_artifact: original_artifact.clone(),
-        trust_level: None,
-        trust_assessment: None,
-    })
+    Ok((
+        VerificationResult {
+            status,
+            valid,
+            signer_id: agent_id.clone(),
+            signer_version: agent_version.clone(),
+            artifact_type: wrapped_artifact.get_str_or("jacsType", "unknown"),
+            timestamp: wrapped_artifact.get_str_or("jacsVersionDate", ""),
+            parent_signatures_valid,
+            parent_verification_results,
+            original_artifact: original_artifact.clone(),
+            trust_level: None,
+            trust_assessment: None,
+        },
+        verified_key_and_alg,
+    ))
+}
+
+fn canonical_a2a_alg(alg: &str) -> String {
+    jacs_core::SigningAlgorithm::from_wire_str(alg)
+        .map(|a| a.as_str().to_string())
+        .unwrap_or_else(|| alg.trim().to_ascii_lowercase())
+}
+
+fn card_expected_identity(
+    remote_card: &super::AgentCard,
+    assessment: &super::trust::TrustAssessment,
+) -> (Option<String>, Option<String>) {
+    let raw_id = remote_card
+        .metadata
+        .as_ref()
+        .and_then(|m| m.get("jacsId"))
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .or_else(|| assessment.agent_id.clone());
+    let explicit_version = remote_card
+        .metadata
+        .as_ref()
+        .and_then(|m| m.get("jacsVersion"))
+        .and_then(Value::as_str)
+        .filter(|v| !v.is_empty())
+        .map(str::to_string);
+
+    match raw_id {
+        Some(id) => {
+            if let Some((base_id, embedded_ver)) = id.split_once(':') {
+                (
+                    Some(base_id.to_string()),
+                    explicit_version
+                        .or_else(|| (!embedded_ver.is_empty()).then(|| embedded_ver.to_string())),
+                )
+            } else {
+                (Some(id), explicit_version)
+            }
+        }
+        None => (None, explicit_version),
+    }
 }
 
 /// Verify a JACS-wrapped A2A artifact with trust policy enforcement.
 ///
 /// This combines cryptographic signature verification with trust policy
 /// evaluation. The remote agent's Agent Card is assessed against the
-/// specified trust policy, and the trust level is included in the result.
+/// specified trust policy, and the trust level is included in the result
+/// only when cryptographic verification succeeds and binds the verified
+/// artifact signer to the assessed Agent Card identity.
 ///
 /// # Arguments
 ///
@@ -282,10 +347,11 @@ pub fn verify_wrapped_artifact_with_policy(
     remote_card: &super::AgentCard,
     policy: super::trust::A2ATrustPolicy,
 ) -> Result<VerificationResult, JacsError> {
-    use super::trust::assess_a2a_agent;
+    use super::trust::{TrustLevel, assess_a2a_agent_with_key};
 
-    // First perform the trust assessment
-    let assessment = assess_a2a_agent(agent, remote_card, policy);
+    // First perform the trust assessment and capture the verified card signing authority
+    let (assessment, verified_card_sig, trust_store_key) =
+        assess_a2a_agent_with_key(agent, remote_card, policy);
 
     if !assessment.allowed {
         // Trust policy rejected the agent — short-circuit without crypto verification
@@ -316,9 +382,99 @@ pub fn verify_wrapped_artifact_with_policy(
     }
 
     // Trust policy accepted the agent — proceed with cryptographic verification
-    let mut result = verify_wrapped_artifact(agent, wrapped_artifact)?;
+    let mut remaining_nodes = MAX_PROVENANCE_NODES;
+    let (mut result, verified_artifact_key) =
+        verify_wrapped_artifact_bounded(agent, wrapped_artifact, 0, &mut remaining_nodes)?;
 
-    // Enrich result with trust information
+    if !result.valid {
+        // Never stamp ExplicitlyTrusted or JacsVerified onto an invalid/unverified artifact;
+        // preserve Untrusted when policy was Open.
+        result.trust_level =
+            (assessment.trust_level == TrustLevel::Untrusted).then_some(TrustLevel::Untrusted);
+        result.trust_assessment = Some(assessment);
+        return Ok(result);
+    }
+
+    let (expected_id, expected_version) = card_expected_identity(remote_card, &assessment);
+    let requires_bound_identity = matches!(
+        assessment.trust_level,
+        TrustLevel::ExplicitlyTrusted | TrustLevel::JacsVerified
+    );
+
+    let identity_mismatch = match expected_id.as_deref() {
+        Some(expected_id) if result.signer_id != expected_id => Some(format!(
+            "Artifact signer '{}' does not match assessed Agent Card identity '{}'",
+            result.signer_id, expected_id
+        )),
+        None if requires_bound_identity => Some(
+            "Assessed Agent Card lacks a JACS agent identity to bind to the verified artifact"
+                .to_string(),
+        ),
+        _ => match expected_version.as_deref() {
+            Some(expected_ver) if result.signer_version != expected_ver => Some(format!(
+                "Artifact signer version '{}' does not match assessed Agent Card version '{}'",
+                result.signer_version, expected_ver
+            )),
+            _ => None,
+        },
+    };
+
+    // Cryptographic key & algorithm authority binding: never inherit a card's
+    // JacsVerified / ExplicitlyTrusted assessment from string ID/version match alone.
+    let authority_mismatch = if identity_mismatch.is_none() && requires_bound_identity {
+        match (verified_card_sig.as_ref(), verified_artifact_key.as_ref()) {
+            (Some(card_sig), Some((art_key, art_alg))) => {
+                let direct_card_match = art_key == &card_sig.public_key
+                    && canonical_a2a_alg(art_alg) == canonical_a2a_alg(&card_sig.algorithm);
+                // When ExplicitlyTrusted, assess_a2a_agent already verified the authenticated
+                // native-root -> compatibility-card delegation binding, so an artifact signed
+                // by that explicitly trusted native root key also shares the same authority.
+                let authenticated_native_root_match = assessment.trust_level
+                    == TrustLevel::ExplicitlyTrusted
+                    && trust_store_key.as_deref().is_some_and(|store_key| {
+                        crate::trust::get_trusted_public_key(store_key)
+                            .ok()
+                            .is_some_and(|trusted_pk| trusted_pk == *art_key)
+                            && crate::trust::get_trusted_agent(store_key)
+                                .ok()
+                                .and_then(|json| serde_json::from_str::<Value>(&json).ok())
+                                .and_then(|v| {
+                                    v.get("jacsSignature")
+                                        .and_then(|s| s.get("signingAlgorithm"))
+                                        .and_then(Value::as_str)
+                                        .map(str::to_string)
+                                })
+                                .is_none_or(|trusted_alg| {
+                                    canonical_a2a_alg(&trusted_alg) == canonical_a2a_alg(art_alg)
+                                })
+                    });
+                if direct_card_match || authenticated_native_root_match {
+                    None
+                } else {
+                    Some(
+                        "Artifact verifying key/algorithm does not match the assessed Agent Card's cryptographic signing authority"
+                            .to_string(),
+                    )
+                }
+            }
+            _ => Some(
+                "Missing verified Agent Card or artifact signing key for cryptographic authority binding"
+                    .to_string(),
+            ),
+        }
+    } else {
+        None
+    };
+
+    if let Some(reason) = identity_mismatch.or(authority_mismatch) {
+        result.valid = false;
+        result.status = VerificationStatus::Invalid { reason };
+        result.trust_level = None;
+        result.trust_assessment = Some(assessment);
+        return Ok(result);
+    }
+
+    // Verified artifact signer matches the assessed Agent Card identity.
     result.trust_level = Some(assessment.trust_level);
     result.trust_assessment = Some(assessment);
 
@@ -332,13 +488,15 @@ pub fn verify_wrapped_artifact_with_policy(
     Ok(result)
 }
 
-/// Verify parent signatures in a chain of custody
+/// Verify parent signatures in a chain of custody with depth and node budgets.
 ///
 /// Returns (all_valid, individual_results) where all_valid is true only if
-/// all parent signatures were successfully verified.
-fn verify_parent_signatures(
+/// all parent signatures and their ancestor chains were successfully verified.
+fn verify_parent_signatures_bounded(
     agent: &Agent,
     wrapped_artifact: &Value,
+    depth: usize,
+    remaining_nodes: &mut usize,
 ) -> Result<(bool, Vec<ParentVerificationResult>), JacsError> {
     let parents = match wrapped_artifact.get("jacsParentSignatures") {
         Some(Value::Array(arr)) => arr,
@@ -350,7 +508,24 @@ fn verify_parent_signatures(
         return Ok((true, vec![]));
     }
 
-    let mut results = Vec::with_capacity(parents.len());
+    if depth >= MAX_PROVENANCE_DEPTH {
+        return Ok((
+            false,
+            vec![ParentVerificationResult {
+                index: 0,
+                artifact_id: "depth-limit".to_string(),
+                signer_id: "unknown".to_string(),
+                status: VerificationStatus::Invalid {
+                    reason: format!(
+                        "Provenance parent chain exceeded maximum depth of {MAX_PROVENANCE_DEPTH}"
+                    ),
+                },
+                verified: false,
+            }],
+        ));
+    }
+
+    let mut results = Vec::with_capacity(parents.len().min(*remaining_nodes + 1));
     let mut all_valid = true;
 
     for (index, parent) in parents.iter().enumerate() {
@@ -358,36 +533,58 @@ fn verify_parent_signatures(
         let parent_signer =
             parent.get_path_str_or(&[AGENT_SIGNATURE_FIELDNAME, "agentID"], "unknown");
 
-        // Try to verify each parent signature
-        // Note: This recursively calls verify_wrapped_artifact
-        let verification = match verify_wrapped_artifact(agent, parent) {
-            Ok(result) => {
-                let status = result.status.clone();
-                let verified = result.valid;
-                if !verified {
+        if *remaining_nodes == 0 {
+            all_valid = false;
+            results.push(ParentVerificationResult {
+                index,
+                artifact_id: parent_id,
+                signer_id: parent_signer,
+                status: VerificationStatus::Invalid {
+                    reason: format!(
+                        "Provenance chain exceeded maximum verification node budget of {MAX_PROVENANCE_NODES}"
+                    ),
+                },
+                verified: false,
+            });
+            break;
+        }
+        *remaining_nodes -= 1;
+
+        let verification =
+            match verify_wrapped_artifact_bounded(agent, parent, depth + 1, remaining_nodes) {
+                Ok((result, _)) => {
+                    let verified = result.valid && result.parent_signatures_valid;
+                    let status = if result.valid && !result.parent_signatures_valid {
+                        VerificationStatus::Invalid {
+                            reason: "Ancestor parent signature verification failed".to_string(),
+                        }
+                    } else {
+                        result.status
+                    };
+                    if !verified {
+                        all_valid = false;
+                    }
+                    ParentVerificationResult {
+                        index,
+                        artifact_id: parent_id,
+                        signer_id: parent_signer,
+                        status,
+                        verified,
+                    }
+                }
+                Err(e) => {
                     all_valid = false;
+                    ParentVerificationResult {
+                        index,
+                        artifact_id: parent_id,
+                        signer_id: parent_signer,
+                        status: VerificationStatus::Invalid {
+                            reason: format!("Verification error: {}", e),
+                        },
+                        verified: false,
+                    }
                 }
-                ParentVerificationResult {
-                    index,
-                    artifact_id: parent_id,
-                    signer_id: parent_signer,
-                    status,
-                    verified,
-                }
-            }
-            Err(e) => {
-                all_valid = false;
-                ParentVerificationResult {
-                    index,
-                    artifact_id: parent_id,
-                    signer_id: parent_signer,
-                    status: VerificationStatus::Invalid {
-                        reason: format!("Verification error: {}", e),
-                    },
-                    verified: false,
-                }
-            }
-        };
+            };
 
         results.push(verification);
     }

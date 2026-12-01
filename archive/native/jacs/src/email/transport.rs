@@ -137,6 +137,27 @@ pub fn inline_email_template_version(html: &str) -> Option<InlineEmailTemplateVe
     }
 }
 
+/// Maximum bytes buffered while extracting an inline hidden JACS envelope.
+/// Accommodates dual ML-DSA-87 countersigned envelopes (~16 KiB) while bounding
+/// memory against oversized hostile HTML inputs.
+const MAX_CAPTURED_INLINE_ENVELOPE_BYTES: usize = 64 * 1024;
+
+/// Map HTML5 start-tag names that switch the tokenizer out of Data state into
+/// their spec-defined raw/RCDATA/script/plaintext states so embedded markup
+/// inside `<style>`, `<textarea>`, `<title>`, `<script>`, `<plaintext>`, etc.
+/// is never misinterpreted as real HTML tags.
+fn tokenizer_result_for_start_tag(tag_name: &str) -> TokenSinkResult<()> {
+    match tag_name {
+        "script" => TokenSinkResult::RawData(RawKind::ScriptData),
+        "textarea" | "title" => TokenSinkResult::RawData(RawKind::Rcdata),
+        "style" | "xmp" | "iframe" | "noembed" | "noframes" | "noscript" => {
+            TokenSinkResult::RawData(RawKind::Rawtext)
+        }
+        "plaintext" => TokenSinkResult::Plaintext,
+        _ => TokenSinkResult::Continue,
+    }
+}
+
 #[derive(Default)]
 struct TemplateVersionSink {
     count: Cell<usize>,
@@ -167,9 +188,7 @@ impl TokenSink for TemplateVersionSink {
                         };
                     }
                 }
-                if tag.name.as_str() == "script" {
-                    return TokenSinkResult::RawData(RawKind::ScriptData);
-                }
+                return tokenizer_result_for_start_tag(tag.name.as_str());
             }
             _ => {}
         }
@@ -216,14 +235,14 @@ impl TokenSink for PresentationNormalizeSink {
             Token::TagToken(tag) => {
                 write_tag(&mut output, &tag);
                 self.in_envelope.set(false);
-                if tag.kind == TagKind::StartTag && tag.name.as_str() == "script" {
-                    if is_jacs_envelope_script(&tag.attrs) {
+                if tag.kind == TagKind::StartTag {
+                    if tag.name.as_str() == "script" && is_jacs_envelope_script(&tag.attrs) {
                         if self.seen_envelope.replace(true) {
                             self.invalid.set(true);
                         }
                         self.in_envelope.set(true);
                     }
-                    return TokenSinkResult::RawData(RawKind::ScriptData);
+                    return tokenizer_result_for_start_tag(tag.name.as_str());
                 }
             }
             Token::DoctypeToken(doctype) => write_doctype(&mut output, &doctype),
@@ -315,34 +334,39 @@ pub fn extract_inline_logo_part(raw_email: &[u8]) -> Result<InlineLogoPart, Emai
         EmailError::InvalidEmailFormat("Cannot parse email for inline logo extraction".into())
     })?;
 
-    for part in &message.parts {
-        let Some(content_id) = part.content_id().map(normalize_content_id) else {
-            continue;
-        };
-        if content_id != HAI_LOGO_CID {
-            continue;
-        }
+    let matching_parts: Vec<_> = message
+        .parts
+        .iter()
+        .filter(|part| part.content_id().map(normalize_content_id).as_deref() == Some(HAI_LOGO_CID))
+        .collect();
 
-        let content_type = part
-            .content_type()
-            .map(|ct| format!("{}/{}", ct.ctype(), ct.subtype().unwrap_or("")))
-            .unwrap_or_default();
-        let content_disposition = part.content_disposition().map(|d| d.ctype().to_string());
-        if content_disposition.as_deref() != Some("inline") {
-            return Err(EmailError::MissingJacsSignature);
-        }
-
-        let content = part.contents().to_vec();
-        return Ok(InlineLogoPart {
-            content_id,
-            content_type,
-            content_disposition,
-            size_bytes: content.len(),
-            content,
-        });
+    if matching_parts.is_empty() {
+        return Err(EmailError::MissingJacsSignature);
+    }
+    if matching_parts.len() > 1 {
+        return Err(EmailError::InvalidEmailFormat(format!(
+            "Ambiguous duplicate inline logo Content-ID '<{HAI_LOGO_CID}>'"
+        )));
     }
 
-    Err(EmailError::MissingJacsSignature)
+    let part = matching_parts[0];
+    let content_type = part
+        .content_type()
+        .map(|ct| format!("{}/{}", ct.ctype(), ct.subtype().unwrap_or("")))
+        .unwrap_or_default();
+    let content_disposition = part.content_disposition().map(|d| d.ctype().to_string());
+    if content_disposition.as_deref() != Some("inline") {
+        return Err(EmailError::MissingJacsSignature);
+    }
+
+    let content = part.contents().to_vec();
+    Ok(InlineLogoPart {
+        content_id: HAI_LOGO_CID.to_string(),
+        content_type,
+        content_disposition,
+        size_bytes: content.len(),
+        content,
+    })
 }
 
 pub fn embed_jacs_header_in_logo_png(
@@ -503,6 +527,7 @@ fn normalize_html(html: &str, strip_artifacts: bool) -> String {
 #[derive(Default)]
 struct EnvelopeSink {
     in_target_script: Cell<bool>,
+    oversize: Cell<bool>,
     current_script: RefCell<String>,
     captured: RefCell<Option<String>>,
 }
@@ -512,18 +537,27 @@ impl TokenSink for EnvelopeSink {
 
     fn process_token(&self, token: Token, _line_number: u64) -> TokenSinkResult<Self::Handle> {
         match token {
-            Token::TagToken(tag)
-                if tag.kind == TagKind::StartTag
-                    && tag.name.as_str() == "script"
+            Token::TagToken(tag) if tag.kind == TagKind::StartTag => {
+                if tag.name.as_str() == "script"
                     && self.captured.borrow().is_none()
-                    && is_jacs_envelope_script(&tag.attrs) =>
-            {
-                self.in_target_script.set(true);
-                self.current_script.borrow_mut().clear();
-                TokenSinkResult::RawData(RawKind::ScriptData)
+                    && !self.oversize.get()
+                    && is_jacs_envelope_script(&tag.attrs)
+                {
+                    self.in_target_script.set(true);
+                    self.current_script.borrow_mut().clear();
+                    return TokenSinkResult::RawData(RawKind::ScriptData);
+                }
+                tokenizer_result_for_start_tag(tag.name.as_str())
             }
             Token::CharacterTokens(text) if self.in_target_script.get() => {
-                self.current_script.borrow_mut().push_str(&text);
+                let mut buf = self.current_script.borrow_mut();
+                if buf.len().saturating_add(text.len()) > MAX_CAPTURED_INLINE_ENVELOPE_BYTES {
+                    buf.clear();
+                    self.in_target_script.set(false);
+                    self.oversize.set(true);
+                } else {
+                    buf.push_str(&text);
+                }
                 TokenSinkResult::Continue
             }
             Token::TagToken(tag)
@@ -532,8 +566,10 @@ impl TokenSink for EnvelopeSink {
                     && self.in_target_script.get() =>
             {
                 self.in_target_script.set(false);
-                let body = self.current_script.borrow().trim().to_string();
-                *self.captured.borrow_mut() = Some(body);
+                if !self.oversize.get() {
+                    let body = self.current_script.borrow().trim().to_string();
+                    *self.captured.borrow_mut() = Some(body);
+                }
                 TokenSinkResult::Continue
             }
             _ => TokenSinkResult::Continue,
@@ -593,14 +629,15 @@ impl TokenSink for HtmlNormalizeSink {
             {
                 if should_skip_subtree(&tag) {
                     self.skip_depth.set(1);
-                    if tag.name.as_str() == "script" {
-                        return TokenSinkResult::RawData(RawKind::ScriptData);
-                    }
+                    return tokenizer_result_for_start_tag(tag.name.as_str());
                 }
                 TokenSinkResult::Continue
             }
             Token::TagToken(tag) => {
                 write_tag(&mut self.output.borrow_mut(), &tag);
+                if tag.kind == TagKind::StartTag {
+                    return tokenizer_result_for_start_tag(tag.name.as_str());
+                }
                 TokenSinkResult::Continue
             }
             Token::CharacterTokens(text) => {
@@ -627,11 +664,7 @@ impl HtmlNormalizeSink {
                     && !is_void_element(tag.name.as_str()) =>
             {
                 self.skip_depth.set(self.skip_depth.get() + 1);
-                if tag.name.as_str() == "script" {
-                    TokenSinkResult::RawData(RawKind::ScriptData)
-                } else {
-                    TokenSinkResult::Continue
-                }
+                tokenizer_result_for_start_tag(tag.name.as_str())
             }
             Token::TagToken(tag) if tag.kind == TagKind::EndTag => {
                 self.skip_depth.set(self.skip_depth.get().saturating_sub(1));

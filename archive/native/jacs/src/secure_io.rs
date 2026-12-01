@@ -31,6 +31,13 @@ pub(crate) fn read_no_follow_bounded(
     read_no_follow_bounded_with_policy(path, max_bytes, ParentSymlinkPolicy::Reject)
 }
 
+pub(crate) fn read_no_follow_bounded_allow_resolved_parent(
+    path: impl AsRef<Path>,
+    max_bytes: usize,
+) -> io::Result<Vec<u8>> {
+    read_no_follow_bounded_with_policy(path, max_bytes, ParentSymlinkPolicy::AllowResolvedParent)
+}
+
 pub(crate) fn read_no_follow_allow_resolved_parent(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
     read_no_follow_with_policy(path, ParentSymlinkPolicy::AllowResolvedParent)
 }
@@ -953,7 +960,7 @@ fn openat_existing_file(
     dir_fd: libc::c_int,
     file_name: &std::ffi::CStr,
 ) -> io::Result<libc::c_int> {
-    let flags = libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW;
+    let flags = libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK;
     // SAFETY: file_name is a valid C string and dir_fd is expected to be open.
     let fd = unsafe { libc::openat(dir_fd, file_name.as_ptr(), flags) };
     if fd < 0 {

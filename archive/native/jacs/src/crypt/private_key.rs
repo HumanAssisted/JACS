@@ -68,36 +68,153 @@ fn exclude_from_core_dump(_ptr: *const u8, _len: usize) {}
 // LockedVec — mlock'd + zeroize-on-drop wrapper for private key bytes
 // ---------------------------------------------------------------------------
 
-/// A `Vec<u8>` whose backing memory is mlock'd (pinned to RAM, excluded from
-/// core dumps) and zeroized on drop.
+/// Constant-time byte-slice equality (avoids short-circuiting on first differing byte).
+fn ct_eq_bytes(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    std::hint::black_box(diff) == 0
+}
+
+#[cfg(unix)]
+fn os_page_size() -> usize {
+    let ps = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    if ps > 0 { ps as usize } else { 4096 }
+}
+
+#[cfg(unix)]
+fn round_up_to_page(len: usize) -> usize {
+    let page = os_page_size();
+    len.checked_add(page - 1)
+        .map(|v| v & !(page - 1))
+        .unwrap_or(len)
+        .max(page)
+}
+
+#[cfg(unix)]
+enum LockedBacking {
+    /// Page-isolated anonymous mapping so `mlock`/`munlock`/`madvise(MADV_DONTDUMP)`
+    /// operate strictly on dedicated pages and never unlock a neighboring heap key.
+    Mmap {
+        ptr: *mut u8,
+        len: usize,
+        map_len: usize,
+    },
+    /// Fallback when `mmap` is unavailable or `len == 0`.
+    Heap { inner: Vec<u8>, lock_len: usize },
+}
+
+#[cfg(unix)]
+unsafe impl Send for LockedBacking {}
+#[cfg(unix)]
+unsafe impl Sync for LockedBacking {}
+
+#[cfg(not(unix))]
+enum LockedBacking {
+    Heap { inner: Vec<u8>, lock_len: usize },
+}
+
+/// A secret byte buffer whose backing memory is page-isolated (on Unix via
+/// anonymous `mmap`), `mlock`'d (pinned to RAM), excluded from core dumps on
+/// Linux (`madvise(MADV_DONTDUMP)`), and zeroized before unlocking on drop.
 ///
 /// Falls back gracefully if `mlock()` fails (e.g., `RLIMIT_MEMLOCK` exhausted
 /// in an unprivileged container). In that case a `tracing::warn!` is emitted
-/// but the vec remains fully usable — security is degraded, not broken.
+/// but the buffer remains fully usable — security is degraded, not broken.
 ///
 /// Preferred over [`ZeroizingVec`] for long-lived key storage such as
 /// `InMemoryKeyStore`.
 pub struct LockedVec {
-    inner: Vec<u8>,
-    /// Whether mlock() succeeded on construction.
+    backing: LockedBacking,
+    /// Whether `mlock()` succeeded on construction.
     locked: bool,
 }
 
 impl LockedVec {
-    /// Create a new `LockedVec`, calling `mlock()` on the backing buffer and
-    /// `madvise(MADV_DONTDUMP)` on Linux.
-    pub fn new(data: Vec<u8>) -> Self {
-        let locked = lock_memory(data.as_ptr(), data.len());
-        if !locked && !data.is_empty() {
+    /// Create a new `LockedVec`, moving secret bytes into page-isolated memory
+    /// (on Unix), calling `mlock()` on the exact mapped span, and
+    /// `madvise(MADV_DONTDUMP)` on Linux. Zeroizes the source `Vec` after copy.
+    pub fn new(mut data: Vec<u8>) -> Self {
+        if data.is_empty() {
+            return LockedVec {
+                backing: LockedBacking::Heap {
+                    inner: data,
+                    lock_len: 0,
+                },
+                locked: true,
+            };
+        }
+
+        #[cfg(unix)]
+        {
+            let map_len = round_up_to_page(data.len());
+            let raw_ptr = unsafe {
+                libc::mmap(
+                    std::ptr::null_mut(),
+                    map_len,
+                    libc::PROT_READ | libc::PROT_WRITE,
+                    libc::MAP_PRIVATE | libc::MAP_ANON,
+                    -1,
+                    0,
+                )
+            };
+            if raw_ptr != libc::MAP_FAILED && !raw_ptr.is_null() {
+                let ptr = raw_ptr as *mut u8;
+                let locked = lock_memory(ptr, map_len);
+                if !locked {
+                    tracing::warn!(
+                        bytes = data.len(),
+                        "mlock failed for key material; memory may be swappable. \
+                         This is non-fatal but reduces security on this platform."
+                    );
+                }
+                exclude_from_core_dump(ptr, map_len);
+                let len = data.len();
+                unsafe {
+                    std::ptr::copy_nonoverlapping(data.as_ptr(), ptr, len);
+                }
+                data.zeroize();
+                return LockedVec {
+                    backing: LockedBacking::Mmap { ptr, len, map_len },
+                    locked,
+                };
+            }
+        }
+
+        // On Unix, never call `mlock`/`munlock` on ordinary shared heap pages when
+        // page-isolated `mmap` fails — `munlock` would unlock unrelated secrets
+        // sharing the same allocator page. Mark fallback explicitly unlocked.
+        #[cfg(unix)]
+        let (lock_len, locked) = {
             tracing::warn!(
                 bytes = data.len(),
-                "mlock failed for key material; memory may be swappable. \
-                 This is non-fatal but reduces security on this platform."
+                "page-isolated mmap failed for key material; falling back to unlocked zeroizing heap buffer"
             );
-        }
-        exclude_from_core_dump(data.as_ptr(), data.len());
+            (0usize, false)
+        };
+        #[cfg(not(unix))]
+        let (lock_len, locked) = {
+            let lock_len = data.len();
+            let locked = lock_memory(data.as_ptr(), lock_len);
+            if !locked {
+                tracing::warn!(
+                    bytes = lock_len,
+                    "mlock failed for key material; memory may be swappable. \
+                     This is non-fatal but reduces security on this platform."
+                );
+            }
+            exclude_from_core_dump(data.as_ptr(), lock_len);
+            (lock_len, locked)
+        };
         LockedVec {
-            inner: data,
+            backing: LockedBacking::Heap {
+                inner: data,
+                lock_len,
+            },
             locked,
         }
     }
@@ -109,23 +226,29 @@ impl LockedVec {
 
     /// Get a reference to the underlying bytes.
     pub fn as_slice(&self) -> &[u8] {
-        &self.inner
+        match &self.backing {
+            #[cfg(unix)]
+            LockedBacking::Mmap { ptr, len, .. } => unsafe {
+                std::slice::from_raw_parts(*ptr, *len)
+            },
+            LockedBacking::Heap { inner, .. } => inner.as_slice(),
+        }
     }
 
     /// Get the length of the key material.
     pub fn len(&self) -> usize {
-        self.inner.len()
+        self.as_slice().len()
     }
 
     /// Check if the key material is empty.
     pub fn is_empty(&self) -> bool {
-        self.inner.is_empty()
+        self.len() == 0
     }
 }
 
 impl PartialEq for LockedVec {
     fn eq(&self, other: &Self) -> bool {
-        self.inner == other.inner
+        ct_eq_bytes(self.as_slice(), other.as_slice())
     }
 }
 
@@ -133,37 +256,59 @@ impl Eq for LockedVec {}
 
 impl PartialEq<Vec<u8>> for LockedVec {
     fn eq(&self, other: &Vec<u8>) -> bool {
-        self.inner == *other
+        ct_eq_bytes(self.as_slice(), other.as_slice())
     }
 }
 
 impl PartialEq<LockedVec> for Vec<u8> {
     fn eq(&self, other: &LockedVec) -> bool {
-        *self == other.inner
+        ct_eq_bytes(self.as_slice(), other.as_slice())
     }
 }
 
 impl AsRef<[u8]> for LockedVec {
     fn as_ref(&self) -> &[u8] {
-        &self.inner
+        self.as_slice()
     }
 }
 
 impl Zeroize for LockedVec {
     fn zeroize(&mut self) {
-        self.inner.zeroize();
+        match &mut self.backing {
+            #[cfg(unix)]
+            LockedBacking::Mmap { ptr, len, map_len } => {
+                let slice = unsafe { std::slice::from_raw_parts_mut(*ptr, *map_len) };
+                slice.zeroize();
+                *len = 0;
+            }
+            LockedBacking::Heap { inner, .. } => {
+                inner.zeroize();
+            }
+        }
     }
 }
 
 impl Drop for LockedVec {
     fn drop(&mut self) {
-        // Zeroize BEFORE unlocking so the zeroed page cannot be swapped out
-        // between the zeroize and munlock calls.
-        self.inner.zeroize();
-        if self.locked {
-            // Use capacity, not len (which is 0 after zeroize on Vec), to
-            // ensure the full allocation is unlocked.
-            unlock_memory(self.inner.as_ptr(), self.inner.capacity());
+        // Zeroize BEFORE unlocking so the zeroed pages cannot be swapped out
+        // between zeroize and munlock/munmap.
+        self.zeroize();
+        match &mut self.backing {
+            #[cfg(unix)]
+            LockedBacking::Mmap { ptr, map_len, .. } => {
+                if self.locked {
+                    unlock_memory(*ptr, *map_len);
+                }
+                unsafe {
+                    libc::munmap(*ptr as *mut libc::c_void, *map_len);
+                }
+            }
+            LockedBacking::Heap { inner, lock_len } => {
+                if self.locked && *lock_len > 0 {
+                    // Unlock the exact length that was locked.
+                    unlock_memory(inner.as_ptr(), *lock_len);
+                }
+            }
         }
     }
 }
@@ -175,7 +320,7 @@ impl std::fmt::Debug for LockedVec {
         write!(
             f,
             "LockedVec([REDACTED, {} bytes, locked={}])",
-            self.inner.len(),
+            self.len(),
             self.locked
         )
     }
@@ -274,22 +419,26 @@ mod tests {
 
         // Explicitly zeroize (same code path as Drop)
         lv.zeroize();
-        // After zeroize, the inner vec is cleared (len=0). Verify that:
-        assert!(
-            lv.inner.is_empty(),
-            "inner Vec should be empty after zeroize"
-        );
-        // The capacity is still allocated and should contain zeros.
-        // Read via the capacity-backed buffer.
-        let cap = lv.inner.capacity();
-        if cap > 0 {
-            let zeroed_bytes = unsafe { std::slice::from_raw_parts(lv.inner.as_ptr(), cap) };
-            let all_zero = zeroed_bytes.iter().all(|&b| b == 0);
-            assert!(
-                all_zero,
-                "LockedVec backing memory should be zeroed after zeroize (capacity={})",
-                cap
-            );
+        assert!(lv.is_empty(), "LockedVec should be empty after zeroize");
+        match &lv.backing {
+            #[cfg(unix)]
+            LockedBacking::Mmap { ptr, map_len, .. } => {
+                let zeroed_bytes = unsafe { std::slice::from_raw_parts(*ptr, *map_len) };
+                assert!(
+                    zeroed_bytes.iter().all(|&b| b == 0),
+                    "LockedVec mmap backing memory should be zeroed after zeroize (map_len={map_len})"
+                );
+            }
+            LockedBacking::Heap { inner, .. } => {
+                let cap = inner.capacity();
+                if cap > 0 {
+                    let zeroed_bytes = unsafe { std::slice::from_raw_parts(inner.as_ptr(), cap) };
+                    assert!(
+                        zeroed_bytes.iter().all(|&b| b == 0),
+                        "LockedVec heap backing memory should be zeroed after zeroize (capacity={cap})"
+                    );
+                }
+            }
         }
     }
 

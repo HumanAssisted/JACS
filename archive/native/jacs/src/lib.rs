@@ -67,8 +67,8 @@ pub mod health;
 #[cfg(all(feature = "human-approval", not(target_arch = "wasm32")))]
 pub mod human_approval;
 pub mod inline;
-pub mod keystore;
 pub mod key_resolution;
+pub mod keystore;
 pub mod media_signing;
 pub mod mime;
 pub mod observability;
@@ -82,6 +82,16 @@ pub mod search;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod secure_fetch;
 pub(crate) mod secure_io;
+
+/// Descriptor-anchored, non-blocking, symlink-refusing bounded regular-file read
+/// for internal workspace crates (such as `jacs-binding-core`).
+#[doc(hidden)]
+pub fn read_bounded_regular_file_no_follow(
+    path: &std::path::Path,
+    max_bytes: usize,
+) -> std::io::Result<Vec<u8>> {
+    secure_io::read_no_follow_bounded_allow_resolved_parent(path, max_bytes)
+}
 pub mod shared;
 pub mod shutdown;
 pub mod signer;

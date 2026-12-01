@@ -899,7 +899,7 @@ fn ensure_editable_agreement_document(
 #[derive(Clone)]
 pub struct AgentWrapper {
     inner: Arc<Mutex<Agent>>,
-    private_key_password: Arc<Mutex<Option<String>>>,
+    private_key_password: Arc<Mutex<Option<jacs::crypt::private_key::ZeroizingVec>>>,
 }
 
 struct AgentWrapperInlineResolver<'a> {
@@ -1034,25 +1034,22 @@ impl AgentWrapper {
         }
     }
 
-    fn configured_private_key_password(&self) -> BindingResult<Option<String>> {
-        self.private_key_password
-            .lock()
-            .map_err(BindingCoreError::from)
-            .map(|password| password.clone())
-    }
-
     fn with_private_key_password<T>(
         &self,
         operation: impl FnOnce() -> BindingResult<T>,
     ) -> BindingResult<T> {
         // Always sync the wrapper's password state to the Agent's agent-scoped
-        // password field, including None. This ensures that when a caller clears
-        // the wrapper password, the inner Agent also has its password cleared
-        // so it falls back to env/jenv/keychain resolution (Issue 013).
+        // zeroizing password field, including None, without copying secret bytes
+        // into an unzeroized `String`.
         {
-            let password = self.configured_private_key_password()?;
+            let password = self
+                .private_key_password
+                .lock()
+                .map_err(BindingCoreError::from)?;
             let mut agent = self.lock()?;
-            agent.set_password(password);
+            agent
+                .set_password_bytes(password.as_ref().map(|bytes| bytes.as_slice()))
+                .map_err(|e| BindingCoreError::generic(e.to_string()))?;
         }
         operation()
     }
@@ -1067,8 +1064,23 @@ impl AgentWrapper {
             .private_key_password
             .lock()
             .map_err(BindingCoreError::from)?;
-        *slot = password.filter(|value| !value.is_empty());
+        *slot = password
+            .filter(|value| !value.is_empty())
+            .map(|value| jacs::crypt::private_key::ZeroizingVec::new(value.into_bytes()));
         Ok(())
+    }
+
+    fn configured_private_key_password_bytes(
+        &self,
+    ) -> BindingResult<Option<jacs::crypt::private_key::ZeroizingVec>> {
+        self.private_key_password
+            .lock()
+            .map_err(BindingCoreError::from)
+            .map(|password| {
+                password.as_ref().map(|bytes| {
+                    jacs::crypt::private_key::ZeroizingVec::new(bytes.as_slice().to_vec())
+                })
+            })
     }
 
     /// Load agent configuration from a file path.
@@ -1076,8 +1088,11 @@ impl AgentWrapper {
     /// Uses `Config::from_file` + `apply_env_overrides` + `Agent::from_config`
     /// to avoid deprecated `load_by_config` and env var side-channels.
     pub fn load(&self, config_path: String) -> BindingResult<String> {
-        let password = self.configured_private_key_password()?;
-        let new_agent = self.load_agent_from_config(&config_path, true, password.as_deref())?;
+        let password_bytes = self.configured_private_key_password_bytes()?;
+        let password = password_bytes
+            .as_ref()
+            .and_then(|b| std::str::from_utf8(b.as_slice()).ok());
+        let new_agent = self.load_agent_from_config(&config_path, true, password)?;
         *self.lock()? = new_agent;
         Ok("Agent loaded".to_string())
     }
@@ -1095,9 +1110,11 @@ impl AgentWrapper {
     /// Load agent configuration and return canonical loaded-agent metadata.
     pub fn load_with_info(&self, config_path: String) -> BindingResult<String> {
         let resolved_config_path = resolve_existing_config_path(&config_path)?;
-        let password = self.configured_private_key_password()?;
-        let new_agent =
-            self.load_agent_from_config(&resolved_config_path, true, password.as_deref())?;
+        let password_bytes = self.configured_private_key_password_bytes()?;
+        let password = password_bytes
+            .as_ref()
+            .and_then(|b| std::str::from_utf8(b.as_slice()).ok());
+        let new_agent = self.load_agent_from_config(&resolved_config_path, true, password)?;
         let info = jacs::simple::build_loaded_agent_info(&new_agent, &resolved_config_path)
             .map_err(|e| BindingCoreError::agent_load(format!("Failed to load agent: {}", e)))?;
         *self.lock()? = new_agent;
@@ -2830,6 +2847,55 @@ pub fn verify_document_standalone(
                 .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
     }
 
+    const MAX_STANDALONE_FIXTURE_BYTES: usize = 64 * 1024;
+
+    fn create_private_temp_dir(prefix: &str) -> BindingResult<PathBuf> {
+        use rand::RngExt as _;
+        let temp_root = std::env::temp_dir()
+            .canonicalize()
+            .unwrap_or_else(|_| std::env::temp_dir());
+        for _ in 0..16 {
+            let random_hex: u128 = rand::rng().random();
+            let dir = temp_root.join(format!("{prefix}_{:032x}", random_hex));
+            let mut builder = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt as _;
+                builder.mode(0o700);
+            }
+            match builder.create(&dir) {
+                Ok(()) => return Ok(dir),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => {
+                    return Err(BindingCoreError::generic(format!(
+                        "Failed to create private temporary directory: {e}"
+                    )));
+                }
+            }
+        }
+        Err(BindingCoreError::generic(
+            "Failed to allocate unique private temporary directory".to_string(),
+        ))
+    }
+
+    fn read_bounded_no_follow(path: &Path, max_bytes: usize) -> Option<Vec<u8>> {
+        jacs::read_bounded_regular_file_no_follow(path, max_bytes).ok()
+    }
+
+    fn write_exclusive_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        use std::io::Write as _;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        let mut file = options.open(path)?;
+        file.write_all(bytes)?;
+        file.flush()
+    }
+
     fn build_fixture_key_cache(cache_root: &Path, source_dirs: &[PathBuf]) -> usize {
         let public_keys_dir = cache_root.join("public_keys");
         if std::fs::create_dir_all(&public_keys_dir).is_err() {
@@ -2845,9 +2911,6 @@ pub fn verify_document_standalone(
 
             for entry in entries.flatten() {
                 let path = entry.path();
-                if !path.is_file() {
-                    continue;
-                }
                 let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
                     continue;
                 };
@@ -2855,8 +2918,8 @@ pub fn verify_document_standalone(
                     continue;
                 };
 
-                let metadata = match std::fs::read_to_string(&path)
-                    .ok()
+                let metadata = match read_bounded_no_follow(&path, MAX_STANDALONE_FIXTURE_BYTES)
+                    .and_then(|b| String::from_utf8(b).ok())
                     .and_then(|s| jacs_core::strict_json::parse_strict_json(&s).ok())
                 {
                     Some(v) => v,
@@ -2880,18 +2943,29 @@ pub fn verify_document_standalone(
                 }
 
                 let key_path = dir.join(format!("{}_public_key.pem", prefix));
-                let key_bytes = match std::fs::read(&key_path) {
-                    Ok(v) => v,
-                    Err(_) => continue,
+                let Some(key_bytes) =
+                    read_bounded_no_follow(&key_path, MAX_STANDALONE_FIXTURE_BYTES)
+                else {
+                    continue;
                 };
-
-                if std::fs::write(public_keys_dir.join(format!("{}.pem", key_hash)), key_bytes)
-                    .is_err()
+                // Verify the fixture key bytes actually hash to the declared public_key_hash
+                // before staging them into the private verification cache.
+                if jacs::crypt::hash::hash_public_key(&key_bytes) != key_hash
+                    && jacs::crypt::hash::hash_bytes(&key_bytes) != key_hash
                 {
                     continue;
                 }
-                if std::fs::write(
-                    public_keys_dir.join(format!("{}.enc_type", key_hash)),
+
+                if write_exclusive_file(
+                    &public_keys_dir.join(format!("{}.pem", key_hash)),
+                    &key_bytes,
+                )
+                .is_err()
+                {
+                    continue;
+                }
+                if write_exclusive_file(
+                    &public_keys_dir.join(format!("{}.enc_type", key_hash)),
                     signing_algorithm.as_bytes(),
                 )
                 .is_err()
@@ -2942,34 +3016,32 @@ pub fn verify_document_standalone(
         });
     }
 
-    // Always resolve caller-provided directories to absolute paths so relative
-    // inputs like "../fixtures" work regardless of process CWD.
-    let temp_dir = std::env::temp_dir().to_string_lossy().to_string();
-    let raw_data_dir = data_directory
-        .map(String::from)
-        .unwrap_or_else(|| temp_dir.clone());
-    let raw_key_dir = key_directory
-        .map(String::from)
-        .unwrap_or_else(|| raw_data_dir.clone());
+    // Create an exclusive, private (0700) temporary directory for the standalone
+    // config and any staged fixture cache. Never fall back to scanning shared /tmp
+    // when the caller omits both data_directory and key_directory.
+    struct TempDirGuard(PathBuf);
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let private_work_dir = TempDirGuard(create_private_temp_dir("jacs_standalone_verify")?);
 
-    let absolute_data_dir = absolutize_dir(&raw_data_dir);
-    let absolute_key_dir = absolutize_dir(&raw_key_dir);
+    // Resolve ONLY caller-provided directories to absolute paths.
+    let explicit_data_dir = data_directory.map(absolutize_dir);
+    let explicit_key_dir = key_directory.map(absolutize_dir);
 
-    // Verification loads public keys from {data_directory}/public_keys.
-    // If only key_directory is supplied, use it as the storage root fallback.
-    let mut effective_storage_root = if data_directory.is_some() {
-        absolute_data_dir.clone()
-    } else if key_directory.is_some() {
-        absolute_key_dir.clone()
-    } else {
-        absolute_data_dir.clone()
-    };
-    let mut temp_cache_root: Option<PathBuf> = None;
+    // Verification loads public keys from {storage_root}/public_keys.
+    // If neither directory is supplied, isolate storage inside our private empty work dir.
+    let mut effective_storage_root = explicit_data_dir
+        .clone()
+        .or_else(|| explicit_key_dir.clone())
+        .unwrap_or_else(|| private_work_dir.0.to_string_lossy().to_string());
 
     // Many cross-language fixture directories store keys as:
     //   <prefix>_metadata.json + <prefix>_public_key.pem
     // rather than public_keys/{hash}.pem.
-    // Build a deterministic temp cache when local key files are missing.
+    // Build a private staged cache ONLY from explicitly provided directories.
     let local_requested = key_resolution.is_none_or(|kr| {
         kr.split(',')
             .any(|part| part.trim().eq_ignore_ascii_case("local"))
@@ -2978,40 +3050,31 @@ pub fn verify_document_standalone(
         let current_root = PathBuf::from(&effective_storage_root);
         if !has_local_key_cache(&current_root, &signer_public_key_hash) {
             let mut source_dirs = Vec::new();
-            let data_path = PathBuf::from(&absolute_data_dir);
-            let key_path = PathBuf::from(&absolute_key_dir);
-            if data_path.exists() {
-                source_dirs.push(data_path);
+            if let Some(ref d) = explicit_data_dir {
+                let p = PathBuf::from(d);
+                if p.exists() {
+                    source_dirs.push(p);
+                }
             }
-            if key_path.exists() && !source_dirs.iter().any(|p| p == &key_path) {
-                source_dirs.push(key_path);
+            if let Some(ref k) = explicit_key_dir {
+                let p = PathBuf::from(k);
+                if p.exists() && !source_dirs.iter().any(|existing| existing == &p) {
+                    source_dirs.push(p);
+                }
             }
 
             if !source_dirs.is_empty() {
-                let nonce = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_nanos())
-                    .unwrap_or(0);
-                let temp_root = std::env::temp_dir()
-                    .canonicalize()
-                    .unwrap_or_else(|_| std::env::temp_dir());
-                let cache_root = temp_root.join(format!(
-                    "jacs_standalone_keycache_{}_{}",
-                    std::process::id(),
-                    nonce
-                ));
+                let cache_root = private_work_dir.0.join("keycache");
                 let _ = build_fixture_key_cache(&cache_root, &source_dirs);
                 if has_local_key_cache(&cache_root, &signer_public_key_hash) {
                     effective_storage_root = cache_root.to_string_lossy().to_string();
-                    temp_cache_root = Some(cache_root);
-                } else {
-                    let _ = std::fs::remove_dir_all(&cache_root);
                 }
             }
         }
     }
     let explicit_local_key_available = local_requested
         && !signer_public_key_hash.is_empty()
+        && (explicit_data_dir.is_some() || explicit_key_dir.is_some())
         && has_local_key_cache(
             &PathBuf::from(&effective_storage_root),
             &signer_public_key_hash,
@@ -3037,24 +3100,8 @@ pub fn verify_document_standalone(
         BindingCoreError::serialization_failed(format!("Failed to serialize config: {}", e))
     })?;
 
-    let thread_id = format!("{:?}", std::thread::current().id())
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect::<String>();
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let temp_root = std::env::temp_dir()
-        .canonicalize()
-        .unwrap_or_else(|_| std::env::temp_dir());
-    let config_path = temp_root.join(format!(
-        "jacs_standalone_verify_config_{}_{}_{}.json",
-        std::process::id(),
-        thread_id,
-        nonce
-    ));
-    std::fs::write(&config_path, &config_json)
+    let config_path = private_work_dir.0.join("jacs.config.json");
+    write_exclusive_file(&config_path, config_json.as_bytes())
         .map_err(|e| BindingCoreError::generic(format!("Failed to write temp config: {}", e)))?;
 
     // Issue 008: Use load_file_only to bypass env/jenv overrides entirely.
@@ -3114,16 +3161,30 @@ pub fn verify_document_standalone(
             let key_base = PathBuf::from(&effective_storage_root)
                 .join("public_keys")
                 .join(&signer_public_key_hash);
-            let public_key = std::fs::read(key_base.with_extension("pem")).map_err(|e| {
+            let public_key = jacs::read_bounded_regular_file_no_follow(
+                &key_base.with_extension("pem"),
+                MAX_STANDALONE_FIXTURE_BYTES,
+            )
+            .map_err(|e| {
                 BindingCoreError::verification_failed(format!(
                     "Failed to load local public key for hash '{}': {}",
                     signer_public_key_hash, e
                 ))
             })?;
-            let enc_type = std::fs::read_to_string(key_base.with_extension("enc_type"))
+            let enc_type_bytes = jacs::read_bounded_regular_file_no_follow(
+                &key_base.with_extension("enc_type"),
+                256,
+            )
+            .map_err(|e| {
+                BindingCoreError::verification_failed(format!(
+                    "Failed to load local public key type for hash '{}': {}",
+                    signer_public_key_hash, e
+                ))
+            })?;
+            let enc_type = String::from_utf8(enc_type_bytes)
                 .map_err(|e| {
                     BindingCoreError::verification_failed(format!(
-                        "Failed to load local public key type for hash '{}': {}",
+                        "Invalid UTF-8 in local public key type for hash '{}': {}",
                         signer_public_key_hash, e
                     ))
                 })?
@@ -3168,11 +3229,8 @@ pub fn verify_document_standalone(
         })
     })();
 
-    // Clean up temp config file
-    let _ = std::fs::remove_file(&config_path);
-    if let Some(cache_root) = temp_cache_root {
-        let _ = std::fs::remove_dir_all(cache_root);
-    }
+    // `private_work_dir` Drop guard cleans up both temp config and staged keycache.
+    drop(private_work_dir);
 
     match result {
         Ok(r) => Ok(r),
@@ -4624,5 +4682,103 @@ mod tests {
                 "application/vnd.in-toto+json"
             );
         }
+    }
+
+    #[test]
+    #[serial_test::serial(standalone_verify)]
+    fn plat_h1_standalone_verify_ignores_temp_dir_when_dirs_omitted_and_verifies_explicit_fixture()
+    {
+        use jacs::agent::boilerplate::BoilerPlate as _;
+        let mut agent = jacs::agent::Agent::ephemeral("pq2025").expect("ephemeral pq2025");
+        let agent_doc = serde_json::json!({
+            "jacsAgentType": "ai",
+            "name": "standalone-test",
+            "description": "PLAT-H1 standalone verify regression"
+        });
+        agent
+            .create_agent_and_load(&agent_doc.to_string(), true, Some("pq2025"))
+            .expect("create agent");
+        let pub_key = agent.get_public_key().expect("public key");
+        let key_hash = jacs::crypt::hash::hash_public_key(&pub_key);
+        let signed = agent
+            .create_document_and_load(&serde_json::json!({"msg": "hello"}).to_string(), None, None)
+            .expect("sign doc")
+            .value
+            .to_string();
+
+        // Plant a matching fixture pair in std::env::temp_dir() using randomized
+        // exclusive creation (O_CREAT|O_EXCL, never following symlinks or truncating
+        // existing files) with an RAII guard so cleanup always runs.
+        struct CleanupFiles(Vec<PathBuf>);
+        impl Drop for CleanupFiles {
+            fn drop(&mut self) {
+                for p in &self.0 {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+        }
+        let nonce: u128 = rand::random();
+        let prefix = format!("plat_h1_probe_{}_{nonce:032x}", std::process::id());
+        let planted_meta = std::env::temp_dir().join(format!("{prefix}_metadata.json"));
+        let planted_pem = std::env::temp_dir().join(format!("{prefix}_public_key.pem"));
+        let _cleanup = CleanupFiles(vec![planted_meta.clone(), planted_pem.clone()]);
+        {
+            use std::io::Write as _;
+            let mut f = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&planted_meta)
+                .expect("create_new planted metadata");
+            f.write_all(
+                serde_json::json!({
+                    "public_key_hash": key_hash,
+                    "signing_algorithm": "pq2025"
+                })
+                .to_string()
+                .as_bytes(),
+            )
+            .expect("write planted metadata");
+            let mut f2 = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&planted_pem)
+                .expect("create_new planted pem");
+            f2.write_all(&pub_key).expect("write planted pem");
+        }
+
+        // Omitting both directories MUST NOT scan /tmp to load the planted fixture!
+        let omitted_res = verify_document_standalone(&signed, Some("local"), None, None)
+            .expect("verify without dirs");
+
+        drop(_cleanup);
+
+        assert!(
+            !omitted_res.valid,
+            "omitting data_directory and key_directory must NOT harvest keys from temp_dir"
+        );
+
+        // Passing an explicit fixture directory with matching metadata+key MUST still succeed.
+        let explicit_dir = tempfile::tempdir().expect("explicit fixture dir");
+        std::fs::write(
+            explicit_dir.path().join("agent_metadata.json"),
+            serde_json::json!({
+                "public_key_hash": key_hash,
+                "signing_algorithm": "pq2025"
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(explicit_dir.path().join("agent_public_key.pem"), &pub_key).unwrap();
+        let explicit_res = verify_document_standalone(
+            &signed,
+            Some("local"),
+            Some(explicit_dir.path().to_str().unwrap()),
+            None,
+        )
+        .expect("verify with explicit fixture dir");
+        assert!(
+            explicit_res.valid,
+            "explicit fixture directory with valid metadata+key must verify"
+        );
     }
 }

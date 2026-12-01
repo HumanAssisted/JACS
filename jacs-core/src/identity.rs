@@ -11,12 +11,18 @@ pub(crate) fn invalid(message: impl Into<String>) -> CoreError {
     CoreError::MalformedDocument(message.into())
 }
 
-/// Normalize only the explicitly supported legacy algorithm spellings.
+/// Normalize only the explicitly supported algorithm spellings.
 pub fn canonical_algorithm(algorithm: &str) -> Result<&'static str, CoreError> {
     match algorithm {
         "ed25519" | "Ed25519" | "ring-Ed25519" => Ok("ed25519"),
         "pq2025" | "ML-DSA-87" => Ok("pq2025"),
         "es256" | "ES256" => Ok("es256"),
+        "slh-dsa-sha2-128s" | "SLH-DSA-SHA2-128s" => {
+            Ok(crate::slh_dsa::SLH_DSA_SHA2_128S_ALGORITHM)
+        }
+        "slh-dsa-sha2-256s" | "SLH-DSA-SHA2-256s" => {
+            Ok(crate::slh_dsa::SLH_DSA_SHA2_256S_ALGORITHM)
+        }
         _ => Err(CoreError::UnsupportedAlgorithm(algorithm.into())),
     }
 }
@@ -65,6 +71,24 @@ pub fn canonical_key_id(algorithm: &str, public_key: &[u8]) -> Result<String, Co
                 ));
             }
             p256::ecdsa::VerifyingKey::from_sec1_bytes(public_key)
+                .map_err(|error| CoreError::MalformedKey(error.to_string()))?;
+        }
+        "slh-dsa-sha2-128s" => {
+            use fips205::traits::SerDes;
+            let bytes: [u8; crate::slh_dsa::SLH_DSA_SHA2_128S_PUBLIC_KEY_SIZE] =
+                public_key.try_into().map_err(|_| {
+                    CoreError::MalformedKey("SLH-DSA-SHA2-128s requires 32 canonical bytes".into())
+                })?;
+            fips205::slh_dsa_sha2_128s::PublicKey::try_from_bytes(bytes)
+                .map_err(|error| CoreError::MalformedKey(error.to_string()))?;
+        }
+        "slh-dsa-sha2-256s" => {
+            use fips205::traits::SerDes;
+            let bytes: [u8; crate::slh_dsa::SLH_DSA_SHA2_256S_PUBLIC_KEY_SIZE] =
+                public_key.try_into().map_err(|_| {
+                    CoreError::MalformedKey("SLH-DSA-SHA2-256s requires 64 canonical bytes".into())
+                })?;
+            fips205::slh_dsa_sha2_256s::PublicKey::try_from_bytes(bytes)
                 .map_err(|error| CoreError::MalformedKey(error.to_string()))?;
         }
         _ => unreachable!(),
@@ -187,6 +211,12 @@ pub fn verify_signature(
             }
             key.verify(message, &signature)
                 .map_err(|error| CoreError::SignatureInvalid(error.to_string()))
+        }
+        "slh-dsa-sha2-128s" => {
+            crate::slh_dsa::SlhDsaSha2_128sSigner::verify(public_key, message, signature)
+        }
+        "slh-dsa-sha2-256s" => {
+            crate::slh_dsa::SlhDsaSha2_256sSigner::verify(public_key, message, signature)
         }
         _ => unreachable!(),
     }

@@ -817,6 +817,16 @@ pub mod v2 {
                     .into(),
             ));
         }
+        enforce_signature_policy_mutation_guard(document, mutation)?;
+        let mut next = document.clone();
+        apply_mutation(&mut next, mutation)?;
+        emit_successor(agent, document, next)
+    }
+
+    fn enforce_signature_policy_mutation_guard(
+        document: &Value,
+        mutation: &Value,
+    ) -> Result<(), CoreError> {
         if mutation.get("type").and_then(Value::as_str) == Some("setSignaturePolicy")
             && signature_policy_past_point_of_reliance(document)
             && let Some(new_policy) = mutation.get("signaturePolicy")
@@ -827,9 +837,43 @@ pub mod v2 {
                     .into(),
             ));
         }
-        let mut next = document.clone();
-        apply_mutation(&mut next, mutation)?;
-        emit_successor(agent, document, next)
+        Ok(())
+    }
+
+    fn verify_signature_policy_for_algorithm(
+        document: &Value,
+        algorithm: SigningAlgorithm,
+        wire_algorithm: &str,
+    ) -> Result<(), CoreError> {
+        let Some(policy) = document.get("signaturePolicy").and_then(Value::as_object) else {
+            return Err(CoreError::AgreementFailed("missing signaturePolicy".into()));
+        };
+        if let Some(required_val) = policy.get("requiredAlgorithms") {
+            let required = required_val.as_array().ok_or_else(|| {
+                CoreError::AgreementFailed(
+                    "signaturePolicy.requiredAlgorithms must be an array".into(),
+                )
+            })?;
+            let allowed = required.iter().filter_map(Value::as_str).any(|req| {
+                req == wire_algorithm || SigningAlgorithm::from_wire_str(req) == Some(algorithm)
+            });
+            if !allowed {
+                return Err(CoreError::AgreementFailed(format!(
+                    "signature algorithm '{}' is not allowed by signaturePolicy.requiredAlgorithms",
+                    wire_algorithm
+                )));
+            }
+        }
+        if let Some(minimum_strength) = policy.get("minimumStrength").and_then(Value::as_str)
+            && minimum_strength == "post-quantum"
+            && algorithm != SigningAlgorithm::Pq2025
+        {
+            return Err(CoreError::AgreementFailed(format!(
+                "signature algorithm '{}' does not satisfy signaturePolicy.minimumStrength '{}'",
+                wire_algorithm, minimum_strength
+            )));
+        }
+        Ok(())
     }
 
     pub fn sign(agent: &mut CoreAgent, document: &Value, role: &str) -> Result<Value, CoreError> {
@@ -851,6 +895,11 @@ pub mod v2 {
         let signer_id = agent_id(agent);
         assert_party_role(document, &signer_id, role)?;
         assert_not_already_signed(document, &signer_id, role)?;
+        verify_signature_policy_for_algorithm(
+            document,
+            agent.algorithm(),
+            agent.algorithm().as_str(),
+        )?;
         if let Some(effective_from) = document.get("effectiveFrom").and_then(Value::as_str)
             && let Some(effective_ts) = parse_rfc3339_timestamp(effective_from)
             && effective_ts > now_timestamp()
@@ -915,6 +964,9 @@ pub mod v2 {
             .to_string();
         let expected_status = recompute_status(document);
         let mut errors = Vec::new();
+        if parties_by_role(document, "signer").is_empty() {
+            errors.push("agreement must include at least one signer party".to_string());
+        }
         if document.get("jacsAgreementHash").and_then(Value::as_str)
             != Some(recomputed_agreement_hash.as_str())
         {
@@ -979,14 +1031,36 @@ pub mod v2 {
             }
 
             let normalized_agent_id = normalize_agent_id(&agent_id);
-            let signer = signers
+            let declared_pk_hash = signature
+                .get("publicKeyHash")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|h| !h.is_empty());
+            let id_candidates: Vec<_> = signers
                 .iter()
-                .find(|(id, _, _)| normalize_agent_id(id) == normalized_agent_id);
+                .filter(|(id, _, _)| normalize_agent_id(id) == normalized_agent_id)
+                .collect();
+            let signer = match declared_pk_hash {
+                Some(expected_hash) => id_candidates.iter().copied().find(|(_, pk, _)| {
+                    sha256_hex(pk) == expected_hash
+                        || crate::verify::legacy_public_key_hash(pk) == expected_hash
+                }),
+                None => None,
+            };
             let Some(&(_, public_key, algorithm)) = signer else {
-                entry_errors.push(format!(
-                    "no key supplied for agreement signer '{}'",
-                    agent_id
-                ));
+                entry_errors.push(if declared_pk_hash.is_none() {
+                    format!(
+                        "agreement signature for '{}' is missing a valid publicKeyHash",
+                        agent_id
+                    )
+                } else if !id_candidates.is_empty() {
+                    format!(
+                        "no supplied key for agreement signer '{}' matches publicKeyHash",
+                        agent_id
+                    )
+                } else {
+                    format!("no key supplied for agreement signer '{}'", agent_id)
+                });
                 let error = entry_errors.join("; ");
                 errors.push(error.clone());
                 signature_results.push(json!({
@@ -997,6 +1071,14 @@ pub mod v2 {
                 }));
                 continue;
             };
+
+            let wire_alg = signature
+                .get("signingAlgorithm")
+                .and_then(Value::as_str)
+                .unwrap_or(algorithm.as_str());
+            if let Err(err) = verify_signature_policy_for_algorithm(document, algorithm, wire_alg) {
+                entry_errors.push(err.to_string());
+            }
 
             let mut context = json!({
                 "jacsId": document
@@ -1200,6 +1282,7 @@ pub mod v2 {
                     .into(),
             ));
         }
+        enforce_signature_policy_mutation_guard(previous, mutation)?;
         let mut resolved = previous.clone();
         apply_mutation(&mut resolved, mutation)?;
         append_link(&mut resolved, side)?;
@@ -1207,6 +1290,11 @@ pub mod v2 {
     }
 
     fn finalize_document(agent: &mut CoreAgent, doc: &mut Value) -> Result<(), CoreError> {
+        if parties_by_role(doc, "signer").is_empty() {
+            return Err(CoreError::AgreementFailed(
+                "agreement must include at least one signer party".into(),
+            ));
+        }
         update_agreement_hash(doc)?;
         let obj = doc
             .as_object_mut()
@@ -1358,23 +1446,21 @@ pub mod v2 {
             return true;
         }
 
-        let algorithm_set = |doc: &Value| {
-            doc.get("signaturePolicy")
-                .and_then(|p| p.get("requiredAlgorithms"))
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .map(ToString::to_string)
-                .collect::<HashSet<String>>()
+        let algorithm_set = |doc: &Value| -> Option<HashSet<String>> {
+            let policy = doc.get("signaturePolicy")?.as_object()?;
+            let arr = policy.get("requiredAlgorithms")?.as_array()?;
+            Some(
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(ToString::to_string)
+                    .collect::<HashSet<String>>(),
+            )
         };
-        let old_algorithms = algorithm_set(current_doc);
-        if !old_algorithms.is_empty() {
-            let new_algorithms = algorithm_set(&new_doc);
-            if new_algorithms.is_empty()
-                || (old_algorithms.is_subset(&new_algorithms)
-                    && new_algorithms.len() > old_algorithms.len())
-            {
+        if let Some(old_algorithms) = algorithm_set(current_doc) {
+            let Some(new_algorithms) = algorithm_set(&new_doc) else {
+                return true;
+            };
+            if !new_algorithms.is_subset(&old_algorithms) {
                 return true;
             }
         }
@@ -1453,7 +1539,13 @@ pub mod v2 {
         let notaries = unique_signature_agents(doc, "notary").len();
         // Quorum satisfaction concludes the agreement and wins over expiry, so a
         // concluded agreement is never retroactively downgraded to "expired".
-        if signers >= signer_needed && witnesses >= witness_needed && notaries >= notary_needed {
+        // At least one signer must be required so an agreement with zero signer
+        // parties cannot trivially compute "final".
+        if signer_needed > 0
+            && signers >= signer_needed
+            && witnesses >= witness_needed
+            && notaries >= notary_needed
+        {
             return "final".to_string();
         }
         // Not concluded: expiry / timeout move the agreement to "expired".

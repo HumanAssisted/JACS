@@ -15,7 +15,7 @@ use super::schema_map;
 // =============================================================================
 
 /// Parameters for re-encrypting the agent's private key.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ReencryptKeyParams {
     /// Current password for the private key.
     #[schemars(description = "Current password for the private key")]
@@ -26,6 +26,29 @@ pub struct ReencryptKeyParams {
         description = "New password. Must be at least 8 characters with uppercase, lowercase, digit, and special character."
     )]
     pub new_password: String,
+}
+
+impl std::fmt::Debug for ReencryptKeyParams {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReencryptKeyParams")
+            .field("old_password", &"[REDACTED]")
+            .field("new_password", &"[REDACTED]")
+            .finish()
+    }
+}
+
+impl Drop for ReencryptKeyParams {
+    fn drop(&mut self) {
+        for secret in [&mut self.old_password, &mut self.new_password] {
+            // SAFETY: writing 0x00 to every UTF-8 byte produces valid ASCII NULs.
+            unsafe {
+                for byte in secret.as_bytes_mut() {
+                    std::ptr::write_volatile(byte, 0);
+                }
+            }
+            secret.clear();
+        }
+    }
 }
 
 /// Result of re-encrypting the private key.
@@ -205,4 +228,27 @@ pub fn tools() -> Vec<Tool> {
             schema_map::<ExportAgentParams>(),
         ),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plat_m5_reencrypt_key_params_debug_redacts_passwords() {
+        let params = ReencryptKeyParams {
+            old_password: "OldSecretPassword!123".to_string(),
+            new_password: "NewSecretPassword!456".to_string(),
+        };
+        let dbg = format!("{params:?}");
+        assert!(
+            !dbg.contains("OldSecretPassword!123"),
+            "Debug leaked old_password: {dbg}"
+        );
+        assert!(
+            !dbg.contains("NewSecretPassword!456"),
+            "Debug leaked new_password: {dbg}"
+        );
+        assert!(dbg.contains("[REDACTED]"));
+    }
 }

@@ -420,6 +420,11 @@ pub fn verify_remote_a2a_binding(
         }
     }
 
+    if expected_compat_jwk.get("d").is_some() {
+        return Err(remote_binding_error(
+            "expected compatibility JWK must be public-only (contains private 'd' parameter)",
+        ));
+    }
     let binding_kid = required_str(binding, "/compatibilityKeyBinding/compatibilityKey/kid")?;
     let jwks_kid = required_str(expected_compat_jwk, "/kid")?;
     if binding_kid != jwks_kid {
@@ -459,6 +464,8 @@ pub fn verify_remote_a2a_binding(
     sec1.push(0x04);
     sec1.extend_from_slice(&x);
     sec1.extend_from_slice(&y);
+    p256::PublicKey::from_sec1_bytes(&sec1)
+        .map_err(|error| remote_binding_error(format!("invalid P-256 JWK curve point: {error}")))?;
     let computed_kid = crate::crypt::es256::rfc7638_thumbprint_p256(&sec1)?;
     if computed_kid != binding_kid {
         return Err(remote_binding_error(format!(
@@ -725,12 +732,35 @@ fn verify_compat_binding_ctx_internal(
     //    closed. "superseded" is the one deliberate, documented addition
     //    to the fixed reason label set.
     let keyring = crate::keystore::compat::read_keyring(key_directory)?;
-    if let Some(watermark) = keyring.last_binding_issued_at.as_deref()
-        && let Ok(watermark_at) = chrono::DateTime::parse_from_rfc3339(watermark)
-    {
+    if let Some(watermark) = keyring.last_binding_issued_at.as_deref() {
+        let watermark_at = match chrono::DateTime::parse_from_rfc3339(watermark) {
+            Ok(dt) => dt,
+            Err(e) => {
+                return fail(
+                    "superseded",
+                    format!(
+                        "stored keyring watermark '{watermark}' is not valid RFC 3339 ({e}); \
+                         cannot order binding against last-issued watermark — failing closed"
+                    ),
+                );
+            }
+        };
         let issued_at = body["issuedAt"].as_str().unwrap_or("");
         match chrono::DateTime::parse_from_rfc3339(issued_at) {
-            Ok(binding_at) if binding_at >= watermark_at => {}
+            Ok(binding_at) if binding_at > watermark_at => {}
+            Ok(binding_at) if binding_at == watermark_at => {
+                if let Some(expected_hash) = keyring.last_binding_hash.as_deref()
+                    && expected_hash != computed_hash
+                {
+                    return fail(
+                        "superseded",
+                        format!(
+                            "binding issuedAt {issued_at} ties watermark ({watermark}) but hash \
+                             '{computed_hash}' does not match recorded last binding hash '{expected_hash}'"
+                        ),
+                    );
+                }
+            }
             Ok(_) => {
                 return fail(
                     "superseded",

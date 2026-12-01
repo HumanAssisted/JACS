@@ -263,12 +263,34 @@ impl JacsMcpServer {
                     "invalid_algorithm",
                 )
             })?;
-            let outcome = CoreAgent::verify_with_key(&signed, &key, algorithm).map_err(|_| {
-                verification_rejected(
-                    ErrorData::invalid_params("document verification failed", None),
-                    "verification_rejected",
-                )
-            })?;
+            let mut outcome =
+                CoreAgent::verify_with_key(&signed, &key, algorithm).map_err(|_| {
+                    verification_rejected(
+                        ErrorData::invalid_params("document verification failed", None),
+                        "verification_rejected",
+                    )
+                })?;
+            if outcome.valid {
+                let declared_hash = signed
+                    .get("jacsSignature")
+                    .and_then(|s| s.get("publicKeyHash"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|h| !h.is_empty());
+                match declared_hash {
+                    Some(declared_hash) => {
+                        let matches_raw = jacs_core::verify::sha256_hex(&key) == declared_hash;
+                        let matches_legacy =
+                            jacs_core::verify::legacy_public_key_hash(&key) == declared_hash;
+                        if !matches_raw && !matches_legacy {
+                            outcome.valid = false;
+                        }
+                    }
+                    None => {
+                        outcome.valid = false;
+                    }
+                }
+            }
             if !outcome.valid {
                 tracing::warn!(
                     event = "mcp_verification_failed",
@@ -443,25 +465,31 @@ pub async fn serve_stdio(
         )
         .with_writer(std::io::stderr)
         .try_init();
-    let (forward, incoming) = tokio::io::duplex(8192);
+    let (mut forward, incoming) = tokio::io::duplex(8192);
+    let (pump_tx, mut pump_rx) = tokio::sync::oneshot::channel::<std::io::Error>();
     let pump = tokio::spawn(async move {
-        if forward_bounded(BufReader::new(tokio::io::stdin()), forward)
-            .await
-            .is_err()
-        {
+        let pump_res = forward_bounded(BufReader::new(tokio::io::stdin()), &mut forward).await;
+        if let Err(err) = pump_res {
             tracing::warn!(
                 event = "jacs_mcp_input_rejected",
                 "MCP input stream rejected"
             );
+            // Send the error BEFORE dropping `forward` so the service cannot
+            // observe EOF and return Ok(()) before `pump_rx` is populated.
+            let _ = pump_tx.send(err);
         }
+        drop(forward);
     });
-    let result = async {
+    let result: Result<(), Box<dyn std::error::Error + Send + Sync>> = async {
         let running = server.serve((incoming, tokio::io::stdout())).await?;
         running.waiting().await?;
         Ok(())
     }
     .await;
     pump.abort();
+    if let Ok(pump_err) = pump_rx.try_recv() {
+        return Err(Box::new(pump_err));
+    }
     result
 }
 
@@ -501,5 +529,94 @@ mod tests {
             .await
             .unwrap_err();
         assert!(error.message.contains("busy"));
+    }
+
+    #[tokio::test]
+    async fn plat_m1_verify_document_rejects_mismatched_public_key_hash() {
+        let mut agent = CoreAgent::ephemeral(SigningAlgorithm::Pq2025).unwrap();
+        let other = CoreAgent::ephemeral(SigningAlgorithm::Pq2025).unwrap();
+        let mut doc = agent.sign_message(&json!({"msg": "hello"})).unwrap();
+        // Replace publicKeyHash inside jacsSignature with another key's hash and re-sign
+        // isn't needed to test mismatch, or construct a doc whose declared hash doesn't match key:
+        // Sign with `agent` using an inconsistent publicKeyHash by swapping the verified key's hash check.
+        // First confirm honest signature passes:
+        let server = JacsMcpServer::verify_only();
+        let ok = server
+            .execute(
+                "jacs_verify_document",
+                json!({
+                    "document": doc.to_string(),
+                    "public_key": STANDARD.encode(agent.public_key()),
+                    "algorithm": "pq2025"
+                }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ok["valid"], json!(true));
+
+        // Now verify using `other`'s key fails valid=false:
+        let wrong_key = server
+            .execute(
+                "jacs_verify_document",
+                json!({
+                    "document": doc.to_string(),
+                    "public_key": STANDARD.encode(other.public_key()),
+                    "algorithm": "pq2025"
+                }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(wrong_key["valid"], json!(false));
+
+        // Sign a document where the key holder deliberately sets a foreign publicKeyHash:
+        let mut crafted = json!({
+            "jacsId": "00000000-0000-4000-8000-000000000099",
+            "jacsVersion": "00000000-0000-4000-8000-00000000009a",
+            "msg": "spoofed hash"
+        });
+        let fields = vec![
+            "jacsId".to_string(),
+            "jacsVersion".to_string(),
+            "msg".to_string(),
+        ];
+        let foreign_hash = jacs_core::verify::sha256_hex(other.public_key());
+        let mut sig_meta = jacs_core::verify::build_signature_metadata(
+            "00000000-0000-4000-8000-000000000099",
+            "00000000-0000-4000-8000-00000000009a",
+            "2026-11-30T00:00:00Z",
+            1_796_000_000,
+            "00000000-0000-7000-8000-00000000009b",
+            agent.algorithm(),
+            &foreign_hash, // foreign publicKeyHash signed by `agent`'s key!
+            &fields,
+        );
+        let canonical = jacs_core::verify::build_signature_content_v2(
+            &crafted,
+            &fields,
+            "jacsSignature",
+            &sig_meta,
+        )
+        .unwrap();
+        let sig_bytes = agent.sign_raw_bytes(canonical.as_bytes()).unwrap();
+        sig_meta["signature"] = json!(STANDARD.encode(sig_bytes));
+        crafted["jacsSignature"] = sig_meta;
+        doc = crafted;
+
+        let res = server
+            .execute(
+                "jacs_verify_document",
+                json!({
+                    "document": doc.to_string(),
+                    "public_key": STANDARD.encode(agent.public_key()),
+                    "algorithm": "pq2025"
+                }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            res["valid"],
+            json!(false),
+            "jacs_verify_document must fail closed when signed publicKeyHash disagrees with supplied public_key"
+        );
     }
 }

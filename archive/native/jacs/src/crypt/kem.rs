@@ -13,15 +13,18 @@ use aes_gcm::{
 use fips203::ml_kem_768;
 use fips203::traits::{Decaps, Encaps, KeyGen, SerDes};
 use hkdf::Hkdf;
-use rand::RngExt;
+use rand::TryRng as _;
+use rand::rngs::SysRng;
 use sha2::Sha256;
+use zeroize::Zeroizing;
 
 /// Generate ML-KEM-768 keypair
 /// Returns (private_key_bytes, public_key_bytes)
 pub fn generate_kem_keys() -> Result<(Vec<u8>, Vec<u8>), JacsError> {
     let (ek, dk) = ml_kem_768::KG::try_keygen()
         .map_err(|e| JacsError::CryptoError(format!("ML-KEM-768 key generation failed: {}", e)))?;
-    Ok((dk.into_bytes().to_vec(), ek.into_bytes().to_vec()))
+    let dk_bytes = Zeroizing::new(dk.into_bytes());
+    Ok((dk_bytes.to_vec(), ek.into_bytes().to_vec()))
 }
 
 /// Seal (encrypt) data to recipient's public key
@@ -50,18 +53,21 @@ pub fn seal(
         .try_encaps()
         .map_err(|e| JacsError::CryptoError(format!("ML-KEM-768 encapsulation failed: {}", e)))?;
 
-    // KDF: shared secret -> AES key
-    let hk = Hkdf::<Sha256>::new(None, &ss.into_bytes());
-    let mut aead_key = [0u8; AES_256_KEY_SIZE];
-    hk.expand(HKDF_INFO_JACS_PQ2025_AEAD, &mut aead_key)
+    // KDF: shared secret -> AES key (zeroized on drop)
+    let ss_bytes = Zeroizing::new(ss.into_bytes());
+    let hk = Hkdf::<Sha256>::new(None, ss_bytes.as_slice());
+    let mut aead_key = Zeroizing::new([0u8; AES_256_KEY_SIZE]);
+    hk.expand(HKDF_INFO_JACS_PQ2025_AEAD, aead_key.as_mut_slice())
         .map_err(|e| format!("HKDF key derivation failed during ML-KEM-768 seal: {}", e))?;
 
     // AEAD encrypt
-    let cipher = Aes256Gcm::new_from_slice(&aead_key).map_err(|e| {
+    let cipher = Aes256Gcm::new_from_slice(aead_key.as_slice()).map_err(|e| {
         JacsError::CryptoError(format!("AES-GCM cipher initialization failed: {}", e))
     })?;
     let mut nonce_bytes = [0u8; AES_GCM_NONCE_SIZE];
-    rand::rng().fill(&mut nonce_bytes);
+    SysRng
+        .try_fill_bytes(&mut nonce_bytes)
+        .map_err(|e| JacsError::CryptoError(format!("OS RNG failure generating KEM nonce: {e}")))?;
     let ciphertext = cipher
         .encrypt(
             &Nonce::from(nonce_bytes),
@@ -83,15 +89,16 @@ pub fn open(
     nonce: &[u8; AES_GCM_NONCE_SIZE],
     aead_ct: &[u8],
 ) -> Result<Vec<u8>, JacsError> {
-    // Convert slices to fixed-size arrays
-    let dk_array: [u8; ML_KEM_768_DECAPS_KEY_SIZE] = private_key.try_into().map_err(|_| {
-        format!(
-            "Invalid decapsulation key length for ML-KEM-768: expected {} bytes, got {} bytes",
-            ML_KEM_768_DECAPS_KEY_SIZE,
-            private_key.len()
-        )
-    })?;
-    let dk = ml_kem_768::DecapsKey::try_from_bytes(dk_array).map_err(|e| {
+    // Convert slices to fixed-size arrays (zeroizing serialized decapsulation key)
+    let dk_array: Zeroizing<[u8; ML_KEM_768_DECAPS_KEY_SIZE]> =
+        Zeroizing::new(private_key.try_into().map_err(|_| {
+            format!(
+                "Invalid decapsulation key length for ML-KEM-768: expected {} bytes, got {} bytes",
+                ML_KEM_768_DECAPS_KEY_SIZE,
+                private_key.len()
+            )
+        })?);
+    let dk = ml_kem_768::DecapsKey::try_from_bytes(*dk_array).map_err(|e| {
         JacsError::CryptoError(format!(
             "ML-KEM-768 decapsulation key deserialization failed: {}",
             e
@@ -116,14 +123,15 @@ pub fn open(
         .try_decaps(&ct)
         .map_err(|e| JacsError::CryptoError(format!("ML-KEM-768 decapsulation failed: {}", e)))?;
 
-    // KDF
-    let hk = Hkdf::<Sha256>::new(None, &ss.into_bytes());
-    let mut aead_key = [0u8; AES_256_KEY_SIZE];
-    hk.expand(HKDF_INFO_JACS_PQ2025_AEAD, &mut aead_key)
+    // KDF (zeroized on drop)
+    let ss_bytes = Zeroizing::new(ss.into_bytes());
+    let hk = Hkdf::<Sha256>::new(None, ss_bytes.as_slice());
+    let mut aead_key = Zeroizing::new([0u8; AES_256_KEY_SIZE]);
+    hk.expand(HKDF_INFO_JACS_PQ2025_AEAD, aead_key.as_mut_slice())
         .map_err(|e| format!("HKDF key derivation failed during ML-KEM-768 open: {}", e))?;
 
     // AEAD decrypt
-    let cipher = Aes256Gcm::new_from_slice(&aead_key).map_err(|e| {
+    let cipher = Aes256Gcm::new_from_slice(aead_key.as_slice()).map_err(|e| {
         JacsError::CryptoError(format!("AES-GCM cipher initialization failed: {}", e))
     })?;
     let plaintext = cipher

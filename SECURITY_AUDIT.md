@@ -1,6 +1,6 @@
 # Portable workspace security scope
 
-The active root lock covers jacs-core, jacs-wasm, jacs-mobile, jacs-mcp and jacs-cli. It contains no legacy native JACS, database backend, email, keyring or HTTP transport integration. The root cargo-deny policy has no advisory ignores or proprietary license exceptions. Generated THIRD-PARTY-NOTICES derives from this active graph.
+The active root lock covers jacs-core, jacs-wasm, jacs-mobile, jacs-mcp and jacs-cli. It contains no legacy native JACS, database backend, email, keyring or HTTP transport integration. The root cargo-deny policy has no proprietary license exceptions and ignores only the dated, parent-bound unmaintained `chrono` maintenance advisory (`RUSTSEC-2026-0543`, recorded in `archive/native/SECURITY_AUDIT.md` and enforced by `scripts/check-security-exceptions.py`). Generated THIRD-PARTY-NOTICES derives from this active graph.
 
 The 2026-10-27 dependency review updated the vulnerable cryptography helpers to
 `crypto-bigint 0.7.10` and `ctutils 0.4.6`. Root `cargo audit` and all-feature

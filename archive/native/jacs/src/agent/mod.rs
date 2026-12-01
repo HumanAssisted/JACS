@@ -418,8 +418,8 @@ pub struct Agent {
     key_store: Option<Box<dyn KeyStore>>,
     /// true for ephemeral agents (in-memory keys, no AES encryption)
     ephemeral: bool,
-    /// control DNS strictness for public key verification
-    dns_strict: bool,
+    /// control DNS strictness for public key verification (None inherits config.jacs_dns_strict)
+    dns_strict: Option<bool>,
     /// whether DNS validation is enabled (None means derive from config/domain presence)
     dns_validate_enabled: Option<bool>,
     /// whether DNS validation is required (must have domain and successful DNS check)
@@ -429,8 +429,8 @@ pub struct Agent {
     key_paths: Option<KeyPaths>,
     /// Agent-scoped private key password. When `Some`, `resolve_private_key_password`
     /// returns this immediately without touching env/jenv. Enables safe concurrent
-    /// multi-agent usage.
-    password: Option<String>,
+    /// multi-agent usage; zeroized automatically on drop.
+    password: Option<zeroize::Zeroizing<String>>,
     /// TEST-ONLY compatibility fixture mode. It models a pre-compat-key
     /// Ed25519 identity; normal public creation also supports Ed25519 but
     /// follows the current keyring/bootstrap behavior.
@@ -497,7 +497,7 @@ impl Agent {
             private_key: None,
             key_store: None,
             ephemeral: false,
-            dns_strict: false,
+            dns_strict: None,
             dns_validate_enabled: None,
             dns_required: None,
             key_paths,
@@ -632,7 +632,7 @@ impl Agent {
             && let Some(path) = config_source_path.as_deref()
         {
             let mut agent = Self::new("v1", "v1", "v1")?;
-            agent.password = password.map(String::from);
+            agent.password = password.map(|p| zeroize::Zeroizing::new(String::from(p)));
             agent.apply_preflighted_config_and_load(
                 config,
                 "Agent::from_config",
@@ -682,11 +682,11 @@ impl Agent {
             private_key: None,
             key_store: None,
             ephemeral: false,
-            dns_strict: false,
+            dns_strict: None,
             dns_validate_enabled: None,
             dns_required: None,
             key_paths: None,
-            password: password.map(String::from),
+            password: password.map(|p| zeroize::Zeroizing::new(String::from(p))),
             legacy_ed25519_keygen_for_fixtures: false,
             #[cfg(feature = "attestation")]
             adapters: crate::attestation::adapters::default_adapters(),
@@ -803,7 +803,7 @@ impl Agent {
             private_key: None,
             key_store: None,
             ephemeral: false,
-            dns_strict: false,
+            dns_strict: None,
             dns_validate_enabled: None,
             dns_required: None,
             key_paths: None,
@@ -1026,7 +1026,7 @@ impl Agent {
             key_algorithm: None,
             key_store: Some(Box::new(key_store)),
             ephemeral: true,
-            dns_strict: false,
+            dns_strict: None,
             dns_validate_enabled: None,
             dns_required: None,
             key_paths: None,
@@ -1110,27 +1110,44 @@ impl Agent {
 
     /// Get the agent-scoped password, if set.
     pub fn password(&self) -> Option<&str> {
-        self.password.as_deref()
+        self.password.as_deref().map(String::as_str)
     }
 
-    /// Set the agent-scoped password.
+    /// Set the agent-scoped password (stored in a zeroizing buffer).
     pub fn set_password(&mut self, password: Option<String>) {
+        self.password = password.map(zeroize::Zeroizing::new);
+    }
+
+    /// Set the agent-scoped password directly from an owned zeroizing string.
+    pub fn set_password_zeroizing(&mut self, password: Option<zeroize::Zeroizing<String>>) {
         self.password = password;
+    }
+
+    /// Set the agent-scoped password directly from UTF-8 secret bytes without
+    /// requiring callers to construct an unzeroized `String`.
+    pub fn set_password_bytes(&mut self, password: Option<&[u8]>) -> Result<(), JacsError> {
+        self.password = match password {
+            Some(bytes) => {
+                let s = std::str::from_utf8(bytes).map_err(|_| {
+                    JacsError::ValidationError("Private key password must be valid UTF-8".into())
+                })?;
+                Some(zeroize::Zeroizing::new(s.to_owned()))
+            }
+            None => None,
+        };
+        Ok(())
     }
 
     /// Resolve the private key password using the agent-scoped password if available,
     /// falling back to env/jenv/keychain.
     pub fn resolve_password(&self) -> Result<String, JacsError> {
-        crate::crypt::aes_encrypt::resolve_private_key_password(
-            self.password.as_deref(),
-            self.id.as_deref(),
-        )
+        crate::crypt::aes_encrypt::resolve_private_key_password(self.password(), self.id.as_deref())
     }
 
     /// Build an `FsEncryptedStore` from the agent's `key_paths` and `password`.
     pub fn build_fs_store(&self) -> Result<FsEncryptedStore, JacsError> {
         match self.key_paths.as_ref() {
-            Some(paths) => Ok(FsEncryptedStore::with_password(
+            Some(paths) => Ok(FsEncryptedStore::with_zeroizing_password(
                 paths.clone(),
                 self.password.clone(),
             )),
@@ -1144,21 +1161,22 @@ impl Agent {
 
     pub(crate) fn key_discovery_dns_strict(&self) -> bool {
         self.dns_strict
-            || self
-                .config
-                .as_ref()
-                .and_then(|config| *config.jacs_dns_strict())
-                .unwrap_or(false)
+            .or_else(|| {
+                self.config
+                    .as_ref()
+                    .and_then(|config| *config.jacs_dns_strict())
+            })
+            .unwrap_or(false)
     }
 
     pub fn set_dns_strict(&mut self, strict: bool) {
-        self.dns_strict = strict;
+        self.dns_strict = Some(strict);
     }
 
     pub fn set_dns_validate(&mut self, enabled: bool) {
         self.dns_validate_enabled = Some(enabled);
         if !enabled {
-            self.dns_strict = false;
+            self.dns_strict = Some(false);
         }
     }
     pub fn set_dns_required(&mut self, required: bool) {
@@ -2517,7 +2535,7 @@ impl Agent {
         key_algorithm: &str,
     ) -> Result<(), JacsError> {
         let resolved_pw = crate::crypt::aes_encrypt::resolve_private_key_password(
-            self.password.as_deref(),
+            self.password(),
             self.id.as_deref(),
         )?;
         let private_key_encrypted = crate::crypt::aes_encrypt::encrypt_private_key_with_password(
@@ -2815,35 +2833,66 @@ impl Agent {
                     .dns_validate_enabled
                     .or_else(|| self.config.as_ref().and_then(|c| *c.jacs_dns_validate()))
                     .unwrap_or(self_signed && domain_present);
-                let strict = self.dns_strict;
+                let strict = self.key_discovery_dns_strict();
                 let required = self
                     .dns_required
                     .or_else(|| self.config.as_ref().and_then(|c| *c.jacs_dns_required()))
-                    .unwrap_or(self_signed && domain_present);
+                    .unwrap_or(self_signed && domain_present)
+                    || strict;
                 (validate, strict, required)
             }
         };
 
-        if validate && domain_present {
-            if let (Some(domain), Some(agent_id_for_dns)) = (maybe_domain, maybe_agent_id) {
-                // Allow embedded fallback only if not required
-                let embedded = if required {
-                    None
+        if required || (validate && domain_present) {
+            if let Some(agent_id_for_dns) = maybe_agent_id {
+                let authorized_domains = if self_signed {
+                    maybe_domain
+                        .map(|d| vec![d.to_string()])
+                        .unwrap_or_default()
                 } else {
-                    Some(&public_key_hash)
+                    crate::key_resolution::select_dns_verification_domains(maybe_domain)?
                 };
-                if let Err(e) = verify_pubkey_via_dns_or_embedded(
-                    &public_key,
-                    agent_id_for_dns,
-                    Some(domain),
-                    embedded.map(|s| s.as_str()),
-                    strict,
-                ) {
-                    error!("public key identity check failed: {}", e);
-                    return Err(e);
+                if authorized_domains.is_empty() {
+                    if required {
+                        return Err(
+                            "DNS validation failed: domain required but not configured or excluded by publisher policy"
+                                .into(),
+                        );
+                    }
+                } else {
+                    // Allow embedded fallback only if not required
+                    let embedded = if required {
+                        None
+                    } else {
+                        Some(&public_key_hash)
+                    };
+                    let mut last_err = None;
+                    let mut verified = false;
+                    for domain in &authorized_domains {
+                        match verify_pubkey_via_dns_or_embedded(
+                            &public_key,
+                            agent_id_for_dns,
+                            Some(domain.as_str()),
+                            embedded.map(|s| s.as_str()),
+                            strict,
+                        ) {
+                            Ok(()) => {
+                                verified = true;
+                                break;
+                            }
+                            Err(e) => last_err = Some(e),
+                        }
+                    }
+                    if !verified {
+                        let err = last_err.unwrap_or_else(|| JacsError::DnsRecordMissing {
+                            domain: authorized_domains[0].clone(),
+                        });
+                        error!("public key identity check failed: {}", err);
+                        return Err(err);
+                    }
                 }
             } else if required {
-                return Err("DNS validation failed: domain required but not configured".into());
+                return Err("DNS validation failed: signer agent ID required but missing".into());
             }
         }
 
@@ -4172,7 +4221,7 @@ impl AgentBuilder {
             private_key: None,
             key_store: None,
             ephemeral: false,
-            dns_strict: self.dns_strict.unwrap_or(false),
+            dns_strict: self.dns_strict,
             dns_validate_enabled: self.dns_validate,
             dns_required: self.dns_required,
             key_paths,
@@ -4359,7 +4408,7 @@ mod builder_tests {
             .expect("Should build with DNS settings");
 
         // Verify DNS settings were applied
-        assert!(agent.dns_strict);
+        assert_eq!(agent.dns_strict, Some(true));
         assert_eq!(agent.dns_validate_enabled, Some(true));
         assert_eq!(agent.dns_required, Some(false));
     }
@@ -4395,8 +4444,33 @@ mod builder_tests {
     #[test]
     fn test_agent_builder_method_exists() {
         // Verify Agent::builder() returns an AgentBuilder
-        let builder = Agent::builder();
+        let builder = AgentBuilder::new();
         assert!(builder.agent_version.is_none());
+    }
+
+    #[test]
+    fn id_h4_dns_strict_inherits_config_and_allows_explicit_false_override() {
+        let config: Config = serde_json::from_value(serde_json::json!({
+            "jacs_data_directory": "data",
+            "jacs_key_directory": "keys",
+            "jacs_dns_strict": true,
+            "jacs_dns_validate": true,
+            "jacs_dns_required": true
+        }))
+        .expect("config");
+        let mut agent = Agent::builder()
+            .config(config)
+            .build()
+            .expect("build with config");
+        assert!(
+            agent.key_discovery_dns_strict(),
+            "unset runtime dns_strict must inherit config.jacs_dns_strict=true"
+        );
+        agent.set_dns_strict(false);
+        assert!(
+            !agent.key_discovery_dns_strict(),
+            "explicit set_dns_strict(false) must override persisted config"
+        );
     }
 
     #[test]

@@ -231,7 +231,16 @@ pub fn verify_document(
             |e| CoreError::MalformedDocument(format!("invalid base64 signature: {}", e)),
         )?;
 
-    let fields = sig_obj
+    if let Some(version) = sig_obj.get(SIGNATURE_CONTENT_VERSION_FIELDNAME) {
+        if version.as_str() != Some(SIGNATURE_CONTENT_VERSION_V2) {
+            return Err(CoreError::MalformedDocument(format!(
+                "'{}.{}' must be '{}'",
+                placement_key, SIGNATURE_CONTENT_VERSION_FIELDNAME, SIGNATURE_CONTENT_VERSION_V2
+            )));
+        }
+    }
+
+    let fields_arr = sig_obj
         .get("fields")
         .and_then(|v| v.as_array())
         .ok_or_else(|| {
@@ -239,10 +248,24 @@ pub fn verify_document(
                 "'{}.fields' missing or not an array",
                 placement_key
             ))
-        })?
-        .iter()
-        .filter_map(|v| v.as_str().map(str::to_string))
-        .collect::<Vec<_>>();
+        })?;
+    let mut fields = Vec::with_capacity(fields_arr.len());
+    let mut seen_fields = std::collections::HashSet::with_capacity(fields_arr.len());
+    for entry in fields_arr {
+        let name = entry.as_str().ok_or_else(|| {
+            CoreError::MalformedDocument(format!(
+                "'{}.fields' entries must all be strings",
+                placement_key
+            ))
+        })?;
+        if !seen_fields.insert(name) {
+            return Err(CoreError::MalformedDocument(format!(
+                "'{}.fields' contains duplicate field '{}'",
+                placement_key, name
+            )));
+        }
+        fields.push(name.to_string());
+    }
 
     // SECURITY (SV-5): a v2 signature authenticates only the fields named in
     // `<placement>.fields`. `jacsSha256` is not itself signed, so an attacker can
@@ -258,7 +281,7 @@ pub fn verify_document(
         for key in obj.keys() {
             if key == placement_key
                 || JACS_IGNORE_FIELDS.contains(&key.as_str())
-                || fields.iter().any(|f| f == key)
+                || seen_fields.contains(key.as_str())
             {
                 continue;
             }
@@ -273,6 +296,22 @@ pub fn verify_document(
     // bytes are identical to what the signer produced (PRD §4.5).
     let canonical = build_signature_content_v2(signed, &fields, placement_key, sig_obj)?;
 
+    // Project `outcome.data` strictly to authenticated fields plus the verified
+    // `placement_key` metadata object. Unsigned reserved sibling fields (such as
+    // `jacsAgreement`, `jacsRegistration`, and unverified `jacsSha256`) are
+    // omitted so attacker-controlled values never appear in authenticated data.
+    let authenticated_data = if let Some(obj) = signed.as_object() {
+        let mut projected = Map::with_capacity(seen_fields.len() + 1);
+        for (key, value) in obj {
+            if key == placement_key || seen_fields.contains(key.as_str()) {
+                projected.insert(key.clone(), value.clone());
+            }
+        }
+        Value::Object(projected)
+    } else {
+        signed.clone()
+    };
+
     let mut outcome = VerificationOutcome {
         valid: false,
         signer_id: sig_obj
@@ -285,7 +324,7 @@ pub fn verify_document(
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string(),
-        data: signed.clone(),
+        data: authenticated_data,
         errors: Vec::new(),
     };
 

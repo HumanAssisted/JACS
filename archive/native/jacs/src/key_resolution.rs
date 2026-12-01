@@ -321,6 +321,53 @@ fn resolve_with_transport(
     Err(last_error)
 }
 
+/// Select authorized DNS publisher domains for a foreign verification check,
+/// applying the exact same `JACS_DNS_KEY_DOMAINS`, `JACS_DNS_KEY_DOMAINS_ONLY`,
+/// and unsolicited private/single-label domain filters as key discovery.
+pub(crate) fn select_dns_verification_domains(
+    hint: Option<&str>,
+) -> Result<Vec<String>, JacsError> {
+    let mut domains: Vec<(String, bool)> = Vec::new();
+    let mut seen_domains = std::collections::HashSet::new();
+    let configured_only = std::env::var("JACS_DNS_KEY_DOMAINS_ONLY")
+        .ok()
+        .is_some_and(|v| v.eq_ignore_ascii_case("true") || v == "1");
+
+    if let Ok(configured) = std::env::var("JACS_DNS_KEY_DOMAINS") {
+        for d in configured
+            .split(',')
+            .map(str::trim)
+            .filter(|d| !d.is_empty())
+        {
+            let norm = d.trim_end_matches('.').to_ascii_lowercase();
+            if seen_domains.insert(norm) {
+                domains.push((d.to_string(), true));
+            }
+        }
+    }
+    if let Some(hint) = hint
+        && !configured_only
+    {
+        let norm = hint.trim().trim_end_matches('.').to_ascii_lowercase();
+        if !norm.is_empty() && seen_domains.insert(norm) {
+            domains.push((hint.to_string(), false));
+        }
+    }
+
+    let mut authorized = Vec::with_capacity(domains.len());
+    for (domain, explicitly_trusted_publisher) in domains.into_iter().take(16) {
+        let base = validated_domain_origin(&domain)?;
+        let host = base.host_str().unwrap_or_default();
+        if !explicitly_trusted_publisher && is_unsolicited_private_or_single_label_domain(host) {
+            return Err(JacsError::ValidationError(
+                "Unsolicited agentDomain must be a public multi-label DNS domain".into(),
+            ));
+        }
+        authorized.push(host.to_string());
+    }
+    Ok(authorized)
+}
+
 fn resolve_dns(
     agent: &Agent,
     request: &Request<'_>,
@@ -335,26 +382,45 @@ fn resolve_dns(
     let strict = request
         .dns_strict
         .unwrap_or(agent.key_discovery_dns_strict());
-    let mut domains = request
-        .domain
-        .map(str::to_string)
-        .into_iter()
-        .collect::<Vec<_>>();
+    let mut domains: Vec<(String, bool)> = Vec::new();
+    let mut seen_domains = std::collections::HashSet::new();
+    let configured_only = std::env::var("JACS_DNS_KEY_DOMAINS_ONLY")
+        .ok()
+        .is_some_and(|v| v.eq_ignore_ascii_case("true") || v == "1");
+
     if !request.explicit_domain_only
         && let Ok(configured) = std::env::var("JACS_DNS_KEY_DOMAINS")
     {
-        domains.extend(
-            configured
-                .split(',')
-                .map(str::trim)
-                .filter(|d| !d.is_empty())
-                .map(str::to_string),
-        );
+        for d in configured
+            .split(',')
+            .map(str::trim)
+            .filter(|d| !d.is_empty())
+        {
+            let norm = d.trim_end_matches('.').to_ascii_lowercase();
+            if seen_domains.insert(norm) {
+                domains.push((d.to_string(), true));
+            }
+        }
+    }
+    if let Some(hint) = request.domain {
+        if request.explicit_domain_only || !configured_only {
+            let norm = hint.trim().trim_end_matches('.').to_ascii_lowercase();
+            if seen_domains.insert(norm) {
+                domains.push((hint.to_string(), request.explicit_domain_only));
+            }
+        }
     }
     let mut contradiction = None;
     let mut attempts = 0;
-    for domain in domains.into_iter().take(16) {
+    for (domain, explicitly_trusted_publisher) in domains.into_iter().take(16) {
         let base = validated_domain_origin(&domain)?;
+        if !explicitly_trusted_publisher
+            && is_unsolicited_private_or_single_label_domain(base.host_str().unwrap_or_default())
+        {
+            return Err(JacsError::ValidationError(
+                "Unsolicited agentDomain must be a public multi-label DNS domain".into(),
+            ));
+        }
         let records = match transport.dns(base.host_str().unwrap(), request.id, strict) {
             Ok(records) => records
                 .into_iter()
@@ -453,6 +519,17 @@ fn validate_discovery_uri(
         return Ok(());
     }
     Err(JacsError::ValidationError("DNS URI must use the publisher origin or an explicitly configured registry's exact version endpoint".into()))
+}
+
+fn is_unsolicited_private_or_single_label_domain(host: &str) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    if !host.contains('.') || host == "localhost" {
+        return true;
+    }
+    matches!(
+        host.rsplit('.').next(),
+        Some("localhost" | "local" | "internal" | "arpa" | "localdomain" | "lan" | "intranet")
+    )
 }
 
 fn validated_domain_origin(domain: &str) -> Result<url::Url, JacsError> {
@@ -1077,5 +1154,79 @@ mod tests {
         response = valid;
         response["status"] = "revoked".into();
         assert!(crate::agent::loaders::decode_remote_key_response(&response).is_err());
+
+        // ID-L1: empty public_key_hash must fail closed rather than skip hash validation.
+        let mut empty_hash = serde_json::json!({
+            "public_key": pem,
+            "algorithm": "pq2025",
+            "public_key_hash": ""
+        });
+        assert!(
+            crate::agent::loaders::decode_remote_key_response(&empty_hash).is_err(),
+            "empty public_key_hash must be rejected"
+        );
+        empty_hash["public_key_hash"] = hash_public_key(&key()).into();
+        assert!(crate::agent::loaders::decode_remote_key_response(&empty_hash).is_ok());
+    }
+
+    #[test]
+    #[serial_test::serial(jacs_env)]
+    fn id_h3_rejects_unsolicited_private_domains_and_prefers_configured_publishers() {
+        struct Restore(Vec<(&'static str, Option<std::ffi::OsString>)>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                for (k, v) in self.0.drain(..) {
+                    unsafe {
+                        match v {
+                            Some(val) => std::env::set_var(k, val),
+                            None => std::env::remove_var(k),
+                        }
+                    }
+                }
+            }
+        }
+        let vars = ["JACS_DNS_KEY_DOMAINS", "JACS_DNS_KEY_DOMAINS_ONLY"];
+        let _restore = Restore(vars.iter().map(|k| (*k, std::env::var_os(k))).collect());
+        unsafe {
+            std::env::remove_var("JACS_DNS_KEY_DOMAINS");
+            std::env::remove_var("JACS_DNS_KEY_DOMAINS_ONLY");
+        }
+
+        // Unsolicited single-label, .local, and .internal hints must be rejected before DNS query.
+        for bad_hint in [
+            "intranet",
+            "printer.local",
+            "metadata.internal",
+            "localhost",
+        ] {
+            let mut doc = document(true);
+            doc["jacsSignature"]["agentDomain"] = bad_hint.into();
+            let req = Request::new(&doc).unwrap();
+            let tr = transport(vec![record(ID, &key())]);
+            assert!(
+                resolve_dns(&verifier(), &req, &tr).is_err(),
+                "unsolicited hint '{bad_hint}' must fail closed"
+            );
+            assert!(
+                tr.requests.borrow().is_empty(),
+                "unsolicited hint '{bad_hint}' must not trigger HTTP fetch"
+            );
+        }
+
+        // Configured publishers are tried BEFORE unsolicited hints, and JACS_DNS_KEY_DOMAINS_ONLY ignores hints.
+        unsafe {
+            std::env::set_var("JACS_DNS_KEY_DOMAINS", "publisher.example");
+            std::env::set_var("JACS_DNS_KEY_DOMAINS_ONLY", "true");
+        }
+        let mut doc = document(true);
+        doc["jacsSignature"]["agentDomain"] = "unsolicited.example".into();
+        let req = Request::new(&doc).unwrap();
+        let tr = transport(vec![record(ID, &key())]);
+        let resolved = resolve_dns(&verifier(), &req, &tr).expect("configured publisher succeeds");
+        assert_eq!(resolved.public_key, key());
+        assert_eq!(
+            *tr.requests.borrow(),
+            ["https://publisher.example/.well-known/jacs-pubkey.json"]
+        );
     }
 }

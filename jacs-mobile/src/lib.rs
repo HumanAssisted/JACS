@@ -248,21 +248,97 @@ impl Drop for CallbackSigner {
 }
 
 /// Stateful Rust handle. A nonblocking lock prevents callback re-entry deadlocks.
+/// `clear_pending` ensures `clear_secrets()` invalidates future secret operations
+/// immediately even under mutex contention and wipes the underlying signer as soon
+/// as any in-flight guard drops.
 #[derive(uniffi::Object)]
 pub struct MobileAgent {
     inner: Mutex<CoreAgent>,
+    clear_pending: std::sync::atomic::AtomicBool,
+}
+
+struct MobileAgentGuard<'a> {
+    guard: Option<MutexGuard<'a, CoreAgent>>,
+    agent: &'a MobileAgent,
+}
+
+impl std::ops::Deref for MobileAgentGuard<'_> {
+    type Target = CoreAgent;
+    fn deref(&self) -> &Self::Target {
+        self.guard.as_ref().expect("guard alive until drop")
+    }
+}
+
+impl std::ops::DerefMut for MobileAgentGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.guard.as_mut().expect("guard alive until drop")
+    }
+}
+
+impl Drop for MobileAgentGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(mut guard) = self.guard.take() {
+            if self
+                .agent
+                .clear_pending
+                .swap(false, std::sync::atomic::Ordering::SeqCst)
+            {
+                guard.clear_secrets();
+            }
+            drop(guard);
+        }
+        // Dekker SeqCst handoff: re-check after releasing `inner` so a concurrent
+        // `clear_secrets()` that raced with unlock can never leave secrets resident.
+        self.agent.drain_pending_clear();
+    }
 }
 
 impl MobileAgent {
     fn wrap(agent: CoreAgent) -> Arc<Self> {
         Arc::new(Self {
             inner: Mutex::new(agent),
+            clear_pending: std::sync::atomic::AtomicBool::new(false),
         })
     }
-    fn lock(&self) -> Result<MutexGuard<'_, CoreAgent>, MobileError> {
-        self.inner.try_lock().map_err(|error| match error {
+
+    fn drain_pending_clear(&self) {
+        while self.clear_pending.load(std::sync::atomic::Ordering::SeqCst) {
+            match self.inner.try_lock() {
+                Ok(mut agent) => {
+                    self.clear_pending
+                        .store(false, std::sync::atomic::Ordering::SeqCst);
+                    agent.clear_secrets();
+                    drop(agent);
+                }
+                Err(std::sync::TryLockError::Poisoned(poisoned)) => {
+                    self.clear_pending
+                        .store(false, std::sync::atomic::Ordering::SeqCst);
+                    poisoned.into_inner().clear_secrets();
+                    return;
+                }
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    // Another active holder (guard or drainer) owns `inner` and will
+                    // execute `drain_pending_clear()` after releasing the mutex.
+                    return;
+                }
+            }
+        }
+    }
+
+    fn lock(&self) -> Result<MobileAgentGuard<'_>, MobileError> {
+        let mut guard = self.inner.try_lock().map_err(|error| match error {
             std::sync::TryLockError::WouldBlock => MobileError::Busy,
             std::sync::TryLockError::Poisoned(_) => MobileError::Unavailable,
+        })?;
+        if self
+            .clear_pending
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            guard.clear_secrets();
+        }
+        Ok(MobileAgentGuard {
+            guard: Some(guard),
+            agent: self,
         })
     }
 }
@@ -553,8 +629,12 @@ impl MobileAgent {
 
     /// Relock the handle on background, logout and after transferring material.
     /// Verification and public metadata access remain available afterwards.
+    /// Always marks the handle cleared immediately so contended or poisoned
+    /// locks cannot leave secrets usable after eviction is requested.
     pub fn clear_secrets(&self) -> Result<(), MobileError> {
-        self.lock()?.clear_secrets();
+        self.clear_pending
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.drain_pending_clear();
         Ok(())
     }
 }
@@ -688,4 +768,32 @@ fn parse_json_bounded(json: &str, limit: usize) -> Result<Value, MobileError> {
         .into());
     }
     Ok(jacs_core::strict_json::parse_strict_json(json)?)
+}
+
+#[cfg(test)]
+mod security_tests {
+    use super::*;
+
+    #[test]
+    fn plat_m2_clear_secrets_wipes_even_when_lock_is_contended() {
+        let agent = MobileAgent::create_default().expect("create agent");
+        assert!(agent.is_unlocked().unwrap());
+
+        // Hold the inner guard to simulate an in-flight operation on another thread.
+        {
+            let _held = agent.lock().expect("acquire guard");
+            // Concurrent clear_secrets must succeed (setting clear_pending) rather than
+            // returning Busy and leaving secrets usable after the holder drops.
+            agent
+                .clear_secrets()
+                .expect("clear_secrets under contention");
+        }
+
+        // Once the in-flight guard drops, the signer must be wiped and signing must fail.
+        assert!(!agent.is_unlocked().unwrap());
+        let err = agent
+            .sign_message_json(r#"{"msg":"after clear"}"#.to_string())
+            .expect_err("signing after contended clear_secrets must fail");
+        assert!(matches!(err, MobileError::Core { ref code, .. } if code == "Locked"));
+    }
 }

@@ -814,6 +814,18 @@ fn validate_manifest(
         if !ids.insert(key.key_id.clone()) {
             return Err(invalid("canonical key occurs in multiple collections"));
         }
+        if crate::slh_dsa::is_slh_dsa_algorithm(&key.algorithm)
+            && key.purposes.iter().any(|purpose| {
+                !matches!(
+                    purpose,
+                    KeyPurpose::IdentityRoot | KeyPurpose::Recovery | KeyPurpose::AuthorityTime
+                )
+            })
+        {
+            return Err(invalid(
+                "SLH-DSA keys are restricted to cold control-plane purposes (identity_root, recovery, authority_time); delegate an operational key for documents, API requests, responses, agreements, or exports",
+            ));
+        }
     }
     for key in &manifest.keys {
         if key.algorithm == "es256"

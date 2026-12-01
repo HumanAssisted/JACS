@@ -131,32 +131,82 @@ fn err_to_js(err: LocalStoreError) -> JsError {
 /// PEM private block surfaces a `RefusedPayload` error immediately instead
 /// of silently persisting plaintext. The secret-leak walk test (PRD §5.4)
 /// exercises this contract.
+const PEM_PRIVATE_KEY_MARKERS: &[&str] = &[
+    PEM_PRIVATE_KEY_MARKER,
+    "BEGIN EC PRIVATE KEY",
+    "BEGIN RSA PRIVATE KEY",
+    "BEGIN OPENSSH PRIVATE KEY",
+    "BEGIN DSA PRIVATE KEY",
+];
+
+fn find_pem_private_key_marker(payload: &str) -> Option<&'static str> {
+    PEM_PRIVATE_KEY_MARKERS
+        .iter()
+        .copied()
+        .find(|marker| payload.contains(marker))
+}
+
+fn looks_like_der_private_key(bytes: &[u8]) -> bool {
+    // ASN.1 SEQUENCE (0x30) followed by length and INTEGER 0 or 1 (PKCS#8
+    // PrivateKeyInfo or SEC1 ECPrivateKey).
+    if bytes.len() < 16 || bytes[0] != 0x30 {
+        return false;
+    }
+    let header_len = if bytes[1] & 0x80 == 0 {
+        2
+    } else {
+        let len_octets = (bytes[1] & 0x7f) as usize;
+        if len_octets == 0 || len_octets > 4 || bytes.len() < 2 + len_octets + 3 {
+            return false;
+        }
+        2 + len_octets
+    };
+    bytes
+        .get(header_len..header_len + 3)
+        .is_some_and(|v| v == [0x02, 0x01, 0x00] || v == [0x02, 0x01, 0x01])
+}
+
 pub fn validate_no_plaintext_secrets(payload: &str) -> Result<(), LocalStoreError> {
-    if payload.contains(PEM_PRIVATE_KEY_MARKER) {
+    if let Some(marker) = find_pem_private_key_marker(payload) {
         return Err(LocalStoreError::RefusedPayload(format!(
             "payload contains '{}' — refusing to persist a PEM private key in localStorage",
-            PEM_PRIVATE_KEY_MARKER
+            marker
         )));
     }
-    // Recursive JSON walk for credential-shaped keys. We *only* walk
-    // payloads that parse as JSON; non-JSON falls through with just the
-    // PEM check above. The intent is defense-in-depth, not validation
-    // logic: a caller who serializes an object containing a `password`,
-    // `passphrase`, or `secret` field surfaces the error before anything
-    // touches localStorage.
-    if let Ok(value) = jacs_core::strict_json::parse_strict_json(payload)
-        && let Some(found) = find_credential_key(&value)
-    {
-        return Err(LocalStoreError::RefusedPayload(format!(
-            "payload contains a '{}' field at JSON path '{}' — refusing to persist what looks like a plaintext credential in localStorage",
-            found.matched_key, found.json_pointer
-        )));
+    let trimmed = payload.trim_start();
+    let looks_json = trimmed.starts_with('{') || trimmed.starts_with('[');
+    match jacs_core::strict_json::parse_strict_json(payload) {
+        Ok(value) => {
+            if let Some(found) = find_credential_key(&value) {
+                return Err(LocalStoreError::RefusedPayload(format!(
+                    "payload contains a '{}' field at JSON path '{}' — refusing to persist what looks like a plaintext credential in localStorage",
+                    found.matched_key, found.json_pointer
+                )));
+            }
+        }
+        Err(err) if looks_json => {
+            return Err(LocalStoreError::RefusedPayload(format!(
+                "refusing to persist malformed or duplicate-key JSON payload in localStorage: {}",
+                err
+            )));
+        }
+        Err(_) => {}
     }
     Ok(())
 }
 
 /// JSON keys we treat as credential-shaped (case-insensitive match).
-const CREDENTIAL_KEY_NAMES: &[&str] = &["password", "passphrase", "secret"];
+const CREDENTIAL_KEY_NAMES: &[&str] = &[
+    "password",
+    "passphrase",
+    "secret",
+    "privatekey",
+    "private_key",
+    "recoverycode",
+    "recovery_code",
+    "transfercode",
+    "transfer_code",
+];
 
 /// Result of a credential-key walk — the key name we matched and the
 /// JSON Pointer (RFC 6901) of where we found it.
@@ -174,6 +224,14 @@ fn find_credential_key(value: &serde_json::Value) -> Option<CredentialMatch> {
 fn walk(value: &serde_json::Value, pointer: String) -> Option<CredentialMatch> {
     match value {
         serde_json::Value::Object(map) => {
+            if map.get("code").and_then(|v| v.as_str()).is_some()
+                && (map.contains_key("materialJson") || map.contains_key("material_json"))
+            {
+                return Some(CredentialMatch {
+                    matched_key: "code".to_string(),
+                    json_pointer: format!("{}/code", pointer),
+                });
+            }
             for (key, child) in map {
                 if CREDENTIAL_KEY_NAMES
                     .iter()
@@ -270,66 +328,79 @@ pub fn validate_encrypted_material_shape(payload: &str) -> Result<(), LocalStore
     is_recognized_envelope(enc)
 }
 
-/// Sniff `value` and return `Ok(())` if it looks like a V2 JSON envelope
-/// or a long-enough PBKDF2 raw-binary envelope; otherwise return
-/// `RefusedPayload`.
+/// Validate that `decoded` is a strict V2 JSON encrypted private-key envelope
+/// accepted by `jacs-core` (enforcing `jacsEncryptedPrivateKeyVersion == 2`,
+/// `AES-256-GCM`, and Argon2id KDF parameter bounds). Raw binary blobs,
+/// raw private keys (including 32B Ed25519, 64B/128B SLH-DSA, 4896B ML-DSA-87),
+/// ASN.1 DER keys, and PEM private keys are rejected outright.
+fn validate_decoded_envelope_bytes(decoded: &[u8]) -> Result<(), LocalStoreError> {
+    if decoded.len() < MIN_PBKDF2_ENVELOPE_BYTES {
+        return Err(LocalStoreError::RefusedPayload(format!(
+            "'encrypted_private_key' decoded to {} bytes — below the {}-byte minimum for an encrypted envelope",
+            decoded.len(),
+            MIN_PBKDF2_ENVELOPE_BYTES
+        )));
+    }
+    if looks_like_der_private_key(decoded) {
+        return Err(LocalStoreError::RefusedPayload(
+            "'encrypted_private_key' looks like an unencrypted ASN.1 DER private key".into(),
+        ));
+    }
+    let text = std::str::from_utf8(decoded).map_err(|_| {
+        LocalStoreError::RefusedPayload(
+            "'encrypted_private_key' must be a valid V2 JSON encrypted envelope (refusing unauthenticated binary bytes)"
+                .into(),
+        )
+    })?;
+    if find_pem_private_key_marker(text).is_some() {
+        return Err(LocalStoreError::RefusedPayload(
+            "'encrypted_private_key' decodes to a plaintext PEM private key".into(),
+        ));
+    }
+    jacs_core::envelope::validate_encrypted_private_key(decoded).map_err(|e| {
+        LocalStoreError::RefusedPayload(format!(
+            "'encrypted_private_key' failed V2 envelope validation: {}",
+            e
+        ))
+    })
+}
+
 fn is_recognized_envelope(value: &serde_json::Value) -> Result<(), LocalStoreError> {
     match value {
-        // V2 JSON envelope — match `{"jacsEncryptedPrivateKeyVersion": 2, ...}`.
-        serde_json::Value::Object(map) => {
-            if map.get("jacsEncryptedPrivateKeyVersion")
-                .and_then(|v| v.as_u64())
-                == Some(2)
-                && map.contains_key("ciphertext")
-                && map.contains_key("salt")
-                && map.contains_key("nonce")
-            {
-                Ok(())
-            } else {
-                Err(LocalStoreError::RefusedPayload(
-                    "'encrypted_private_key' object does not match the V2 JSON envelope shape \
-                     (need `jacsEncryptedPrivateKeyVersion: 2` + `ciphertext` + `salt` + `nonce`)"
-                        .into(),
+        // V2 JSON envelope — must pass full `jacs-core` validation (version 2,
+        // AES-256-GCM, bounded Argon2id `kdf`, salt, nonce, ciphertext).
+        serde_json::Value::Object(_) => {
+            let bytes = serde_json::to_vec(value).map_err(|e| {
+                LocalStoreError::RefusedPayload(format!("serialize V2 envelope: {}", e))
+            })?;
+            jacs_core::envelope::validate_encrypted_private_key(&bytes).map_err(|e| {
+                LocalStoreError::RefusedPayload(format!(
+                    "'encrypted_private_key' failed V2 envelope validation: {}",
+                    e
                 ))
-            }
+            })
         }
-        // Legacy PBKDF2 raw-binary envelope — base64 string that decodes
-        // to enough bytes for salt+nonce+ciphertext. A bare 32-byte raw
-        // key (base64 length 44) does not decode to ≥ 44 bytes, so this
-        // rejects it. A base64 of 32 raw bytes is 44 chars → decodes to
-        // 32 bytes → < MIN_PBKDF2_ENVELOPE_BYTES → refused.
         serde_json::Value::Array(arr) => {
-            // Allow an integer-array encoding too (some serializers emit
-            // [u8] as JSON arrays). Same threshold applies.
-            if arr.len() >= MIN_PBKDF2_ENVELOPE_BYTES
-                && arr.iter().all(|v| v.as_u64().is_some_and(|n| n <= 255))
-            {
-                Ok(())
-            } else {
-                Err(LocalStoreError::RefusedPayload(format!(
-                    "'encrypted_private_key' byte-array length {} is below the {}-byte minimum for a PBKDF2 envelope (salt+nonce+ciphertext+tag)",
-                    arr.len(),
-                    MIN_PBKDF2_ENVELOPE_BYTES
-                )))
+            let mut decoded = Vec::with_capacity(arr.len());
+            for v in arr {
+                let Some(byte) = v.as_u64().and_then(|n| u8::try_from(n).ok()) else {
+                    return Err(LocalStoreError::RefusedPayload(
+                        "'encrypted_private_key' byte-array contains non-byte entry".into(),
+                    ));
+                };
+                decoded.push(byte);
             }
+            validate_decoded_envelope_bytes(&decoded)
         }
         serde_json::Value::String(s) => {
-            // Base64-shaped string. Decode and require at least the
-            // PBKDF2 envelope minimum to rule out raw 32-byte keys.
             use base64::Engine;
-            // Reject obvious raw-key sizes outright (44 chars = 32 raw
-            // bytes ed25519; well under MAX_RAW_KEY_BASE64_LEN). This is
-            // a cheap pre-decode check that avoids spending CPU on
-            // decoding garbage.
             if s.len() <= MAX_RAW_KEY_BASE64_LEN {
                 return Err(LocalStoreError::RefusedPayload(format!(
-                    "'encrypted_private_key' base64 string length {} is too short to be a PBKDF2 envelope (looks like a raw key)",
+                    "'encrypted_private_key' base64 string length {} is too short to be an encrypted envelope (looks like a raw key)",
                     s.len()
                 )));
             }
-            // Try standard base64 first, then url-safe. We only care
-            // about the byte count, not the contents.
-            let decoded_len = base64::engine::general_purpose::STANDARD
+            let decoded = base64::engine::general_purpose::STANDARD
                 .decode(s.as_bytes())
                 .or_else(|_| {
                     base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(s.as_bytes())
@@ -339,19 +410,11 @@ fn is_recognized_envelope(value: &serde_json::Value) -> Result<(), LocalStoreErr
                         "'encrypted_private_key' is not valid base64: {}",
                         e
                     ))
-                })?
-                .len();
-            if decoded_len >= MIN_PBKDF2_ENVELOPE_BYTES {
-                Ok(())
-            } else {
-                Err(LocalStoreError::RefusedPayload(format!(
-                    "'encrypted_private_key' base64 decodes to {} bytes — below the {}-byte minimum for a PBKDF2 envelope",
-                    decoded_len, MIN_PBKDF2_ENVELOPE_BYTES
-                )))
-            }
+                })?;
+            validate_decoded_envelope_bytes(&decoded)
         }
         _ => Err(LocalStoreError::RefusedPayload(
-            "'encrypted_private_key' must be a V2 JSON envelope object, a PBKDF2 base64 string, or a PBKDF2 byte array"
+            "'encrypted_private_key' must be a valid V2 JSON encrypted envelope (object, base64, or byte array)"
                 .into(),
         )),
     }
@@ -900,20 +963,19 @@ mod tests {
         // matches the on-disk shape produced by jacs-core
         // `coreAgent.exportEncryptedMaterial(...)`. The V2 JSON envelope
         // is the value of `encrypted_private_key`.
-        let encrypted_material = r#"{
+        let envelope_bytes = jacs_core::envelope::encrypt_private_key(&private_key_bytes, password)
+            .expect("encrypt V2 envelope");
+        let envelope_obj: serde_json::Value =
+            serde_json::from_slice(&envelope_bytes).expect("parse V2 envelope");
+        let encrypted_material = serde_json::json!({
             "config": {"agent_id": "a"},
             "agent": {"jacsId": "a"},
-            "public_key": [1,2,3],
-            "encrypted_private_key": {
-                "jacsEncryptedPrivateKeyVersion": 2,
-                "cipher": "AES-256-GCM",
-                "ciphertext": "deadbeef",
-                "salt": "aaaa",
-                "nonce": "bbbb"
-            },
+            "public_key": [1, 2, 3],
+            "encrypted_private_key": envelope_obj,
             "algorithm": "ed25519"
-        }"#;
-        save_encrypted_agent("agent-1", encrypted_material).expect("save material");
+        })
+        .to_string();
+        save_encrypted_agent("agent-1", &encrypted_material).expect("save material");
         let signed_doc =
             r#"{"jacsId":"abc","jacsSignature":{"signature":"sig","signingAlgorithm":"ed25519"}}"#;
         save_document("doc-1", signed_doc).expect("save doc");
@@ -1077,10 +1139,44 @@ mod tests {
 
     #[test]
     fn save_encrypted_agent_accepts_v2_envelope_shape() {
-        // The canonical happy path: AgentMaterial with a V2 envelope
-        // object as `encrypted_private_key`.
+        // The canonical happy path: AgentMaterial with a real core-validated V2
+        // encrypted envelope object as `encrypted_private_key`.
         let _guard = enter();
-        let payload = r#"{
+        let envelope_bytes =
+            jacs_core::envelope::encrypt_private_key(&[0x33u8; 32], "unit-test-pw")
+                .expect("encrypt V2 envelope");
+        let envelope_obj: serde_json::Value =
+            serde_json::from_slice(&envelope_bytes).expect("parse V2 envelope");
+        let payload = serde_json::json!({
+            "config": {},
+            "agent": {},
+            "public_key": [1, 2, 3],
+            "encrypted_private_key": envelope_obj,
+            "algorithm": "ed25519"
+        })
+        .to_string();
+        save_encrypted_agent("k", &payload).expect("happy path V2 envelope");
+        assert!(load_encrypted_agent("k").expect("load").is_some());
+    }
+
+    #[test]
+    fn save_encrypted_agent_rejects_unauthenticated_raw_binary_and_kdf_less_v2_objects() {
+        let _guard = enter();
+        use base64::Engine as _;
+
+        // 1. Raw 128-byte SLH-DSA-256s private key encoded as base64 must be refused.
+        let raw_slh_256s = vec![0x77u8; 128];
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&raw_slh_256s);
+        let payload = format!(
+            r#"{{"config":{{}},"agent":{{}},"public_key":[1,2,3],"encrypted_private_key":"{b64}","algorithm":"slh-dsa-sha2-256s"}}"#
+        );
+        assert_eq!(
+            save_encrypted_agent("k-slh", &payload).unwrap_err().code(),
+            "RefusedPayload"
+        );
+
+        // 2. V2-looking JSON object omitting `kdf` must fail strict core validation.
+        let kdf_less = r#"{
             "config": {},
             "agent": {},
             "public_key": [1,2,3],
@@ -1093,26 +1189,12 @@ mod tests {
             },
             "algorithm": "ed25519"
         }"#;
-        save_encrypted_agent("k", payload).expect("happy path V2 envelope");
-        assert!(load_encrypted_agent("k").expect("load").is_some());
-    }
-
-    #[test]
-    fn save_encrypted_agent_accepts_pbkdf2_base64_long_enough_string() {
-        // A long base64 string (≥ 89 chars; decodes to ≥ 44 bytes,
-        // above MIN_PBKDF2_ENVELOPE_BYTES once we account for cipher
-        // overhead).
-        let _guard = enter();
-        let payload_bytes = vec![0u8; 96]; // 16-salt + 12-nonce + 68-ciphertext+tag = 96 bytes
-        let b64 = {
-            use base64::Engine;
-            base64::engine::general_purpose::STANDARD.encode(&payload_bytes)
-        };
-        assert!(b64.len() > MAX_RAW_KEY_BASE64_LEN);
-        let payload = format!(
-            r#"{{"config":{{}},"agent":{{}},"public_key":[1,2,3],"encrypted_private_key":"{b64}","algorithm":"ed25519"}}"#
+        assert_eq!(
+            save_encrypted_agent("k-nokdf", kdf_less)
+                .unwrap_err()
+                .code(),
+            "RefusedPayload"
         );
-        save_encrypted_agent("k", &payload).expect("happy path PBKDF2 base64");
     }
 
     #[test]
@@ -1120,5 +1202,105 @@ mod tests {
         let _guard = enter();
         let err = save_encrypted_agent("k", "not json").expect_err("must refuse");
         assert_eq!(err.code(), "RefusedPayload");
+    }
+
+    #[test]
+    fn plat_h5_rejects_raw_mldsa87_pkcs8_pem_recovery_bundle_and_duplicate_json() {
+        let _guard = enter();
+        use base64::Engine as _;
+
+        // 1. Raw 4896-byte ML-DSA-87 private key (base64 & byte array).
+        let raw_pq = vec![0x5Au8; 4896];
+        let raw_pq_b64 = base64::engine::general_purpose::STANDARD.encode(&raw_pq);
+        let pq_payload = format!(
+            r#"{{"config":{{}},"agent":{{}},"public_key":[1,2,3],"encrypted_private_key":"{raw_pq_b64}","algorithm":"pq2025"}}"#
+        );
+        assert_eq!(
+            save_encrypted_agent("pq-b64", &pq_payload)
+                .unwrap_err()
+                .code(),
+            "RefusedPayload"
+        );
+        let pq_arr_payload = serde_json::json!({
+            "config": {},
+            "agent": {},
+            "public_key": [1, 2, 3],
+            "encrypted_private_key": raw_pq,
+            "algorithm": "pq2025"
+        })
+        .to_string();
+        assert_eq!(
+            save_encrypted_agent("pq-arr", &pq_arr_payload)
+                .unwrap_err()
+                .code(),
+            "RefusedPayload"
+        );
+
+        // 2. PKCS#8 DER private key (83-byte Ed25519 PKCS#8 v2 / EC PKCS#8).
+        let mut der_pkcs8 = vec![0x30, 0x51, 0x02, 0x01, 0x01];
+        der_pkcs8.resize(83, 0x11);
+        let der_b64 = base64::engine::general_purpose::STANDARD.encode(&der_pkcs8);
+        let der_payload = format!(
+            r#"{{"config":{{}},"agent":{{}},"public_key":[1,2,3],"encrypted_private_key":"{der_b64}","algorithm":"ed25519"}}"#
+        );
+        assert_eq!(
+            save_encrypted_agent("pkcs8", &der_payload)
+                .unwrap_err()
+                .code(),
+            "RefusedPayload"
+        );
+
+        // 3. EC/RSA/OpenSSH/DSA PEM private keys & recovery/transfer bundles.
+        for kind in ["EC", "RSA", "OPENSSH", "DSA"] {
+            let pem = format!(
+                "-----BEGIN {kind} PRIVATE KEY-----\nabc\n-----END {kind} PRIVATE KEY-----"
+            );
+            assert_eq!(
+                save_document("pem", &pem).unwrap_err().code(),
+                "RefusedPayload"
+            );
+        }
+        let recovery_bundle = r#"{"code":"ABCD-EFGH-1234-5678","materialJson":"{}"}"#;
+        assert_eq!(
+            save_document("rec", recovery_bundle).unwrap_err().code(),
+            "RefusedPayload"
+        );
+
+        // 4. Raw 128-byte SLH-DSA-256s secret key & forged kdf-less V2 JSON
+        //    must both be rejected by strict encrypted envelope validation.
+        let raw_slh_256s_b64 = base64::engine::general_purpose::STANDARD.encode([0x5Au8; 128]);
+        let slh_payload = format!(
+            r#"{{"config":{{}},"agent":{{}},"public_key":[1,2,3],"encrypted_private_key":"{raw_slh_256s_b64}","algorithm":"slh-dsa-sha2-256s"}}"#
+        );
+        assert_eq!(
+            save_encrypted_agent("slh-raw", &slh_payload)
+                .unwrap_err()
+                .code(),
+            "RefusedPayload"
+        );
+        let forged_v2 = serde_json::json!({
+            "version": 2,
+            "cipher": "chacha20-poly1305",
+            "nonce": "AAAAAAAAAAAAAAAA",
+            "ciphertext": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        })
+        .to_string();
+        let forged_v2_b64 = base64::engine::general_purpose::STANDARD.encode(forged_v2.as_bytes());
+        let forged_v2_payload = format!(
+            r#"{{"config":{{}},"agent":{{}},"public_key":[1,2,3],"encrypted_private_key":"{forged_v2_b64}","algorithm":"pq2025"}}"#
+        );
+        assert_eq!(
+            save_encrypted_agent("forged-v2", &forged_v2_payload)
+                .unwrap_err()
+                .code(),
+            "RefusedPayload"
+        );
+
+        // 5. Duplicate-key JSON carrying a password must not bypass strict walk.
+        let dup = r#"{"a":1,"a":2,"password":"leaked"}"#;
+        assert_eq!(
+            save_document("dup", dup).unwrap_err().code(),
+            "RefusedPayload"
+        );
     }
 }

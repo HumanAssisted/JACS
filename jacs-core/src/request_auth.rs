@@ -222,13 +222,75 @@ pub fn inspect_unverified_request_auth_header(
     Ok(parse_request_auth_header(header)?.claims)
 }
 
+/// Verify against canonical raw public-key bytes, an explicitly pinned
+/// `expected_algorithm`, and the actual HTTP request. Prefer this entry point
+/// over `verify_request_auth_header_with_trusted_key_without_replay` so key
+/// material is always bound to its trusted algorithm prior to dispatch.
+#[allow(clippy::too_many_arguments)]
+pub fn verify_request_auth_header_with_trusted_key_and_algorithm_without_replay(
+    header: &str,
+    public_key: &[u8],
+    expected_algorithm: SigningAlgorithm,
+    expected_key_id: &str,
+    expected_method: &str,
+    expected_url: &str,
+    expected_body: &[u8],
+    expected_audience: &str,
+    max_age_seconds: u64,
+    now: u64,
+) -> Result<RequestAuthClaims, CoreError> {
+    verify_request_auth_header_inner(
+        header,
+        public_key,
+        Some(expected_algorithm),
+        expected_key_id,
+        expected_method,
+        expected_url,
+        expected_body,
+        expected_audience,
+        max_age_seconds,
+        now,
+    )
+}
+
 /// Verify against canonical raw public-key bytes and the actual HTTP request.
 /// The expected key ID is the registry's exact `jacsId:jacsVersion` lookup ID.
 /// Returned claims still require atomic nonce consumption in a shared store.
+///
+/// Prefer `verify_request_auth_header_with_trusted_key_and_algorithm_without_replay`
+/// whenever the trusted key's algorithm is known to prevent algorithm confusion
+/// if future algorithms share public-key byte lengths.
 #[allow(clippy::too_many_arguments)]
 pub fn verify_request_auth_header_with_trusted_key_without_replay(
     header: &str,
     public_key: &[u8],
+    expected_key_id: &str,
+    expected_method: &str,
+    expected_url: &str,
+    expected_body: &[u8],
+    expected_audience: &str,
+    max_age_seconds: u64,
+    now: u64,
+) -> Result<RequestAuthClaims, CoreError> {
+    verify_request_auth_header_inner(
+        header,
+        public_key,
+        None,
+        expected_key_id,
+        expected_method,
+        expected_url,
+        expected_body,
+        expected_audience,
+        max_age_seconds,
+        now,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn verify_request_auth_header_inner(
+    header: &str,
+    public_key: &[u8],
+    expected_algorithm: Option<SigningAlgorithm>,
     expected_key_id: &str,
     expected_method: &str,
     expected_url: &str,
@@ -287,6 +349,14 @@ pub fn verify_request_auth_header_with_trusted_key_without_replay(
     }
     let algorithm = SigningAlgorithm::from_wire_str(&claims.signing_algorithm)
         .ok_or_else(|| CoreError::UnsupportedAlgorithm(claims.signing_algorithm.clone()))?;
+    if let Some(expected) = expected_algorithm
+        && algorithm != expected
+    {
+        return Err(CoreError::AlgorithmMismatch {
+            expected: expected.to_string(),
+            actual: claims.signing_algorithm.clone(),
+        });
+    }
     crate::identity::canonical_key_id(algorithm.as_str(), public_key)?;
     verify_detached(
         algorithm,
