@@ -1,7 +1,7 @@
 use jacs_core::{
     CoreAgent, CoreError, DetachedSigner, PreparedDocumentV2, PurposeIsolationAssurance,
     SignatureMetadataV2, SigningAlgorithm, SigningKeyScope, SigningPurpose, document_hash_v1,
-    prepare_message_v2,
+    prepare_document_v2, prepare_message_v2,
 };
 use serde_json::json;
 use std::sync::{
@@ -9,9 +9,9 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
-fn prepare(agent: &CoreAgent) -> PreparedDocumentV2 {
+fn scope(agent: &CoreAgent) -> SigningKeyScope {
     let identity = agent.export_agent();
-    let scope = SigningKeyScope::from_public_key(
+    SigningKeyScope::from_public_key(
         identity["jacsId"].as_str().unwrap(),
         identity["jacsVersion"].as_str().unwrap(),
         agent.algorithm(),
@@ -19,9 +19,12 @@ fn prepare(agent: &CoreAgent) -> PreparedDocumentV2 {
         [SigningPurpose::Document, SigningPurpose::LegacyRaw],
         PurposeIsolationAssurance::SharedRawCapable,
     )
-    .unwrap();
+    .unwrap()
+}
+
+fn prepare(agent: &CoreAgent) -> PreparedDocumentV2 {
     prepare_message_v2(
-        &scope,
+        &scope(agent),
         &json!({"exact": "frozen\n第二行", "nested": {"count": 3}}),
         SignatureMetadataV2 {
             date: "2026-01-01T00:00:00Z".into(),
@@ -110,6 +113,31 @@ fn prepared_document_rejects_changed_envelope_context_and_key_before_private_dis
         assert!(agent.sign_prepared_document(&changed).is_err(), "{pointer}");
         assert_eq!(calls.load(Ordering::SeqCst), 0, "{pointer} reached key use");
     }
+    let scope = scope(&agent);
+    for field in [
+        "jacsSha256",
+        "jacsAgentSignature",
+        "jacsAgreement",
+        "jacsRegistration",
+        "jacsTaskStartAgreement",
+        "jacsTaskEndAgreement",
+    ] {
+        let mut document = json!({"content": "approved document"});
+        document[field] = json!({"metadata": "unsigned"});
+        assert!(matches!(
+            prepare_document_v2(&scope, &document, SignatureMetadataV2::now()),
+            Err(CoreError::MalformedDocument(message)) if message.contains(field)
+        ));
+
+        let mut received = serialized.clone();
+        received["envelope"][field] = document[field].clone();
+        let received: PreparedDocumentV2 = serde_json::from_value(received).unwrap();
+        assert!(matches!(
+            agent.sign_prepared_document(&received),
+            Err(CoreError::MalformedDocument(message)) if message.contains(field)
+        ));
+        assert_eq!(calls.load(Ordering::SeqCst), 0, "{field} reached key use");
+    }
     let other = CoreAgent::create_human().unwrap();
     assert!(agent.sign_prepared_document(&prepare(&other)).is_err());
     assert_eq!(calls.load(Ordering::SeqCst), 0);
@@ -120,7 +148,7 @@ fn prepared_document_rejects_changed_envelope_context_and_key_before_private_dis
 #[test]
 fn complete_document_has_fresh_signed_headers_exact_content_and_checksum() {
     let mut agent = CoreAgent::create_human().unwrap();
-    let content = json!({"approval_document":{"purpose":"test-only", "text":"exact\nterms", "n": 1.25}, "jacsId":"content-is-not-a-root-header"});
+    let content = json!({"approval_document":{"purpose":"test-only", "text":"exact\nterms", "n": 1.25}, "jacsId":"content-is-not-a-root-header", "jacsAgreement":{"nested":true}});
     let first = agent.sign_document(&content).unwrap();
     let second = agent.sign_document(&content).unwrap();
     assert_eq!(first["content"], content);

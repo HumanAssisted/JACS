@@ -55,11 +55,15 @@ struct Session {
 
 impl Session {
     fn start(directory: &Path, local: bool, ambient_authority: bool) -> Self {
+        Self::start_with_log(directory, local, ambient_authority, "warn")
+    }
+
+    fn start_with_log(directory: &Path, local: bool, ambient_authority: bool, log: &str) -> Self {
         let mut command = Command::new(env!("CARGO_BIN_EXE_jacs"));
         command
             .arg("mcp")
             .current_dir(directory)
-            .env("RUST_LOG", "warn")
+            .env("RUST_LOG", log)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -142,21 +146,6 @@ impl Session {
                 );
                 return response;
             }
-        }
-    }
-
-    fn wait_for_log(&self, marker: &str) -> String {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            let log = String::from_utf8(self.stderr.lock().unwrap().clone()).unwrap();
-            if log.contains(marker) {
-                return log;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "Missing expected diagnostic event: {marker}"
-            );
-            thread::sleep(Duration::from_millis(10));
         }
     }
 
@@ -293,7 +282,8 @@ fn modern_discovery_recovers_after_protocol_and_metadata_rejection() {
 #[test]
 fn pq_local_signing_preserves_caller_data_and_recovers_after_tampering() {
     let fixture = Fixture::new();
-    let mut session = Session::start(fixture.directory.path(), true, false);
+    let mut session =
+        Session::start_with_log(fixture.directory.path(), true, false, "trace,rmcp=trace");
     let discovered = session.request(modern(1, "server/discover", json!({})));
     assert_eq!(result(&discovered)["resultType"], "complete");
     let listed = session.request(modern(2, "tools/list", json!({})));
@@ -359,7 +349,10 @@ fn pq_local_signing_preserves_caller_data_and_recovers_after_tampering() {
         fixture.verify_args(document),
     )));
     assert_eq!(recovered["valid"], true);
-    let logs = session.wait_for_log("mcp_verification_failed");
+    session.shutdown();
+    let logs = String::from_utf8(session.stderr.lock().unwrap().clone()).unwrap();
+    assert!(logs.contains("Starting JACS MCP stdio server"));
+    assert!(logs.contains("mcp_verification_failed"));
     assert!(logs.contains("WARN"));
     for marker in [
         PASSWORD,
@@ -372,13 +365,13 @@ fn pq_local_signing_preserves_caller_data_and_recovers_after_tampering() {
     ] {
         assert!(!logs.contains(marker), "Private marker appeared in stderr");
     }
-    session.shutdown();
 }
 
 #[test]
 fn scope_and_verification_errors_are_redacted_and_recoverable() {
     let fixture = Fixture::new();
-    let mut session = Session::start(fixture.directory.path(), false, false);
+    let mut session =
+        Session::start_with_log(fixture.directory.path(), false, false, "trace,rmcp=trace");
     result(&session.request(modern(1, "server/discover", json!({}))));
     for (id, name) in [
         (2, "jacs_sign_document"),
@@ -418,7 +411,6 @@ fn scope_and_verification_errors_are_redacted_and_recoverable() {
         fixture.verify_args(&fixture.signed),
     )));
     assert_eq!(recovered["valid"], true);
-    session.wait_for_log("verification_rejected");
     session.shutdown();
     let logs = String::from_utf8(session.stderr.lock().unwrap().clone()).unwrap();
     for marker in [
@@ -443,6 +435,7 @@ fn scope_and_verification_errors_are_redacted_and_recoverable() {
         "invalid_document",
         "invalid_public_key",
         "invalid_algorithm",
+        "verification_rejected",
     ] {
         assert!(logs.contains(event), "Missing safe warning event: {event}");
     }

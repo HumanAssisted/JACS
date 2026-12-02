@@ -2,9 +2,11 @@ use jacs_core::sign::P256Signer;
 use jacs_core::{CoreAgent, DetachedSigner, SigningAlgorithm};
 use jacs_mobile::*;
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicBool, AtomicUsize, Ordering},
+    mpsc,
 };
+use std::time::Duration;
 
 #[test]
 fn portable_material_roundtrip_and_locked_lifecycle() {
@@ -78,11 +80,19 @@ fn portable_material_roundtrip_and_locked_lifecycle() {
     }
 }
 
+const SIGNING_PAUSE_TIMEOUT: Duration = Duration::from_secs(5);
+
+struct SigningPause {
+    entered: mpsc::Sender<()>,
+    resume: Mutex<mpsc::Receiver<()>>,
+}
+
 struct FakeHardware {
     signer: Box<dyn DetachedSigner>,
     cleared: Arc<AtomicBool>,
     denied: Arc<AtomicBool>,
     calls: Arc<AtomicUsize>,
+    pause_signing: Option<SigningPause>,
 }
 impl PlatformSigner for FakeHardware {
     fn algorithm(&self) -> MobileAlgorithm {
@@ -92,7 +102,19 @@ impl PlatformSigner for FakeHardware {
         Ok(self.signer.public_key().to_vec())
     }
     fn sign(&self, message: Vec<u8>) -> Result<Vec<u8>, PlatformSignerError> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
+        let call = self.calls.fetch_add(1, Ordering::SeqCst);
+        // Initial identity signing must complete before the handle is shared.
+        if call > 0
+            && let Some(pause) = &self.pause_signing
+        {
+            pause.entered.send(()).unwrap();
+            pause
+                .resume
+                .lock()
+                .unwrap()
+                .recv_timeout(SIGNING_PAUSE_TIMEOUT)
+                .expect("resume the platform signing callback");
+        }
         if self.denied.load(Ordering::SeqCst) {
             return Err(PlatformSignerError::Cancelled);
         }
@@ -104,6 +126,50 @@ impl PlatformSigner for FakeHardware {
     }
     fn clear_secrets(&self) {
         self.cleared.store(true, Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn relock_discards_pending_platform_signing_results() {
+    type Operation = fn(&MobileAgent, String) -> Result<String, MobileError>;
+
+    for (operation, input) in [
+        (
+            MobileAgent::sign_string as Operation,
+            "mobile lifecycle check",
+        ),
+        (MobileAgent::update_agent, r#"{"jacsName":"updated name"}"#),
+    ] {
+        let (entered, signing_started) = mpsc::channel();
+        let (resume_signing, resume) = mpsc::channel();
+        let cleared = Arc::new(AtomicBool::new(false));
+        let callback = FakeHardware {
+            signer: Box::new(P256Signer::generate().unwrap()),
+            cleared: cleared.clone(),
+            denied: Arc::new(AtomicBool::new(false)),
+            calls: Arc::new(AtomicUsize::new(0)),
+            pause_signing: Some(SigningPause {
+                entered,
+                resume: Mutex::new(resume),
+            }),
+        };
+        let agent = MobileAgent::from_platform_signer(Box::new(callback), "{}".into()).unwrap();
+        let original_identity = agent.export_agent_json().unwrap();
+
+        let outcome = std::thread::scope(|scope| {
+            let signing = scope.spawn(|| operation(&agent, input.into()));
+            signing_started
+                .recv_timeout(SIGNING_PAUSE_TIMEOUT)
+                .expect("enter the platform signing callback");
+            let relock = agent.clear_secrets();
+            resume_signing.send(()).unwrap();
+            relock.unwrap();
+            signing.join().unwrap()
+        });
+        assert!(matches!(outcome, Err(MobileError::Core { code, .. }) if code == "Locked"));
+        assert!(cleared.load(Ordering::SeqCst));
+        assert!(!agent.is_unlocked().unwrap());
+        assert_eq!(agent.export_agent_json().unwrap(), original_identity);
     }
 }
 
@@ -126,6 +192,7 @@ fn callback_signer_cannot_export_and_identity_updates_remain_signed() {
         cleared: cleared.clone(),
         denied: denied.clone(),
         calls: Arc::new(AtomicUsize::new(0)),
+        pause_signing: None,
     };
     let agent =
         MobileAgent::from_platform_signer(Box::new(callback), identity.to_string()).unwrap();
@@ -499,6 +566,7 @@ fn prepared_transport_supports_existing_document_capacity_with_a_separate_bound(
             cleared: Arc::new(AtomicBool::new(false)),
             denied: Arc::new(AtomicBool::new(false)),
             calls: calls.clone(),
+            pause_signing: None,
         }),
         "{}".into(),
     )

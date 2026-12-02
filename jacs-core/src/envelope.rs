@@ -19,12 +19,12 @@
 use crate::CoreError;
 use aes_gcm::aead::{Aead, Generate, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
-use argon2::{Algorithm, Argon2, Params, Version};
+use argon2::{Algorithm, Argon2, Block, Params, Version};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use pbkdf2::pbkdf2_hmac;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 // =========================================================================
 // Crypto constants (mirror jacs::crypt::constants for the four numbers we
@@ -165,11 +165,22 @@ fn default_argon2id_kdf() -> KdfEnvelope {
     }
 }
 
+// Argon2's internally allocated work buffer is freed without wiping.
+struct Argon2Scratch<'a>(&'a mut [Block]);
+
+impl Drop for Argon2Scratch<'_> {
+    fn drop(&mut self) {
+        for block in self.0.iter_mut() {
+            block.as_mut().zeroize();
+        }
+    }
+}
+
 fn derive_argon2id_key(
     password: &str,
     salt: &[u8],
     kdf: &KdfEnvelope,
-) -> Result<[u8; AES_256_KEY_SIZE], CoreError> {
+) -> Result<Zeroizing<[u8; AES_256_KEY_SIZE]>, CoreError> {
     if kdf.name != "Argon2id" || kdf.version != 19 {
         return Err(CoreError::UnsupportedAlgorithm(format!(
             "private key KDF '{}'/version {}",
@@ -184,10 +195,17 @@ fn derive_argon2id_key(
         Some(AES_256_KEY_SIZE),
     )
     .map_err(|e| CoreError::MalformedEnvelope(format!("invalid Argon2id parameters: {e}")))?;
+    let block_count = params.block_count();
+    let mut blocks = Vec::new();
+    blocks.try_reserve_exact(block_count).map_err(|_| {
+        CoreError::DecryptionFailed("could not allocate Argon2id work memory".into())
+    })?;
+    blocks.resize(block_count, Block::default());
+    let scratch = Argon2Scratch(&mut blocks);
     let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
-    let mut key = [0u8; AES_256_KEY_SIZE];
+    let mut key = Zeroizing::new([0u8; AES_256_KEY_SIZE]);
     argon2
-        .hash_password_into(password.as_bytes(), salt, &mut key)
+        .hash_password_into_with_memory(password.as_bytes(), salt, &mut *key, &mut *scratch.0)
         .map_err(|e| CoreError::DecryptionFailed(format!("Argon2id key derivation failed: {e}")))?;
     Ok(key)
 }
@@ -233,10 +251,9 @@ pub fn encrypt_v2_envelope(data: &[u8], password: &str) -> Result<Vec<u8>, CoreE
     rand::TryRng::try_fill_bytes(&mut rand::rngs::SysRng, &mut salt)
         .map_err(|_| CoreError::EncryptionFailed("secure randomness unavailable".into()))?;
     let kdf = default_argon2id_kdf();
-    let mut key = derive_argon2id_key(password, &salt, &kdf)?;
-    let cipher_key = (&key).into();
-    let cipher = Aes256Gcm::new(cipher_key);
-    key.zeroize();
+    let key = derive_argon2id_key(password, &salt, &kdf)?;
+    let cipher = Aes256Gcm::new((&*key).into());
+    drop(key);
     let nonce = Nonce::try_generate_from_rng(&mut rand::rngs::SysRng)
         .map_err(|_| CoreError::EncryptionFailed("secure randomness unavailable".into()))?;
     let encrypted = cipher
@@ -272,10 +289,9 @@ pub fn decrypt_v2_envelope(
         return Ok(None);
     }
     let (envelope, salt, nonce, ciphertext) = parse_validated_v2_envelope(encrypted_data)?;
-    let mut key = derive_argon2id_key(password, &salt, &envelope.kdf)?;
-    let cipher_key = (&key).into();
-    let cipher = Aes256Gcm::new(cipher_key);
-    key.zeroize();
+    let key = derive_argon2id_key(password, &salt, &envelope.kdf)?;
+    let cipher = Aes256Gcm::new((&*key).into());
+    drop(key);
     let plaintext = cipher
         .decrypt(
             <&Nonce<aes_gcm::aead::consts::U12>>::try_from(nonce.as_slice())
@@ -508,4 +524,24 @@ pub fn decrypt_private_key(
         .decrypt(nonce_slice, encrypted_data)
         .map_err(|_| v2_error.unwrap_or(CoreError::InvalidPassword))?;
     Ok(ZeroizingVec::new(decrypted))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Argon2Scratch, Block};
+
+    #[test]
+    fn argon2_scratch_clears_every_block_on_drop() {
+        let mut blocks = [Block::default(); 2];
+        {
+            let scratch = Argon2Scratch(&mut blocks);
+            for (index, block) in scratch.0.iter_mut().enumerate() {
+                block.as_mut().fill(index as u64 + 1);
+            }
+        }
+
+        for block in &blocks {
+            assert!(block.as_ref().iter().all(|word| *word == 0));
+        }
+    }
 }

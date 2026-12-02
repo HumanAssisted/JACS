@@ -49,7 +49,9 @@ An explicitly configured `local-sign` profile exposes seven tools:
 - `jacs_export_encrypted_agent`: export encrypted material only.
 
 The host supplies one fixed vault path and zeroizing passwords when constructing
-`JacsMcpServer::local_sign`. The CLI reads passwords from a terminal or its
+`JacsMcpServer::local_sign`. The server resolves the path at startup. Keep the
+resolved vault directory and its ancestors stable while the server runs.
+The CLI reads passwords from a terminal or its
 documented environment variables. Tool arguments never contain passwords,
 private-key bytes, filesystem paths, URLs, or algorithm downgrade switches.
 Local-sign grants this whole tool set for that one vault; it is an explicit
@@ -73,6 +75,9 @@ Scope denials emit `mcp_tool_scope_denied` at WARN with an allowlisted tool name
 or `unknown`. Verification rejection and signature mismatches emit
 `mcp_verification_failed` with a static reason. Arbitrary client strings are never
 included in these warning fields or the corresponding JSON-RPC errors.
+The built-in stderr subscriber excludes RMCP tracing at every diagnostic level.
+If you install a subscriber before embedding the server, exclude the `rmcp`
+target and the `rmcp::` target namespace to keep protocol messages out of logs.
 
 PQ signatures do not make a weak envelope password quantum-resistant. Use a
 generated high-entropy secret or a strong user password for persisted material.

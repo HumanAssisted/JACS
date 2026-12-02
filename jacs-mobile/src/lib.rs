@@ -341,6 +341,25 @@ impl MobileAgent {
             agent: self,
         })
     }
+
+    fn check_pending_clear(&self) -> Result<(), CoreError> {
+        if self.clear_pending.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(CoreError::Locked);
+        }
+        Ok(())
+    }
+
+    fn with_secret_result<T>(
+        &self,
+        operation: impl FnOnce(&mut CoreAgent) -> Result<T, MobileError>,
+    ) -> Result<T, MobileError> {
+        let mut agent = self.lock()?;
+        let result = operation(&mut agent)?;
+        // Keep the mutex through the check so a concurrent clear cannot be
+        // drained before the in-flight result has been accepted or discarded.
+        self.check_pending_clear()?;
+        Ok(result)
+    }
 }
 
 #[uniffi::export]
@@ -436,8 +455,8 @@ impl MobileAgent {
 
     /// The owned native vault calls this; never expose MobileAgent through an app bridge.
     pub fn export_recovery(&self) -> Result<MobileRecoveryExport, MobileError> {
-        let agent = self.lock()?;
-        let recovery = jacs_core::recovery::export_recovery(&agent)?;
+        let recovery =
+            self.with_secret_result(|agent| Ok(jacs_core::recovery::export_recovery(agent)?))?;
         Ok(MobileRecoveryExport {
             code: recovery.code.to_string(),
             material: recovery.material.into(),
@@ -450,11 +469,12 @@ impl MobileAgent {
         password: String,
     ) -> Result<EncryptedAgentMaterial, MobileError> {
         let password = Zeroizing::new(password);
-        Ok(self
-            .lock()?
-            .prepare_key_rotation(None)?
-            .export_encrypted_material(&password)?
-            .into())
+        self.with_secret_result(|agent| {
+            Ok(agent
+                .prepare_key_rotation(None)?
+                .export_encrypted_material(&password)?
+                .into())
+        })
     }
 
     pub fn validate_key_rotation(
@@ -463,11 +483,12 @@ impl MobileAgent {
         password: String,
     ) -> Result<String, MobileError> {
         let password = Zeroizing::new(password);
-        Ok(self
-            .lock()?
-            .resume_key_rotation(material.try_into()?, &password)?
-            .agent()
-            .to_string())
+        self.with_secret_result(|agent| {
+            Ok(agent
+                .resume_key_rotation(material.try_into()?, &password)?
+                .agent()
+                .to_string())
+        })
     }
 
     /// Full document with content equal to the candidate enrollment challenge.
@@ -478,11 +499,12 @@ impl MobileAgent {
         json: String,
     ) -> Result<String, MobileError> {
         let password = Zeroizing::new(password);
-        Ok(self
-            .lock()?
-            .resume_key_rotation(material.try_into()?, &password)?
-            .sign_document(&parse_json(&json)?)?
-            .to_string())
+        self.with_secret_result(|agent| {
+            Ok(agent
+                .resume_key_rotation(material.try_into()?, &password)?
+                .sign_document(&parse_json(&json)?)?
+                .to_string())
+        })
     }
 
     pub fn export_rotation_recovery(
@@ -491,10 +513,11 @@ impl MobileAgent {
         password: String,
     ) -> Result<MobileRecoveryExport, MobileError> {
         let password = Zeroizing::new(password);
-        let recovery = self
-            .lock()?
-            .resume_key_rotation(material.try_into()?, &password)?
-            .export_recovery()?;
+        let recovery = self.with_secret_result(|agent| {
+            Ok(agent
+                .resume_key_rotation(material.try_into()?, &password)?
+                .export_recovery()?)
+        })?;
         Ok(MobileRecoveryExport {
             code: recovery.code.to_string(),
             material: recovery.material.into(),
@@ -510,15 +533,17 @@ impl MobileAgent {
         accepted_public_key: Vec<u8>,
     ) -> Result<String, MobileError> {
         let password = Zeroizing::new(password);
-        Ok(self
-            .lock()?
-            .commit_encrypted_key_rotation(
-                material.try_into()?,
-                &password,
-                &parse_json(&accepted_identity_json)?,
-                &accepted_public_key,
-            )?
-            .to_string())
+        let material = material.try_into()?;
+        let accepted_identity = parse_json(&accepted_identity_json)?;
+        let mut agent = self.lock()?;
+        let identity = agent.commit_encrypted_key_rotation_with_check(
+            material,
+            &password,
+            &accepted_identity,
+            &accepted_public_key,
+            || self.check_pending_clear(),
+        )?;
+        Ok(identity.to_string())
     }
 
     pub fn algorithm(&self) -> Result<MobileAlgorithm, MobileError> {
@@ -558,12 +583,12 @@ impl MobileAgent {
         password: String,
     ) -> Result<EncryptedAgentMaterial, MobileError> {
         let password = Zeroizing::new(password);
-        Ok(self.lock()?.export_encrypted_material(&password)?.into())
+        self.with_secret_result(|agent| Ok(agent.export_encrypted_material(&password)?.into()))
     }
 
     /// Complete JACS document, with exact input JSON as content and fresh root headers.
     pub fn sign_document_json(&self, json: String) -> Result<String, MobileError> {
-        Ok(self.lock()?.sign_document(&parse_json(&json)?)?.to_string())
+        self.with_secret_result(|agent| Ok(agent.sign_document(&parse_json(&json)?)?.to_string()))
     }
 
     /// Sign serialized PreparedDocumentV2 after validating its frozen envelope and
@@ -574,17 +599,19 @@ impl MobileAgent {
     ) -> Result<String, MobileError> {
         let prepared =
             serde_json::from_value(parse_json_bounded(&prepared_json, MAX_PREPARED_JSON_BYTES)?)?;
-        Ok(self.lock()?.sign_prepared_document(&prepared)?.to_string())
+        self.with_secret_result(|agent| Ok(agent.sign_prepared_document(&prepared)?.to_string()))
     }
 
     pub fn sign_message_json(&self, json: String) -> Result<String, MobileError> {
-        Ok(self.lock()?.sign_message(&parse_json(&json)?)?.to_string())
+        self.with_secret_result(|agent| Ok(agent.sign_message(&parse_json(&json)?)?.to_string()))
     }
 
     /// Detached signature for authenticated API requests; UTF-8 input, base64 output.
     pub fn sign_string(&self, message: String) -> Result<String, MobileError> {
-        Ok(base64::engine::general_purpose::STANDARD
-            .encode(self.lock()?.sign_raw_bytes(message.as_bytes())?))
+        self.with_secret_result(|agent| {
+            Ok(base64::engine::general_purpose::STANDARD
+                .encode(agent.sign_raw_bytes(message.as_bytes())?))
+        })
     }
 
     /// HAI request-auth-v2, bound to the exact method/URL/body/audience.
@@ -595,9 +622,9 @@ impl MobileAgent {
         body: Vec<u8>,
         audience: String,
     ) -> Result<String, MobileError> {
-        Ok(self
-            .lock()?
-            .build_request_auth_header(&method, &url, &body, &audience)?)
+        self.with_secret_result(|agent| {
+            Ok(agent.build_request_auth_header(&method, &url, &body, &audience)?)
+        })
     }
 
     pub fn verify_json(&self, json: String) -> Result<MobileVerification, MobileError> {
@@ -605,32 +632,36 @@ impl MobileAgent {
     }
 
     pub fn update_agent(&self, updates_json: String) -> Result<String, MobileError> {
-        Ok(self
-            .lock()?
-            .update_agent(&parse_json(&updates_json)?)?
-            .to_string())
+        let updates = parse_json(&updates_json)?;
+        let mut agent = self.lock()?;
+        let candidate = agent.prepare_agent_update(&updates)?;
+        let identity =
+            agent.commit_agent_update_with_check(&candidate, || self.check_pending_clear())?;
+        Ok(identity.to_string())
     }
 
     /// Sign a candidate update while keeping the current registered version active.
     pub fn prepare_agent_update_json(&self, updates_json: String) -> Result<String, MobileError> {
-        Ok(self
-            .lock()?
-            .prepare_agent_update(&parse_json(&updates_json)?)?
-            .to_string())
+        self.with_secret_result(|agent| {
+            Ok(agent
+                .prepare_agent_update(&parse_json(&updates_json)?)?
+                .to_string())
+        })
     }
 
     /// Commit only after the registry explicitly accepts this exact candidate.
     pub fn commit_agent_update_json(&self, candidate_json: String) -> Result<String, MobileError> {
-        Ok(self
-            .lock()?
-            .commit_agent_update(&parse_json(&candidate_json)?)?
-            .to_string())
+        let candidate = parse_json(&candidate_json)?;
+        let mut agent = self.lock()?;
+        let identity =
+            agent.commit_agent_update_with_check(&candidate, || self.check_pending_clear())?;
+        Ok(identity.to_string())
     }
 
     /// Relock the handle on background, logout and after transferring material.
     /// Verification and public metadata access remain available afterwards.
-    /// Always marks the handle cleared immediately so contended or poisoned
-    /// locks cannot leave secrets usable after eviction is requested.
+    /// Rejects pending signing and export results, and clears the signer on
+    /// release of any in-flight guard.
     pub fn clear_secrets(&self) -> Result<(), MobileError> {
         self.clear_pending
             .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -795,5 +826,108 @@ mod security_tests {
             .sign_message_json(r#"{"msg":"after clear"}"#.to_string())
             .expect_err("signing after contended clear_secrets must fail");
         assert!(matches!(err, MobileError::Core { ref code, .. } if code == "Locked"));
+    }
+
+    #[test]
+    fn pending_relock_cancels_update_at_commit() {
+        let agent = MobileAgent::create(MobileAlgorithm::Es256).unwrap();
+        let original = agent.export_agent_json().unwrap();
+        let candidate = agent
+            .prepare_agent_update_json(r#"{"jacsName":"Changed"}"#.into())
+            .unwrap();
+        let candidate = parse_json(&candidate).unwrap();
+
+        let mut guard = agent.lock().unwrap();
+        let outcome = guard.commit_agent_update_with_check(&candidate, || {
+            agent.clear_secrets().unwrap();
+            agent.check_pending_clear()
+        });
+        assert!(matches!(outcome, Err(CoreError::Locked)));
+        drop(guard);
+
+        assert_eq!(agent.export_agent_json().unwrap(), original);
+        assert!(!agent.is_unlocked().unwrap());
+    }
+
+    #[test]
+    fn relock_after_update_commit_check_preserves_committed_result() {
+        let agent = MobileAgent::create(MobileAlgorithm::Es256).unwrap();
+        let candidate = agent
+            .prepare_agent_update_json(r#"{"jacsName":"Changed"}"#.into())
+            .unwrap();
+        let candidate = parse_json(&candidate).unwrap();
+
+        let mut guard = agent.lock().unwrap();
+        let committed = guard
+            .commit_agent_update_with_check(&candidate, || {
+                agent.check_pending_clear()?;
+                agent.clear_secrets().unwrap();
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(committed, candidate);
+        drop(guard);
+
+        assert_eq!(agent.export_agent_json().unwrap(), candidate.to_string());
+        assert!(!agent.is_unlocked().unwrap());
+    }
+
+    #[test]
+    fn pending_relock_cancels_rotation_at_commit() {
+        let agent = MobileAgent::create(MobileAlgorithm::Es256).unwrap();
+        let original = agent.export_agent_json().unwrap();
+        let old_public_key = agent.public_key().unwrap();
+        let password = "rotation stage password";
+        let stage = agent.prepare_key_rotation(password.into()).unwrap();
+        let accepted = parse_json(&stage.agent_json).unwrap();
+        let accepted_public_key = stage.public_key.clone();
+
+        let mut guard = agent.lock().unwrap();
+        let outcome = guard.commit_encrypted_key_rotation_with_check(
+            stage.try_into().unwrap(),
+            password,
+            &accepted,
+            &accepted_public_key,
+            || {
+                agent.clear_secrets().unwrap();
+                agent.check_pending_clear()
+            },
+        );
+        assert!(matches!(outcome, Err(CoreError::Locked)));
+        drop(guard);
+
+        assert_eq!(agent.export_agent_json().unwrap(), original);
+        assert_eq!(agent.public_key().unwrap(), old_public_key);
+        assert!(!agent.is_unlocked().unwrap());
+    }
+
+    #[test]
+    fn relock_after_rotation_commit_check_preserves_committed_result() {
+        let agent = MobileAgent::create(MobileAlgorithm::Es256).unwrap();
+        let password = "rotation stage password";
+        let stage = agent.prepare_key_rotation(password.into()).unwrap();
+        let accepted = parse_json(&stage.agent_json).unwrap();
+        let accepted_public_key = stage.public_key.clone();
+
+        let mut guard = agent.lock().unwrap();
+        let committed = guard
+            .commit_encrypted_key_rotation_with_check(
+                stage.try_into().unwrap(),
+                password,
+                &accepted,
+                &accepted_public_key,
+                || {
+                    agent.check_pending_clear()?;
+                    agent.clear_secrets().unwrap();
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert_eq!(committed, accepted);
+        drop(guard);
+
+        assert_eq!(agent.export_agent_json().unwrap(), accepted.to_string());
+        assert_eq!(agent.public_key().unwrap(), accepted_public_key);
+        assert!(!agent.is_unlocked().unwrap());
     }
 }

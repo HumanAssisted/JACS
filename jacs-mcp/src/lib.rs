@@ -11,4 +11,4 @@ mod server;
 pub mod vault;
 
 #[cfg(feature = "mcp")]
-pub use server::{JacsMcpServer, Profile, serve_stdio};
+pub use server::{JacsMcpServer, Profile, initialize_stdio_tracing, serve_stdio};

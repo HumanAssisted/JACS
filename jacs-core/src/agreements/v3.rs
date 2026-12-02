@@ -788,8 +788,8 @@ pub fn sign_proof(
     proof.proof_id = proof_id(&proof)?;
     validate_proof_shape(&proof)?;
     let input = proof_signature_input(&proof)?;
-    let signer = agent.signer.as_ref().ok_or(CoreError::Locked)?;
-    let signature = signer.sign(&input)?;
+    let signature = agent.sign_raw_bytes(&input)?;
+    crate::verify::verify_detached(agent.algorithm, &agent.public_key, &input, &signature)?;
     proof.signature.value = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(signature);
     Ok(proof)
 }

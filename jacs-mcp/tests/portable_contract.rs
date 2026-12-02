@@ -154,6 +154,38 @@ async fn startup_scope_rejects_an_external_identity_even_with_the_same_password(
 
 #[tokio::test]
 #[cfg(unix)]
+async fn configured_vault_stays_in_the_directory_resolved_at_startup() {
+    use std::os::unix::fs::{DirBuilderExt, symlink};
+
+    let initial = private_dir();
+    let later = private_dir();
+    let mut builder = std::fs::DirBuilder::new();
+    builder.mode(0o700);
+    builder.create(initial.path().join("vault")).unwrap();
+    builder.create(later.path().join("vault")).unwrap();
+    let alias_dir = private_dir();
+    let alias = alias_dir.path().join("configured-location");
+    symlink(initial.path(), &alias).unwrap();
+
+    let server = JacsMcpServer::local_sign(
+        alias.join("vault/identity.json"),
+        Zeroizing::new("synthetic-local-password".into()),
+        None,
+    )
+    .unwrap();
+
+    std::fs::remove_file(&alias).unwrap();
+    symlink(later.path(), &alias).unwrap();
+    server
+        .execute("jacs_create_agent", json!({}))
+        .await
+        .unwrap();
+    assert!(vault::read_material(&initial.path().join("vault/identity.json")).is_ok());
+    assert!(!later.path().join("vault/identity.json").exists());
+}
+
+#[tokio::test]
+#[cfg(unix)]
 async fn encrypted_import_checks_password_and_never_overwrites() {
     let directory = private_dir();
     let path = directory.path().join("identity.json");
@@ -239,4 +271,16 @@ fn checked_in_contract_matches_the_only_registered_surface() {
     let snapshot: serde_json::Value =
         serde_json::from_str(include_str!("../contract/jacs-mcp-contract.json")).unwrap();
     assert_eq!(snapshot, contract::canonical_contract_snapshot());
+    for name in ["jacs_sign_document", "jacs_verify_document"] {
+        let tool = snapshot["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == name)
+            .unwrap();
+        assert_eq!(
+            tool["inputSchema"]["properties"]["document"]["maxLength"],
+            json!(1024 * 1024)
+        );
+    }
 }

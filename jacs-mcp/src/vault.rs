@@ -151,7 +151,7 @@ fn private_metadata(metadata: &fs::Metadata, directory: bool) -> Result<()> {
     }
 }
 
-fn checked_path(path: &Path) -> Result<PathBuf> {
+pub(crate) fn checked_path(path: &Path) -> Result<PathBuf> {
     let file_name = path.file_name().ok_or(VaultError::UnsafePath)?;
     let parent = path
         .parent()
@@ -163,6 +163,15 @@ fn checked_path(path: &Path) -> Result<PathBuf> {
     }
     private_metadata(&metadata, true)?;
     let parent = fs::canonicalize(parent).map_err(|_| VaultError::UnsafePath)?;
+    let resolved = fs::symlink_metadata(&parent).map_err(|_| VaultError::UnsafePath)?;
+    private_metadata(&resolved, true)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if (metadata.dev(), metadata.ino()) != (resolved.dev(), resolved.ino()) {
+            return Err(VaultError::UnsafePath);
+        }
+    }
     Ok(parent.join(file_name))
 }
 

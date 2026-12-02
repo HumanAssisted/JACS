@@ -397,13 +397,7 @@ impl Ed25519DalekSigner {
 
     /// Static verify entry point — does not require holding a signer.
     pub fn verify(public_key: &[u8], message: &[u8], signature: &[u8]) -> Result<(), CoreError> {
-        if public_key.len() != ED25519_PUBLIC_KEY_SIZE {
-            return Err(CoreError::MalformedKey(format!(
-                "Ed25519 public key: expected {} bytes, got {}",
-                ED25519_PUBLIC_KEY_SIZE,
-                public_key.len()
-            )));
-        }
+        let verifying_key = Self::canonical_verifying_key(public_key)?;
         if signature.len() != ED25519_SIGNATURE_SIZE {
             return Err(CoreError::SignatureInvalid(format!(
                 "Ed25519 signature: expected {} bytes, got {}",
@@ -411,22 +405,38 @@ impl Ed25519DalekSigner {
                 signature.len()
             )));
         }
-        let mut pk_arr = [0u8; ED25519_PUBLIC_KEY_SIZE];
-        pk_arr.copy_from_slice(public_key);
-        let verifying_key = VerifyingKey::from_bytes(&pk_arr).map_err(|e| {
-            CoreError::MalformedKey(format!("Ed25519 public key deserialization failed: {e}"))
-        })?;
-        if verifying_key.is_weak() {
-            return Err(CoreError::MalformedKey(
-                "Ed25519 public key is a weak small-order point".into(),
-            ));
-        }
         let mut sig_arr = [0u8; ED25519_SIGNATURE_SIZE];
         sig_arr.copy_from_slice(signature);
         let sig = ed25519_dalek::Signature::from_bytes(&sig_arr);
         verifying_key
             .verify_strict(message, &sig)
             .map_err(|e| CoreError::SignatureInvalid(format!("Ed25519 verification failed: {e}")))
+    }
+
+    pub(crate) fn canonical_verifying_key(public_key: &[u8]) -> Result<VerifyingKey, CoreError> {
+        let bytes: &[u8; ED25519_PUBLIC_KEY_SIZE] = public_key.try_into().map_err(|_| {
+            CoreError::MalformedKey(format!(
+                "Ed25519 public key: expected {} bytes, got {}",
+                ED25519_PUBLIC_KEY_SIZE,
+                public_key.len()
+            ))
+        })?;
+        let key = VerifyingKey::from_bytes(bytes).map_err(|e| {
+            CoreError::MalformedKey(format!("Ed25519 public key deserialization failed: {e}"))
+        })?;
+        if key.is_weak() {
+            return Err(CoreError::MalformedKey(
+                "Ed25519 public key is a weak small-order point".into(),
+            ));
+        }
+        // Dalek retains the original compressed bytes, including alternate
+        // ZIP-215 encodings. Compare with the canonical encoding of the point.
+        if key.to_edwards().compress().as_bytes() != bytes {
+            return Err(CoreError::MalformedKey(
+                "Ed25519 public key uses a noncanonical point encoding".into(),
+            ));
+        }
+        Ok(key)
     }
 
     /// Export the held private key as PKCS#8 v2 DER bytes — the exact
