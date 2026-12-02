@@ -19,7 +19,7 @@ use serde_json::{Map, Number, Value};
 use std::collections::HashSet;
 use std::fmt;
 
-const MAX_I_JSON_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
+pub(crate) const MAX_I_JSON_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 const MIN_I_JSON_SAFE_INTEGER: i64 = -MAX_I_JSON_SAFE_INTEGER;
 
 fn unsafe_integer_message(value: impl fmt::Display) -> String {
@@ -27,6 +27,20 @@ fn unsafe_integer_message(value: impl fmt::Display) -> String {
         "JSON integer {value} is outside the I-JSON safe integer range \
          -9007199254740991..=9007199254740991"
     )
+}
+
+fn check_safe_i64(value: i64) -> Result<(), String> {
+    if !(MIN_I_JSON_SAFE_INTEGER..=MAX_I_JSON_SAFE_INTEGER).contains(&value) {
+        return Err(unsafe_integer_message(value));
+    }
+    Ok(())
+}
+
+fn check_safe_u64(value: u64) -> Result<(), String> {
+    if value > MAX_I_JSON_SAFE_INTEGER as u64 {
+        return Err(unsafe_integer_message(value));
+    }
+    Ok(())
 }
 
 /// Default profile: RFC 8785 decimal conversion plus exact safe-integer checks.
@@ -265,17 +279,9 @@ pub fn validate_i_json_numbers(value: &Value) -> Result<(), CoreError> {
     match value {
         Value::Number(number) => {
             if let Some(integer) = number.as_i64() {
-                if !(MIN_I_JSON_SAFE_INTEGER..=MAX_I_JSON_SAFE_INTEGER).contains(&integer) {
-                    return Err(CoreError::MalformedDocument(unsafe_integer_message(
-                        integer,
-                    )));
-                }
-            } else if let Some(integer) = number.as_u64()
-                && integer > MAX_I_JSON_SAFE_INTEGER as u64
-            {
-                return Err(CoreError::MalformedDocument(unsafe_integer_message(
-                    integer,
-                )));
+                check_safe_i64(integer).map_err(CoreError::MalformedDocument)?;
+            } else if let Some(integer) = number.as_u64() {
+                check_safe_u64(integer).map_err(CoreError::MalformedDocument)?;
             } else if number.is_f64() {
                 validate_number_token(
                     number.to_string().as_bytes(),
@@ -326,9 +332,7 @@ impl<'de> Visitor<'de> for StrictValueVisitor {
     where
         E: serde::de::Error,
     {
-        if !(MIN_I_JSON_SAFE_INTEGER..=MAX_I_JSON_SAFE_INTEGER).contains(&value) {
-            return Err(E::custom(unsafe_integer_message(value)));
-        }
+        check_safe_i64(value).map_err(E::custom)?;
         Ok(StrictValue(Value::Number(Number::from(value))))
     }
 
@@ -336,9 +340,7 @@ impl<'de> Visitor<'de> for StrictValueVisitor {
     where
         E: serde::de::Error,
     {
-        if value > MAX_I_JSON_SAFE_INTEGER as u64 {
-            return Err(E::custom(unsafe_integer_message(value)));
-        }
+        check_safe_u64(value).map_err(E::custom)?;
         Ok(StrictValue(Value::Number(Number::from(value))))
     }
 
@@ -458,8 +460,7 @@ pub fn deserialize_strict_json_with_numeric_profile<T: DeserializeOwned>(
     input: &str,
     profile: NumericProfile,
 ) -> Result<T, CoreError> {
-    let value = parse_strict_json_with_numeric_profile(input, profile)?;
-    serde_json::from_value(value).map_err(|error| CoreError::MalformedDocument(error.to_string()))
+    deserialize_strict_json_slice_with_numeric_profile(input.as_bytes(), profile)
 }
 
 /// Decode JSON bytes into a typed value after enforcing the same duplicate-key

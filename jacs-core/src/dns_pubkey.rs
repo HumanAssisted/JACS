@@ -44,25 +44,20 @@ impl DnsInlinePublicKeyRecord {
     /// optional genesis digest is malformed, or the encoded record exceeds
     /// RFC 1035's 255-octet single character-string limit.
     pub fn encode_txt(&self) -> Result<String, CoreError> {
-        validate_canonical_uuid(&self.agent_id)?;
-        let canonical_alg = identity::canonical_algorithm(&self.algorithm)?;
-        if canonical_alg != self.algorithm {
-            return Err(CoreError::MalformedDocument(format!(
-                "DNS inline public-key record requires canonical algorithm token '{canonical_alg}'"
-            )));
-        }
-        // Validates exact key length and cryptographic key structure (e.g. non-weak Ed25519 point).
-        identity::canonical_key_id(canonical_alg, &self.public_key)?;
+        let canonical_alg = validate_record_fields(
+            &self.agent_id,
+            &self.algorithm,
+            &self.public_key,
+            self.genesis_digest.as_deref(),
+            "DNS inline public-key record requires canonical algorithm token",
+        )?;
 
         let pk_b64 = identity::encode_binary(&self.public_key);
         let encoded = match &self.genesis_digest {
-            Some(gd) => {
-                validate_canonical_sha256_hex(gd)?;
-                format!(
-                    "v={DNS_PUBKEY_RECORD_VERSION}; id={}; alg={canonical_alg}; pk={pk_b64}; gd={gd}",
-                    self.agent_id
-                )
-            }
+            Some(gd) => format!(
+                "v={DNS_PUBKEY_RECORD_VERSION}; id={}; alg={canonical_alg}; pk={pk_b64}; gd={gd}",
+                self.agent_id
+            ),
             None => format!(
                 "v={DNS_PUBKEY_RECORD_VERSION}; id={}; alg={canonical_alg}; pk={pk_b64}",
                 self.agent_id
@@ -146,38 +141,26 @@ impl DnsInlinePublicKeyRecord {
         let agent_id = agent_id.ok_or_else(|| {
             CoreError::MalformedDocument("DNS inline public-key TXT missing 'id'".into())
         })?;
-        validate_canonical_uuid(agent_id)?;
-
         let algorithm = algorithm.ok_or_else(|| {
             CoreError::MalformedDocument("DNS inline public-key TXT missing 'alg'".into())
         })?;
-        let canonical_alg = identity::canonical_algorithm(algorithm)?;
-        if canonical_alg != algorithm {
-            return Err(CoreError::MalformedDocument(format!(
-                "DNS inline public-key TXT must use canonical algorithm '{canonical_alg}'"
-            )));
-        }
-
         let pk_b64 = pk_b64.ok_or_else(|| {
             CoreError::MalformedDocument("DNS inline public-key TXT missing 'pk'".into())
         })?;
         let public_key = identity::decode_binary(pk_b64)?;
-        // Validate exact key length & cryptographic validity (including weak-key rejection).
-        identity::canonical_key_id(canonical_alg, &public_key)?;
-
-        let genesis_digest = match genesis_digest {
-            Some(gd) => {
-                validate_canonical_sha256_hex(gd)?;
-                Some(gd.to_string())
-            }
-            None => None,
-        };
+        let canonical_alg = validate_record_fields(
+            agent_id,
+            algorithm,
+            &public_key,
+            genesis_digest,
+            "DNS inline public-key TXT must use canonical algorithm",
+        )?;
 
         Ok(Self {
             agent_id: agent_id.to_string(),
             algorithm: canonical_alg.to_string(),
             public_key,
-            genesis_digest,
+            genesis_digest: genesis_digest.map(str::to_string),
         })
     }
 
@@ -220,34 +203,41 @@ impl DnsInlinePublicKeyRecord {
     }
 }
 
-fn validate_canonical_uuid(value: &str) -> Result<(), CoreError> {
-    let parsed = uuid::Uuid::parse_str(value).map_err(|_| {
-        CoreError::MalformedDocument("DNS inline public-key TXT 'id' must be a valid UUID".into())
-    })?;
-    if parsed.hyphenated().to_string() != value {
-        return Err(CoreError::MalformedDocument(
-            "DNS inline public-key TXT 'id' must be canonical lowercase hyphenated UUID".into(),
-        ));
+fn validate_record_fields(
+    agent_id: &str,
+    algorithm: &str,
+    public_key: &[u8],
+    genesis_digest: Option<&str>,
+    alg_error_prefix: &str,
+) -> Result<&'static str, CoreError> {
+    validate_canonical_uuid(agent_id)?;
+    let canonical_alg = identity::canonical_algorithm(algorithm)?;
+    if canonical_alg != algorithm {
+        return Err(CoreError::MalformedDocument(format!(
+            "{alg_error_prefix} '{canonical_alg}'"
+        )));
     }
-    Ok(())
+    // Validate exact key length and cryptographic key structure (including weak-key rejection).
+    identity::canonical_key_id(canonical_alg, public_key)?;
+    if let Some(gd) = genesis_digest {
+        validate_canonical_sha256_hex(gd)?;
+    }
+    Ok(canonical_alg)
+}
+
+fn validate_canonical_uuid(value: &str) -> Result<(), CoreError> {
+    identity::validate_canonical_uuid(
+        value,
+        "DNS inline public-key TXT 'id' must be a valid UUID",
+        "DNS inline public-key TXT 'id' must be canonical lowercase hyphenated UUID",
+    )
 }
 
 fn validate_canonical_sha256_hex(value: &str) -> Result<(), CoreError> {
-    let Some(hex_part) = value.strip_prefix("sha256:") else {
-        return Err(CoreError::MalformedDocument(
+    identity::validate_digest(value).map_err(|_| {
+        CoreError::MalformedDocument(
             "DNS inline public-key TXT 'gd' must be 'sha256:' followed by 64 lowercase hex characters"
                 .into(),
-        ));
-    };
-    if hex_part.len() != 64
-        || !hex_part
-            .bytes()
-            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-    {
-        return Err(CoreError::MalformedDocument(
-            "DNS inline public-key TXT 'gd' must be 'sha256:' followed by 64 lowercase hex characters"
-                .into(),
-        ));
-    }
-    Ok(())
+        )
+    })
 }

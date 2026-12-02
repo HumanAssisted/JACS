@@ -308,17 +308,29 @@ pub enum TrustStoreAnchor {
 
 pub use crate::signing::SigningPurpose as KeyPurpose;
 
+pub(crate) fn validate_canonical_uuid(
+    value: &str,
+    invalid_message: &str,
+    noncanonical_message: &str,
+) -> Result<(), CoreError> {
+    let parsed = uuid::Uuid::parse_str(value).map_err(|_| invalid(invalid_message))?;
+    if parsed.hyphenated().to_string() != value {
+        return Err(invalid(noncanonical_message));
+    }
+    Ok(())
+}
+
 pub fn validate_legacy_lookup(
     identity: &str,
     version: &str,
     lookup: &str,
 ) -> Result<(), CoreError> {
     for value in [identity, version] {
-        let parsed = uuid::Uuid::parse_str(value)
-            .map_err(|_| invalid("legacy identity/version must be canonical UUID text"))?;
-        if parsed.hyphenated().to_string() != value {
-            return Err(invalid("legacy UUID is not lowercase hyphenated text"));
-        }
+        validate_canonical_uuid(
+            value,
+            "legacy identity/version must be canonical UUID text",
+            "legacy UUID is not lowercase hyphenated text",
+        )?;
     }
     if lookup != format!("{identity}:{version}") {
         return Err(invalid("legacy lookup does not match identity and version"));
