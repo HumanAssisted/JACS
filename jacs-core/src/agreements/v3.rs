@@ -230,7 +230,42 @@ pub enum AgreementProofProfileV3 {
     Notary,
 }
 
+impl AgreementOperationV3 {
+    pub(crate) fn into_signing_operation(self) -> SigningOperation {
+        match self {
+            Self::SignAgreementProposal => SigningOperation::SignAgreementProposal,
+            Self::SignAgreementAmendment => SigningOperation::SignAgreementAmendment,
+            Self::SignAgreementConsent => SigningOperation::SignAgreementConsent,
+            Self::SignAgreementWitness => SigningOperation::SignAgreementWitness,
+            Self::SignAgreementNotary => SigningOperation::SignAgreementNotary,
+        }
+    }
+}
+
+impl AgreementPurposeV3 {
+    pub(crate) fn into_signing_purpose(self) -> crate::signing::SigningPurpose {
+        match self {
+            Self::AgreementProposal => crate::signing::SigningPurpose::AgreementProposal,
+            Self::AgreementAmendment => crate::signing::SigningPurpose::AgreementAmendment,
+            Self::AgreementConsent => crate::signing::SigningPurpose::AgreementConsent,
+            Self::AgreementWitness => crate::signing::SigningPurpose::AgreementWitness,
+            Self::AgreementNotary => crate::signing::SigningPurpose::AgreementNotary,
+        }
+    }
+}
+
 impl AgreementProofProfileV3 {
+    pub(crate) fn from_wire_str(value: &str) -> Option<Self> {
+        match value {
+            "jacs-agreement-proposal-proof-v3" => Some(Self::Proposal),
+            "jacs-agreement-amendment-proof-v3" => Some(Self::Amendment),
+            "jacs-agreement-consent-proof-v3" => Some(Self::Consent),
+            "jacs-agreement-witness-proof-v3" => Some(Self::Witness),
+            "jacs-agreement-notary-proof-v3" => Some(Self::Notary),
+            _ => None,
+        }
+    }
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Proposal => "jacs-agreement-proposal-proof-v3",
@@ -1901,16 +1936,6 @@ fn core_authorization_requirement(
         .map(|p| p.authorization_requirement)
 }
 
-fn portable_operation(operation: AgreementOperationV3) -> SigningOperation {
-    match operation {
-        AgreementOperationV3::SignAgreementProposal => SigningOperation::SignAgreementProposal,
-        AgreementOperationV3::SignAgreementAmendment => SigningOperation::SignAgreementAmendment,
-        AgreementOperationV3::SignAgreementConsent => SigningOperation::SignAgreementConsent,
-        AgreementOperationV3::SignAgreementWitness => SigningOperation::SignAgreementWitness,
-        AgreementOperationV3::SignAgreementNotary => SigningOperation::SignAgreementNotary,
-    }
-}
-
 /// Build the deliberately non-authorizing TP-24/TP-25 pair used to report
 /// detached proof mathematics. The aggregate agreement verifier must not
 /// confuse this integrity-only policy digest with the caller's requested
@@ -1932,7 +1957,7 @@ fn proof_integrity_context(
         IdentityAnchorV3::AuthorityBacked { .. } => ExactExpectation::not_applicable(),
     };
     intent.expected_jacs_version = VersionExpectation::not_applicable();
-    intent.operation = portable_operation(proof.operation);
+    intent.operation = proof.operation.into_signing_operation();
     intent.signature_profile = proof.profile.as_str().into();
     Ok((intent, policy))
 }

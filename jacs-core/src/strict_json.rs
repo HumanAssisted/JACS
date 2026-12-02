@@ -22,6 +22,16 @@ use std::fmt;
 pub(crate) const MAX_I_JSON_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 const MIN_I_JSON_SAFE_INTEGER: i64 = -MAX_I_JSON_SAFE_INTEGER;
 
+/// Deserialize an `Option<T>` field that must still be explicitly present as
+/// `null` rather than omitted in canonical closed JSON objects.
+pub(crate) fn required_nullable<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer)
+}
+
 fn unsafe_integer_message(value: impl fmt::Display) -> String {
     format!(
         "JSON integer {value} is outside the I-JSON safe integer range \

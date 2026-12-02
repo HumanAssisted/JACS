@@ -1,29 +1,20 @@
 //! Immutable, digest-pinned profile and schema registries. Parsing a registry
 //! is not trust enrollment; its digest must come from authenticated policy.
 
+use crate::CoreError;
 use crate::canonical::canonicalize_json_try;
 use crate::identity::{
-    canonical_algorithm, decode_binary, digest_bytes, digest_json, validate_digest,
+    canonical_algorithm, decode_binary, digest_bytes, digest_json, invalid, validate_digest,
 };
 use crate::signing::{SigningOperation, SigningPurpose};
-use crate::verification::{
-    ContextExpectation, SchemaExpectation, VerificationIntent, VerificationPolicy,
-};
-use crate::{CoreError, strict_json::parse_strict_json};
+use crate::strict_json::{parse_strict_json, required_nullable};
+use crate::verification::{SchemaExpectation, VerificationIntent, VerificationPolicy};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 pub use crate::agreements::v3::ResolvedSchemaBundleV3 as ResolvedSchemaBundle;
 
-fn invalid(message: impl Into<String>) -> CoreError {
-    CoreError::MalformedDocument(message.into())
-}
-fn required_nullable<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
-    d: D,
-) -> Result<Option<T>, D::Error> {
-    Option::<T>::deserialize(d)
-}
 fn absolute_uri(uri: &str) -> bool {
     uri.split_once(':').is_some_and(|(scheme, rest)| {
         !scheme.is_empty()
@@ -34,7 +25,7 @@ fn absolute_uri(uri: &str) -> bool {
             })
     }) && !uri.chars().any(char::is_whitespace)
 }
-fn canonical_algorithms(algorithms: &[String]) -> Result<(), CoreError> {
+pub(crate) fn canonical_algorithms(algorithms: &[String]) -> Result<(), CoreError> {
     if algorithms.is_empty()
         || algorithms.windows(2).any(|pair| pair[0] >= pair[1])
         || algorithms
@@ -118,27 +109,35 @@ impl SecurityProfileEntry {
             ));
         }
         if self.profile_kind == ProfileKind::EcosystemExport {
-            let SigningOperation::ExportEcosystem(operation_id) = &self.operation else {
-                return Err(invalid("ecosystem operation mismatch"));
-            };
-            let SigningPurpose::EcosystemExport(purpose_id) = &self.purpose else {
-                return Err(invalid("ecosystem purpose mismatch"));
-            };
-            if operation_id.is_empty()
-                || !operation_id.is_ascii()
-                || operation_id != purpose_id
-                || self.profile_id != format!("ecosystem_export:{operation_id}")
-                || self.context_rule_id != ContextRuleId::RegistrySchemaV1
-                || self.schema_id.is_none()
-                || self.wire_rule_id != WireRuleId::AuthorityBackedExactReceiptV1
-                || self.signature_family_id != SignatureFamilyId::AuthorityReceiptV1
-            {
-                return Err(invalid(
-                    "ecosystem row has no exact supported wire/context join",
-                ));
-            }
-            return Ok(());
+            return self.validate_ecosystem_export();
         }
+        self.validate_builtin_rule()
+    }
+
+    fn validate_ecosystem_export(&self) -> Result<(), CoreError> {
+        let SigningOperation::ExportEcosystem(operation_id) = &self.operation else {
+            return Err(invalid("ecosystem operation mismatch"));
+        };
+        let SigningPurpose::EcosystemExport(purpose_id) = &self.purpose else {
+            return Err(invalid("ecosystem purpose mismatch"));
+        };
+        if operation_id.is_empty()
+            || !operation_id.is_ascii()
+            || operation_id != purpose_id
+            || self.profile_id != format!("ecosystem_export:{operation_id}")
+            || self.context_rule_id != ContextRuleId::RegistrySchemaV1
+            || self.schema_id.is_none()
+            || self.wire_rule_id != WireRuleId::AuthorityBackedExactReceiptV1
+            || self.signature_family_id != SignatureFamilyId::AuthorityReceiptV1
+        {
+            return Err(invalid(
+                "ecosystem row has no exact supported wire/context join",
+            ));
+        }
+        Ok(())
+    }
+
+    fn validate_builtin_rule(&self) -> Result<(), CoreError> {
         let exact = match self.wire_rule_id {
             WireRuleId::DocumentV2 => {
                 self.profile_id == "jacs-document-v2"
@@ -165,30 +164,12 @@ impl SecurityProfileEntry {
                     && self.context_rule_id == ContextRuleId::ResponseContextV2
             }
             WireRuleId::AgreementV3Proof => {
-                let profile = match self.profile_id.as_str() {
-                    "jacs-agreement-proposal-proof-v3" => {
-                        Some(crate::agreements::v3::AgreementProofProfileV3::Proposal)
-                    }
-                    "jacs-agreement-amendment-proof-v3" => {
-                        Some(crate::agreements::v3::AgreementProofProfileV3::Amendment)
-                    }
-                    "jacs-agreement-consent-proof-v3" => {
-                        Some(crate::agreements::v3::AgreementProofProfileV3::Consent)
-                    }
-                    "jacs-agreement-witness-proof-v3" => {
-                        Some(crate::agreements::v3::AgreementProofProfileV3::Witness)
-                    }
-                    "jacs-agreement-notary-proof-v3" => {
-                        Some(crate::agreements::v3::AgreementProofProfileV3::Notary)
-                    }
-                    _ => None,
-                };
-                profile.is_some_and(|profile| {
-                    serde_json::to_value(profile.operation()).ok()
-                        == serde_json::to_value(&self.operation).ok()
-                        && serde_json::to_value(profile.purpose()).ok()
-                            == serde_json::to_value(&self.purpose).ok()
-                }) && self.signature_family_id == SignatureFamilyId::AgreementProofV3
+                crate::agreements::v3::AgreementProofProfileV3::from_wire_str(&self.profile_id)
+                    .is_some_and(|profile| {
+                        profile.operation().into_signing_operation() == self.operation
+                            && profile.purpose().into_signing_purpose() == self.purpose
+                    })
+                    && self.signature_family_id == SignatureFamilyId::AgreementProofV3
                     && self.context_rule_id == ContextRuleId::AgreementProofV3
             }
             WireRuleId::AuthorityBackedExactReceiptV1 => {
@@ -310,6 +291,14 @@ pub struct SchemaRegistryEntry {
     pub schema_bundle_digest: String,
     pub legacy_signed_schema_aliases: Vec<String>,
 }
+impl SchemaRegistryEntry {
+    fn has_signed_schema_alias(&self, uri: &str) -> bool {
+        self.legacy_signed_schema_aliases
+            .iter()
+            .any(|alias| alias == uri)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SchemaRegistry {
@@ -412,11 +401,7 @@ impl SchemaRegistry {
             .get("$schema")
             .and_then(Value::as_str)
             .ok_or_else(|| invalid("required signed schema URI is absent"))?;
-        if !entry
-            .legacy_signed_schema_aliases
-            .iter()
-            .any(|alias| alias == signed_uri)
-        {
+        if !entry.has_signed_schema_alias(signed_uri) {
             return Err(invalid(
                 "v2 schema URI lacks an authenticated registry alias",
             ));
@@ -514,19 +499,10 @@ pub fn match_builtin_wire(
                 return Ok(None);
             };
             data.validate_envelope_metadata(&value)?;
-            let (profile, operation) = match data.operation() {
-                crate::response_context::ResponseOperation::SignBoundResponse => (
-                    "jacs-response-v2/direct-response",
-                    SigningOperation::SignBoundResponse,
-                ),
-                crate::response_context::ResponseOperation::SignAsyncEvent => (
-                    "jacs-response-v2/async-event",
-                    SigningOperation::SignAsyncEvent,
-                ),
-            };
+            let response_op = data.operation();
             (
-                profile,
-                operation,
+                response_op.signature_profile(),
+                response_op.signing_operation(),
                 SigningPurpose::Response,
                 SignatureFamilyId::ResponseV2,
                 ContextRuleId::ResponseContextV2,
@@ -560,12 +536,7 @@ pub fn match_builtin_wire(
             let registry = schema_registry.ok_or_else(|| invalid("schema registry unavailable"))?;
             let selected = registry.resolve(id, digest)?;
             let claimed = value.get("$schema").and_then(Value::as_str);
-            if !claimed.is_some_and(|claim| {
-                selected
-                    .legacy_signed_schema_aliases
-                    .iter()
-                    .any(|alias| alias == claim)
-            }) {
+            if !claimed.is_some_and(|claim| selected.has_signed_schema_alias(claim)) {
                 return Ok(None);
             }
         }
@@ -701,13 +672,16 @@ impl SecurityProfileRegistry {
         if let Some(registry) = schema_registry {
             registry.validate_for_policy(policy)?;
         }
+        let bundle_digests: Vec<Option<String>> =
+            bundles.iter().map(|bundle| bundle.digest().ok()).collect();
         let mut selected = None;
         for entry in &self.entries {
             let matching_bundles = bundles
                 .iter()
-                .filter(|bundle| {
-                    bundle.digest().ok().as_deref()
-                        == Some(entry.conformance_fixture_digest.as_str())
+                .zip(bundle_digests.iter())
+                .filter_map(|(bundle, digest)| {
+                    (digest.as_deref() == Some(entry.conformance_fixture_digest.as_str()))
+                        .then_some(bundle)
                 })
                 .collect::<Vec<_>>();
             if matching_bundles.len() != 1 {
@@ -749,19 +723,12 @@ impl SecurityProfileRegistry {
             {
                 continue;
             }
-            let context_matches = match &intent.context {
-                ContextExpectation::ExactFields { value } => value == &derived.operation_context,
-                ContextExpectation::ExactDigest { value } => {
-                    value
-                        == &digest_json(
-                            "JACS-VERIFICATION-CONTEXT-V1",
-                            &json!({"operation":intent.operation,"signatureProfile":intent.signature_profile,"context":derived.operation_context}),
-                        )?
-                }
-                ContextExpectation::NotApplicable { .. } => {
-                    entry.context_rule_id == ContextRuleId::NoneV1
-                }
-            };
+            let context_matches = intent.context.matches_actual(
+                &intent.operation,
+                &intent.signature_profile,
+                &derived.operation_context,
+                entry.context_rule_id == ContextRuleId::NoneV1,
+            )?;
             if !context_matches {
                 continue;
             }
