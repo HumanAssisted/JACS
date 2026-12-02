@@ -184,26 +184,31 @@ impl Drop for ZeroizingPq2025Private {
 
 impl ZeroizeOnDrop for ZeroizingPq2025Private {}
 
+impl ZeroizingPq2025Private {
+    fn from_zeroizing_array(
+        mut bytes: zeroize::Zeroizing<[u8; ML_DSA_87_PRIVATE_KEY_SIZE]>,
+    ) -> Result<Self, CoreError> {
+        let sk = ml_dsa_87::PrivateKey::try_from_bytes(*bytes).map_err(|e| {
+            CoreError::MalformedKey(format!("ML-DSA-87 private key deserialization failed: {e}"))
+        })?;
+        let mut boxed = Box::new([0u8; ML_DSA_87_PRIVATE_KEY_SIZE]);
+        boxed.copy_from_slice(&*bytes);
+        bytes.zeroize();
+        Ok(Self { sk, bytes: boxed })
+    }
+}
+
 impl Pq2025Signer {
     /// Generate a fresh ML-DSA-87 keypair.
     pub fn generate() -> Result<Self, CoreError> {
         let (pk, sk) = ml_dsa_87::KG::try_keygen().map_err(|e| {
             CoreError::EncryptionFailed(format!("ML-DSA-87 key generation failed: {e}"))
         })?;
-        let mut sk_bytes_arr = zeroize::Zeroizing::new(sk.into_bytes());
-        let sk_cached = ml_dsa_87::PrivateKey::try_from_bytes(*sk_bytes_arr).map_err(|e| {
-            CoreError::MalformedKey(format!("ML-DSA-87 private key deserialization failed: {e}"))
-        })?;
-        let mut boxed = Box::new([0u8; ML_DSA_87_PRIVATE_KEY_SIZE]);
-        boxed.copy_from_slice(&*sk_bytes_arr);
-        sk_bytes_arr.zeroize();
-        let pk_bytes_vec = pk.into_bytes().to_vec();
+        let private =
+            ZeroizingPq2025Private::from_zeroizing_array(zeroize::Zeroizing::new(sk.into_bytes()))?;
         Ok(Self {
-            private_key: Some(ZeroizingPq2025Private {
-                sk: sk_cached,
-                bytes: boxed,
-            }),
-            public_key: pk_bytes_vec,
+            private_key: Some(private),
+            public_key: pk.into_bytes().to_vec(),
         })
     }
 
@@ -220,16 +225,10 @@ impl Pq2025Signer {
         let mut bytes = zeroize::Zeroizing::new([0u8; ML_DSA_87_PRIVATE_KEY_SIZE]);
         bytes.copy_from_slice(private_key);
         // Derive the public key by running the private key through fips204.
-        let sk = ml_dsa_87::PrivateKey::try_from_bytes(*bytes).map_err(|e| {
-            CoreError::MalformedKey(format!("ML-DSA-87 private key deserialization failed: {e}"))
-        })?;
-        let pk = sk.get_public_key();
-        let public_key = pk.into_bytes().to_vec();
-        let mut boxed = Box::new([0u8; ML_DSA_87_PRIVATE_KEY_SIZE]);
-        boxed.copy_from_slice(&*bytes);
-        bytes.zeroize();
+        let private = ZeroizingPq2025Private::from_zeroizing_array(bytes)?;
+        let public_key = private.sk.get_public_key().into_bytes().to_vec();
         Ok(Self {
-            private_key: Some(ZeroizingPq2025Private { sk, bytes: boxed }),
+            private_key: Some(private),
             public_key,
         })
     }
@@ -245,32 +244,36 @@ impl Pq2025Signer {
         Ok(inner.bytes.to_vec())
     }
 
-    /// Static verify entry point — does not require holding a signer.
-    pub fn verify(public_key: &[u8], message: &[u8], signature: &[u8]) -> Result<(), CoreError> {
-        if public_key.len() != ML_DSA_87_PUBLIC_KEY_SIZE {
-            return Err(CoreError::MalformedKey(format!(
+    pub(crate) fn canonical_public_key(
+        public_key: &[u8],
+    ) -> Result<ml_dsa_87::PublicKey, CoreError> {
+        let pk_arr: [u8; ML_DSA_87_PUBLIC_KEY_SIZE] = public_key.try_into().map_err(|_| {
+            CoreError::MalformedKey(format!(
                 "ML-DSA-87 public key: expected {} bytes, got {}",
                 ML_DSA_87_PUBLIC_KEY_SIZE,
                 public_key.len()
-            )));
-        }
-        if signature.len() != ML_DSA_87_SIGNATURE_SIZE {
-            return Err(CoreError::SignatureInvalid(format!(
+            ))
+        })?;
+        ml_dsa_87::PublicKey::try_from_bytes(pk_arr).map_err(|e| {
+            CoreError::MalformedKey(format!("ML-DSA-87 public key deserialization failed: {e}"))
+        })
+    }
+
+    /// Static verify entry point — does not require holding a signer.
+    pub fn verify(public_key: &[u8], message: &[u8], signature: &[u8]) -> Result<(), CoreError> {
+        // Validate the public key before checking signature length so malformed
+        // keys consistently surface as `MalformedKey`.
+        let pk = Self::canonical_public_key(public_key)?;
+        let sig_arr: &[u8; ML_DSA_87_SIGNATURE_SIZE] = signature.try_into().map_err(|_| {
+            CoreError::SignatureInvalid(format!(
                 "ML-DSA-87 signature: expected {} bytes, got {}",
                 ML_DSA_87_SIGNATURE_SIZE,
                 signature.len()
-            )));
-        }
-        let mut pk_arr = [0u8; ML_DSA_87_PUBLIC_KEY_SIZE];
-        pk_arr.copy_from_slice(public_key);
-        let pk = ml_dsa_87::PublicKey::try_from_bytes(pk_arr).map_err(|e| {
-            CoreError::MalformedKey(format!("ML-DSA-87 public key deserialization failed: {e}"))
+            ))
         })?;
-        let mut sig_arr = [0u8; ML_DSA_87_SIGNATURE_SIZE];
-        sig_arr.copy_from_slice(signature);
         // Empty context — matches the native `jacs::crypt::pq2025` path so
         // existing fixtures verify unchanged.
-        if pk.verify(message, &sig_arr, b"") {
+        if pk.verify(message, sig_arr, b"") {
             Ok(())
         } else {
             Err(CoreError::SignatureInvalid(
@@ -344,6 +347,14 @@ pub struct Ed25519DalekSigner {
 }
 
 impl Ed25519DalekSigner {
+    fn from_signing_key(signing_key: SigningKey) -> Self {
+        let public_key = signing_key.verifying_key().to_bytes();
+        Self {
+            signing_key: Some(signing_key),
+            public_key,
+        }
+    }
+
     /// Generate a fresh Ed25519 keypair using a cryptographically secure
     /// system RNG.
     pub fn generate() -> Result<Self, CoreError> {
@@ -352,12 +363,7 @@ impl Ed25519DalekSigner {
         rand::rngs::SysRng
             .try_fill_bytes(secret.as_mut())
             .map_err(|_| CoreError::EncryptionFailed("secure randomness unavailable".into()))?;
-        let signing_key = SigningKey::from_bytes(&secret);
-        let public_key = signing_key.verifying_key().to_bytes();
-        Ok(Self {
-            signing_key: Some(signing_key),
-            public_key,
-        })
+        Ok(Self::from_signing_key(SigningKey::from_bytes(&secret)))
     }
 
     /// Import a signer from PKCS#8 v1 or v2 bytes. `ring` emits v2 (with
@@ -366,11 +372,7 @@ impl Ed25519DalekSigner {
     pub fn from_pkcs8(pkcs8_bytes: &[u8]) -> Result<Self, CoreError> {
         let signing_key = SigningKey::from_pkcs8_der(pkcs8_bytes)
             .map_err(|e| CoreError::MalformedKey(format!("Ed25519 PKCS#8 decode failed: {e}")))?;
-        let public_key = signing_key.verifying_key().to_bytes();
-        Ok(Self {
-            signing_key: Some(signing_key),
-            public_key,
-        })
+        Ok(Self::from_signing_key(signing_key))
     }
 
     /// Import a signer from the raw 32-byte private scalar. Used by
@@ -383,16 +385,9 @@ impl Ed25519DalekSigner {
                 scalar.len()
             )));
         }
-        let mut arr = [0u8; 32];
+        let mut arr = zeroize::Zeroizing::new([0u8; 32]);
         arr.copy_from_slice(scalar);
-        let signing_key = SigningKey::from_bytes(&arr);
-        // wipe stack copy
-        arr.zeroize();
-        let public_key = signing_key.verifying_key().to_bytes();
-        Ok(Self {
-            signing_key: Some(signing_key),
-            public_key,
-        })
+        Ok(Self::from_signing_key(SigningKey::from_bytes(&arr)))
     }
 
     /// Static verify entry point — does not require holding a signer.
@@ -536,9 +531,30 @@ impl P256Signer {
         }
     }
 
+    pub(crate) fn canonical_verifying_key(
+        public_key: &[u8],
+    ) -> Result<p256::ecdsa::VerifyingKey, CoreError> {
+        if public_key.len() != 65 || public_key[0] != 4 {
+            return Err(CoreError::MalformedKey(
+                "ES256 requires a 65-byte uncompressed SEC1 point".into(),
+            ));
+        }
+        p256::ecdsa::VerifyingKey::from_sec1_bytes(public_key)
+            .map_err(|error| CoreError::MalformedKey(error.to_string()))
+    }
+
     pub fn verify(public_key: &[u8], message: &[u8], signature: &[u8]) -> Result<(), CoreError> {
-        // Shares canonical encoding and low-S checks with identity profiles.
-        crate::identity::verify_signature("es256", public_key, message, signature)
+        use p256::ecdsa::signature::Verifier;
+        let key = Self::canonical_verifying_key(public_key)?;
+        let signature = p256::ecdsa::Signature::from_slice(signature)
+            .map_err(|error| CoreError::SignatureInvalid(error.to_string()))?;
+        if signature.normalize_s() != signature {
+            return Err(CoreError::SignatureInvalid(
+                "ES256 requires low-S signature".into(),
+            ));
+        }
+        key.verify(message, &signature)
+            .map_err(|error| CoreError::SignatureInvalid(error.to_string()))
     }
 }
 

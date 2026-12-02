@@ -50,39 +50,16 @@ pub fn canonical_key_id(algorithm: &str, public_key: &[u8]) -> Result<String, Co
             crate::sign::Ed25519DalekSigner::canonical_verifying_key(public_key)?;
         }
         "pq2025" => {
-            use fips204::traits::SerDes;
-            let bytes: [u8; 2592] = public_key.try_into().map_err(|_| {
-                CoreError::MalformedKey("ML-DSA-87 requires 2592 canonical bytes".into())
-            })?;
-            fips204::ml_dsa_87::PublicKey::try_from_bytes(bytes)
-                .map_err(|error| CoreError::MalformedKey(error.to_string()))?;
+            crate::sign::Pq2025Signer::canonical_public_key(public_key)?;
         }
         "es256" => {
-            if public_key.len() != 65 || public_key[0] != 4 {
-                return Err(CoreError::MalformedKey(
-                    "ES256 requires a 65-byte uncompressed SEC1 point".into(),
-                ));
-            }
-            p256::ecdsa::VerifyingKey::from_sec1_bytes(public_key)
-                .map_err(|error| CoreError::MalformedKey(error.to_string()))?;
+            crate::sign::P256Signer::canonical_verifying_key(public_key)?;
         }
         "slh-dsa-sha2-128s" => {
-            use fips205::traits::SerDes;
-            let bytes: [u8; crate::slh_dsa::SLH_DSA_SHA2_128S_PUBLIC_KEY_SIZE] =
-                public_key.try_into().map_err(|_| {
-                    CoreError::MalformedKey("SLH-DSA-SHA2-128s requires 32 canonical bytes".into())
-                })?;
-            fips205::slh_dsa_sha2_128s::PublicKey::try_from_bytes(bytes)
-                .map_err(|error| CoreError::MalformedKey(error.to_string()))?;
+            crate::slh_dsa::SlhDsaSha2_128sSigner::canonical_public_key(public_key)?;
         }
         "slh-dsa-sha2-256s" => {
-            use fips205::traits::SerDes;
-            let bytes: [u8; crate::slh_dsa::SLH_DSA_SHA2_256S_PUBLIC_KEY_SIZE] =
-                public_key.try_into().map_err(|_| {
-                    CoreError::MalformedKey("SLH-DSA-SHA2-256s requires 64 canonical bytes".into())
-                })?;
-            fips205::slh_dsa_sha2_256s::PublicKey::try_from_bytes(bytes)
-                .map_err(|error| CoreError::MalformedKey(error.to_string()))?;
+            crate::slh_dsa::SlhDsaSha2_256sSigner::canonical_public_key(public_key)?;
         }
         _ => unreachable!(),
     }
@@ -170,30 +147,19 @@ pub fn new_profile_signature_input(
 }
 
 /// Strict TP-07 verifier shared by new portable control-plane profiles.
+///
+/// Each signer verifier parses and validates the canonical public key first,
+/// failing closed with [`CoreError::MalformedKey`] before inspecting the signature.
 pub fn verify_signature(
     algorithm: &str,
     public_key: &[u8],
     message: &[u8],
     signature: &[u8],
 ) -> Result<(), CoreError> {
-    canonical_key_id(algorithm, public_key)?;
     match canonical_algorithm(algorithm)? {
         "ed25519" => crate::sign::Ed25519DalekSigner::verify(public_key, message, signature),
         "pq2025" => crate::sign::Pq2025Signer::verify(public_key, message, signature),
-        "es256" => {
-            use p256::ecdsa::signature::Verifier;
-            let key = p256::ecdsa::VerifyingKey::from_sec1_bytes(public_key)
-                .map_err(|error| CoreError::MalformedKey(error.to_string()))?;
-            let signature = p256::ecdsa::Signature::from_slice(signature)
-                .map_err(|error| CoreError::SignatureInvalid(error.to_string()))?;
-            if signature.normalize_s() != signature {
-                return Err(CoreError::SignatureInvalid(
-                    "ES256 requires low-S signature".into(),
-                ));
-            }
-            key.verify(message, &signature)
-                .map_err(|error| CoreError::SignatureInvalid(error.to_string()))
-        }
+        "es256" => crate::sign::P256Signer::verify(public_key, message, signature),
         "slh-dsa-sha2-128s" => {
             crate::slh_dsa::SlhDsaSha2_128sSigner::verify(public_key, message, signature)
         }
