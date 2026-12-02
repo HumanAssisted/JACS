@@ -181,12 +181,6 @@ fn derive_argon2id_key(
     salt: &[u8],
     kdf: &KdfEnvelope,
 ) -> Result<Zeroizing<[u8; AES_256_KEY_SIZE]>, CoreError> {
-    if kdf.name != "Argon2id" || kdf.version != 19 {
-        return Err(CoreError::UnsupportedAlgorithm(format!(
-            "private key KDF '{}'/version {}",
-            kdf.name, kdf.version
-        )));
-    }
     validate_argon2id_kdf_policy(kdf)?;
     let params = Params::new(
         kdf.m_cost_kib,
@@ -211,6 +205,12 @@ fn derive_argon2id_key(
 }
 
 fn validate_argon2id_kdf_policy(kdf: &KdfEnvelope) -> Result<(), CoreError> {
+    if kdf.name != "Argon2id" || kdf.version != 19 {
+        return Err(CoreError::UnsupportedAlgorithm(format!(
+            "private key KDF '{}'/version {}",
+            kdf.name, kdf.version
+        )));
+    }
     let rejected = if !(ARGON2ID_MIN_MEMORY_COST_KIB..=ARGON2ID_MAX_MEMORY_COST_KIB)
         .contains(&kdf.m_cost_kib)
     {
@@ -288,16 +288,13 @@ pub fn decrypt_v2_envelope(
     if first_non_ws != Some(b'{') {
         return Ok(None);
     }
-    let (envelope, salt, nonce, ciphertext) = parse_validated_v2_envelope(encrypted_data)?;
-    let key = derive_argon2id_key(password, &salt, &envelope.kdf)?;
+    let parsed = parse_validated_v2_envelope(encrypted_data)?;
+    let key = derive_argon2id_key(password, &parsed.salt, &parsed.kdf)?;
     let cipher = Aes256Gcm::new((&*key).into());
     drop(key);
+    let nonce = Nonce::from(parsed.nonce);
     let plaintext = cipher
-        .decrypt(
-            <&Nonce<aes_gcm::aead::consts::U12>>::try_from(nonce.as_slice())
-                .expect("validated nonce length"),
-            ciphertext.as_ref(),
-        )
+        .decrypt(&nonce, parsed.ciphertext.as_ref())
         .map_err(|_| CoreError::InvalidPassword)?;
     Ok(Some(plaintext))
 }
@@ -309,7 +306,30 @@ pub fn validate_encrypted_private_key(encrypted_data: &[u8]) -> Result<(), CoreE
     parse_validated_v2_envelope(encrypted_data).map(|_| ())
 }
 
-type ParsedV2Envelope = (EncryptedPrivateKeyEnvelope, Vec<u8>, Vec<u8>, Vec<u8>);
+struct ParsedV2Envelope {
+    kdf: KdfEnvelope,
+    salt: [u8; PBKDF2_SALT_SIZE],
+    nonce: [u8; AES_GCM_NONCE_SIZE],
+    ciphertext: Vec<u8>,
+}
+
+fn decode_envelope_field(encoded: &str, name: &str) -> Result<Vec<u8>, CoreError> {
+    URL_SAFE_NO_PAD
+        .decode(encoded.as_bytes())
+        .map_err(|e| CoreError::MalformedEnvelope(format!("invalid envelope {name}: {e}")))
+}
+
+fn expect_fixed_envelope_len<const N: usize>(
+    bytes: Vec<u8>,
+    name: &str,
+) -> Result<[u8; N], CoreError> {
+    let actual = bytes.len();
+    bytes.try_into().map_err(|_| {
+        CoreError::MalformedEnvelope(format!(
+            "invalid envelope {name} length: expected {N}, got {actual}"
+        ))
+    })
+}
 
 fn parse_validated_v2_envelope(encrypted_data: &[u8]) -> Result<ParsedV2Envelope, CoreError> {
     if encrypted_data.len() > MAX_V2_ENVELOPE_BYTES {
@@ -333,38 +353,14 @@ fn parse_validated_v2_envelope(encrypted_data: &[u8]) -> Result<ParsedV2Envelope
             envelope.cipher
         )));
     }
-    if envelope.kdf.name != "Argon2id" || envelope.kdf.version != 19 {
-        return Err(CoreError::UnsupportedAlgorithm(format!(
-            "private key KDF '{}'/version {}",
-            envelope.kdf.name, envelope.kdf.version
-        )));
-    }
     // Reject attacker-controlled work factors before base64 allocation or KDF
     // execution. The accepted profile is versioned with the V2 envelope.
     validate_argon2id_kdf_policy(&envelope.kdf)?;
-    let salt = URL_SAFE_NO_PAD
-        .decode(envelope.salt.as_bytes())
-        .map_err(|e| CoreError::MalformedEnvelope(format!("invalid envelope salt: {e}")))?;
-    let nonce = URL_SAFE_NO_PAD
-        .decode(envelope.nonce.as_bytes())
-        .map_err(|e| CoreError::MalformedEnvelope(format!("invalid envelope nonce: {e}")))?;
-    let ciphertext = URL_SAFE_NO_PAD
-        .decode(envelope.ciphertext.as_bytes())
-        .map_err(|e| CoreError::MalformedEnvelope(format!("invalid envelope ciphertext: {e}")))?;
-    if salt.len() != PBKDF2_SALT_SIZE {
-        return Err(CoreError::MalformedEnvelope(format!(
-            "invalid envelope salt length: expected {}, got {}",
-            PBKDF2_SALT_SIZE,
-            salt.len()
-        )));
-    }
-    if nonce.len() != AES_GCM_NONCE_SIZE {
-        return Err(CoreError::MalformedEnvelope(format!(
-            "invalid envelope nonce length: expected {}, got {}",
-            AES_GCM_NONCE_SIZE,
-            nonce.len()
-        )));
-    }
+    let salt = decode_envelope_field(&envelope.salt, "salt")?;
+    let nonce = decode_envelope_field(&envelope.nonce, "nonce")?;
+    let ciphertext = decode_envelope_field(&envelope.ciphertext, "ciphertext")?;
+    let salt: [u8; PBKDF2_SALT_SIZE] = expect_fixed_envelope_len(salt, "salt")?;
+    let nonce: [u8; AES_GCM_NONCE_SIZE] = expect_fixed_envelope_len(nonce, "nonce")?;
     if ciphertext.len() > MAX_V2_CIPHERTEXT_BYTES {
         return Err(CoreError::MalformedEnvelope(format!(
             "V2 envelope ciphertext exceeds the {} byte limit",
@@ -376,7 +372,12 @@ fn parse_validated_v2_envelope(encrypted_data: &[u8]) -> Result<ParsedV2Envelope
             "ciphertext is missing its authentication tag".into(),
         ));
     }
-    Ok((envelope, salt, nonce, ciphertext))
+    Ok(ParsedV2Envelope {
+        kdf: envelope.kdf,
+        salt,
+        nonce,
+        ciphertext,
+    })
 }
 
 // =========================================================================
@@ -506,24 +507,31 @@ pub fn decrypt_private_key(
     let nonce_slice =
         <&Nonce<aes_gcm::aead::consts::U12>>::try_from(nonce).expect("validated nonce length");
 
-    // Try current iteration count first.
-    let mut key = derive_key_from_password(password, salt);
-    let cipher_key = (&key).into();
-    let cipher = Aes256Gcm::new(cipher_key);
-    key.zeroize();
-    if let Ok(decrypted) = cipher.decrypt(nonce_slice, encrypted_data) {
-        return Ok(ZeroizingVec::new(decrypted));
+    // Try current iteration count first, then fall back to legacy 100k iterations (pre-0.6.0 keys).
+    for iterations in [PBKDF2_ITERATIONS, PBKDF2_ITERATIONS_LEGACY] {
+        if let Some(decrypted) =
+            try_decrypt_legacy_pbkdf2(password, salt, nonce_slice, encrypted_data, iterations)
+        {
+            return Ok(decrypted);
+        }
     }
+    Err(v2_error.unwrap_or(CoreError::InvalidPassword))
+}
 
-    // Fall back to legacy 100k iterations (pre-0.6.0 keys).
-    let mut legacy_key = derive_key_with_iterations(password, salt, PBKDF2_ITERATIONS_LEGACY);
-    let legacy_cipher_key = (&legacy_key).into();
-    let legacy_cipher = Aes256Gcm::new(legacy_cipher_key);
-    legacy_key.zeroize();
-    let decrypted = legacy_cipher
-        .decrypt(nonce_slice, encrypted_data)
-        .map_err(|_| v2_error.unwrap_or(CoreError::InvalidPassword))?;
-    Ok(ZeroizingVec::new(decrypted))
+fn try_decrypt_legacy_pbkdf2(
+    password: &str,
+    salt: &[u8],
+    nonce: &Nonce<aes_gcm::aead::consts::U12>,
+    encrypted_data: &[u8],
+    iterations: u32,
+) -> Option<ZeroizingVec> {
+    let key = Zeroizing::new(derive_key_with_iterations(password, salt, iterations));
+    let cipher = Aes256Gcm::new((&*key).into());
+    drop(key);
+    cipher
+        .decrypt(nonce, encrypted_data)
+        .ok()
+        .map(ZeroizingVec::new)
 }
 
 #[cfg(test)]

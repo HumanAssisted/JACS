@@ -142,7 +142,8 @@ pub fn validate_agreement_v2_document(document: &Value) -> Result<(), CoreError>
         ));
     }
 
-    let agreement_schema = embedded_schema_value("schemas/agreement/v2/agreement.schema.json")?;
+    let agreement_schema =
+        EmbeddedSchemaResolver::resolve("schemas/agreement/v2/agreement.schema.json")?;
     let validator = jsonschema::Validator::options()
         .with_draft(jsonschema::Draft::Draft7)
         .with_retriever(EmbeddedSchemaResolver::new())
@@ -160,7 +161,7 @@ pub fn validate_agreement_v2_document(document: &Value) -> Result<(), CoreError>
         ))
     })?;
 
-    validate_agreement_v2_root_fields(document, &agreement_schema)?;
+    validate_agreement_v2_root_fields(object, &agreement_schema)?;
     validate_agreement_v2_uuids(document)?;
     Ok(())
 }
@@ -198,17 +199,8 @@ fn normalize_signing_algorithm_for_schema(document: &Value) -> Value {
     cloned
 }
 
-fn embedded_schema_value(path: &str) -> Result<Value, CoreError> {
-    let body = DEFAULT_SCHEMA_STRINGS
-        .get(path)
-        .copied()
-        .ok_or_else(|| CoreError::SchemaInvalid(format!("missing embedded schema '{path}'")))?;
-    serde_json::from_str(body)
-        .map_err(|err| CoreError::SchemaInvalid(format!("failed to parse schema '{path}': {err}")))
-}
-
 fn validate_agreement_v2_root_fields(
-    document: &Value,
+    object: &serde_json::Map<String, Value>,
     agreement_schema: &Value,
 ) -> Result<(), CoreError> {
     let mut allowed = HashSet::new();
@@ -225,16 +217,13 @@ fn validate_agreement_v2_root_fields(
         }
     }
 
-    let header_schema = embedded_schema_value("schemas/header/v1/header.schema.json")?;
+    let header_schema = EmbeddedSchemaResolver::resolve("schemas/header/v1/header.schema.json")?;
     let header_properties = header_schema
         .get("properties")
         .and_then(Value::as_object)
         .ok_or_else(|| CoreError::SchemaInvalid("header schema missing properties".into()))?;
     allowed.extend(header_properties.keys().cloned());
 
-    let object = document.as_object().ok_or_else(|| {
-        CoreError::MalformedDocument("agreement v2 document must be an object".into())
-    })?;
     for key in object.keys() {
         if !allowed.contains(key) {
             return Err(CoreError::MalformedDocument(format!(
@@ -247,7 +236,7 @@ fn validate_agreement_v2_root_fields(
 }
 
 fn validate_agreement_v2_uuids(document: &Value) -> Result<(), CoreError> {
-    validate_uuid_field(document, "jacsId")?;
+    validate_uuid_named_field(document, "jacsId", "jacsId")?;
     validate_uuid_array(document, "controllers")?;
     validate_uuid_array(document, "owners")?;
     validate_uuid_array(document, "allPreviousVersions")?;
@@ -272,10 +261,6 @@ fn validate_uuid_array(document: &Value, field: &str) -> Result<(), CoreError> {
         }
     }
     Ok(())
-}
-
-fn validate_uuid_field(document: &Value, field: &str) -> Result<(), CoreError> {
-    validate_uuid_named_field(document, field, field)
 }
 
 fn validate_uuid_named_field(

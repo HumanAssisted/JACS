@@ -146,6 +146,17 @@ pub trait DetachedSigner: Send + Sync {
     }
 }
 
+/// Generate a fresh software [`DetachedSigner`] for `algorithm`.
+pub(crate) fn generate_software_signer(
+    algorithm: SigningAlgorithm,
+) -> Result<Box<dyn DetachedSigner>, CoreError> {
+    match algorithm {
+        SigningAlgorithm::Ed25519 => Ok(Box::new(Ed25519DalekSigner::generate()?)),
+        SigningAlgorithm::Pq2025 => Ok(Box::new(Pq2025Signer::generate()?)),
+        SigningAlgorithm::Es256 => Ok(Box::new(P256Signer::generate()?)),
+    }
+}
+
 // =========================================================================
 // Pq2025Signer (ML-DSA-87 / FIPS-204)
 // =========================================================================

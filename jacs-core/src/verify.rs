@@ -189,33 +189,7 @@ pub fn verify_document(
         ))
     })?;
 
-    // signing algorithm check — extracted from the document, must match
-    // the caller's expectation. This is the strong-typing guard against
-    // verifying a pq2025 doc with an Ed25519 key. The doc may carry the
-    // native-side wire form (`"ring-Ed25519"`) instead of jacs-core's
-    // (`"ed25519"`); both resolve to the same algorithm via
-    // `SigningAlgorithm::from_wire_str` for cross-compat (PRD §4.5).
-    let doc_algorithm_str = sig_obj
-        .get("signingAlgorithm")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| {
-            CoreError::MalformedDocument(format!(
-                "'{}.signingAlgorithm' missing or not a string",
-                placement_key
-            ))
-        })?;
-    let doc_algorithm = SigningAlgorithm::from_wire_str(doc_algorithm_str).ok_or_else(|| {
-        CoreError::UnsupportedAlgorithm(format!(
-            "signed document algorithm '{}' is not recognized",
-            doc_algorithm_str
-        ))
-    })?;
-    if doc_algorithm != algorithm {
-        return Err(CoreError::AlgorithmMismatch {
-            expected: algorithm.to_string(),
-            actual: doc_algorithm_str.to_string(),
-        });
-    }
+    verify_signature_algorithm(sig_obj, placement_key, algorithm)?;
 
     let signature_b64 = sig_obj
         .get("signature")
@@ -231,15 +205,87 @@ pub fn verify_document(
             |e| CoreError::MalformedDocument(format!("invalid base64 signature: {}", e)),
         )?;
 
-    if let Some(version) = sig_obj.get(SIGNATURE_CONTENT_VERSION_FIELDNAME) {
-        if version.as_str() != Some(SIGNATURE_CONTENT_VERSION_V2) {
-            return Err(CoreError::MalformedDocument(format!(
-                "'{}.{}' must be '{}'",
-                placement_key, SIGNATURE_CONTENT_VERSION_FIELDNAME, SIGNATURE_CONTENT_VERSION_V2
-            )));
-        }
+    if let Some(version) = sig_obj.get(SIGNATURE_CONTENT_VERSION_FIELDNAME)
+        && version.as_str() != Some(SIGNATURE_CONTENT_VERSION_V2)
+    {
+        return Err(CoreError::MalformedDocument(format!(
+            "'{}.{}' must be '{}'",
+            placement_key, SIGNATURE_CONTENT_VERSION_FIELDNAME, SIGNATURE_CONTENT_VERSION_V2
+        )));
     }
 
+    let (fields, seen_fields) = extract_signed_fields(sig_obj, placement_key)?;
+    ensure_document_fields_covered(signed, placement_key, &seen_fields)?;
+
+    // Reconstruct canonical bytes using the embedded metadata as-is so the
+    // bytes are identical to what the signer produced (PRD §4.5).
+    let canonical = build_signature_content_v2(signed, &fields, placement_key, sig_obj)?;
+    let authenticated_data = project_authenticated_data(signed, placement_key, &seen_fields);
+
+    let mut outcome = VerificationOutcome {
+        valid: false,
+        signer_id: sig_obj
+            .get("agentID")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        timestamp: sig_obj
+            .get("date")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        data: authenticated_data,
+        errors: Vec::new(),
+    };
+
+    match verify_detached(
+        algorithm,
+        public_key,
+        canonical.as_bytes(),
+        &signature_bytes,
+    ) {
+        Ok(()) => outcome.valid = true,
+        Err(e) => outcome.errors.push(format!("{}", e)),
+    }
+    Ok(outcome)
+}
+
+fn verify_signature_algorithm(
+    sig_obj: &Value,
+    placement_key: &str,
+    expected: SigningAlgorithm,
+) -> Result<(), CoreError> {
+    // Extracted from the document, must match the caller's expectation.
+    // Guards against verifying a pq2025 doc with an Ed25519 key while allowing
+    // the native-side wire alias (`"ring-Ed25519"`) for cross-compat (PRD §4.5).
+    let doc_algorithm_str = sig_obj
+        .get("signingAlgorithm")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| {
+            CoreError::MalformedDocument(format!(
+                "'{}.signingAlgorithm' missing or not a string",
+                placement_key
+            ))
+        })?;
+    let doc_algorithm = SigningAlgorithm::from_wire_str(doc_algorithm_str).ok_or_else(|| {
+        CoreError::UnsupportedAlgorithm(format!(
+            "signed document algorithm '{}' is not recognized",
+            doc_algorithm_str
+        ))
+    })?;
+    if doc_algorithm != expected {
+        return Err(CoreError::AlgorithmMismatch {
+            expected: expected.to_string(),
+            actual: doc_algorithm_str.to_string(),
+        });
+    }
+    Ok(())
+}
+
+fn extract_signed_fields<'a>(
+    sig_obj: &'a Value,
+    placement_key: &str,
+) -> Result<(Vec<String>, std::collections::HashSet<&'a str>), CoreError> {
     let fields_arr = sig_obj
         .get("fields")
         .and_then(|v| v.as_array())
@@ -266,82 +312,62 @@ pub fn verify_document(
         }
         fields.push(name.to_string());
     }
+    Ok((fields, seen_fields))
+}
 
-    // SECURITY (SV-5): a v2 signature authenticates only the fields named in
-    // `<placement>.fields`. `jacsSha256` is not itself signed, so an attacker can
-    // append an unsigned top-level field, recompute the hash, and slip
-    // unauthenticated data past both the signature and hash checks. The document
-    // signature (`jacsSignature`) must attest the *whole* document, so reject any
-    // top-level key under a document signature that is not a signed field, a
-    // reserved JACS field, or the placement itself. Agreement placements sign a
-    // trimmed subset and are exempt (this guard only fires for "jacsSignature").
-    if placement_key == "jacsSignature"
-        && let Some(obj) = signed.as_object()
-    {
-        for key in obj.keys() {
-            if key == placement_key
-                || JACS_IGNORE_FIELDS.contains(&key.as_str())
-                || seen_fields.contains(key.as_str())
-            {
-                continue;
-            }
-            return Err(CoreError::MalformedDocument(format!(
-                "Unsigned top-level field '{}' is present but not covered by '{}.fields'; the v2 signature does not authenticate it.",
-                key, placement_key
-            )));
+/// SECURITY (SV-5): a v2 signature authenticates only the fields named in
+/// `<placement>.fields`. `jacsSha256` is not itself signed, so an attacker can
+/// append an unsigned top-level field, recompute the hash, and slip
+/// unauthenticated data past both the signature and hash checks. The document
+/// signature (`jacsSignature`) must attest the *whole* document, so reject any
+/// top-level key under a document signature that is not a signed field, a
+/// reserved JACS field, or the placement itself. Agreement placements sign a
+/// trimmed subset and are exempt (this guard only fires for `"jacsSignature"`).
+fn ensure_document_fields_covered(
+    signed: &Value,
+    placement_key: &str,
+    seen_fields: &std::collections::HashSet<&str>,
+) -> Result<(), CoreError> {
+    if placement_key != "jacsSignature" {
+        return Ok(());
+    }
+    let Some(obj) = signed.as_object() else {
+        return Ok(());
+    };
+    for key in obj.keys() {
+        if key == placement_key
+            || JACS_IGNORE_FIELDS.contains(&key.as_str())
+            || seen_fields.contains(key.as_str())
+        {
+            continue;
+        }
+        return Err(CoreError::MalformedDocument(format!(
+            "Unsigned top-level field '{}' is present but not covered by '{}.fields'; the v2 signature does not authenticate it.",
+            key, placement_key
+        )));
+    }
+    Ok(())
+}
+
+/// Project `outcome.data` strictly to authenticated fields plus the verified
+/// `placement_key` metadata object. Unsigned reserved sibling fields (such as
+/// `jacsAgreement`, `jacsRegistration`, and unverified `jacsSha256`) are
+/// omitted so attacker-controlled values never appear in authenticated data.
+fn project_authenticated_data(
+    signed: &Value,
+    placement_key: &str,
+    seen_fields: &std::collections::HashSet<&str>,
+) -> Value {
+    let Some(obj) = signed.as_object() else {
+        return signed.clone();
+    };
+    let mut projected = Map::with_capacity(seen_fields.len() + 1);
+    for (key, value) in obj {
+        if key == placement_key || seen_fields.contains(key.as_str()) {
+            projected.insert(key.clone(), value.clone());
         }
     }
-
-    // Reconstruct canonical bytes using the embedded metadata as-is so the
-    // bytes are identical to what the signer produced (PRD §4.5).
-    let canonical = build_signature_content_v2(signed, &fields, placement_key, sig_obj)?;
-
-    // Project `outcome.data` strictly to authenticated fields plus the verified
-    // `placement_key` metadata object. Unsigned reserved sibling fields (such as
-    // `jacsAgreement`, `jacsRegistration`, and unverified `jacsSha256`) are
-    // omitted so attacker-controlled values never appear in authenticated data.
-    let authenticated_data = if let Some(obj) = signed.as_object() {
-        let mut projected = Map::with_capacity(seen_fields.len() + 1);
-        for (key, value) in obj {
-            if key == placement_key || seen_fields.contains(key.as_str()) {
-                projected.insert(key.clone(), value.clone());
-            }
-        }
-        Value::Object(projected)
-    } else {
-        signed.clone()
-    };
-
-    let mut outcome = VerificationOutcome {
-        valid: false,
-        signer_id: sig_obj
-            .get("agentID")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string(),
-        timestamp: sig_obj
-            .get("date")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string(),
-        data: authenticated_data,
-        errors: Vec::new(),
-    };
-
-    match verify_detached(
-        algorithm,
-        public_key,
-        canonical.as_bytes(),
-        &signature_bytes,
-    ) {
-        Ok(()) => {
-            outcome.valid = true;
-        }
-        Err(e) => {
-            outcome.errors.push(format!("{}", e));
-        }
-    }
-    Ok(outcome)
+    Value::Object(projected)
 }
 
 // =========================================================================
@@ -369,6 +395,15 @@ pub fn legacy_public_key_hash(public_key: &[u8]) -> String {
         encoding_rs::Encoding::for_bom(public_key).unwrap_or((encoding_rs::UTF_8, 0));
     let decoded = encoding.decode(public_key).0;
     sha256_hex(decoded.trim().replace('\r', "").as_bytes())
+}
+
+/// Returns `true` if `declared_hash` matches either the canonical raw-key
+/// SHA-256 hex digest or the historical native BOM-aware digest.
+///
+/// Only call this in addition to exact-key cryptographic verification, never as
+/// a substitute for verification.
+pub(crate) fn matches_public_key_hash(public_key: &[u8], declared_hash: &str) -> bool {
+    declared_hash == sha256_hex(public_key) || declared_hash == legacy_public_key_hash(public_key)
 }
 
 /// Build the `signatureMetadata` object embedded in a `jacsSignature`. The
