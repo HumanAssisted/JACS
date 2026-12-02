@@ -21,7 +21,7 @@ use crate::material::{AgentMaterial, UnlockSecret};
 use crate::sign::{DetachedSigner, Ed25519DalekSigner, P256Signer, Pq2025Signer, SigningAlgorithm};
 use crate::verify::{
     VerificationOutcome, build_signature_content_v2, build_signature_metadata,
-    default_signed_fields, sha256_hex, verify_document,
+    default_signed_fields, sha256_hex, verify_detached, verify_document,
 };
 use base64::Engine as _;
 use secrecy::ExposeSecret;
@@ -305,6 +305,15 @@ impl CoreAgent {
     /// predecessor. A competing local update makes the prepared candidate stale;
     /// failures leave the active identity unchanged. No new signing is required.
     pub fn commit_agent_update(&mut self, prepared: &Value) -> Result<Value, CoreError> {
+        self.commit_agent_update_with_check(prepared, || Ok(()))
+    }
+
+    /// Commit a prepared update after a host lifecycle check at the mutation point.
+    pub fn commit_agent_update_with_check(
+        &mut self,
+        prepared: &Value,
+        before_commit: impl FnOnce() -> Result<(), CoreError>,
+    ) -> Result<Value, CoreError> {
         self.signer.as_ref().ok_or(CoreError::Locked)?;
         Self::validate_identity(prepared, &self.public_key, self.algorithm)?;
         for field in [
@@ -353,8 +362,11 @@ impl CoreAgent {
                 "verification claim cannot be downgraded".into(),
             ));
         }
-        self.agent_json = prepared.clone();
-        Ok(prepared.clone())
+        let committed = prepared.clone();
+        let response = committed.clone();
+        before_commit()?;
+        self.agent_json = committed;
+        Ok(response)
     }
 
     pub(crate) fn sign_identity_document(&self, document: &mut Value) -> Result<(), CoreError> {
@@ -588,6 +600,14 @@ impl CoreAgent {
 
         let canonical = build_signature_content_v2(document, &fields, placement_key, &metadata)?;
         let sig_bytes = signer.sign(canonical.as_bytes())?;
+        // Platform signers can return bytes for a replaced key or an invalid
+        // encoding. Verify against the configured key before modifying the document.
+        verify_detached(
+            algorithm,
+            &self.public_key,
+            canonical.as_bytes(),
+            &sig_bytes,
+        )?;
         let signature_b64 = base64::engine::general_purpose::STANDARD.encode(&sig_bytes);
 
         // Build the final signature object: same shape as `metadata`, with
@@ -621,7 +641,9 @@ impl CoreAgent {
     /// Returns `CoreError::Locked` if `clear_secrets` has been called.
     pub fn sign_raw_bytes(&self, bytes: &[u8]) -> Result<Vec<u8>, CoreError> {
         let signer = self.signer.as_ref().ok_or(CoreError::Locked)?;
-        signer.sign(bytes)
+        let signature = signer.sign(bytes)?;
+        verify_detached(self.algorithm, &self.public_key, bytes, &signature)?;
+        Ok(signature)
     }
 
     /// Static verify path for `sign_raw_bytes` output. Returns `Ok(true)`

@@ -156,11 +156,7 @@ pub fn initialize_tracing() {
             std::env::var("LOG_LEVEL").unwrap_or_else(|_| "info".into()),
         )
     });
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_writer(std::io::stderr)
-        .json()
-        .try_init();
+    jacs_mcp::initialize_stdio_tracing(filter);
 }
 
 /// Execute one CLI request. False means verification failed; no retry occurs.

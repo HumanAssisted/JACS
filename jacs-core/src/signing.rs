@@ -32,13 +32,13 @@ use crate::signing_context::{
 use crate::timestamp;
 use crate::verification_registry::SecurityProfileEntry;
 use crate::verify::{
-    build_signature_content_v2, build_signature_metadata, default_signed_fields, sha256_hex,
-    verify_detached, verify_document,
+    JACS_IGNORE_FIELDS, build_signature_content_v2, build_signature_metadata,
+    default_signed_fields, sha256_hex, verify_detached, verify_document,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::str::FromStr;
@@ -1262,11 +1262,7 @@ impl PreparedDocumentV2 {
         let envelope = self.envelope.as_object().ok_or_else(|| {
             CoreError::MalformedDocument("prepared envelope must be a JSON object".into())
         })?;
-        if envelope.contains_key("jacsSha256") {
-            return Err(CoreError::MalformedDocument(
-                "prepared unsigned envelope must not contain a precomputed jacsSha256".into(),
-            ));
-        }
+        reject_unsigned_document_fields(envelope)?;
         let signature_metadata = envelope
             .get(DOCUMENT_V2_PLACEMENT_KEY)
             .and_then(Value::as_object)
@@ -1529,8 +1525,20 @@ impl AuthorityClassifiedPreparedDocumentV1 {
     }
 }
 
+fn reject_unsigned_document_fields(envelope: &Map<String, Value>) -> Result<(), CoreError> {
+    for &field in JACS_IGNORE_FIELDS {
+        if field != DOCUMENT_V2_PLACEMENT_KEY && envelope.contains_key(field) {
+            return Err(CoreError::MalformedDocument(format!(
+                "unsigned field '{field}' is not allowed in a prepared document"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Freeze a complete unsigned document under the `SignDocument/document`
-/// JACS-v2 rule.  The document must not already contain `jacsSignature`.
+/// JACS-v2 rule. The document must omit reserved top-level fields excluded from
+/// the signature and let preparation create `jacsSignature`.
 pub fn prepare_document_v2(
     scope: &SigningKeyScope,
     document: &Value,
@@ -1563,7 +1571,7 @@ fn prepare_profiled_document_v2(
     metadata.validate()?;
 
     let mut envelope = document.clone();
-    let envelope_object = envelope.as_object_mut().ok_or_else(|| {
+    let envelope_object = envelope.as_object().ok_or_else(|| {
         CoreError::MalformedDocument("document-v2 input must be a JSON object".into())
     })?;
     if envelope_object.contains_key(DOCUMENT_V2_PLACEMENT_KEY) {
@@ -1571,11 +1579,7 @@ fn prepare_profiled_document_v2(
             "document-v2 input already contains jacsSignature".into(),
         ));
     }
-    if envelope_object.contains_key("jacsSha256") {
-        return Err(CoreError::MalformedDocument(
-            "document-v2 input must not contain a precomputed jacsSha256".into(),
-        ));
-    }
+    reject_unsigned_document_fields(envelope_object)?;
     validate_native_header_if_declared(&envelope)?;
 
     let fields = default_signed_fields(&envelope, DOCUMENT_V2_PLACEMENT_KEY);

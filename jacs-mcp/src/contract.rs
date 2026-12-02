@@ -15,7 +15,8 @@ pub const TOOL_NAMES: &[&str] = &[
 ];
 
 pub fn tools() -> Vec<Tool> {
-    let text = json!({"type":"string", "maxLength": crate::vault::MAX_MATERIAL_BYTES});
+    let document = json!({"type":"string", "maxLength": crate::server::MAX_DOCUMENT_BYTES});
+    let material = json!({"type":"string", "maxLength": crate::vault::MAX_MATERIAL_BYTES});
     let empty = json!({"type":"object", "properties":{}, "additionalProperties":false});
     let specs = [
         (
@@ -28,14 +29,14 @@ pub fn tools() -> Vec<Tool> {
         (
             TOOL_NAMES[1],
             "Sign a JSON object with the configured identity, preserving its algorithm. The signature records agent-key provenance, not human approval or proof that the content is true.",
-            json!({"type":"object", "properties":{"document":text}, "required":["document"], "additionalProperties":false}),
+            json!({"type":"object", "properties":{"document":document}, "required":["document"], "additionalProperties":false}),
             true,
             false,
         ),
         (
             TOOL_NAMES[2],
             "Verify signed JSON integrity against an explicitly supplied public key and algorithm. Identity, trust, authorization, human approval, truth, freshness and revocation are not established.",
-            json!({"type":"object", "properties":{"document":text,"public_key":{"type":"string","maxLength":16384,"description":"Canonical standard-base64 raw public key, independently pinned by the caller"},"algorithm":{"type":"string","enum":["pq2025","ed25519","es256"]}}, "required":["document","public_key","algorithm"], "additionalProperties":false}),
+            json!({"type":"object", "properties":{"document":document,"public_key":{"type":"string","maxLength":16384,"description":"Canonical standard-base64 raw public key, independently pinned by the caller"},"algorithm":{"type":"string","enum":["pq2025","ed25519","es256"]}}, "required":["document","public_key","algorithm"], "additionalProperties":false}),
             true,
             false,
         ),
@@ -56,7 +57,7 @@ pub fn tools() -> Vec<Tool> {
         (
             TOOL_NAMES[5],
             "Authenticate and import encrypted AgentMaterial into the configured empty vault; plaintext keys and overwrites are rejected.",
-            json!({"type":"object", "properties":{"material_json":text}, "required":["material_json"], "additionalProperties":false}),
+            json!({"type":"object", "properties":{"material_json":material}, "required":["material_json"], "additionalProperties":false}),
             false,
             false,
         ),

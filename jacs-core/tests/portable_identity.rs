@@ -203,6 +203,106 @@ impl DetachedSigner for PlatformSigner {
 }
 
 #[test]
+fn raw_signing_rejects_an_invalid_provider_result() {
+    let corrupt = Arc::new(AtomicBool::new(false));
+    let signer = PlatformSigner {
+        inner: P256Signer::generate().unwrap(),
+        deny: Arc::new(AtomicBool::new(false)),
+        corrupt: corrupt.clone(),
+    };
+    let agent = CoreAgent::from_signer(Box::new(signer), json!({})).unwrap();
+    let message = b"exact detached signing input";
+
+    let valid = agent.sign_raw_bytes(message).unwrap();
+    assert!(
+        CoreAgent::verify_raw_bytes_with_key(
+            agent.public_key(),
+            agent.algorithm(),
+            message,
+            &valid,
+        )
+        .unwrap()
+    );
+
+    corrupt.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        agent.sign_raw_bytes(message),
+        Err(CoreError::SignatureInvalid(_))
+    ));
+}
+
+#[test]
+fn signing_with_an_invalid_provider_result_leaves_the_document_unchanged() {
+    let corrupt = Arc::new(AtomicBool::new(false));
+    let signer = PlatformSigner {
+        inner: P256Signer::generate().unwrap(),
+        deny: Arc::new(AtomicBool::new(false)),
+        corrupt: corrupt.clone(),
+    };
+    let mut agent = CoreAgent::from_signer(Box::new(signer), json!({})).unwrap();
+    let message = json!({"content":"reviewed message"});
+    let mut document = message.clone();
+
+    corrupt.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        agent.sign_document_inplace(&mut document, "jacsSignature"),
+        Err(CoreError::SignatureInvalid(_))
+    ));
+    assert_eq!(document, message);
+    assert!(matches!(
+        agent.sign_message(&message),
+        Err(CoreError::SignatureInvalid(_))
+    ));
+
+    corrupt.store(false, Ordering::SeqCst);
+    agent
+        .sign_document_inplace(&mut document, "jacsSignature")
+        .unwrap();
+    assert!(agent.verify(&document).unwrap().valid);
+}
+
+#[test]
+fn agreement_proof_signing_rejects_an_invalid_provider_result() {
+    use jacs_core::agreements::v3::{
+        AgreementProofPayloadV3, AgreementProofProfileV3, IdentityAnchorV3, canonical_key_id,
+        sign_proof,
+    };
+
+    let corrupt = Arc::new(AtomicBool::new(false));
+    let signer = PlatformSigner {
+        inner: P256Signer::generate().unwrap(),
+        deny: Arc::new(AtomicBool::new(false)),
+        corrupt: corrupt.clone(),
+    };
+    let agent = CoreAgent::from_signer(Box::new(signer), json!({})).unwrap();
+    let key_id = canonical_key_id(agent.algorithm(), agent.public_key()).unwrap();
+    let profile = AgreementProofProfileV3::Consent;
+    let payload = AgreementProofPayloadV3 {
+        profile,
+        agreement_core_digest: format!("sha256:{}", "1".repeat(64)),
+        operation: profile.operation(),
+        purpose: profile.purpose(),
+        participant_id: "party-a".into(),
+        role: profile.role(),
+        signer_identity_anchor: IdentityAnchorV3::Portable {
+            jacs_id: agent.export_agent()["jacsId"].as_str().unwrap().to_owned(),
+            genesis_manifest_digest: format!("sha256:{}", "2".repeat(64)),
+            genesis_root_canonical_key_id: key_id.clone(),
+        },
+        signer_trust_record_digest: format!("sha256:{}", "3".repeat(64)),
+        canonical_key_id: key_id,
+        ceremony_context_digest: None,
+    };
+    assert!(sign_proof(&agent, payload.clone()).is_ok());
+
+    corrupt.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        sign_proof(&agent, payload),
+        Err(CoreError::SignatureInvalid(_))
+    ));
+}
+
+#[test]
 fn platform_signer_is_nonexportable_and_updates_are_atomic_on_provider_failure() {
     let deny = Arc::new(AtomicBool::new(false));
     let corrupt = Arc::new(AtomicBool::new(false));

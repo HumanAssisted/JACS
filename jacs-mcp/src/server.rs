@@ -20,7 +20,7 @@ use zeroize::Zeroizing;
 use crate::{contract, vault};
 
 pub const MAX_FRAME_BYTES: usize = 3 * 1024 * 1024;
-const MAX_DOCUMENT_BYTES: usize = 1024 * 1024;
+pub(crate) const MAX_DOCUMENT_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, Default, Eq, PartialEq)]
 pub enum Profile {
@@ -147,7 +147,8 @@ impl JacsMcpServer {
     }
 
     /// Explicit startup authorization. Existing vaults must unlock immediately;
-    /// missing vaults permit only a subsequent create/import at this exact path.
+    /// missing vaults permit a subsequent create/import in the resolved private
+    /// directory. The host must keep that directory and its ancestors stable.
     pub fn local_sign(
         path: PathBuf,
         password: Zeroizing<String>,
@@ -161,6 +162,7 @@ impl JacsMcpServer {
         {
             return Err(vault::VaultError::InvalidPassword);
         }
+        let path = vault::checked_path(&path)?;
         let material = match std::fs::symlink_metadata(&path) {
             Ok(_) => {
                 let material = vault::read_material(&path)?;
@@ -454,17 +456,35 @@ pub(crate) async fn forward_bounded<R: AsyncBufRead + Unpin, W: AsyncWrite + Unp
     }
 }
 
-/// Serve stdio only. Diagnostic output always goes to stderr.
+/// Install stderr diagnostics for the stdio host if no subscriber owns tracing yet.
+pub fn initialize_stdio_tracing(filter: tracing_subscriber::EnvFilter) {
+    use tracing_subscriber::{filter::filter_fn, prelude::*};
+
+    let _ = tracing_subscriber::registry()
+        .with(filter)
+        .with(filter_fn(|metadata| {
+            // RMCP traces protocol fields and complete request and response bodies.
+            // Keep them out of diagnostics regardless of runtime filter directives.
+            let target = metadata.target();
+            target != "rmcp" && !target.starts_with("rmcp::")
+        }))
+        .with(
+            tracing_subscriber::fmt::layer()
+                .json()
+                .with_writer(std::io::stderr),
+        )
+        .try_init();
+}
+
+/// Serve stdio only. The built-in subscriber writes diagnostics to stderr.
+/// Applications that install their own subscriber must also exclude the `rmcp`
+/// and `rmcp::` targets, which can expose complete MCP messages.
 pub async fn serve_stdio(
     server: JacsMcpServer,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let _ = tracing_subscriber::fmt()
-        .json()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into()),
-        )
-        .with_writer(std::io::stderr)
-        .try_init();
+    initialize_stdio_tracing(
+        tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into()),
+    );
     let (mut forward, incoming) = tokio::io::duplex(8192);
     let (pump_tx, mut pump_rx) = tokio::sync::oneshot::channel::<std::io::Error>();
     let pump = tokio::spawn(async move {

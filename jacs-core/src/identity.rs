@@ -47,14 +47,7 @@ pub fn canonical_key_id(algorithm: &str, public_key: &[u8]) -> Result<String, Co
     let algorithm = canonical_algorithm(algorithm)?;
     match algorithm {
         "ed25519" => {
-            let bytes: &[u8; 32] = public_key.try_into().map_err(|_| {
-                CoreError::MalformedKey("Ed25519 requires 32 canonical bytes".into())
-            })?;
-            let key = ed25519_dalek::VerifyingKey::from_bytes(bytes)
-                .map_err(|error| CoreError::MalformedKey(error.to_string()))?;
-            if key.is_weak() || key.as_bytes() != bytes {
-                return Err(CoreError::MalformedKey("invalid Ed25519 point".into()));
-            }
+            crate::sign::Ed25519DalekSigner::canonical_verifying_key(public_key)?;
         }
         "pq2025" => {
             use fips204::traits::SerDes;
@@ -185,18 +178,7 @@ pub fn verify_signature(
 ) -> Result<(), CoreError> {
     canonical_key_id(algorithm, public_key)?;
     match canonical_algorithm(algorithm)? {
-        "ed25519" => {
-            let key = ed25519_dalek::VerifyingKey::from_bytes(
-                public_key
-                    .try_into()
-                    .map_err(|_| invalid("Ed25519 public key length"))?,
-            )
-            .map_err(|error| CoreError::MalformedKey(error.to_string()))?;
-            let signature = ed25519_dalek::Signature::from_slice(signature)
-                .map_err(|error| CoreError::SignatureInvalid(error.to_string()))?;
-            key.verify_strict(message, &signature)
-                .map_err(|error| CoreError::SignatureInvalid(error.to_string()))
-        }
+        "ed25519" => crate::sign::Ed25519DalekSigner::verify(public_key, message, signature),
         "pq2025" => crate::sign::Pq2025Signer::verify(public_key, message, signature),
         "es256" => {
             use p256::ecdsa::signature::Verifier;
@@ -409,6 +391,33 @@ mod tests {
         let signature = key.sign(&message).unwrap();
         verify_signature("ed25519", key.public_key(), &message, &signature).unwrap();
     }
+
+    #[test]
+    fn ed25519_rejects_y_coordinates_outside_the_canonical_field_range() {
+        use crate::sign::{ED25519_PUBLIC_KEY_SIZE, ED25519_SIGNATURE_SIZE, Ed25519DalekSigner};
+
+        // All 19 out-of-range y coordinates start at the field modulus 2^255 - 19.
+        for low_byte in 0xed..=0xff {
+            for sign_byte in [0x7f, 0xff] {
+                let mut public_key = [0xff; ED25519_PUBLIC_KEY_SIZE];
+                public_key[0] = low_byte;
+                public_key[31] = sign_byte;
+                assert!(matches!(
+                    canonical_key_id("ed25519", &public_key),
+                    Err(CoreError::MalformedKey(_))
+                ));
+                assert!(matches!(
+                    Ed25519DalekSigner::verify(
+                        &public_key,
+                        b"message",
+                        &[0; ED25519_SIGNATURE_SIZE]
+                    ),
+                    Err(CoreError::MalformedKey(_))
+                ));
+            }
+        }
+    }
+
     #[test]
     fn timestamps_have_one_encoding_and_checked_calendar_dates() {
         for value in [

@@ -193,4 +193,71 @@ await (async function pinned_transfer_and_rewrap_forward_trusted_pins() {
   console.log("worker-bridge.test: pinned_transfer_and_rewrap_forward_trusted_pins OK");
 })();
 
+await (async function handles_and_events_belong_to_their_worker() {
+  const initial = bridge.createEphemeralInWorker();
+  const retiredWorker = lastWorker;
+  retiredWorker.emitMessage({
+    id: retiredWorker.posted.at(-1).id,
+    ok: true,
+    result: { handleId: 9, publicKeyBase64: "first-key", algorithm: "pq2025" },
+  });
+  const retiredHandle = await initial;
+
+  const queuedCreation = bridge.createEphemeralInWorker();
+  retiredWorker.emitMessage({
+    id: retiredWorker.posted.at(-1).id,
+    ok: true,
+    result: { handleId: 10, publicKeyBase64: "queued-key", algorithm: "pq2025" },
+  });
+  bridge.terminateWorker();
+  await assert.rejects(queuedCreation, (error) => error.code === "InvalidHandle");
+
+  const retiredLookup = retiredHandle.getPublicKeyHash();
+  assert.equal(lastWorker, retiredWorker, "a stopped handle must not open a worker");
+  await assert.rejects(retiredLookup, (error) => error.code === "InvalidHandle");
+
+  const replacement = bridge.createEphemeralInWorker();
+  const activeWorker = lastWorker;
+  assert.notEqual(activeWorker, retiredWorker);
+  retiredWorker.emitMessage({ id: 0, ok: false,
+    error: { code: "WorkerBootstrapError", message: "late worker error" } });
+  activeWorker.emitMessage({
+    id: activeWorker.posted.at(-1).id,
+    ok: true,
+    result: { handleId: 11, publicKeyBase64: "replacement-key", algorithm: "pq2025" },
+  });
+  const activeHandle = await replacement;
+  assert.equal(activeHandle.publicKeyBase64, "replacement-key");
+
+  const postedBeforeLookup = activeWorker.posted.length;
+  const expiredLookup = retiredHandle.getPublicKeyHash();
+  assert.equal(activeWorker.posted.length, postedBeforeLookup);
+  await assert.rejects(expiredLookup, (error) => error.code === "InvalidHandle");
+
+  const activeLookup = activeHandle.getPublicKeyHash();
+  const request = activeWorker.posted.at(-1);
+  assert.equal(request.op, "getPublicKeyHash");
+  assert.equal(request.args.handleId, 11);
+  activeWorker.emitMessage({ id: request.id, ok: true, result: { value: "replacement-hash" } });
+  assert.equal(await activeLookup, "replacement-hash");
+
+  const pendingSign = activeHandle.signString("private signing result");
+  const signRequest = activeWorker.posted.at(-1);
+  activeWorker.emitMessage({ id: signRequest.id, ok: true, result: { value: "signature" } });
+  bridge.terminateWorker();
+  await assert.rejects(pendingSign, (error) => error.code === "InvalidHandle");
+  console.log("worker-bridge.test: handles_and_events_belong_to_their_worker OK");
+})();
+
+await (async function top_level_results_belong_to_their_worker() {
+  const pendingCode = bridge.generateRecoveryCodeInWorker();
+  const owner = lastWorker;
+  const request = owner.posted.at(-1);
+  assert.equal(request.op, "generateRecoveryCode");
+  owner.emitMessage({ id: request.id, ok: true, result: { code: "synthetic-code" } });
+  bridge.terminateWorker();
+  await assert.rejects(pendingCode, (error) => error.code === "InvalidHandle");
+  console.log("worker-bridge.test: top_level_results_belong_to_their_worker OK");
+})();
+
 console.log("worker-bridge.test: PASS");

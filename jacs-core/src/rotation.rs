@@ -138,6 +138,24 @@ impl CoreAgent {
         accepted_identity: &Value,
         accepted_public_key: &[u8],
     ) -> Result<Value, CoreError> {
+        self.commit_encrypted_key_rotation_with_check(
+            material,
+            password,
+            accepted_identity,
+            accepted_public_key,
+            || Ok(()),
+        )
+    }
+
+    /// Commit an encrypted stage after a host lifecycle check at promotion.
+    pub fn commit_encrypted_key_rotation_with_check(
+        &mut self,
+        material: AgentMaterial,
+        password: &str,
+        accepted_identity: &Value,
+        accepted_public_key: &[u8],
+        before_commit: impl FnOnce() -> Result<(), CoreError>,
+    ) -> Result<Value, CoreError> {
         self.signer.as_ref().ok_or(CoreError::Locked)?;
         if &material.agent != accepted_identity || material.public_key != accepted_public_key {
             return Err(invalid(
@@ -153,10 +171,12 @@ impl CoreAgent {
                 crate::UnlockSecret::Password(password),
             )?;
             reopened.clear_secrets();
-            return Ok(self.export_agent());
+            let current = self.export_agent();
+            before_commit()?;
+            return Ok(current);
         }
         let prepared = self.resume_key_rotation(material, password)?;
-        self.commit_key_rotation(prepared)
+        self.commit_key_rotation_with_check(prepared, before_commit)
     }
 
     /// Stage a fresh software key. Omission selects PQ2025. Post-quantum agents
@@ -314,7 +334,15 @@ impl CoreAgent {
     /// signer's clear hook runs and its handle is dropped on successful commit.
     pub fn commit_key_rotation(
         &mut self,
+        prepared: PreparedKeyRotation,
+    ) -> Result<Value, CoreError> {
+        self.commit_key_rotation_with_check(prepared, || Ok(()))
+    }
+
+    fn commit_key_rotation_with_check(
+        &mut self,
         mut prepared: PreparedKeyRotation,
+        before_commit: impl FnOnce() -> Result<(), CoreError>,
     ) -> Result<Value, CoreError> {
         self.signer.as_ref().ok_or(CoreError::Locked)?;
         if self.agent_json != prepared.old_identity
@@ -345,6 +373,7 @@ impl CoreAgent {
                 "candidate provider no longer controls the prepared key".into(),
             ));
         }
+        before_commit()?;
         self.clear_secrets();
         self.signer = prepared.candidate.signer.take();
         self.algorithm = prepared.candidate.algorithm;

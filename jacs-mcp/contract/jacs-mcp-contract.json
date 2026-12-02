@@ -45,7 +45,7 @@
         "additionalProperties": false,
         "properties": {
           "document": {
-            "maxLength": 2097152,
+            "maxLength": 1048576,
             "type": "string"
           }
         },
@@ -75,7 +75,7 @@
             "type": "string"
           },
           "document": {
-            "maxLength": 2097152,
+            "maxLength": 1048576,
             "type": "string"
           },
           "public_key": {
