@@ -73,12 +73,31 @@ pub fn init_jacs_wasm() {
 /// `serde_wasm_bindgen`.
 pub use jacs_core::SigningAlgorithm;
 
+/// Serialize a wire error type (`CoreError`, `LocalStoreError`) into a
+/// `JsError` carrying `{ code, message, ... }`.
+pub(crate) fn json_error_to_js<E: serde::Serialize>(err: &E, code: &str, message: &str) -> JsError {
+    let payload = serde_json::to_string(err)
+        .unwrap_or_else(|_| format!("{{\"code\":\"{code}\",\"message\":\"{message}\"}}"));
+    JsError::new(&payload)
+}
+
+/// Parse a canonical wire algorithm string into [`SigningAlgorithm`], returning
+/// `CoreError::UnsupportedAlgorithm` on unrecognized tokens.
+pub(crate) fn parse_algorithm_core(raw: &str) -> Result<SigningAlgorithm, jacs_core::CoreError> {
+    SigningAlgorithm::from_wire_str(raw).ok_or_else(|| {
+        jacs_core::CoreError::UnsupportedAlgorithm(format!(
+            "unknown signing algorithm '{}' (expected one of: ed25519, pq2025, es256)",
+            raw
+        ))
+    })
+}
+
 /// Project a `SigningAlgorithm` into a `JsValue`. Used by handle methods
 /// in Task 016 to surface the algorithm tag on `CoreAgentHandle`. Kept
 /// here so the conversion logic is single-sourced.
 #[wasm_bindgen(js_name = signingAlgorithmToJs)]
 pub fn signing_algorithm_to_js(algorithm: &str) -> Result<JsValue, JsError> {
-    let parsed = jacs_core::SigningAlgorithm::from_wire_str(algorithm).ok_or_else(|| {
+    let parsed = SigningAlgorithm::from_wire_str(algorithm).ok_or_else(|| {
         JsError::new(&format!(
             "unsupported signing algorithm '{}' (expected one of: ed25519, pq2025, es256)",
             algorithm

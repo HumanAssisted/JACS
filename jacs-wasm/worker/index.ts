@@ -20,6 +20,10 @@
 
 export type Algorithm = "ed25519" | "pq2025" | "es256";
 
+export interface WorkerCallOptions {
+  workerUrl?: URL | string;
+}
+
 export interface JacsWorkerError {
   code: string;
   message: string;
@@ -173,26 +177,35 @@ export class WorkerAgentHandle {
     return result;
   }
 
+  async #dispatchValue(op: string, args: Record<string, unknown> = {}): Promise<string> {
+    return (await this.#dispatch<{ value: string }>(op, args)).value;
+  }
+
+  async #dispatchJson<T>(op: string, args: Record<string, unknown> = {}): Promise<T> {
+    return JSON.parse(await this.#dispatchValue(op, args));
+  }
+
   /** Persist this encrypted stage beside the active material before registration. */
   async prepareKeyRotation(password: string): Promise<string> {
-    return (await this.#dispatch<{value: string}>("prepareKeyRotation", {password})).value;
+    return this.#dispatchValue("prepareKeyRotation", { password });
   }
 
   /** Candidate possession proof; content is the exact enrollment challenge. */
   async signRotationDocument(materialJson: string, password: string, dataJson: string): Promise<string> {
-    return (await this.#dispatch<{value: string}>("signRotationDocument", {materialJson, password, dataJson})).value;
+    return this.#dispatchValue("signRotationDocument", { materialJson, password, dataJson });
   }
 
   async exportRotationRecovery(materialJson: string, password: string): Promise<{code: string; materialJson: string}> {
-    return JSON.parse((await this.#dispatch<{value: string}>("exportRotationRecovery", {materialJson, password})).value);
+    return this.#dispatchJson("exportRotationRecovery", { materialJson, password });
   }
 
   /** Authenticate server status and exact candidate pins before calling. Preserve
    * encrypted active/staged records until successful durable local promotion. */
   async commitKeyRotation(materialJson: string, password: string, acceptedIdentityJson: string,
     acceptedPublicKeyBase64: string): Promise<string> {
-    const value = (await this.#dispatch<{value: string}>("commitKeyRotation", {materialJson,
-      password, acceptedIdentityJson, acceptedPublicKeyBase64})).value;
+    const value = await this.#dispatchValue("commitKeyRotation", {
+      materialJson, password, acceptedIdentityJson, acceptedPublicKeyBase64,
+    });
     this.publicKeyBase64 = acceptedPublicKeyBase64;
     this.algorithm = JSON.parse(materialJson).algorithm;
     return value;
@@ -200,14 +213,12 @@ export class WorkerAgentHandle {
 
   /** Exact content in a complete document with locally generated signed root IDs. */
   async signDocument(dataJson: string): Promise<string> {
-    const result = await this.#dispatch<{ value: string }>("signDocument", {dataJson});
-    return result.value;
+    return this.#dispatchValue("signDocument", { dataJson });
   }
 
   /** Sign serialized PreparedDocumentV2 without changing its frozen envelope/context. */
   async signPreparedDocument(preparedJson: string): Promise<string> {
-    const result = await this.#dispatch<{ value: string }>("signPreparedDocument", {preparedJson});
-    return result.value;
+    return this.#dispatchValue("signPreparedDocument", { preparedJson });
   }
 
   async signMessage(dataJson: string): Promise<string> {
@@ -216,66 +227,55 @@ export class WorkerAgentHandle {
   }
 
   async signString(message: string): Promise<string> {
-    const result = await this.#dispatch<{ value: string }>("signString", { message });
-    return result.value;
+    return this.#dispatchValue("signString", { message });
   }
 
   async buildRequestAuthHeader(
     method: string, url: string, body: Uint8Array, audience: string,
   ): Promise<string> {
-    const result = await this.#dispatch<{ value: string }>("buildRequestAuthHeader", {
+    return this.#dispatchValue("buildRequestAuthHeader", {
       method, url, body: Array.from(body), audience,
     });
-    return result.value;
   }
 
   async getPublicKeyHash(): Promise<string> {
-    const result = await this.#dispatch<{ value: string }>("getPublicKeyHash");
-    return result.value;
+    return this.#dispatchValue("getPublicKeyHash");
   }
 
   async getPublicKeyPem(): Promise<string> {
-    const result = await this.#dispatch<{ value: string }>("getPublicKeyPem");
-    return result.value;
+    return this.#dispatchValue("getPublicKeyPem");
   }
 
   async getPublicKeyPemBase64(): Promise<string> {
-    const result = await this.#dispatch<{ value: string }>("getPublicKeyPemBase64");
-    return result.value;
+    return this.#dispatchValue("getPublicKeyPemBase64");
   }
 
   async exportAgent(): Promise<string> {
-    const result = await this.#dispatch<{ value: string }>("exportAgent");
-    return result.value;
+    return this.#dispatchValue("exportAgent");
   }
 
   async updateAgentJson(agentJson: string): Promise<string> {
-    const result = await this.#dispatch<{ value: string }>("updateAgent", { agentJson });
-    return result.value;
+    return this.#dispatchValue("updateAgent", { agentJson });
   }
 
   /** Sign an update while retaining the current version for request auth. */
   async prepareAgentUpdateJson(updatesJson: string): Promise<string> {
-    const result = await this.#dispatch<{ value: string }>("prepareAgentUpdate", { updatesJson });
-    return result.value;
+    return this.#dispatchValue("prepareAgentUpdate", { updatesJson });
   }
 
   /** Adopt the prepared successor after registration succeeds. */
   async commitAgentUpdateJson(preparedJson: string): Promise<string> {
-    const result = await this.#dispatch<{ value: string }>("commitAgentUpdate", { preparedJson });
-    return result.value;
+    return this.#dispatchValue("commitAgentUpdate", { preparedJson });
   }
 
   /** Generated 128-bit code and ciphertext; display code only on explicit request.
    * The host must clear visible copies and lock/drop on completion or background. */
   async exportRecovery(): Promise<{ code: string; materialJson: string }> {
-    const result = await this.#dispatch<{ value: string }>("exportRecovery");
-    return JSON.parse(result.value);
+    return this.#dispatchJson("exportRecovery");
   }
 
   async exportEncryptedAgent(password: string): Promise<string> {
-    const result = await this.#dispatch<{ value: string }>("exportEncryptedAgent", { password });
-    return result.value;
+    return this.#dispatchValue("exportEncryptedAgent", { password });
   }
 
   async verify(signedJson: string): Promise<string> {
@@ -313,7 +313,7 @@ async function createHandle(
 
 /** First-version human metadata; ML-DSA-87 only. */
 export async function createHumanInWorker(
-  options?: { workerUrl?: URL | string },
+  options?: WorkerCallOptions,
 ): Promise<WorkerAgentHandle> {
   return createHandle("createHuman", {}, options?.workerUrl);
 }
@@ -322,7 +322,7 @@ export async function createHumanInWorker(
 export async function importRecoveryInWorker(
   materialJson: string, code: string, expectedAgentId: string,
   expectedPublicKeyBase64: string, expectedAlgorithm: Algorithm,
-  options?: { workerUrl?: URL | string },
+  options?: WorkerCallOptions,
 ): Promise<WorkerAgentHandle> {
   return createHandle("importRecovery", {
     materialJson, code, expectedAgentId, expectedPublicKeyBase64, expectedAlgorithm,
@@ -332,7 +332,7 @@ export async function importRecoveryInWorker(
 /** No handle/persistence: signed identity JSON only; caller checks current version. */
 export async function verifyRecoveryInWorker(materialJson: string, code: string, expectedAgentId: string,
   expectedPublicKeyBase64: string, expectedAlgorithm: Algorithm,
-  options?: {workerUrl?: URL | string}): Promise<string> {
+  options?: WorkerCallOptions): Promise<string> {
   const result = await dispatch<{identityJson: string}>("verifyRecovery", {
     materialJson, code, expectedAgentId, expectedPublicKeyBase64, expectedAlgorithm,
   }, options?.workerUrl);
@@ -340,13 +340,13 @@ export async function verifyRecoveryInWorker(materialJson: string, code: string,
 }
 
 export async function normalizeRecoveryCodeInWorker(code: string,
-  options?: {workerUrl?: URL | string}): Promise<string> {
+  options?: WorkerCallOptions): Promise<string> {
   const result = await dispatch<{code: string}>("normalizeRecoveryCode", {code}, options?.workerUrl);
   return result.code;
 }
 
 export async function generateRecoveryCodeInWorker(
-  options?: { workerUrl?: URL | string },
+  options?: WorkerCallOptions,
 ): Promise<string> {
   const result = await dispatch<{ code: string }>("generateRecoveryCode", {}, options?.workerUrl);
   return result.code;
@@ -354,7 +354,7 @@ export async function generateRecoveryCodeInWorker(
 
 export async function createEphemeralInWorker(
   algorithm: Algorithm = "pq2025",
-  options?: { workerUrl?: URL | string },
+  options?: WorkerCallOptions,
 ): Promise<WorkerAgentHandle> {
   return createHandle("createEphemeral", { algorithm }, options?.workerUrl);
 }
@@ -362,7 +362,7 @@ export async function createEphemeralInWorker(
 export async function importEncryptedAgentInWorker(
   materialJson: string,
   password: string,
-  options?: { workerUrl?: URL | string },
+  options?: WorkerCallOptions,
 ): Promise<WorkerAgentHandle> {
   return createHandle("importEncryptedAgent", { materialJson, password }, options?.workerUrl);
 }
@@ -374,7 +374,7 @@ export async function importEncryptedAgentPinnedInWorker(
   expectedAgentId: string,
   expectedPublicKeyBase64: string,
   expectedAlgorithm: Algorithm,
-  options?: { workerUrl?: URL | string },
+  options?: WorkerCallOptions,
 ): Promise<WorkerAgentHandle> {
   return createHandle("importEncryptedAgentPinned", {
     materialJson, password, expectedAgentId, expectedPublicKeyBase64, expectedAlgorithm,
@@ -382,7 +382,7 @@ export async function importEncryptedAgentPinnedInWorker(
 }
 
 export async function generateTransferCodeInWorker(
-  options?: { workerUrl?: URL | string },
+  options?: WorkerCallOptions,
 ): Promise<string> {
   const result = await dispatch<{ code: string }>("generateTransferCode", {}, options?.workerUrl);
   return result.code;
@@ -396,7 +396,7 @@ export async function reencryptTransferredAgentInWorker(
   expectedPublicKeyBase64: string,
   expectedAlgorithm: Algorithm,
   storagePassword: string,
-  options?: { workerUrl?: URL | string },
+  options?: WorkerCallOptions,
 ): Promise<string> {
   const result = await dispatch<{ materialJson: string }>("reencryptTransferredAgent", {
     materialJson, code, expectedAgentId, expectedPublicKeyBase64,
