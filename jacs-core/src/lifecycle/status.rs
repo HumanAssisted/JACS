@@ -23,10 +23,10 @@ pub struct StatusCheckpointPayload {
     pub complete_through: JacsTime,
     pub lifecycle_sequence: u64,
     pub lifecycle_record_digest: String,
-    #[serde(deserialize_with = "nullable")]
+    #[serde(deserialize_with = "required_nullable")]
     pub current_status_key_id: Option<String>,
     pub revocation_epoch: u64,
-    #[serde(deserialize_with = "nullable")]
+    #[serde(deserialize_with = "required_nullable")]
     pub previous_status_checkpoint_digest: Option<String>,
 }
 
@@ -39,7 +39,7 @@ impl StatusCheckpointPayload {
         envelope["signature"] = json!({"keyId":signature.key_id,"algorithm":signature.algorithm});
         identity::new_profile_signature_input(
             "JACS-STATUS-CHECKPOINT-V1",
-            "jacs-status-checkpoint-v1",
+            STATUS_CHECKPOINT_PROFILE,
             &envelope,
         )
     }
@@ -61,7 +61,7 @@ pub fn validate_status_checkpoint(
     evaluation_time: &JacsTime,
     maximum_age_seconds: u64,
 ) -> Result<(), CoreError> {
-    if candidate.profile != "jacs-status-checkpoint-v1"
+    if candidate.profile != STATUS_CHECKPOINT_PROFILE
         || candidate.operation != SigningOperation::PublishStatusCheckpoint
         || candidate.purpose != KeyPurpose::Status
         || &candidate.identity_anchor != state.anchor()
@@ -106,16 +106,9 @@ pub fn validate_status_checkpoint(
         return Err(invalid("status completeness horizon is stale"));
     }
     if expected_scope == AuthorityScope::Portable {
-        let selected = state
-            .manifest()
-            .current_bindings
-            .iter()
-            .find(|binding| {
-                binding.operation == SigningOperation::PublishStatusCheckpoint
-                    && binding.signature_profile == "jacs-status-checkpoint-v1"
-            })
+        let selected = status_key(state.manifest())
             .ok_or_else(|| invalid("portable status selection unavailable"))?;
-        if candidate.current_status_key_id.as_deref() != Some(selected.canonical_key_id.as_str()) {
+        if candidate.current_status_key_id.as_deref() != Some(selected) {
             return Err(invalid("status checkpoint names a noncurrent status key"));
         }
     } else if candidate.current_status_key_id.is_some() {
@@ -130,13 +123,7 @@ pub fn validate_status_checkpoint(
         Some(previous) => {
             if previous.identity_anchor != candidate.identity_anchor
                 || previous.status_authority != candidate.status_authority
-                || candidate.status_sequence
-                    != previous
-                        .status_sequence
-                        .checked_add(1)
-                        .ok_or_else(|| invalid("status sequence overflow"))?
-                || candidate.previous_status_checkpoint_digest.as_deref()
-                    != Some(previous.digest()?.as_str())
+                || !is_next_checkpoint(previous, candidate)?
                 || candidate.checkpoint_time < previous.checkpoint_time
                 || candidate.complete_through < previous.complete_through
                 || candidate.lifecycle_sequence < previous.lifecycle_sequence
@@ -176,24 +163,7 @@ pub fn verify_portable_status_checkpoint(
     {
         return Err(invalid("portable checkpoint identity/head mismatch"));
     }
-    let root_bootstrap = matches!(
-        state.manifest().event,
-        LifecycleEvent::Genesis {}
-            | LifecycleEvent::RotateRoot { .. }
-            | LifecycleEvent::CompromiseRecovery { .. }
-            | LifecycleEvent::AuthorizeOperationalKey {
-                status_bootstrap_mode: StatusBootstrapMode::RootBootstrap,
-                ..
-            }
-            | LifecycleEvent::UpdateCurrentBindings {
-                status_transition_mode: StatusTransitionMode::RootEmergency,
-                ..
-            }
-            | LifecycleEvent::RotateOperationalKey {
-                status_transition_mode: StatusTransitionMode::RootEmergency,
-                ..
-            }
-    );
+    let root_bootstrap = allows_root_bootstrap_checkpoint(&state.manifest().event);
     let initial_checkpoint = match previous_checkpoint {
         None => {
             state.manifest().sequence == 0
@@ -202,33 +172,13 @@ pub fn verify_portable_status_checkpoint(
         }
         Some(previous) => {
             previous.lifecycle_sequence < state.manifest().sequence
-                && payload.status_sequence
-                    == previous
-                        .status_sequence
-                        .checked_add(1)
-                        .ok_or_else(|| invalid("status sequence overflow"))?
-                && payload.previous_status_checkpoint_digest.as_deref()
-                    == Some(previous.digest()?.as_str())
+                && is_next_checkpoint(previous, payload)?
         }
     };
     let root_signer = root_bootstrap
         && initial_checkpoint
         && signature.key_id == state.manifest().identity_root.key_id;
-    if initial_checkpoint
-        && matches!(
-            state.manifest().event,
-            LifecycleEvent::AuthorizeOperationalKey {
-                status_bootstrap_mode: StatusBootstrapMode::RootBootstrap,
-                ..
-            } | LifecycleEvent::UpdateCurrentBindings {
-                status_transition_mode: StatusTransitionMode::RootEmergency,
-                ..
-            } | LifecycleEvent::RotateOperationalKey {
-                status_transition_mode: StatusTransitionMode::RootEmergency,
-                ..
-            }
-        )
-        && !root_signer
+    if initial_checkpoint && is_root_only_status_transition(&state.manifest().event) && !root_signer
     {
         return Err(invalid(
             "status bootstrap/emergency checkpoint requires the accepted identity root",
@@ -239,7 +189,7 @@ pub fn verify_portable_status_checkpoint(
     } else {
         let selected = state.resolve_current(
             &SigningOperation::PublishStatusCheckpoint,
-            "jacs-status-checkpoint-v1",
+            STATUS_CHECKPOINT_PROFILE,
             &KeyPurpose::Status,
             acceptance_time,
         )?;
@@ -273,4 +223,42 @@ pub fn verify_portable_status_checkpoint(
         &payload.signature_input(signature)?,
         &identity::decode_binary(&signature.value)?,
     )
+}
+
+fn is_next_checkpoint(
+    previous: &StatusCheckpointPayload,
+    candidate: &StatusCheckpointPayload,
+) -> Result<bool, CoreError> {
+    let next_sequence = previous
+        .status_sequence
+        .checked_add(1)
+        .ok_or_else(|| invalid("status sequence overflow"))?;
+    Ok(candidate.status_sequence == next_sequence
+        && candidate.previous_status_checkpoint_digest.as_deref()
+            == Some(previous.digest()?.as_str()))
+}
+
+fn is_root_only_status_transition(event: &LifecycleEvent) -> bool {
+    matches!(
+        event,
+        LifecycleEvent::AuthorizeOperationalKey {
+            status_bootstrap_mode: StatusBootstrapMode::RootBootstrap,
+            ..
+        } | LifecycleEvent::UpdateCurrentBindings {
+            status_transition_mode: StatusTransitionMode::RootEmergency,
+            ..
+        } | LifecycleEvent::RotateOperationalKey {
+            status_transition_mode: StatusTransitionMode::RootEmergency,
+            ..
+        }
+    )
+}
+
+fn allows_root_bootstrap_checkpoint(event: &LifecycleEvent) -> bool {
+    matches!(
+        event,
+        LifecycleEvent::Genesis {}
+            | LifecycleEvent::RotateRoot { .. }
+            | LifecycleEvent::CompromiseRecovery { .. }
+    ) || is_root_only_status_transition(event)
 }
