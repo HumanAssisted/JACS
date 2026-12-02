@@ -23,7 +23,7 @@
 
 use crate::CoreError;
 use crate::agent::CoreAgent;
-use crate::material::{AgentMaterial, UnlockSecret};
+use crate::material::{AgentMaterial, UnlockSecret, base64_bytes};
 use crate::sign::SigningAlgorithm;
 use crate::signing_context::{
     AuthoritySigningClassificationV1, SigningContextSelectionV1, SigningRequestContextV1,
@@ -38,7 +38,9 @@ use crate::verify::{
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use serde_json::{Map, Value, json};
+#[cfg(test)]
+use serde_json::json;
+use serde_json::{Map, Value};
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::str::FromStr;
@@ -266,28 +268,62 @@ impl SigningOperation {
         Ok(())
     }
 
+    /// Whether this operation belongs to the control plane (identity/key
+    /// lifecycle, status checkpoints, authority time, or archival logs).
+    pub(crate) fn is_control_plane(&self) -> bool {
+        matches!(
+            self,
+            Self::RecordArchivalObservation
+                | Self::AuthorizeKeyEvent
+                | Self::PublishStatusCheckpoint
+                | Self::IssueAuthorityTime
+                | Self::AuthorizeRevocationCutoff
+        )
+    }
+
+    /// Single application signing purpose for non-control-plane operations.
+    ///
+    /// Returns `None` for all control-plane operations so intent validation
+    /// cannot bypass hardwired authority-context rules.
+    pub(crate) fn application_purpose(&self) -> Option<SigningPurpose> {
+        match self {
+            Self::SignDocument => Some(SigningPurpose::Document),
+            Self::SignInlineTextCreate | Self::SignInlineTextUpdate => {
+                Some(SigningPurpose::InlineText)
+            }
+            Self::SignFileOrMediaManifest => Some(SigningPurpose::FileMedia),
+            Self::SignEmail => Some(SigningPurpose::Email),
+            Self::AuthenticateHttpRequest => Some(SigningPurpose::ApiRequest),
+            Self::SignBoundResponse | Self::SignAsyncEvent => Some(SigningPurpose::Response),
+            Self::SignAgreementProposal => Some(SigningPurpose::AgreementProposal),
+            Self::SignAgreementConsent => Some(SigningPurpose::AgreementConsent),
+            Self::SignAgreementWitness => Some(SigningPurpose::AgreementWitness),
+            Self::SignAgreementAmendment => Some(SigningPurpose::AgreementAmendment),
+            Self::SignAgreementNotary => Some(SigningPurpose::AgreementNotary),
+            Self::SignA2aArtifact => Some(SigningPurpose::A2aArtifact),
+            Self::SignAttestation => Some(SigningPurpose::Attestation),
+            Self::LegacyRawSign => Some(SigningPurpose::LegacyRaw),
+            Self::ExportEcosystem(profile_id) => {
+                Some(SigningPurpose::EcosystemExport(profile_id.clone()))
+            }
+            Self::RecordArchivalObservation
+            | Self::AuthorizeKeyEvent
+            | Self::PublishStatusCheckpoint
+            | Self::IssueAuthorityTime
+            | Self::AuthorizeRevocationCutoff => None,
+        }
+    }
+
     /// Whether `purpose` is one of the exact TP-28 mappings for this operation.
     ///
     /// Key-event and status-checkpoint operations have deliberately explicit
     /// multi-purpose cases; their named protocol constructors must enforce the
     /// narrower event-specific rule before calling a signer.
     pub fn accepts_purpose(&self, purpose: &SigningPurpose) -> bool {
+        if let Some(expected) = self.application_purpose() {
+            return purpose == &expected;
+        }
         match self {
-            Self::SignDocument => purpose == &SigningPurpose::Document,
-            Self::SignInlineTextCreate | Self::SignInlineTextUpdate => {
-                purpose == &SigningPurpose::InlineText
-            }
-            Self::SignFileOrMediaManifest => purpose == &SigningPurpose::FileMedia,
-            Self::SignEmail => purpose == &SigningPurpose::Email,
-            Self::AuthenticateHttpRequest => purpose == &SigningPurpose::ApiRequest,
-            Self::SignBoundResponse | Self::SignAsyncEvent => purpose == &SigningPurpose::Response,
-            Self::SignAgreementProposal => purpose == &SigningPurpose::AgreementProposal,
-            Self::SignAgreementConsent => purpose == &SigningPurpose::AgreementConsent,
-            Self::SignAgreementWitness => purpose == &SigningPurpose::AgreementWitness,
-            Self::SignAgreementAmendment => purpose == &SigningPurpose::AgreementAmendment,
-            Self::SignAgreementNotary => purpose == &SigningPurpose::AgreementNotary,
-            Self::SignA2aArtifact => purpose == &SigningPurpose::A2aArtifact,
-            Self::SignAttestation => purpose == &SigningPurpose::Attestation,
             Self::RecordArchivalObservation => purpose == &SigningPurpose::ArchivalObservation,
             Self::AuthorizeKeyEvent => {
                 matches!(
@@ -303,12 +339,7 @@ impl SigningOperation {
             }
             Self::IssueAuthorityTime => purpose == &SigningPurpose::AuthorityTime,
             Self::AuthorizeRevocationCutoff => purpose == &SigningPurpose::IdentityRoot,
-            Self::LegacyRawSign => purpose == &SigningPurpose::LegacyRaw,
-            Self::ExportEcosystem(operation_profile) => matches!(
-                purpose,
-                SigningPurpose::EcosystemExport(purpose_profile)
-                    if operation_profile == purpose_profile
-            ),
+            _ => unreachable!("non-control-plane operations handled by application_purpose"),
         }
     }
 }
@@ -820,18 +851,36 @@ impl NativeMessageHeaderV1 {
         Ok(())
     }
 
+    fn insert_common_fields(
+        self,
+        document: &mut Map<String, Value>,
+        jacs_type: &str,
+        jacs_level: &str,
+    ) {
+        document.insert("$schema".into(), Value::String(HEADER_V1_SCHEMA_ID.into()));
+        document.insert("jacsId".into(), Value::String(self.jacs_id));
+        document.insert("jacsVersion".into(), Value::String(self.jacs_version));
+        document.insert(
+            "jacsVersionDate".into(),
+            Value::String(self.jacs_version_date),
+        );
+        document.insert(
+            "jacsOriginalVersion".into(),
+            Value::String(self.jacs_original_version),
+        );
+        document.insert(
+            "jacsOriginalDate".into(),
+            Value::String(self.jacs_original_date),
+        );
+        document.insert("jacsType".into(), Value::String(jacs_type.into()));
+        document.insert("jacsLevel".into(), Value::String(jacs_level.into()));
+    }
+
     fn into_document(self, content: &Value) -> Value {
-        json!({
-            "$schema": HEADER_V1_SCHEMA_ID,
-            "jacsId": self.jacs_id,
-            "jacsVersion": self.jacs_version,
-            "jacsVersionDate": self.jacs_version_date,
-            "jacsOriginalVersion": self.jacs_original_version,
-            "jacsOriginalDate": self.jacs_original_date,
-            "jacsType": "message",
-            "jacsLevel": "raw",
-            "content": content,
-        })
+        let mut document = Map::new();
+        self.insert_common_fields(&mut document, "message", "raw");
+        document.insert("content".into(), content.clone());
+        Value::Object(document)
     }
 
     fn into_artifact_document(self, source: &Value) -> Result<Value, CoreError> {
@@ -868,23 +917,7 @@ impl NativeMessageHeaderV1 {
                 "native artifact source must use jacsType=artifact when supplied".into(),
             ));
         }
-        document.insert("$schema".into(), Value::String(HEADER_V1_SCHEMA_ID.into()));
-        document.insert("jacsId".into(), Value::String(self.jacs_id));
-        document.insert("jacsVersion".into(), Value::String(self.jacs_version));
-        document.insert(
-            "jacsVersionDate".into(),
-            Value::String(self.jacs_version_date),
-        );
-        document.insert(
-            "jacsOriginalVersion".into(),
-            Value::String(self.jacs_original_version),
-        );
-        document.insert(
-            "jacsOriginalDate".into(),
-            Value::String(self.jacs_original_date),
-        );
-        document.insert("jacsType".into(), Value::String("artifact".into()));
-        document.insert("jacsLevel".into(), Value::String("artifact".into()));
+        self.insert_common_fields(&mut document, "artifact", "artifact");
         Ok(Value::Object(document))
     }
 }
@@ -1221,7 +1254,12 @@ impl PreparedDocumentV2 {
     pub fn validate(&self, scope: &SigningKeyScope, public_key: &[u8]) -> Result<(), CoreError> {
         scope.validate_public_key(public_key)?;
         scope.validate_profile_entry(&self.profile_entry)?;
+        self.validate_bindings(scope)?;
+        let (fields, expected_metadata) = self.validate_unsigned_envelope_and_metadata(scope)?;
+        self.validate_frozen_digests(scope, &fields, &expected_metadata)
+    }
 
+    fn validate_bindings(&self, scope: &SigningKeyScope) -> Result<(), CoreError> {
         if self.operation != self.profile_entry.operation
             || self.purpose != self.profile_entry.purpose
             || &self.operation != self.signing_request_context.operation()
@@ -1258,7 +1296,13 @@ impl PreparedDocumentV2 {
                 "prepared document signing identity/key does not match the provider".into(),
             ));
         }
+        Ok(())
+    }
 
+    fn validate_unsigned_envelope_and_metadata(
+        &self,
+        scope: &SigningKeyScope,
+    ) -> Result<(Vec<String>, Value), CoreError> {
         let envelope = self.envelope.as_object().ok_or_else(|| {
             CoreError::MalformedDocument("prepared envelope must be a JSON object".into())
         })?;
@@ -1325,12 +1369,20 @@ impl PreparedDocumentV2 {
                 "prepared signature metadata contains changed or unknown fields".into(),
             ));
         }
+        Ok((fields, expected_metadata))
+    }
 
+    fn validate_frozen_digests(
+        &self,
+        scope: &SigningKeyScope,
+        fields: &[String],
+        expected_metadata: &Value,
+    ) -> Result<(), CoreError> {
         let canonical = build_signature_content_v2(
             &self.envelope,
-            &fields,
+            fields,
             DOCUMENT_V2_PLACEMENT_KEY,
-            &expected_metadata,
+            expected_metadata,
         )?;
         if canonical.as_bytes() != self.signature_input {
             return Err(CoreError::MalformedDocument(
@@ -1354,8 +1406,7 @@ impl PreparedDocumentV2 {
                 self.signing_request_context_digest
             )));
         }
-        validate_native_header_if_declared(&self.envelope)?;
-        Ok(())
+        validate_native_header_if_declared(&self.envelope)
     }
 
     /// Validate the complete prepared value and its exact TP-29 digest against
@@ -1406,15 +1457,7 @@ impl PreparedDocumentV2 {
             Value::String(STANDARD.encode(signature)),
         );
 
-        let outcome = verify_document(
-            &self.envelope,
-            public_key,
-            scope.algorithm,
-            DOCUMENT_V2_PLACEMENT_KEY,
-        )?;
-        if !outcome.valid {
-            return Err(CoreError::SignatureInvalid(outcome.errors.join("; ")));
-        }
+        verify_completed_envelope(&self.envelope, public_key, scope.algorithm)?;
 
         // Native JACS computes this compatibility checksum only after the
         // signature exists.  It is excluded from the signature field set, so
@@ -1425,15 +1468,7 @@ impl PreparedDocumentV2 {
             .expect("prepared envelope object was validated")
             .insert("jacsSha256".into(), Value::String(checksum));
         validate_native_header_if_declared(&self.envelope)?;
-        let final_outcome = verify_document(
-            &self.envelope,
-            public_key,
-            scope.algorithm,
-            DOCUMENT_V2_PLACEMENT_KEY,
-        )?;
-        if !final_outcome.valid {
-            return Err(CoreError::SignatureInvalid(final_outcome.errors.join("; ")));
-        }
+        verify_completed_envelope(&self.envelope, public_key, scope.algorithm)?;
         Ok(self.envelope)
     }
 }
@@ -1551,15 +1586,6 @@ pub fn prepare_document_v2(
 /// Freeze document-v2 bytes under an authenticated semantic profile and the
 /// caller-owned, typed TP-29 operation context.
 pub fn prepare_document_v2_for_context(
-    scope: &SigningKeyScope,
-    document: &Value,
-    metadata: SignatureMetadataV2,
-    selection: SigningContextSelectionV1,
-) -> Result<PreparedDocumentV2, CoreError> {
-    prepare_profiled_document_v2(scope, document, metadata, selection)
-}
-
-fn prepare_profiled_document_v2(
     scope: &SigningKeyScope,
     document: &Value,
     metadata: SignatureMetadataV2,
@@ -1980,18 +2006,9 @@ impl RestrictedSigningProvider {
     pub fn legacy_raw_sign(mut self, input: &[u8]) -> Result<LegacyRawSignature, CoreError> {
         self.scope
             .authorize(&SigningOperation::LegacyRawSign, &SigningPurpose::LegacyRaw)?;
+        // `sign_raw_bytes` post-verifies the signature against `self.agent`'s
+        // algorithm and public key (both validated against `self.scope` at unlock).
         let signature = self.agent.sign_raw_bytes(input)?;
-        let verified = CoreAgent::verify_raw_bytes_with_key(
-            self.agent.public_key(),
-            self.scope.algorithm,
-            input,
-            &signature,
-        )?;
-        if !verified {
-            return Err(CoreError::SignatureInvalid(
-                "legacy raw signature failed provider post-verification".into(),
-            ));
-        }
         let result = LegacyRawSignature {
             operation: SigningOperation::LegacyRawSign,
             purpose: SigningPurpose::LegacyRaw,
@@ -2083,33 +2100,48 @@ fn validate_native_header_if_declared(document: &Value) -> Result<(), CoreError>
     })
 }
 
-fn validate_profile_id(profile_id: &str) -> Result<(), CoreError> {
-    if profile_id.is_empty()
-        || profile_id.len() > 256
-        || profile_id.trim() != profile_id
-        || profile_id.contains(':')
-        || profile_id.chars().any(char::is_control)
-    {
-        return Err(CoreError::MalformedDocument(
-            "ecosystem export profile ID must be 1-256 non-control characters without ':' or surrounding whitespace"
-                .into(),
-        ));
+fn verify_completed_envelope(
+    envelope: &Value,
+    public_key: &[u8],
+    algorithm: SigningAlgorithm,
+) -> Result<(), CoreError> {
+    let outcome = verify_document(envelope, public_key, algorithm, DOCUMENT_V2_PLACEMENT_KEY)?;
+    if !outcome.valid {
+        return Err(CoreError::SignatureInvalid(outcome.errors.join("; ")));
     }
     Ok(())
 }
 
-fn validate_semantic_profile_id(profile_id: &str) -> Result<(), CoreError> {
+fn validate_profile_token(
+    profile_id: &str,
+    forbid_colon: bool,
+    message: &str,
+) -> Result<(), CoreError> {
     if profile_id.is_empty()
         || profile_id.len() > 256
         || profile_id.trim() != profile_id
+        || (forbid_colon && profile_id.contains(':'))
         || profile_id.chars().any(char::is_control)
     {
-        return Err(CoreError::MalformedDocument(
-            "semantic signature profile must be 1-256 non-control characters without surrounding whitespace"
-                .into(),
-        ));
+        return Err(CoreError::MalformedDocument(message.into()));
     }
     Ok(())
+}
+
+fn validate_profile_id(profile_id: &str) -> Result<(), CoreError> {
+    validate_profile_token(
+        profile_id,
+        true,
+        "ecosystem export profile ID must be 1-256 non-control characters without ':' or surrounding whitespace",
+    )
+}
+
+fn validate_semantic_profile_id(profile_id: &str) -> Result<(), CoreError> {
+    validate_profile_token(
+        profile_id,
+        false,
+        "semantic signature profile must be 1-256 non-control characters without surrounding whitespace",
+    )
 }
 
 fn validate_sha256_base64url(value: &str, field: &str, prefixed: bool) -> Result<(), CoreError> {
@@ -2166,22 +2198,6 @@ fn required_agent_string(agent: &Value, field: &str) -> Result<String, CoreError
                 "agent material '{field}' must be a nonempty string"
             ))
         })
-}
-
-mod base64_bytes {
-    use base64::{Engine as _, engine::general_purpose::STANDARD};
-    use serde::{Deserialize, Deserializer, Serializer};
-
-    pub fn serialize<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&STANDARD.encode(bytes))
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
-        let encoded = String::deserialize(deserializer)?;
-        STANDARD
-            .decode(encoded.as_bytes())
-            .map_err(serde::de::Error::custom)
-    }
 }
 
 #[cfg(test)]

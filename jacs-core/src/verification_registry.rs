@@ -175,15 +175,8 @@ impl SecurityProfileEntry {
             WireRuleId::AuthorityBackedExactReceiptV1 => {
                 self.signature_family_id == SignatureFamilyId::AuthorityReceiptV1
                     && self.context_rule_id == ContextRuleId::HaiExactReceiptV1
-                    && !matches!(
-                        self.operation,
-                        SigningOperation::AuthorizeKeyEvent
-                            | SigningOperation::PublishStatusCheckpoint
-                            | SigningOperation::IssueAuthorityTime
-                            | SigningOperation::AuthorizeRevocationCutoff
-                            | SigningOperation::RecordArchivalObservation
-                            | SigningOperation::ExportEcosystem(_)
-                    )
+                    && !self.operation.is_control_plane()
+                    && !matches!(self.operation, SigningOperation::ExportEcosystem(_))
             }
             WireRuleId::A2aArtifactV1 => {
                 self.profile_id == "jacs-a2a-artifact-v1"

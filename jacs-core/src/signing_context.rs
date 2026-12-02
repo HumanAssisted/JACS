@@ -7,17 +7,18 @@
 //! context digests from that selection, the trusted key scope, and the exact
 //! bytes prepared for the private-key primitive.
 
-use crate::identity::{digest_bytes, digest_json, validate_digest};
-use crate::response_context::{ResponseData, ResponseOperation};
+use crate::identity::{digest_bytes, digest_json, invalid, validate_digest};
+use crate::response_context::ResponseData;
 use crate::sign::SigningAlgorithm;
 use crate::signing::{
     DOCUMENT_V2_SIGNATURE_PROFILE, PreparedDocumentV2, PurposeIsolationAssurance, SigningKeyScope,
     SigningOperation, SigningProfileBindingV1, SigningPurpose,
 };
+use crate::strict_json::{MAX_I_JSON_SAFE_INTEGER, parse_strict_json, required_nullable};
 use crate::verification_registry::{
     ContextRuleId, ProfileKind, SecurityProfileEntry, SignatureFamilyId, WireRuleId,
 };
-use crate::{CoreError, canonical::canonicalize_json_try, strict_json::parse_strict_json};
+use crate::{CoreError, canonical::canonicalize_json_try};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -27,21 +28,11 @@ pub const SIGNING_REQUEST_CONTEXT_DIGEST_DOMAIN: &str = "JACS-SIGNING-REQUEST-CO
 pub const AUTHORITY_SIGNING_CLASSIFICATION_V1_PROFILE: &str =
     "jacs-authority-signing-classification-v1";
 const SIGNING_INPUT_DIGEST_DOMAIN_PREFIX: &str = "JACS-SIGNING-INPUT-V1:";
-const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+const MAX_SAFE_INTEGER: u64 = MAX_I_JSON_SAFE_INTEGER as u64;
 // Local compatibility only: this marker is never a policy-pinned registry or
 // an AuthorityBacked conformance-bundle claim.
 const LOCAL_DOCUMENT_V2_NON_AUTHORIZING_MARKER: &[u8] =
     br#"{"signatureContentVersion":"jacs-signature-v2","wireRuleId":"document_v2"}"#;
-
-fn invalid(message: impl Into<String>) -> CoreError {
-    CoreError::MalformedDocument(message.into())
-}
-
-fn required_nullable<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
-    deserializer: D,
-) -> Result<Option<T>, D::Error> {
-    Option::<T>::deserialize(deserializer)
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -308,11 +299,7 @@ impl SigningOperationContextV1 {
                 let data: ResponseData = serde_json::from_value(data)
                     .map_err(|error| invalid(format!("invalid response context: {error}")))?;
                 data.validate()?;
-                let expected = match data.operation() {
-                    ResponseOperation::SignBoundResponse => SigningOperation::SignBoundResponse,
-                    ResponseOperation::SignAsyncEvent => SigningOperation::SignAsyncEvent,
-                };
-                if operation != &expected {
+                if operation != &data.operation().signing_operation() {
                     return Err(invalid("response context class and operation differ"));
                 }
             }
@@ -503,16 +490,14 @@ impl SigningRequestContextV1 {
         selection: &SigningContextSelectionV1,
         exact_signature_input: &[u8],
     ) -> Result<Self, CoreError> {
-        let entry = selection.profile_entry();
-        let context = Self::build_unchecked(
+        Self::build_for_rule(
             scope,
             selection,
             exact_signature_input,
             SignatureFamilyId::SignatureV2,
             WireRuleId::DocumentV2,
-        )?;
-        context.validate(scope, entry, exact_signature_input)?;
-        Ok(context)
+            "signing request context",
+        )
     }
 
     /// Rebuild the entire context and compare it byte-for-byte after a
@@ -523,8 +508,53 @@ impl SigningRequestContextV1 {
         entry: &SecurityProfileEntry,
         exact_signature_input: &[u8],
     ) -> Result<(), CoreError> {
+        self.validate_for_rule(
+            scope,
+            entry,
+            exact_signature_input,
+            SignatureFamilyId::SignatureV2,
+            WireRuleId::DocumentV2,
+            "signing request context",
+        )
+    }
+
+    fn build_for_rule(
+        scope: &SigningKeyScope,
+        selection: &SigningContextSelectionV1,
+        exact_signature_input: &[u8],
+        expected_family: SignatureFamilyId,
+        expected_wire: WireRuleId,
+        label: &str,
+    ) -> Result<Self, CoreError> {
+        let context = Self::build_unchecked(
+            scope,
+            selection,
+            exact_signature_input,
+            expected_family,
+            expected_wire,
+        )?;
+        context.validate_for_rule(
+            scope,
+            selection.profile_entry(),
+            exact_signature_input,
+            expected_family,
+            expected_wire,
+            label,
+        )?;
+        Ok(context)
+    }
+
+    fn validate_for_rule(
+        &self,
+        scope: &SigningKeyScope,
+        entry: &SecurityProfileEntry,
+        exact_signature_input: &[u8],
+        expected_family: SignatureFamilyId,
+        expected_wire: WireRuleId,
+        label: &str,
+    ) -> Result<(), CoreError> {
         if self.profile != SIGNING_REQUEST_CONTEXT_V1_PROFILE {
-            return Err(invalid("signing request context profile mismatch"));
+            return Err(invalid(format!("{label} profile mismatch")));
         }
         let selection = SigningContextSelectionV1::new(
             entry.clone(),
@@ -536,11 +566,11 @@ impl SigningRequestContextV1 {
             scope,
             &selection,
             exact_signature_input,
-            SignatureFamilyId::SignatureV2,
-            WireRuleId::DocumentV2,
+            expected_family,
+            expected_wire,
         )?;
         if self != &expected {
-            return Err(invalid("signing request context changed after preparation"));
+            return Err(invalid(format!("{label} changed after preparation")));
         }
         Ok(())
     }
@@ -618,19 +648,14 @@ impl SigningRequestContextV1 {
         selection: &SigningContextSelectionV1,
         exact_primary_signature_input: &[u8],
     ) -> Result<Self, CoreError> {
-        let context = Self::build_unchecked(
+        Self::build_for_rule(
             scope,
             selection,
             exact_primary_signature_input,
             SignatureFamilyId::AuthorityReceiptV1,
             WireRuleId::AuthorityBackedExactReceiptV1,
-        )?;
-        context.validate_for_authority_classification(
-            scope,
-            selection.profile_entry(),
-            exact_primary_signature_input,
-        )?;
-        Ok(context)
+            "authority signing request context",
+        )
     }
 
     fn validate_for_authority_classification(
@@ -639,30 +664,14 @@ impl SigningRequestContextV1 {
         entry: &SecurityProfileEntry,
         exact_primary_signature_input: &[u8],
     ) -> Result<(), CoreError> {
-        if self.profile != SIGNING_REQUEST_CONTEXT_V1_PROFILE {
-            return Err(invalid(
-                "authority signing request context profile mismatch",
-            ));
-        }
-        let selection = SigningContextSelectionV1::new(
-            entry.clone(),
-            self.operation_context.clone(),
-            self.target_audience.clone(),
-            self.referenced_content_digests.clone(),
-        )?;
-        let expected = Self::build_unchecked(
+        self.validate_for_rule(
             scope,
-            &selection,
+            entry,
             exact_primary_signature_input,
             SignatureFamilyId::AuthorityReceiptV1,
             WireRuleId::AuthorityBackedExactReceiptV1,
-        )?;
-        if self != &expected {
-            return Err(invalid(
-                "authority signing request context changed after preparation",
-            ));
-        }
-        Ok(())
+            "authority signing request context",
+        )
     }
 
     pub fn operation(&self) -> &SigningOperation {
@@ -734,10 +743,7 @@ impl AuthoritySigningClassificationV1 {
         prepared.validate(scope, public_key)?;
         validate_primary_document(prepared)?;
         let entry = selection.profile_entry();
-        if entry.signature_family_id != SignatureFamilyId::AuthorityReceiptV1
-            || entry.wire_rule_id != WireRuleId::AuthorityBackedExactReceiptV1
-            || entry.context_rule_id != ContextRuleId::HaiExactReceiptV1
-        {
+        if !is_authority_receipt_entry(entry) {
             return Err(invalid(
                 "authority classification requires an exact authority-receipt profile row",
             ));
@@ -846,10 +852,7 @@ impl AuthoritySigningClassificationV1 {
         }
         self.authority_profile_entry.validate()?;
         scope.validate_profile_entry(&self.authority_profile_entry)?;
-        if self.authority_profile_entry.signature_family_id != SignatureFamilyId::AuthorityReceiptV1
-            || self.authority_profile_entry.wire_rule_id
-                != WireRuleId::AuthorityBackedExactReceiptV1
-            || self.authority_profile_entry.context_rule_id != ContextRuleId::HaiExactReceiptV1
+        if !is_authority_receipt_entry(&self.authority_profile_entry)
             || &self.authority_profile_entry.operation
                 != self.authority_signing_request_context.operation()
             || &self.authority_profile_entry.purpose
@@ -873,6 +876,29 @@ impl AuthoritySigningClassificationV1 {
         }
         Ok(())
     }
+}
+
+fn is_authority_receipt_entry(entry: &SecurityProfileEntry) -> bool {
+    entry.signature_family_id == SignatureFamilyId::AuthorityReceiptV1
+        && entry.wire_rule_id == WireRuleId::AuthorityBackedExactReceiptV1
+        && entry.context_rule_id == ContextRuleId::HaiExactReceiptV1
+}
+
+fn ensure_algorithm_allowed(
+    entry: &SecurityProfileEntry,
+    algorithm: SigningAlgorithm,
+) -> Result<(), CoreError> {
+    if !entry
+        .allowed_algorithms
+        .iter()
+        .any(|allowed| allowed == algorithm.as_str())
+    {
+        return Err(CoreError::AlgorithmMismatch {
+            expected: entry.allowed_algorithms.join("|"),
+            actual: algorithm.as_str().into(),
+        });
+    }
+    Ok(())
 }
 
 fn validate_primary_document(prepared: &PreparedDocumentV2) -> Result<(), CoreError> {
@@ -928,39 +954,9 @@ fn validate_target_audience(audience: Option<&str>) -> Result<(), CoreError> {
 }
 
 fn intent_operation_purpose(operation: &SigningOperation) -> Result<SigningPurpose, CoreError> {
-    let purpose = match operation {
-        SigningOperation::SignDocument => SigningPurpose::Document,
-        SigningOperation::SignInlineTextCreate | SigningOperation::SignInlineTextUpdate => {
-            SigningPurpose::InlineText
-        }
-        SigningOperation::SignFileOrMediaManifest => SigningPurpose::FileMedia,
-        SigningOperation::SignEmail => SigningPurpose::Email,
-        SigningOperation::AuthenticateHttpRequest => SigningPurpose::ApiRequest,
-        SigningOperation::SignBoundResponse | SigningOperation::SignAsyncEvent => {
-            SigningPurpose::Response
-        }
-        SigningOperation::SignAgreementProposal => SigningPurpose::AgreementProposal,
-        SigningOperation::SignAgreementConsent => SigningPurpose::AgreementConsent,
-        SigningOperation::SignAgreementWitness => SigningPurpose::AgreementWitness,
-        SigningOperation::SignAgreementAmendment => SigningPurpose::AgreementAmendment,
-        SigningOperation::SignAgreementNotary => SigningPurpose::AgreementNotary,
-        SigningOperation::SignA2aArtifact => SigningPurpose::A2aArtifact,
-        SigningOperation::SignAttestation => SigningPurpose::Attestation,
-        SigningOperation::LegacyRawSign => SigningPurpose::LegacyRaw,
-        SigningOperation::ExportEcosystem(profile_id) => {
-            SigningPurpose::EcosystemExport(profile_id.clone())
-        }
-        SigningOperation::RecordArchivalObservation
-        | SigningOperation::AuthorizeKeyEvent
-        | SigningOperation::PublishStatusCheckpoint
-        | SigningOperation::IssueAuthorityTime
-        | SigningOperation::AuthorizeRevocationCutoff => {
-            return Err(invalid(
-                "control-plane operation requires its hardwired authority context",
-            ));
-        }
-    };
-    Ok(purpose)
+    operation
+        .application_purpose()
+        .ok_or_else(|| invalid("control-plane operation requires its hardwired authority context"))
 }
 
 impl SigningKeyScope {
@@ -980,16 +976,7 @@ impl SigningKeyScope {
         let mut authorized_purposes = Vec::with_capacity(profile_entries.len());
         for entry in profile_entries {
             entry.validate()?;
-            if !entry
-                .allowed_algorithms
-                .iter()
-                .any(|allowed| allowed == algorithm.as_str())
-            {
-                return Err(CoreError::AlgorithmMismatch {
-                    expected: entry.allowed_algorithms.join("|"),
-                    actual: algorithm.as_str().into(),
-                });
-            }
+            ensure_algorithm_allowed(entry, algorithm)?;
             bindings.push(SigningProfileBindingV1::new(
                 entry.operation.clone(),
                 entry.purpose.clone(),
@@ -1017,16 +1004,6 @@ impl SigningKeyScope {
     pub fn validate_profile_entry(&self, entry: &SecurityProfileEntry) -> Result<(), CoreError> {
         entry.validate()?;
         self.authorize_profile(&entry.operation, &entry.purpose, &entry.profile_id)?;
-        if !entry
-            .allowed_algorithms
-            .iter()
-            .any(|algorithm| algorithm == self.algorithm().as_str())
-        {
-            return Err(CoreError::AlgorithmMismatch {
-                expected: entry.allowed_algorithms.join("|"),
-                actual: self.algorithm().as_str().into(),
-            });
-        }
-        Ok(())
+        ensure_algorithm_allowed(entry, self.algorithm())
     }
 }
