@@ -12,9 +12,8 @@ use crate::agent::CoreAgent;
 use crate::canonical::canonicalize_json_try;
 use crate::sign::SigningAlgorithm;
 use base64::Engine as _;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
 
@@ -37,7 +36,7 @@ pub const FINALIZATION_V3_PROFILE: &str = "jacs-agreement-finalization-v3";
 pub const PROOF_SIGNATURE_DOMAIN: &str = "JACS-AGREEMENT-PROOF-V3";
 pub const HUMAN_SEAL_SIGNATURE_DOMAIN: &str = "JACS-AGREEMENT-HUMAN-SEAL-V1";
 pub const AUTHORITY_RECORD_SIGNATURE_DOMAIN: &str = "JACS-AUTHORITY-RECORD-V1";
-const SAFE_INTEGER_MAX: u64 = 9_007_199_254_740_991;
+const SAFE_INTEGER_MAX: u64 = crate::strict_json::MAX_I_JSON_SAFE_INTEGER as u64;
 const MAX_WEIGHT: u64 = 4_294_967_295;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -625,16 +624,11 @@ pub struct AgreementV3VerificationReport {
 pub fn digest_json<T: Serialize>(label: &str, value: &T) -> Result<String, CoreError> {
     let value = serde_json::to_value(value)
         .map_err(|e| CoreError::MalformedDocument(format!("serialize digest input: {e}")))?;
-    let canonical = canonicalize_json_try(&value)?;
-    Ok(digest_octets(label, canonical.as_bytes()))
+    crate::identity::digest_json(label, &value)
 }
 
 pub fn digest_octets(label: &str, bytes: &[u8]) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(label.as_bytes());
-    hasher.update([0]);
-    hasher.update(bytes);
-    format!("sha256:{}", hex::encode(hasher.finalize()))
+    crate::identity::digest_bytes(label, bytes)
 }
 
 pub fn canonical_key_id(
@@ -680,14 +674,29 @@ pub fn proof_evidence_digest(value: &AgreementProofV3) -> Result<String, CoreErr
     digest_json("JACS-AGREEMENT-PROOF-EVIDENCE-V3", value)
 }
 
-pub fn proof_payload_digest(value: &AgreementProofV3) -> Result<String, CoreError> {
-    let mut payload = serde_json::to_value(value)
-        .map_err(|e| CoreError::MalformedDocument(format!("serialize agreement proof: {e}")))?;
-    payload
-        .pointer_mut("/signature")
+fn value_without_signature_slot<T: Serialize>(
+    input: &T,
+    serialize_label: &str,
+    pointer: &str,
+    missing_message: &str,
+) -> Result<Value, CoreError> {
+    let mut value = serde_json::to_value(input)
+        .map_err(|e| CoreError::MalformedDocument(format!("serialize {serialize_label}: {e}")))?;
+    value
+        .pointer_mut(pointer)
         .and_then(Value::as_object_mut)
-        .ok_or_else(|| CoreError::MalformedDocument("agreement proof signature missing".into()))?
+        .ok_or_else(|| CoreError::MalformedDocument(missing_message.into()))?
         .remove("value");
+    Ok(value)
+}
+
+pub fn proof_payload_digest(value: &AgreementProofV3) -> Result<String, CoreError> {
+    let payload = value_without_signature_slot(
+        value,
+        "agreement proof",
+        "/signature",
+        "agreement proof signature missing",
+    )?;
     digest_json("JACS-AGREEMENT-PROOF-PAYLOAD-V3", &payload)
 }
 
@@ -724,37 +733,18 @@ pub fn human_seal_evidence_digest(value: &AgreementHumanSealV3) -> Result<String
     digest_json("JACS-AGREEMENT-HUMAN-SEAL-EVIDENCE-V1", value)
 }
 
-fn new_profile_signature_input(
-    domain: &str,
-    profile: &str,
-    envelope: &Value,
-) -> Result<Vec<u8>, CoreError> {
-    let canonical = canonicalize_json_try(envelope)?;
-    let domain_len = u32::try_from(domain.len())
-        .map_err(|_| CoreError::MalformedDocument("signature domain too long".into()))?;
-    let profile_len = u32::try_from(profile.len())
-        .map_err(|_| CoreError::MalformedDocument("signature profile too long".into()))?;
-    let envelope_len = u64::try_from(canonical.len())
-        .map_err(|_| CoreError::MalformedDocument("signature envelope too long".into()))?;
-    let mut input = Vec::with_capacity(16 + domain.len() + profile.len() + canonical.len());
-    input.extend_from_slice(&domain_len.to_be_bytes());
-    input.extend_from_slice(domain.as_bytes());
-    input.extend_from_slice(&profile_len.to_be_bytes());
-    input.extend_from_slice(profile.as_bytes());
-    input.extend_from_slice(&envelope_len.to_be_bytes());
-    input.extend_from_slice(canonical.as_bytes());
-    Ok(input)
-}
-
 pub fn proof_signature_input(proof: &AgreementProofV3) -> Result<Vec<u8>, CoreError> {
-    let mut value = serde_json::to_value(proof)
-        .map_err(|e| CoreError::MalformedDocument(format!("serialize agreement proof: {e}")))?;
-    value
-        .pointer_mut("/signature")
-        .and_then(Value::as_object_mut)
-        .ok_or_else(|| CoreError::MalformedDocument("agreement proof signature missing".into()))?
-        .remove("value");
-    new_profile_signature_input(PROOF_SIGNATURE_DOMAIN, proof.profile.as_str(), &value)
+    let value = value_without_signature_slot(
+        proof,
+        "agreement proof",
+        "/signature",
+        "agreement proof signature missing",
+    )?;
+    crate::identity::new_profile_signature_input(
+        PROOF_SIGNATURE_DOMAIN,
+        proof.profile.as_str(),
+        &value,
+    )
 }
 
 pub fn sign_proof(
@@ -788,8 +778,8 @@ pub fn sign_proof(
     proof.proof_id = proof_id(&proof)?;
     validate_proof_shape(&proof)?;
     let input = proof_signature_input(&proof)?;
+    // `sign_raw_bytes` self-verifies against `(agent.algorithm, &agent.public_key)`.
     let signature = agent.sign_raw_bytes(&input)?;
-    crate::verify::verify_detached(agent.algorithm, &agent.public_key, &input, &signature)?;
     proof.signature.value = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(signature);
     Ok(proof)
 }
@@ -804,22 +794,9 @@ fn validate_token(field: &str, value: &str) -> Result<(), CoreError> {
 }
 
 fn validate_digest(field: &str, value: &str) -> Result<(), CoreError> {
-    let Some(hex) = value.strip_prefix("sha256:") else {
-        return Err(CoreError::MalformedDocument(format!(
-            "{field} must use sha256:<64 lowercase hex>"
-        )));
-    };
-    if hex.len() != 64
-        || !hex
-            .as_bytes()
-            .iter()
-            .all(|c| c.is_ascii_digit() || matches!(c, b'a'..=b'f'))
-    {
-        return Err(CoreError::MalformedDocument(format!(
-            "{field} must use sha256:<64 lowercase hex>"
-        )));
-    }
-    Ok(())
+    crate::identity::validate_digest(value).map_err(|_| {
+        CoreError::MalformedDocument(format!("{field} must use sha256:<64 lowercase hex>"))
+    })
 }
 
 fn validate_absolute_schema_uri(field: &str, value: &str) -> Result<(), CoreError> {
@@ -837,63 +814,41 @@ fn validate_absolute_schema_uri(field: &str, value: &str) -> Result<(), CoreErro
 }
 
 fn validate_uuid(field: &str, value: &str) -> Result<(), CoreError> {
-    let parsed = uuid::Uuid::parse_str(value).map_err(|_| {
-        CoreError::MalformedDocument(format!(
-            "{field} must be lowercase hyphenated RFC 4122 UUID text"
-        ))
-    })?;
-    if parsed.hyphenated().to_string() != value {
-        return Err(CoreError::MalformedDocument(format!(
-            "{field} must be lowercase hyphenated RFC 4122 UUID text"
-        )));
-    }
-    Ok(())
+    let message = format!("{field} must be lowercase hyphenated RFC 4122 UUID text");
+    crate::identity::validate_canonical_uuid(value, &message, &message)
 }
 
 fn validate_jacs_time(field: &str, value: &str) -> Result<i64, CoreError> {
-    if value.len() != 20
-        || !value.is_ascii()
-        || value.as_bytes().get(4) != Some(&b'-')
-        || value.as_bytes().get(7) != Some(&b'-')
-        || value.as_bytes().get(10) != Some(&b'T')
-        || value.as_bytes().get(13) != Some(&b':')
-        || value.as_bytes().get(16) != Some(&b':')
-        || value.as_bytes().get(19) != Some(&b'Z')
-    {
-        return Err(CoreError::MalformedDocument(format!(
-            "{field} must be jacs-time-v1 (YYYY-MM-DDTHH:MM:SSZ)"
-        )));
-    }
-    let parsed = crate::timestamp::parse_rfc3339(value).map_err(|_| {
-        CoreError::MalformedDocument(format!("{field} must be a valid jacs-time-v1 instant"))
-    })?;
-    Ok(parsed.unix_timestamp())
+    crate::identity::JacsTime::parse(value)
+        .map(|parsed| parsed.unix_seconds())
+        .map_err(|_| {
+            CoreError::MalformedDocument(format!("{field} must be a valid jacs-time-v1 instant"))
+        })
 }
 
 fn decode_base64url(field: &str, value: &str) -> Result<Vec<u8>, CoreError> {
-    if value.is_empty()
-        || value.contains('=')
-        || !value
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
-    {
+    if value.is_empty() {
         return Err(CoreError::MalformedDocument(format!(
             "{field} must be canonical base64url without padding"
         )));
     }
-    let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(value)
-        .map_err(|_| {
-            CoreError::MalformedDocument(format!(
-                "{field} must be canonical base64url without padding"
-            ))
-        })?;
-    if base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&decoded) != value {
-        return Err(CoreError::MalformedDocument(format!(
-            "{field} is not a canonical base64url encoding"
-        )));
+    crate::identity::decode_binary(value).map_err(|_| {
+        CoreError::MalformedDocument(format!(
+            "{field} must be canonical base64url without padding"
+        ))
+    })
+}
+
+fn ensure_strictly_increasing<K: Ord + Copy>(
+    prior: &mut Option<K>,
+    current: K,
+    error: impl FnOnce() -> CoreError,
+) -> Result<(), CoreError> {
+    if prior.is_some_and(|previous| previous >= current) {
+        return Err(error());
     }
-    Ok(decoded)
+    *prior = Some(current);
+    Ok(())
 }
 
 fn validate_identity_anchor(anchor: &IdentityAnchorV3) -> Result<(), CoreError> {
@@ -1056,12 +1011,9 @@ fn validate_context(context: &AgreementContextV3) -> Result<(), CoreError> {
                 "context.audience values must be nonempty".into(),
             ));
         }
-        if prior.is_some_and(|p| p >= item.as_str()) {
-            return Err(CoreError::MalformedDocument(
-                "context.audience must be sorted and unique".into(),
-            ));
-        }
-        prior = Some(item);
+        ensure_strictly_increasing(&mut prior, item.as_str(), || {
+            CoreError::MalformedDocument("context.audience must be sorted and unique".into())
+        })?;
     }
     canonicalize_json_try(&context.value)?;
     Ok(())
@@ -1075,6 +1027,37 @@ fn participant_anchor_key(participant: &AgreementParticipantV3) -> Result<String
     )
 }
 
+fn participants_with_role(
+    participants: &[AgreementParticipantV3],
+    role: ParticipantRoleV3,
+) -> Vec<&AgreementParticipantV3> {
+    participants.iter().filter(|p| p.role == role).collect()
+}
+
+fn checked_weight_sum(
+    participants: &[&AgreementParticipantV3],
+    overflow_error: impl FnOnce() -> CoreError,
+) -> Result<u64, CoreError> {
+    participants
+        .iter()
+        .try_fold(0u64, |total, p| total.checked_add(p.weight))
+        .ok_or_else(overflow_error)
+}
+
+fn validate_positive_threshold(
+    threshold: Option<u64>,
+    max: u64,
+    missing_message: &str,
+    range_message: &str,
+) -> Result<(), CoreError> {
+    let threshold =
+        threshold.ok_or_else(|| CoreError::MalformedDocument(missing_message.into()))?;
+    if threshold == 0 || threshold > max {
+        return Err(CoreError::MalformedDocument(range_message.into()));
+    }
+    Ok(())
+}
+
 fn validate_quorum(
     quorum: &AgreementQuorumV3,
     participants: &[AgreementParticipantV3],
@@ -1084,46 +1067,28 @@ fn validate_quorum(
             "agreement quorum profile must be jacs-agreement-quorum-v3".into(),
         ));
     }
-    let signers: Vec<_> = participants
-        .iter()
-        .filter(|p| p.role == ParticipantRoleV3::Signer)
-        .collect();
-    let witnesses: Vec<_> = participants
-        .iter()
-        .filter(|p| p.role == ParticipantRoleV3::Witness)
-        .collect();
-    let signer_weight = signers.iter().try_fold(0u64, |total, p| {
-        total
-            .checked_add(p.weight)
-            .ok_or_else(|| CoreError::MalformedDocument("signer weight sum overflow".into()))
+    let signers = participants_with_role(participants, ParticipantRoleV3::Signer);
+    let witnesses = participants_with_role(participants, ParticipantRoleV3::Witness);
+    let signer_weight = checked_weight_sum(&signers, || {
+        CoreError::MalformedDocument("signer weight sum overflow".into())
     })?;
-    let witness_weight = witnesses.iter().try_fold(0u64, |total, p| {
-        total
-            .checked_add(p.weight)
-            .ok_or_else(|| CoreError::MalformedDocument("witness weight sum overflow".into()))
+    let witness_weight = checked_weight_sum(&witnesses, || {
+        CoreError::MalformedDocument("witness weight sum overflow".into())
     })?;
     match quorum.signer.mode {
         SignerQuorumModeV3::All if quorum.signer.threshold.is_none() => {}
-        SignerQuorumModeV3::CountAtLeast => {
-            let threshold = quorum.signer.threshold.ok_or_else(|| {
-                CoreError::MalformedDocument("signer count quorum requires threshold".into())
-            })?;
-            if threshold == 0 || threshold > signers.len() as u64 {
-                return Err(CoreError::MalformedDocument(
-                    "signer count threshold is outside the signer set".into(),
-                ));
-            }
-        }
-        SignerQuorumModeV3::WeightAtLeast => {
-            let threshold = quorum.signer.threshold.ok_or_else(|| {
-                CoreError::MalformedDocument("signer weight quorum requires threshold".into())
-            })?;
-            if threshold == 0 || threshold > signer_weight {
-                return Err(CoreError::MalformedDocument(
-                    "signer weight threshold is outside the signer weight sum".into(),
-                ));
-            }
-        }
+        SignerQuorumModeV3::CountAtLeast => validate_positive_threshold(
+            quorum.signer.threshold,
+            signers.len() as u64,
+            "signer count quorum requires threshold",
+            "signer count threshold is outside the signer set",
+        )?,
+        SignerQuorumModeV3::WeightAtLeast => validate_positive_threshold(
+            quorum.signer.threshold,
+            signer_weight,
+            "signer weight quorum requires threshold",
+            "signer weight threshold is outside the signer weight sum",
+        )?,
         _ => {
             return Err(CoreError::MalformedDocument(
                 "signer all quorum requires null threshold".into(),
@@ -1135,26 +1100,18 @@ fn validate_quorum(
         }
         WitnessQuorumModeV3::All if quorum.witness.threshold.is_none() && !witnesses.is_empty() => {
         }
-        WitnessQuorumModeV3::CountAtLeast => {
-            let threshold = quorum.witness.threshold.ok_or_else(|| {
-                CoreError::MalformedDocument("witness count quorum requires threshold".into())
-            })?;
-            if threshold == 0 || threshold > witnesses.len() as u64 {
-                return Err(CoreError::MalformedDocument(
-                    "witness count threshold is outside the witness set".into(),
-                ));
-            }
-        }
-        WitnessQuorumModeV3::WeightAtLeast => {
-            let threshold = quorum.witness.threshold.ok_or_else(|| {
-                CoreError::MalformedDocument("witness weight quorum requires threshold".into())
-            })?;
-            if threshold == 0 || threshold > witness_weight {
-                return Err(CoreError::MalformedDocument(
-                    "witness weight threshold is outside the witness weight sum".into(),
-                ));
-            }
-        }
+        WitnessQuorumModeV3::CountAtLeast => validate_positive_threshold(
+            quorum.witness.threshold,
+            witnesses.len() as u64,
+            "witness count quorum requires threshold",
+            "witness count threshold is outside the witness set",
+        )?,
+        WitnessQuorumModeV3::WeightAtLeast => validate_positive_threshold(
+            quorum.witness.threshold,
+            witness_weight,
+            "witness weight quorum requires threshold",
+            "witness weight threshold is outside the witness weight sum",
+        )?,
         _ => {
             return Err(CoreError::MalformedDocument(
                 "witness none/all quorum has an invalid threshold or role set".into(),
@@ -1224,12 +1181,11 @@ pub fn validate_core(core: &AgreementCoreV3) -> Result<(), CoreError> {
     let mut notary_count = 0usize;
     for participant in &core.participants {
         validate_token("participant.participantId", &participant.participant_id)?;
-        if prior.is_some_and(|p| p >= participant.participant_id.as_str()) {
-            return Err(CoreError::MalformedDocument(
+        ensure_strictly_increasing(&mut prior, participant.participant_id.as_str(), || {
+            CoreError::MalformedDocument(
                 "participants must be participantId-sorted and unique".into(),
-            ));
-        }
-        prior = Some(&participant.participant_id);
+            )
+        })?;
         validate_identity_anchor(&participant.identity_anchor)?;
         validate_digest(
             "participant.trustRecordDigest",
@@ -1306,28 +1262,28 @@ pub(crate) fn validate_proof_shape(proof: &AgreementProofV3) -> Result<(), CoreE
     Ok(())
 }
 
+fn parse_strict_utf8<T: DeserializeOwned>(bytes: &[u8], utf8_error: &str) -> Result<T, CoreError> {
+    let text =
+        std::str::from_utf8(bytes).map_err(|_| CoreError::MalformedDocument(utf8_error.into()))?;
+    crate::strict_json::deserialize_strict_json(text)
+}
+
 /// Strictly parse and structurally validate an Agreement v3 core.
 pub fn parse_core(bytes: &[u8]) -> Result<AgreementCoreV3, CoreError> {
-    let text = std::str::from_utf8(bytes)
-        .map_err(|_| CoreError::MalformedDocument("agreement core must be UTF-8 JSON".into()))?;
-    let core: AgreementCoreV3 = crate::strict_json::deserialize_strict_json(text)?;
+    let core: AgreementCoreV3 = parse_strict_utf8(bytes, "agreement core must be UTF-8 JSON")?;
     validate_core(&core)?;
     Ok(core)
 }
 
 pub fn parse_version(bytes: &[u8]) -> Result<AgreementVersionV3, CoreError> {
-    let text = std::str::from_utf8(bytes)
-        .map_err(|_| CoreError::MalformedDocument("agreement v3 must be UTF-8 JSON".into()))?;
-    let version: AgreementVersionV3 = crate::strict_json::deserialize_strict_json(text)?;
+    let version: AgreementVersionV3 = parse_strict_utf8(bytes, "agreement v3 must be UTF-8 JSON")?;
     validate_version_shape(&version)?;
     Ok(version)
 }
 
 pub fn parse_finalization(bytes: &[u8]) -> Result<AgreementFinalizationV3, CoreError> {
-    let text = std::str::from_utf8(bytes).map_err(|_| {
-        CoreError::MalformedDocument("agreement finalization must be UTF-8 JSON".into())
-    })?;
-    let finalization: AgreementFinalizationV3 = crate::strict_json::deserialize_strict_json(text)?;
+    let finalization: AgreementFinalizationV3 =
+        parse_strict_utf8(bytes, "agreement finalization must be UTF-8 JSON")?;
     validate_finalization_shape(&finalization)?;
     Ok(finalization)
 }
@@ -1405,12 +1361,9 @@ fn validate_sorted_evidence(
 ) -> Result<(), CoreError> {
     let mut prior: Option<&str> = None;
     for item in evidence {
-        if prior.is_some_and(|p| p >= item.proof.participant_id.as_str()) {
-            return Err(CoreError::MalformedDocument(format!(
-                "{field} must be participantId-sorted and unique"
-            )));
-        }
-        prior = Some(&item.proof.participant_id);
+        ensure_strictly_increasing(&mut prior, item.proof.participant_id.as_str(), || {
+            CoreError::MalformedDocument(format!("{field} must be participantId-sorted and unique"))
+        })?;
     }
     Ok(())
 }
@@ -1435,7 +1388,7 @@ impl jsonschema::Retrieve for SchemaBundleResolver {
 }
 
 fn raw_sha256(bytes: &[u8]) -> String {
-    format!("sha256:{}", hex::encode(Sha256::digest(bytes)))
+    format!("sha256:{}", crate::verify::sha256_hex(bytes))
 }
 
 impl ResolvedSchemaBundleV3 {
@@ -1444,12 +1397,9 @@ impl ResolvedSchemaBundleV3 {
         let mut projection = Vec::with_capacity(self.resources.len());
         for resource in &self.resources {
             validate_absolute_schema_uri("schema resource URI", &resource.uri)?;
-            if prior.is_some_and(|p| p >= resource.uri.as_str()) {
-                return Err(CoreError::SchemaInvalid(
-                    "schema resources must be URI-sorted and unique".into(),
-                ));
-            }
-            prior = Some(&resource.uri);
+            ensure_strictly_increasing(&mut prior, resource.uri.as_str(), || {
+                CoreError::SchemaInvalid("schema resources must be URI-sorted and unique".into())
+            })?;
             let bytes = decode_base64url(
                 "schema resource contentBase64url",
                 &resource.content_base64url,
@@ -1533,30 +1483,48 @@ impl ResolvedSchemaBundleV3 {
     }
 }
 
-fn key_bytes(key: &AgreementVerificationKeyV3) -> Result<Vec<u8>, CoreError> {
-    let bytes = decode_base64url(
-        "verification key publicKeyBase64url",
-        &key.public_key_base64url,
-    )?;
-    if canonical_key_id(key.algorithm, &bytes)? != key.canonical_key_id {
-        return Err(CoreError::MalformedKey(
-            "verification key canonicalKeyId does not match its algorithm/public key".into(),
-        ));
+fn decode_key_with_expected_id(
+    field: &str,
+    encoded: &str,
+    algorithm: AgreementAlgorithmV3,
+    expected_id: &str,
+    mismatch_message: &str,
+) -> Result<Vec<u8>, CoreError> {
+    let bytes = decode_base64url(field, encoded)?;
+    if canonical_key_id(algorithm, &bytes)? != expected_id {
+        return Err(CoreError::MalformedKey(mismatch_message.into()));
     }
     Ok(bytes)
 }
 
+fn key_bytes(key: &AgreementVerificationKeyV3) -> Result<Vec<u8>, CoreError> {
+    decode_key_with_expected_id(
+        "verification key publicKeyBase64url",
+        &key.public_key_base64url,
+        key.algorithm,
+        &key.canonical_key_id,
+        "verification key canonicalKeyId does not match its algorithm/public key",
+    )
+}
+
 fn human_key_bytes(key: &HumanSealVerificationKeyV3) -> Result<Vec<u8>, CoreError> {
-    let bytes = decode_base64url(
+    decode_key_with_expected_id(
         "human seal key publicKeyBase64url",
         &key.public_key_base64url,
-    )?;
-    if canonical_key_id(key.algorithm, &bytes)? != key.credential_id {
-        return Err(CoreError::MalformedKey(
-            "human seal credentialId does not match its algorithm/public key".into(),
-        ));
-    }
-    Ok(bytes)
+        key.algorithm,
+        &key.credential_id,
+        "human seal credentialId does not match its algorithm/public key",
+    )
+}
+
+fn matching_role_keys<'a>(
+    keys: &'a [AgreementVerificationKeyV3],
+    participant_id: &str,
+    role: EvidenceRoleV3,
+) -> Vec<&'a AgreementVerificationKeyV3> {
+    keys.iter()
+        .filter(|key| key.participant_id == participant_id && key.role == role)
+        .collect()
 }
 
 fn proof_signature_report(
@@ -1621,14 +1589,13 @@ pub fn verify_proof(
 }
 
 fn human_seal_local_signature_input(seal: &AgreementHumanSealV3) -> Result<Vec<u8>, CoreError> {
-    let mut value = serde_json::to_value(seal)
-        .map_err(|e| CoreError::MalformedDocument(format!("serialize human seal: {e}")))?;
-    value
-        .pointer_mut("/authentication")
-        .and_then(Value::as_object_mut)
-        .ok_or_else(|| CoreError::MalformedDocument("human seal authentication missing".into()))?
-        .remove("value");
-    new_profile_signature_input(
+    let value = value_without_signature_slot(
+        seal,
+        "human seal",
+        "/authentication",
+        "human seal authentication missing",
+    )?;
+    crate::identity::new_profile_signature_input(
         HUMAN_SEAL_SIGNATURE_DOMAIN,
         "jacs-agreement-human-seal-v1",
         &value,
@@ -1636,14 +1603,13 @@ fn human_seal_local_signature_input(seal: &AgreementHumanSealV3) -> Result<Vec<u
 }
 
 fn authority_record_signature_input(record: &AuthorityRecordV3) -> Result<Vec<u8>, CoreError> {
-    let mut value = serde_json::to_value(record)
-        .map_err(|e| CoreError::MalformedDocument(format!("serialize authority record: {e}")))?;
-    value
-        .pointer_mut("/authentication")
-        .and_then(Value::as_object_mut)
-        .ok_or_else(|| CoreError::MalformedDocument("authority authentication missing".into()))?
-        .remove("value");
-    new_profile_signature_input(
+    let value = value_without_signature_slot(
+        record,
+        "authority record",
+        "/authentication",
+        "authority authentication missing",
+    )?;
+    crate::identity::new_profile_signature_input(
         AUTHORITY_RECORD_SIGNATURE_DOMAIN,
         "jacs-authority-record-v1",
         &value,
@@ -1657,6 +1623,38 @@ fn verify_human_seal(
     core: &AgreementCoreV3,
     human_keys: &[HumanSealVerificationKeyV3],
 ) -> Result<String, CoreError> {
+    validate_ceremony_and_seal_binding(seal, ceremony, proof, core)?;
+    match &seal.authentication {
+        AgreementHumanSealAuthenticationV3::LocalOsBrokerSignature {
+            credential_id,
+            credential_generation,
+            credential_status_digest,
+            assurance,
+            algorithm,
+            value,
+        } => verify_local_broker_seal(
+            seal,
+            human_keys,
+            credential_id,
+            *credential_generation,
+            credential_status_digest,
+            assurance,
+            *algorithm,
+            value,
+        )?,
+        AgreementHumanSealAuthenticationV3::HaiAuthorityRecord { record } => {
+            verify_hai_authority_seal(seal, record, human_keys)?;
+        }
+    }
+    human_seal_evidence_digest(seal)
+}
+
+fn validate_ceremony_and_seal_binding(
+    seal: &AgreementHumanSealV3,
+    ceremony: &AgreementCeremonyContextV3,
+    proof: &AgreementProofV3,
+    core: &AgreementCoreV3,
+) -> Result<(), CoreError> {
     if seal.payload.profile != "jacs-agreement-human-seal-v1" {
         return Err(CoreError::AgreementFailed(
             "invalid human seal profile".into(),
@@ -1668,7 +1666,8 @@ fn verify_human_seal(
         &seal.payload.human_principal_id,
     )?;
     validate_token("humanSeal.agentVersion", &seal.payload.agent_version)?;
-    validate_jacs_time("humanSeal.approvedAt", &seal.payload.approved_at)?;
+    let approved_at = validate_jacs_time("humanSeal.approvedAt", &seal.payload.approved_at)?;
+
     let target = &ceremony.authorization_target;
     validate_token("ceremony.ceremonyId", &target.ceremony_id)?;
     validate_token("ceremony.humanPrincipalId", &target.human_principal_id)?;
@@ -1695,173 +1694,182 @@ fn verify_human_seal(
     }
     let not_before = validate_jacs_time("ceremony.notBefore", &target.not_before)?;
     let expires_at = validate_jacs_time("ceremony.expiresAt", &target.expires_at)?;
-    let approved_at = validate_jacs_time("humanSeal.approvedAt", &seal.payload.approved_at)?;
     if not_before >= expires_at || approved_at < not_before || approved_at >= expires_at {
         return Err(CoreError::AgreementFailed(
             "human seal approval is outside the half-open ceremony interval".into(),
         ));
     }
     let expected_proof_digest = proof_evidence_digest(proof)?;
-    if target.agreement_core_digest != core_digest(core)?
-        || target.participant_id != proof.participant_id
-        || target.role != proof.role
-        || target.operation != proof.operation
-        || target.terms_digest != core.terms_digest
-        || target.context_digest != core.context_digest
-        || target.human_principal_id != seal.payload.human_principal_id
-        || target.agent_canonical_key_id != proof.canonical_key_id
-        || seal.payload.agreement_core_digest != target.agreement_core_digest
-        || seal.payload.terms_digest != target.terms_digest
-        || seal.payload.participant_id != target.participant_id
-        || seal.payload.role != target.role
-        || seal.payload.agent_canonical_key_id != target.agent_canonical_key_id
-        || seal.payload.agent_version != target.agent_version
-        || seal.payload.ceremony_context_digest != expected_context_digest
-        || seal.payload.signed_proof_evidence_digest != expected_proof_digest
-    {
+    let target_matches_core_and_proof = target.agreement_core_digest == core_digest(core)?
+        && target.participant_id == proof.participant_id
+        && target.role == proof.role
+        && target.operation == proof.operation
+        && target.terms_digest == core.terms_digest
+        && target.context_digest == core.context_digest
+        && target.human_principal_id == seal.payload.human_principal_id
+        && target.agent_canonical_key_id == proof.canonical_key_id;
+    let seal_matches_target = seal.payload.agreement_core_digest == target.agreement_core_digest
+        && seal.payload.terms_digest == target.terms_digest
+        && seal.payload.participant_id == target.participant_id
+        && seal.payload.role == target.role
+        && seal.payload.agent_canonical_key_id == target.agent_canonical_key_id
+        && seal.payload.agent_version == target.agent_version
+        && seal.payload.ceremony_context_digest == expected_context_digest
+        && seal.payload.signed_proof_evidence_digest == expected_proof_digest;
+    if !target_matches_core_and_proof || !seal_matches_target {
         return Err(CoreError::AgreementFailed(
             "human seal does not repeat the exact ceremony, proof, participant, role, key, and core"
                 .into(),
         ));
     }
+    Ok(())
+}
 
-    match &seal.authentication {
-        AgreementHumanSealAuthenticationV3::LocalOsBrokerSignature {
-            credential_id,
-            credential_generation,
-            credential_status_digest,
-            assurance,
-            algorithm,
-            value,
-        } => {
-            if seal.payload.application_authorization_digest.is_some()
-                || seal.payload.signer_completion_receipt_digest.is_some()
-                || *credential_generation == 0
-                || assurance != "local_os_user_presence"
-            {
-                return Err(CoreError::AgreementFailed(
-                    "local human seal nullability/generation/assurance is invalid".into(),
-                ));
-            }
-            validate_digest("humanSeal.credentialStatusDigest", credential_status_digest)?;
-            let key = human_keys
-                .iter()
-                .find(|key| {
-                    key.credential_id == *credential_id
-                        && key.human_principal_id.as_deref()
-                            == Some(seal.payload.human_principal_id.as_str())
-                        && key.credential_generation == Some(*credential_generation)
-                        && key.credential_status_digest.as_deref()
-                            == Some(credential_status_digest.as_str())
-                        && key.authority_anchor.is_none()
-                        && key.authority_enrollment_handle.is_none()
-                })
-                .ok_or_else(|| {
-                    CoreError::AgreementFailed("local broker key was not preselected".into())
-                })?;
-            if key.algorithm != *algorithm {
-                return Err(CoreError::AlgorithmMismatch {
-                    expected: key.algorithm.to_string(),
-                    actual: algorithm.to_string(),
-                });
-            }
-            let input = human_seal_local_signature_input(seal)?;
-            let signature = decode_base64url("humanSeal.authentication.value", value)?;
-            crate::identity::verify_signature(
-                algorithm.as_str(),
-                &human_key_bytes(key)?,
-                &input,
-                &signature,
-            )?;
-        }
-        AgreementHumanSealAuthenticationV3::HaiAuthorityRecord { record } => {
-            let app_digest = seal
-                .payload
-                .application_authorization_digest
-                .as_ref()
-                .ok_or_else(|| {
-                    CoreError::AgreementFailed("HAI seal lacks application authorization".into())
-                })?;
-            let completion_digest = seal
-                .payload
-                .signer_completion_receipt_digest
-                .as_ref()
-                .ok_or_else(|| {
-                    CoreError::AgreementFailed("HAI seal lacks signer completion receipt".into())
-                })?;
-            validate_digest("humanSeal.applicationAuthorizationDigest", app_digest)?;
-            validate_digest("humanSeal.signerCompletionReceiptDigest", completion_digest)?;
-            if record.payload.profile != "jacs-authority-record-v1"
-                || record.payload.record_profile != "jacs-agreement-human-seal-v1"
-                || record.payload.body_digest != human_seal_payload_digest(&seal.payload)?
-                || record.payload.record_id != seal.payload.seal_id
-                || record.payload.sequence > SAFE_INTEGER_MAX
-                || (record.payload.sequence == 0)
-                    != record.payload.previous_authority_record_digest.is_none()
-            {
-                return Err(CoreError::AgreementFailed(
-                    "HAI seal authority record does not bind the exact seal payload/scope".into(),
-                ));
-            }
-            validate_token(
-                "authorityRecord.authorityEnrollmentHandle",
-                &record.payload.authority_enrollment_handle,
-            )?;
-            if let Some(previous) = &record.payload.previous_authority_record_digest {
-                validate_digest("authorityRecord.previousAuthorityRecordDigest", previous)?;
-            }
-            validate_authority_anchor(&record.payload.authority_anchor)?;
-            validate_jacs_time(
-                "authorityRecord.authenticatedCommitTime",
-                &record.payload.authenticated_commit_time,
-            )?;
-            let AuthorityAnchorV3::Authority {
-                bootstrap_profile,
-                bootstrap_credential_id,
-                ..
-            } = &record.payload.authority_anchor;
-            let expected_auth_type = match bootstrap_profile {
-                BootstrapProfile::PinnedSigningCredentialV1 => "pinned_credential_signature",
-                BootstrapProfile::ManagedControlPlaneV1 => "managed_row_signature",
-            };
-            if record.authentication.authentication_type != expected_auth_type
-                || record.authentication.credential_id.as_str() != bootstrap_credential_id.as_str()
-            {
-                return Err(CoreError::AgreementFailed(
-                    "HAI authority record authentication does not match its anchor".into(),
-                ));
-            }
-            let key = human_keys
-                .iter()
-                .find(|key| {
-                    key.credential_id == record.authentication.credential_id
-                        && key.authority_anchor.as_ref() == Some(&record.payload.authority_anchor)
-                        && key.authority_enrollment_handle.as_deref()
-                            == Some(record.payload.authority_enrollment_handle.as_str())
-                })
-                .ok_or_else(|| {
-                    CoreError::AgreementFailed("HAI authority key was not preselected".into())
-                })?;
-            if key.algorithm != record.authentication.algorithm {
-                return Err(CoreError::AlgorithmMismatch {
-                    expected: key.algorithm.to_string(),
-                    actual: record.authentication.algorithm.to_string(),
-                });
-            }
-            let input = authority_record_signature_input(record)?;
-            let signature = decode_base64url(
-                "authorityRecord.authentication.value",
-                &record.authentication.value,
-            )?;
-            crate::identity::verify_signature(
-                key.algorithm.as_str(),
-                &human_key_bytes(key)?,
-                &input,
-                &signature,
-            )?;
-        }
+fn verify_human_seal_signature(
+    key: &HumanSealVerificationKeyV3,
+    declared_algorithm: AgreementAlgorithmV3,
+    signature_field: &str,
+    signature_b64: &str,
+    input: &[u8],
+) -> Result<(), CoreError> {
+    if key.algorithm != declared_algorithm {
+        return Err(CoreError::AlgorithmMismatch {
+            expected: key.algorithm.to_string(),
+            actual: declared_algorithm.to_string(),
+        });
     }
-    human_seal_evidence_digest(seal)
+    let signature = decode_base64url(signature_field, signature_b64)?;
+    crate::identity::verify_signature(
+        key.algorithm.as_str(),
+        &human_key_bytes(key)?,
+        input,
+        &signature,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn verify_local_broker_seal(
+    seal: &AgreementHumanSealV3,
+    human_keys: &[HumanSealVerificationKeyV3],
+    credential_id: &str,
+    credential_generation: u64,
+    credential_status_digest: &str,
+    assurance: &str,
+    algorithm: AgreementAlgorithmV3,
+    signature_b64: &str,
+) -> Result<(), CoreError> {
+    if seal.payload.application_authorization_digest.is_some()
+        || seal.payload.signer_completion_receipt_digest.is_some()
+        || credential_generation == 0
+        || assurance != "local_os_user_presence"
+    {
+        return Err(CoreError::AgreementFailed(
+            "local human seal nullability/generation/assurance is invalid".into(),
+        ));
+    }
+    validate_digest("humanSeal.credentialStatusDigest", credential_status_digest)?;
+    let key = human_keys
+        .iter()
+        .find(|key| {
+            key.credential_id == credential_id
+                && key.human_principal_id.as_deref()
+                    == Some(seal.payload.human_principal_id.as_str())
+                && key.credential_generation == Some(credential_generation)
+                && key.credential_status_digest.as_deref() == Some(credential_status_digest)
+                && key.authority_anchor.is_none()
+                && key.authority_enrollment_handle.is_none()
+        })
+        .ok_or_else(|| CoreError::AgreementFailed("local broker key was not preselected".into()))?;
+    let input = human_seal_local_signature_input(seal)?;
+    verify_human_seal_signature(
+        key,
+        algorithm,
+        "humanSeal.authentication.value",
+        signature_b64,
+        &input,
+    )
+}
+
+fn verify_hai_authority_seal(
+    seal: &AgreementHumanSealV3,
+    record: &AuthorityRecordV3,
+    human_keys: &[HumanSealVerificationKeyV3],
+) -> Result<(), CoreError> {
+    let app_digest = seal
+        .payload
+        .application_authorization_digest
+        .as_ref()
+        .ok_or_else(|| {
+            CoreError::AgreementFailed("HAI seal lacks application authorization".into())
+        })?;
+    let completion_digest = seal
+        .payload
+        .signer_completion_receipt_digest
+        .as_ref()
+        .ok_or_else(|| {
+            CoreError::AgreementFailed("HAI seal lacks signer completion receipt".into())
+        })?;
+    validate_digest("humanSeal.applicationAuthorizationDigest", app_digest)?;
+    validate_digest("humanSeal.signerCompletionReceiptDigest", completion_digest)?;
+    if record.payload.profile != "jacs-authority-record-v1"
+        || record.payload.record_profile != "jacs-agreement-human-seal-v1"
+        || record.payload.body_digest != human_seal_payload_digest(&seal.payload)?
+        || record.payload.record_id != seal.payload.seal_id
+        || record.payload.sequence > SAFE_INTEGER_MAX
+        || (record.payload.sequence == 0)
+            != record.payload.previous_authority_record_digest.is_none()
+    {
+        return Err(CoreError::AgreementFailed(
+            "HAI seal authority record does not bind the exact seal payload/scope".into(),
+        ));
+    }
+    validate_token(
+        "authorityRecord.authorityEnrollmentHandle",
+        &record.payload.authority_enrollment_handle,
+    )?;
+    if let Some(previous) = &record.payload.previous_authority_record_digest {
+        validate_digest("authorityRecord.previousAuthorityRecordDigest", previous)?;
+    }
+    validate_authority_anchor(&record.payload.authority_anchor)?;
+    validate_jacs_time(
+        "authorityRecord.authenticatedCommitTime",
+        &record.payload.authenticated_commit_time,
+    )?;
+    let AuthorityAnchorV3::Authority {
+        bootstrap_profile,
+        bootstrap_credential_id,
+        ..
+    } = &record.payload.authority_anchor;
+    let expected_auth_type = match bootstrap_profile {
+        BootstrapProfile::PinnedSigningCredentialV1 => "pinned_credential_signature",
+        BootstrapProfile::ManagedControlPlaneV1 => "managed_row_signature",
+    };
+    if record.authentication.authentication_type != expected_auth_type
+        || record.authentication.credential_id.as_str() != bootstrap_credential_id.as_str()
+    {
+        return Err(CoreError::AgreementFailed(
+            "HAI authority record authentication does not match its anchor".into(),
+        ));
+    }
+    let key = human_keys
+        .iter()
+        .find(|key| {
+            key.credential_id == record.authentication.credential_id
+                && key.authority_anchor.as_ref() == Some(&record.payload.authority_anchor)
+                && key.authority_enrollment_handle.as_deref()
+                    == Some(record.payload.authority_enrollment_handle.as_str())
+        })
+        .ok_or_else(|| {
+            CoreError::AgreementFailed("HAI authority key was not preselected".into())
+        })?;
+    let input = authority_record_signature_input(record)?;
+    verify_human_seal_signature(
+        key,
+        record.authentication.algorithm,
+        "authorityRecord.authentication.value",
+        &record.authentication.value,
+        &input,
+    )
 }
 
 fn expected_role_profile(role: EvidenceRoleV3) -> AgreementRoleEvidenceProfileV3 {
@@ -1929,19 +1937,20 @@ fn proof_integrity_context(
     Ok((intent, policy))
 }
 
+struct ProofVerifyContext<'a> {
+    core: &'a AgreementCoreV3,
+    keys: &'a [AgreementVerificationKeyV3],
+    human_keys: &'a [HumanSealVerificationKeyV3],
+    exact_artifact: Option<&'a str>,
+}
+
 fn verify_role_evidence(
     evidence: &AgreementRoleEvidenceV3,
     expected_role: EvidenceRoleV3,
-    core: &AgreementCoreV3,
-    keys: &[AgreementVerificationKeyV3],
-    human_keys: &[HumanSealVerificationKeyV3],
-    exact_artifact: Option<&str>,
+    ctx: &ProofVerifyContext<'_>,
 ) -> AgreementProofVerificationV3 {
     let proof = &evidence.proof;
-    let key_matches: Vec<_> = keys
-        .iter()
-        .filter(|key| key.participant_id == proof.participant_id && key.role == expected_role)
-        .collect();
+    let key_matches = matching_role_keys(ctx.keys, &proof.participant_id, expected_role);
     let mut report =
         proof_signature_report(proof, (key_matches.len() == 1).then(|| key_matches[0]));
     if key_matches.len() > 1 {
@@ -1950,7 +1959,7 @@ fn verify_role_evidence(
                 .into(),
         );
     }
-    if let Some(raw) = exact_artifact {
+    if let Some(raw) = ctx.exact_artifact {
         let tp26_report = (|| {
             let (proof_intent, proof_policy) = proof_integrity_context(proof)?;
             if key_matches.len() == 1 {
@@ -1984,16 +1993,17 @@ fn verify_role_evidence(
     let result = (|| -> Result<(), CoreError> {
         if evidence.profile != expected_role_profile(expected_role)
             || proof.role != expected_role
-            || proof.agreement_core_digest != core_digest(core)?
+            || proof.agreement_core_digest != core_digest(ctx.core)?
         {
             return Err(CoreError::AgreementFailed(
                 "role evidence profile/role/core does not match finalization".into(),
             ));
         }
         let requirement =
-            core_authorization_requirement(core, &proof.participant_id, expected_role).ok_or_else(
-                || CoreError::AgreementFailed("role proof is not declared by the core".into()),
-            )?;
+            core_authorization_requirement(ctx.core, &proof.participant_id, expected_role)
+                .ok_or_else(|| {
+                    CoreError::AgreementFailed("role proof is not declared by the core".into())
+                })?;
         match requirement {
             AuthorizationRequirementV3::AgentSignature => {
                 if evidence.ceremony_context.is_some()
@@ -2012,8 +2022,13 @@ fn verify_role_evidence(
                 let seal = evidence.human_seal.as_ref().ok_or_else(|| {
                     CoreError::AgreementFailed("human-required proof lacks human seal".into())
                 })?;
-                report.human_seal_evidence_digest =
-                    Some(verify_human_seal(seal, ceremony, proof, core, human_keys)?);
+                report.human_seal_evidence_digest = Some(verify_human_seal(
+                    seal,
+                    ceremony,
+                    proof,
+                    ctx.core,
+                    ctx.human_keys,
+                )?);
             }
         }
         Ok(())
@@ -2113,6 +2128,44 @@ fn expectation_for<'a>(
         .find(|value| value.participant_id == participant_id && value.role == role)
 }
 
+fn validate_temporal_expectation(temporal: &TemporalExpectationV3) -> Result<(), CoreError> {
+    match temporal {
+        TemporalExpectationV3::Current {
+            max_checkpoint_age_seconds,
+            max_revocation_checkpoint_age_seconds,
+        } if *max_checkpoint_age_seconds > 0 && *max_revocation_checkpoint_age_seconds > 0 => {
+            Ok(())
+        }
+        TemporalExpectationV3::AsOf {
+            lifecycle_checkpoint_digest,
+        } => validate_digest(
+            "expectation.temporal.lifecycleCheckpointDigest",
+            lifecycle_checkpoint_digest,
+        ),
+        TemporalExpectationV3::Archival {
+            observation_policy,
+            authorization_status_checkpoint_digest,
+            max_revocation_checkpoint_age_seconds,
+        } => {
+            validate_observation_policy(observation_policy)?;
+            validate_digest(
+                "expectation.temporal.authorizationStatusCheckpointDigest",
+                authorization_status_checkpoint_digest,
+            )?;
+            if *max_revocation_checkpoint_age_seconds == 0 {
+                return Err(CoreError::MalformedDocument(
+                    "archival revocation checkpoint age must be positive".into(),
+                ));
+            }
+            Ok(())
+        }
+        TemporalExpectationV3::NotApplicable => Ok(()),
+        _ => Err(CoreError::MalformedDocument(
+            "temporal checkpoint age bounds must be positive".into(),
+        )),
+    }
+}
+
 fn validate_expectation(
     expectation: &AgreementParticipantExpectationV3,
     proof: &AgreementProofV3,
@@ -2147,41 +2200,7 @@ fn validate_expectation(
             ));
         }
     }
-    match &expectation.temporal {
-        TemporalExpectationV3::Current {
-            max_checkpoint_age_seconds,
-            max_revocation_checkpoint_age_seconds,
-        } if *max_checkpoint_age_seconds > 0 && *max_revocation_checkpoint_age_seconds > 0 => {}
-        TemporalExpectationV3::AsOf {
-            lifecycle_checkpoint_digest,
-        } => validate_digest(
-            "expectation.temporal.lifecycleCheckpointDigest",
-            lifecycle_checkpoint_digest,
-        )?,
-        TemporalExpectationV3::Archival {
-            observation_policy,
-            authorization_status_checkpoint_digest,
-            max_revocation_checkpoint_age_seconds,
-        } => {
-            validate_observation_policy(observation_policy)?;
-            validate_digest(
-                "expectation.temporal.authorizationStatusCheckpointDigest",
-                authorization_status_checkpoint_digest,
-            )?;
-            if *max_revocation_checkpoint_age_seconds == 0 {
-                return Err(CoreError::MalformedDocument(
-                    "archival revocation checkpoint age must be positive".into(),
-                ));
-            }
-        }
-        TemporalExpectationV3::NotApplicable => {}
-        _ => {
-            return Err(CoreError::MalformedDocument(
-                "current temporal bounds must be positive".into(),
-            ));
-        }
-    }
-    Ok(())
+    validate_temporal_expectation(&expectation.temporal)
 }
 
 fn validate_expectation_descriptor(
@@ -2207,25 +2226,13 @@ fn validate_expectation_descriptor(
             if expectation.ceremony.ceremony_context_digest.is_none()
                 && expectation.ceremony.human_principal_id.is_none() => {}
         "required"
-            if expectation.ceremony.ceremony_context_digest.is_some()
-                && expectation.ceremony.human_principal_id.is_some() =>
+            if let (Some(context_digest), Some(human_principal_id)) = (
+                expectation.ceremony.ceremony_context_digest.as_deref(),
+                expectation.ceremony.human_principal_id.as_deref(),
+            ) =>
         {
-            validate_digest(
-                "expectation.ceremony.ceremonyContextDigest",
-                expectation
-                    .ceremony
-                    .ceremony_context_digest
-                    .as_deref()
-                    .expect("guarded above"),
-            )?;
-            validate_token(
-                "expectation.ceremony.humanPrincipalId",
-                expectation
-                    .ceremony
-                    .human_principal_id
-                    .as_deref()
-                    .expect("guarded above"),
-            )?;
+            validate_digest("expectation.ceremony.ceremonyContextDigest", context_digest)?;
+            validate_token("expectation.ceremony.humanPrincipalId", human_principal_id)?;
         }
         _ => {
             return Err(CoreError::MalformedDocument(
@@ -2233,36 +2240,21 @@ fn validate_expectation_descriptor(
             ));
         }
     }
-    match &expectation.temporal {
-        TemporalExpectationV3::Current {
-            max_checkpoint_age_seconds,
-            max_revocation_checkpoint_age_seconds,
-        } if *max_checkpoint_age_seconds > 0 && *max_revocation_checkpoint_age_seconds > 0 => {}
-        TemporalExpectationV3::AsOf {
-            lifecycle_checkpoint_digest,
-        } => validate_digest(
-            "expectation.temporal.lifecycleCheckpointDigest",
-            lifecycle_checkpoint_digest,
-        )?,
-        TemporalExpectationV3::Archival {
-            observation_policy,
-            authorization_status_checkpoint_digest,
-            max_revocation_checkpoint_age_seconds,
-        } if *max_revocation_checkpoint_age_seconds > 0 => {
-            validate_observation_policy(observation_policy)?;
-            validate_digest(
-                "expectation.temporal.authorizationStatusCheckpointDigest",
-                authorization_status_checkpoint_digest,
-            )?;
+    validate_temporal_expectation(&expectation.temporal)
+}
+
+fn expected_participant_role_and_profile(
+    role: EvidenceRoleV3,
+) -> Result<(ParticipantRoleV3, AgreementProofProfileV3), CoreError> {
+    match role {
+        EvidenceRoleV3::Signer => Ok((ParticipantRoleV3::Signer, AgreementProofProfileV3::Consent)),
+        EvidenceRoleV3::Witness => {
+            Ok((ParticipantRoleV3::Witness, AgreementProofProfileV3::Witness))
         }
-        TemporalExpectationV3::NotApplicable => {}
-        _ => {
-            return Err(CoreError::MalformedDocument(
-                "temporal checkpoint age bounds must be positive".into(),
-            ));
-        }
+        _ => Err(CoreError::MalformedDocument(
+            "expectedParticipants contains a controller/notary role".into(),
+        )),
     }
-    Ok(())
 }
 
 fn validate_intent_against_finalization(
@@ -2291,15 +2283,7 @@ fn validate_intent_against_finalization(
         },
     )?;
     for expectation in &intent.expected_participants {
-        let profile = match expectation.role {
-            EvidenceRoleV3::Signer => AgreementProofProfileV3::Consent,
-            EvidenceRoleV3::Witness => AgreementProofProfileV3::Witness,
-            _ => {
-                return Err(CoreError::MalformedDocument(
-                    "expectedParticipants contains a controller/notary role".into(),
-                ));
-            }
-        };
+        let (_, profile) = expected_participant_role_and_profile(expectation.role)?;
         validate_expectation_descriptor(expectation, profile)?;
     }
     if let Some(expectation) = &intent.expected_notary {
@@ -2344,21 +2328,16 @@ fn validate_intent_against_finalization(
     }
     let mut prior: Option<(&str, EvidenceRoleV3)> = None;
     for expected in &intent.expected_participants {
-        if prior.is_some_and(|p| p >= (expected.participant_id.as_str(), expected.role)) {
-            return Err(CoreError::MalformedDocument(
-                "expectedParticipants must be participant/role sorted and unique".into(),
-            ));
-        }
-        prior = Some((&expected.participant_id, expected.role));
-        let participant_role = match expected.role {
-            EvidenceRoleV3::Signer => ParticipantRoleV3::Signer,
-            EvidenceRoleV3::Witness => ParticipantRoleV3::Witness,
-            _ => {
-                return Err(CoreError::MalformedDocument(
-                    "expectedParticipants contains a controller/notary role".into(),
-                ));
-            }
-        };
+        ensure_strictly_increasing(
+            &mut prior,
+            (expected.participant_id.as_str(), expected.role),
+            || {
+                CoreError::MalformedDocument(
+                    "expectedParticipants must be participant/role sorted and unique".into(),
+                )
+            },
+        )?;
+        let (participant_role, _) = expected_participant_role_and_profile(expected.role)?;
         let participant = core
             .participants
             .iter()
@@ -2410,10 +2389,7 @@ fn validate_intent_against_finalization(
             expectation_for(intent, &proof.participant_id, proof.role).ok_or_else(|| {
                 CoreError::AgreementFailed("proof has no exact intent expectation".into())
             })?;
-        let matching_keys: Vec<_> = keys
-            .iter()
-            .filter(|key| key.participant_id == proof.participant_id && key.role == proof.role)
-            .collect();
+        let matching_keys = matching_role_keys(keys, &proof.participant_id, proof.role);
         if matching_keys.len() != 1 {
             return Err(CoreError::AgreementFailed(
                 "each proof must resolve exactly one caller-preselected key".into(),
@@ -2424,66 +2400,73 @@ fn validate_intent_against_finalization(
     Ok(())
 }
 
+struct RoleQuorumTally {
+    total_participants: u64,
+    valid_count: u64,
+    valid_weight: u64,
+}
+
+fn valid_role_tally(
+    participants: &[AgreementParticipantV3],
+    role: ParticipantRoleV3,
+    reports: &[AgreementProofVerificationV3],
+    overflow_message: &str,
+) -> Result<RoleQuorumTally, CoreError> {
+    let valid_ids: HashSet<_> = reports
+        .iter()
+        .filter(|r| r.cryptographic_result == AgreementCryptographicResultV3::Valid)
+        .map(|r| r.participant_id.as_str())
+        .collect();
+    let role_participants = participants_with_role(participants, role);
+    let valid_participants: Vec<_> = role_participants
+        .iter()
+        .copied()
+        .filter(|p| valid_ids.contains(p.participant_id.as_str()))
+        .collect();
+    let valid_weight = checked_weight_sum(&valid_participants, || {
+        CoreError::AgreementFailed(overflow_message.into())
+    })?;
+    Ok(RoleQuorumTally {
+        total_participants: role_participants.len() as u64,
+        valid_count: valid_participants.len() as u64,
+        valid_weight,
+    })
+}
+
 fn quorum_satisfied(
     core: &AgreementCoreV3,
     consents: &[AgreementProofVerificationV3],
     witnesses: &[AgreementProofVerificationV3],
 ) -> Result<bool, CoreError> {
-    let valid_consent_ids: HashSet<_> = consents
-        .iter()
-        .filter(|r| r.cryptographic_result == AgreementCryptographicResultV3::Valid)
-        .map(|r| r.participant_id.as_str())
-        .collect();
-    let valid_witness_ids: HashSet<_> = witnesses
-        .iter()
-        .filter(|r| r.cryptographic_result == AgreementCryptographicResultV3::Valid)
-        .map(|r| r.participant_id.as_str())
-        .collect();
-    let signer_participants: Vec<_> = core
-        .participants
-        .iter()
-        .filter(|p| p.role == ParticipantRoleV3::Signer)
-        .collect();
-    let witness_participants: Vec<_> = core
-        .participants
-        .iter()
-        .filter(|p| p.role == ParticipantRoleV3::Witness)
-        .collect();
-    let signer_count = signer_participants
-        .iter()
-        .filter(|p| valid_consent_ids.contains(p.participant_id.as_str()))
-        .count() as u64;
-    let signer_weight = signer_participants
-        .iter()
-        .filter(|p| valid_consent_ids.contains(p.participant_id.as_str()))
-        .try_fold(0u64, |total, p| total.checked_add(p.weight))
-        .ok_or_else(|| CoreError::AgreementFailed("valid signer weight overflow".into()))?;
-    let witness_count = witness_participants
-        .iter()
-        .filter(|p| valid_witness_ids.contains(p.participant_id.as_str()))
-        .count() as u64;
-    let witness_weight = witness_participants
-        .iter()
-        .filter(|p| valid_witness_ids.contains(p.participant_id.as_str()))
-        .try_fold(0u64, |total, p| total.checked_add(p.weight))
-        .ok_or_else(|| CoreError::AgreementFailed("valid witness weight overflow".into()))?;
+    let signer_tally = valid_role_tally(
+        &core.participants,
+        ParticipantRoleV3::Signer,
+        consents,
+        "valid signer weight overflow",
+    )?;
+    let witness_tally = valid_role_tally(
+        &core.participants,
+        ParticipantRoleV3::Witness,
+        witnesses,
+        "valid witness weight overflow",
+    )?;
     let signers_ok = match core.quorum.signer.mode {
-        SignerQuorumModeV3::All => signer_count == signer_participants.len() as u64,
+        SignerQuorumModeV3::All => signer_tally.valid_count == signer_tally.total_participants,
         SignerQuorumModeV3::CountAtLeast => {
-            signer_count >= core.quorum.signer.threshold.unwrap_or(u64::MAX)
+            signer_tally.valid_count >= core.quorum.signer.threshold.unwrap_or(u64::MAX)
         }
         SignerQuorumModeV3::WeightAtLeast => {
-            signer_weight >= core.quorum.signer.threshold.unwrap_or(u64::MAX)
+            signer_tally.valid_weight >= core.quorum.signer.threshold.unwrap_or(u64::MAX)
         }
     };
     let witnesses_ok = match core.quorum.witness.mode {
-        WitnessQuorumModeV3::None => witness_count == 0,
-        WitnessQuorumModeV3::All => witness_count == witness_participants.len() as u64,
+        WitnessQuorumModeV3::None => witness_tally.valid_count == 0,
+        WitnessQuorumModeV3::All => witness_tally.valid_count == witness_tally.total_participants,
         WitnessQuorumModeV3::CountAtLeast => {
-            witness_count >= core.quorum.witness.threshold.unwrap_or(u64::MAX)
+            witness_tally.valid_count >= core.quorum.witness.threshold.unwrap_or(u64::MAX)
         }
         WitnessQuorumModeV3::WeightAtLeast => {
-            witness_weight >= core.quorum.witness.threshold.unwrap_or(u64::MAX)
+            witness_tally.valid_weight >= core.quorum.witness.threshold.unwrap_or(u64::MAX)
         }
     };
     Ok(signers_ok && witnesses_ok)
@@ -2559,52 +2542,31 @@ fn verify_finalization_inner(
     }
 
     let core = &finalization.agreement_version.core;
-    report.controller = Some(verify_role_evidence(
-        &finalization.agreement_version.controller_evidence,
-        EvidenceRoleV3::Controller,
+    let proof_ctx = ProofVerifyContext {
         core,
         keys,
         human_keys,
         exact_artifact,
+    };
+    report.controller = Some(verify_role_evidence(
+        &finalization.agreement_version.controller_evidence,
+        EvidenceRoleV3::Controller,
+        &proof_ctx,
     ));
     report.consents = finalization
         .consents
         .iter()
-        .map(|evidence| {
-            verify_role_evidence(
-                evidence,
-                EvidenceRoleV3::Signer,
-                core,
-                keys,
-                human_keys,
-                exact_artifact,
-            )
-        })
+        .map(|evidence| verify_role_evidence(evidence, EvidenceRoleV3::Signer, &proof_ctx))
         .collect();
     report.witnesses = finalization
         .witnesses
         .iter()
-        .map(|evidence| {
-            verify_role_evidence(
-                evidence,
-                EvidenceRoleV3::Witness,
-                core,
-                keys,
-                human_keys,
-                exact_artifact,
-            )
-        })
+        .map(|evidence| verify_role_evidence(evidence, EvidenceRoleV3::Witness, &proof_ctx))
         .collect();
-    report.notary = finalization.notary.as_ref().map(|evidence| {
-        verify_role_evidence(
-            evidence,
-            EvidenceRoleV3::Notary,
-            core,
-            keys,
-            human_keys,
-            exact_artifact,
-        )
-    });
+    report.notary = finalization
+        .notary
+        .as_ref()
+        .map(|evidence| verify_role_evidence(evidence, EvidenceRoleV3::Notary, &proof_ctx));
 
     let controller_valid = report
         .controller
@@ -2679,60 +2641,55 @@ pub fn verify_finalization(
     )
 }
 
+fn failed_verification_report(error: impl Into<String>) -> AgreementV3VerificationReport {
+    let mut report = empty_verification_report();
+    report.errors.push(error.into());
+    report
+}
+
 /// Verify the complete portable request used by all bindings.
 pub fn verify_input(input: &AgreementV3VerificationInput) -> AgreementV3VerificationReport {
-    let finalization_bytes = match decode_base64url(
-        "verificationInput.finalizationBase64url",
-        &input.finalization_base64url,
-    ) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            let mut report = empty_verification_report();
-            report.errors.push(error.to_string());
-            return report;
-        }
-    };
-    let finalization_raw = match std::str::from_utf8(&finalization_bytes) {
-        Ok(raw) => raw,
-        Err(_) => {
-            let mut report = empty_verification_report();
-            report
-                .errors
-                .push("agreement finalization must be UTF-8 JSON".into());
-            return report;
-        }
-    };
-    let finalization = match parse_finalization(&finalization_bytes) {
-        Ok(finalization) => finalization,
-        Err(error) => {
-            let mut report = empty_verification_report();
-            report.errors.push(error.to_string());
-            return report;
-        }
-    };
-    let predecessor = match input.predecessor_base64url.as_deref() {
-        Some(encoded) => match decode_base64url("verificationInput.predecessorBase64url", encoded)
-            .and_then(|bytes| parse_finalization(&bytes))
-        {
-            Ok(predecessor) => Some(predecessor),
-            Err(error) => {
-                let mut report = empty_verification_report();
-                report.errors.push(error.to_string());
-                return report;
-            }
-        },
-        None => None,
-    };
-    verify_finalization_inner(
-        &finalization,
-        &input.intent,
-        &input.keys,
-        &input.human_keys,
-        &input.terms_schema_bundle,
-        &input.context_schema_bundle,
-        predecessor.as_ref(),
-        Some(finalization_raw),
-    )
+    let parsed = (|| -> Result<
+        (
+            String,
+            AgreementFinalizationV3,
+            Option<AgreementFinalizationV3>,
+        ),
+        CoreError,
+    > {
+        let finalization_bytes = decode_base64url(
+            "verificationInput.finalizationBase64url",
+            &input.finalization_base64url,
+        )?;
+        let finalization_raw = std::str::from_utf8(&finalization_bytes)
+            .map_err(|_| {
+                CoreError::MalformedDocument("agreement finalization must be UTF-8 JSON".into())
+            })?
+            .to_owned();
+        let finalization = parse_finalization(&finalization_bytes)?;
+        let predecessor = input
+            .predecessor_base64url
+            .as_deref()
+            .map(|encoded| {
+                decode_base64url("verificationInput.predecessorBase64url", encoded)
+                    .and_then(|bytes| parse_finalization(&bytes))
+            })
+            .transpose()?;
+        Ok((finalization_raw, finalization, predecessor))
+    })();
+    match parsed {
+        Ok((finalization_raw, finalization, predecessor)) => verify_finalization_inner(
+            &finalization,
+            &input.intent,
+            &input.keys,
+            &input.human_keys,
+            &input.terms_schema_bundle,
+            &input.context_schema_bundle,
+            predecessor.as_ref(),
+            Some(&finalization_raw),
+        ),
+        Err(error) => failed_verification_report(error.to_string()),
+    }
 }
 
 pub fn serialize_canonical<T: Serialize>(value: &T) -> Result<String, CoreError> {
