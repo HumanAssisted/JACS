@@ -111,6 +111,16 @@ def lock_parents(path: Path, dependency: str) -> set[str]:
     }
 
 
+def lock_package_versions(path: Path, package_name: str) -> set[str]:
+    with path.open("rb") as handle:
+        lock = tomllib.load(handle)
+    return {
+        package["version"]
+        for package in lock.get("package", [])
+        if package.get("name") == package_name
+    }
+
+
 def documented_deadlines(markdown: str) -> dict[str, dt.date]:
     deadlines: dict[str, dt.date] = {}
     for line in markdown.splitlines():
@@ -161,6 +171,66 @@ def require_exact_parents(path: Path, dependency: str, expected: set[str]) -> No
         raise ValueError(
             f"{path.relative_to(ROOT)} reachability for {dependency!r} changed: "
             f"expected parents {sorted(expected)}, got {sorted(actual)}"
+        )
+
+
+def require_no_package(path: Path, package_name: str) -> None:
+    """Prove a lockfile contains neither a package entry nor any edge to it."""
+    versions = lock_package_versions(path, package_name)
+    if versions:
+        try:
+            display = path.relative_to(ROOT)
+        except ValueError:
+            display = path
+        raise ValueError(
+            f"{display} must not contain package {package_name!r}, found versions {sorted(versions)}"
+        )
+    require_exact_parents(path, package_name, set())
+
+
+NATIVE_REVIEWED_RSA_VERSION = "0.10.0"
+NATIVE_REVIEWED_RSA_PARENTS = {("crypto-glue", "0.2.3")}
+
+
+def require_native_rsa_disposition(lock: dict) -> None:
+    """Pin the single deprecated native transitive RSA entry and parent edge."""
+    packages = lock.get("package", [])
+    rsa_packages = [p for p in packages if p.get("name") == "rsa"]
+    versions = {p["version"] for p in rsa_packages}
+    if len(rsa_packages) != 1 or versions != {NATIVE_REVIEWED_RSA_VERSION}:
+        raise ValueError(
+            "Native lock RSA dependency version drift "
+            f"(expected single rsa {NATIVE_REVIEWED_RSA_VERSION}, got {sorted(versions)})"
+        )
+    allowed_refs = {"rsa", f"rsa {NATIVE_REVIEWED_RSA_VERSION}"}
+    actual_parents: set[tuple[str, str]] = set()
+    for pkg in packages:
+        rsa_deps = [
+            dep
+            for dep in pkg.get("dependencies", [])
+            if dependency_name(dep) == "rsa"
+        ]
+        if not rsa_deps:
+            continue
+        for dep in rsa_deps:
+            if isinstance(dep, dict):
+                dep_ref = (
+                    f"{dep['name']} {dep['version']}"
+                    if "version" in dep
+                    else str(dep["name"])
+                )
+            else:
+                dep_ref = dep
+            if dep_ref not in allowed_refs:
+                raise ValueError(
+                    f"Native lock unexpected RSA dependency edge {dep_ref!r} "
+                    f"from {pkg['name']} {pkg['version']}"
+                )
+        actual_parents.add((pkg["name"], pkg["version"]))
+    if actual_parents != NATIVE_REVIEWED_RSA_PARENTS:
+        raise ValueError(
+            "Native lock RSA parent drift: "
+            f"expected {sorted(NATIVE_REVIEWED_RSA_PARENTS)}, got {sorted(actual_parents)}"
         )
 
 
@@ -494,25 +564,20 @@ def main() -> int:
             "atomic-polyfill",
             "bincode",
         ):
-            require_exact_parents(ROOT / "Cargo.lock", standalone_only, set())
+            require_no_package(ROOT / "Cargo.lock", standalone_only)
         # Enforce strict RSA dependency containment across every remaining lock:
         # - Portable core, mobile bindgen, observability, wasmtimer, and object_store
-        #   must contain zero `rsa` crates.
-        # - `archive/native/Cargo.lock` may contain `rsa` ONLY through `crypto-glue`
-        #   (unconditional upstream dependency of `webauthn-rs 0.6.2`, deprecated for
-        #   upstream removal; JACS rejects RSA WebAuthn credentials at runtime).
-        require_exact_parents(ROOT / "tools/jacs-mobile-bindgen/Cargo.lock", "rsa", set())
-        require_exact_parents(
-            archive / "jacs/examples/observability/Cargo.lock", "rsa", set()
-        )
-        require_exact_parents(
-            archive / "jacs-surrealdb/vendor/wasmtimer/Cargo.lock", "rsa", set()
-        )
+        #   must contain zero `rsa` package entries and zero edges to `rsa`.
+        # - `archive/native/Cargo.lock` may contain `rsa 0.10.0` ONLY through
+        #   `crypto-glue 0.2.3` (unconditional upstream dependency of `webauthn-rs 0.6.2`,
+        #   deprecated for upstream removal; JACS rejects RSA WebAuthn credentials at runtime).
+        require_no_package(ROOT / "tools/jacs-mobile-bindgen/Cargo.lock", "rsa")
+        require_no_package(archive / "jacs/examples/observability/Cargo.lock", "rsa")
+        require_no_package(archive / "jacs-surrealdb/vendor/wasmtimer/Cargo.lock", "rsa")
         require_exact_parents(archive / "Cargo.lock", "rsa", {"crypto-glue"})
         with (archive / "Cargo.lock").open("rb") as handle:
             native_lock = tomllib.load(handle)
-        if {p["version"] for p in native_lock["package"] if p["name"] == "rsa"} != {"0.10.0"}:
-            raise ValueError("Native lock RSA dependency version drift (expected only 0.10.0 via crypto-glue)")
+        require_native_rsa_disposition(native_lock)
         require_exact_parents(
             archive / "jacs-surrealdb/Cargo.lock", "rsa", {"jsonwebtoken"}
         )
@@ -522,9 +587,7 @@ def main() -> int:
         require_exact_parents(
             archive / "jacs-surrealdb/vendor/jsonwebtoken/Cargo.lock", "rsa", {"jsonwebtoken"}
         )
-        require_exact_parents(
-            archive / "jacs-surrealdb/vendor/object_store/Cargo.lock", "rsa", set()
-        )
+        require_no_package(archive / "jacs-surrealdb/vendor/object_store/Cargo.lock", "rsa")
         require_exact_parents(
             archive / "jacs-surrealdb/Cargo.lock", "atomic-polyfill", {"heapless"}
         )

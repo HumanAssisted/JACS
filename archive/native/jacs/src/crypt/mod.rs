@@ -450,7 +450,7 @@ impl Agent {
         };
         let (private_key, public_key) = ks.generate(&spec)?;
         if self.is_ephemeral() {
-            self.set_keys_raw(private_key, public_key, &key_algorithm);
+            self.set_keys_raw(private_key, public_key, &key_algorithm)?;
         } else {
             self.set_keys(private_key, public_key, &key_algorithm)?;
         }

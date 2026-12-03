@@ -6,7 +6,7 @@
   "jacsLevel": "config",
   "jacsOriginalDate": "2024-07-31T15:52:17.465433+00:00",
   "jacsOriginalVersion": "b57d480f-b8d4-46e7-9d7c-942f2b132717",
-  "jacsSha256": "481c65fe0b57a6fbfb09afdab26162355d5f4f7ca68f0db4bfd4aa3eda4c8a6b",
+  "jacsSha256": "390b7b202b418d469f379ff1a2ffb00c75e78cdbb0de6dbbc74ecc66f9b6c68e",
   "jacsSignature": {
     "agentID": "ddf35096-d212-4ca9-a299-feda597d5525",
     "agentVersion": "b57d480f-b8d4-46e7-9d7c-942f2b132717",
@@ -26,8 +26,8 @@
       "jacsVersionDate",
       "name"
     ],
-    "publicKeyHash": "d7c385dec55a072476b6331058ea96efd1e13eac20fa637b62f2de2522fcab6f",
-    "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+    "publicKeyHash": "7872a5e1df5011294953517e04a9f2d068e3ddba0204ec33ad241d7fe378989b",
+    "signature": "TiPYcacP2UzbDsqfL94fqVNLFchNpbubB4H2aLrBLB6fNAUO4IUgl1qjqSdR4X/tU698Tfo5ZBWh8bPC2Z81DA==",
     "signingAlgorithm": "ring-Ed25519"
   },
   "jacsType": "agent",

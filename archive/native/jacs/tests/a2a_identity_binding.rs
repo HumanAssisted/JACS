@@ -63,7 +63,9 @@ fn default_discovery_uses_persisted_pq_root_without_compatibility_artifacts() {
     );
     // A corrupt configured algorithm must not mint a compatibility identity.
     let mut mismatched = load_core_agent();
-    mismatched.set_keys_raw(vec![], vec![], "ring-Ed25519");
+    mismatched
+        .set_keys_raw(vec![], vec![], "ring-Ed25519")
+        .expect("set ring-Ed25519 raw keys");
     assert!(
         jacs::a2a::extension::generate_well_known_documents_for_algorithm(
             &mut mismatched,
@@ -75,7 +77,9 @@ fn default_discovery_uses_persisted_pq_root_without_compatibility_artifacts() {
     );
     assert!(!std::path::Path::new("./jacs_keys/jacs.compat-binding.json").exists());
     let mut corrupt = load_core_agent();
-    corrupt.set_keys_raw(vec![], key, "pq2025");
+    corrupt
+        .set_keys_raw(vec![], key, "pq2025")
+        .expect("set pq2025 raw keys");
     assert!(
         jacs::a2a::extension::generate_well_known_documents_for_algorithm(
             &mut corrupt,

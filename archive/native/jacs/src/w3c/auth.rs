@@ -380,6 +380,22 @@ fn public_key_for_method(
                 })
         })
         .transpose()?;
+    if method.get("publicKeyJwk").is_some() && method.get("publicKeyBase64").is_some() {
+        return Err(JacsError::DocumentMalformed {
+            field: "verificationMethod".into(),
+            reason:
+                "DID verification method must declare only one of publicKeyJwk or publicKeyBase64"
+                    .into(),
+        });
+    }
+    if method.get("publicKeyMultibase").is_some()
+        && (method.get("publicKeyJwk").is_some() || method.get("publicKeyBase64").is_some())
+    {
+        return Err(JacsError::DocumentMalformed {
+            field: "verificationMethod".into(),
+            reason: "DID verification method must not combine publicKeyMultibase with another key representation".into(),
+        });
+    }
     if let Some(jwk) = method.get("publicKeyJwk") {
         let algorithm = match (jwk["kty"].as_str(), jwk["alg"].as_str()) {
             (Some("AKP"), Some("ML-DSA-87")) => "pq2025",
@@ -409,19 +425,45 @@ fn public_key_for_method(
         if algorithm == "pq2025" {
             return Ok((jacs_core::jose::mldsa87_public_key(jwk)?, algorithm.into()));
         }
-        if jwk.get("d").is_some()
-            || ["n", "e", "p", "q", "dp", "dq", "qi", "oth"]
-                .iter()
-                .any(|field| jwk.get(*field).is_some())
-            || jwk.get("use").is_some_and(|value| value != "sig")
-            || jwk
-                .get("key_ops")
-                .is_some_and(|value| value != &json!(["verify"]))
-        {
-            return Err(JacsError::CryptoError(
-                "DID Ed25519 JWK must authorize public signature verification without RSA or private members"
-                    .into(),
-            ));
+        let Some(jwk_obj) = jwk.as_object() else {
+            return Err(JacsError::DocumentMalformed {
+                field: "publicKeyJwk".into(),
+                reason: "DID Ed25519 publicKeyJwk must be a JSON object".into(),
+            });
+        };
+        for (member, value) in jwk_obj {
+            match member.as_str() {
+                "kty" | "crv" | "x" | "alg" => {}
+                "kid" => {
+                    if value.as_str().is_none_or(|s| s.trim().is_empty()) {
+                        return Err(JacsError::DocumentMalformed {
+                            field: "publicKeyJwk.kid".into(),
+                            reason: "DID Ed25519 JWK kid must be a nonempty string".into(),
+                        });
+                    }
+                }
+                "use" => {
+                    if value != "sig" {
+                        return Err(JacsError::CryptoError(
+                            "DID Ed25519 JWK must authorize public signature verification without RSA or private members"
+                                .into(),
+                        ));
+                    }
+                }
+                "key_ops" => {
+                    if value != &json!(["verify"]) {
+                        return Err(JacsError::CryptoError(
+                            "DID Ed25519 JWK must authorize public signature verification without RSA or private members"
+                                .into(),
+                        ));
+                    }
+                }
+                other => {
+                    return Err(JacsError::CryptoError(format!(
+                        "DID Ed25519 JWK contains forbidden or unsupported member '{other}'"
+                    )));
+                }
+            }
         }
         let x = jwk["x"]
             .as_str()
@@ -968,14 +1010,32 @@ mod tests {
             );
         }
 
-        for rsa_field in ["n", "e", "p", "q"] {
+        for forbidden_field in [
+            "n", "e", "p", "q", "dp", "dq", "qi", "oth", "d", "priv", "k", "y", "pub", "unknown",
+        ] {
             let mut mixed = did_document.clone();
-            mixed["verificationMethod"][0]["publicKeyJwk"][rsa_field] = json!("AQAB");
+            mixed["verificationMethod"][0]["publicKeyJwk"][forbidden_field] = json!("AQAB");
             assert!(
                 verify_request_proof_value(&agent, &proof, &mixed, None, 300).is_err(),
-                "OKP DID JWK carrying RSA field '{rsa_field}' must be rejected"
+                "OKP DID JWK carrying forbidden/conflicting field '{forbidden_field}' must be rejected"
             );
         }
+
+        // Conflicting dual key representations on the same verificationMethod must fail closed.
+        let mut dual_key = did_document.clone();
+        dual_key["verificationMethod"][0]["publicKeyBase64"] =
+            json!(general_purpose::STANDARD.encode([0u8; 32]));
+        assert!(
+            verify_request_proof_value(&agent, &proof, &dual_key, None, 300).is_err(),
+            "DID verificationMethod with both publicKeyJwk and publicKeyBase64 must be rejected"
+        );
+
+        let mut dual_multibase = did_document.clone();
+        dual_multibase["verificationMethod"][0]["publicKeyMultibase"] = json!("z6Mkexample");
+        assert!(
+            verify_request_proof_value(&agent, &proof, &dual_multibase, None, 300).is_err(),
+            "DID verificationMethod combining publicKeyJwk and publicKeyMultibase must be rejected"
+        );
 
         did_document["verificationMethod"][0]
             .as_object_mut()

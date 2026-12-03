@@ -475,32 +475,76 @@ dependencies = ["vulnerable"]
             )
 
     def test_rsa_crate_is_contained_to_reviewed_external_parents_only(self) -> None:
-        self.assertEqual(
-            security_exceptions.lock_parents(security_exceptions.ROOT / "Cargo.lock", "rsa"),
-            set(),
-        )
-        self.assertEqual(
-            security_exceptions.lock_parents(
-                security_exceptions.ROOT / "tools/jacs-mobile-bindgen/Cargo.lock", "rsa"
-            ),
-            set(),
-        )
-        self.assertEqual(
-            security_exceptions.lock_parents(ROOT / "Cargo.lock", "rsa"),
-            {"crypto-glue"},
-        )
-        self.assertEqual(
-            security_exceptions.lock_parents(
-                ROOT / "jacs/examples/observability/Cargo.lock", "rsa"
-            ),
-            set(),
-        )
-        self.assertEqual(
-            security_exceptions.lock_parents(
-                ROOT / "jacs-surrealdb/vendor/wasmtimer/Cargo.lock", "rsa"
-            ),
-            set(),
-        )
+        for zero_rsa_lock in (
+            security_exceptions.ROOT / "Cargo.lock",
+            security_exceptions.ROOT / "tools/jacs-mobile-bindgen/Cargo.lock",
+            ROOT / "jacs/examples/observability/Cargo.lock",
+            ROOT / "jacs-surrealdb/vendor/wasmtimer/Cargo.lock",
+            ROOT / "jacs-surrealdb/vendor/object_store/Cargo.lock",
+        ):
+            security_exceptions.require_no_package(zero_rsa_lock, "rsa")
+        with (ROOT / "Cargo.lock").open("rb") as handle:
+            native_lock = tomllib.load(handle)
+        security_exceptions.require_native_rsa_disposition(native_lock)
+
+    def test_require_no_package_rejects_unreferenced_rsa_package_entry(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            lock_path = Path(tmpdir) / "Cargo.lock"
+            lock_path.write_text(
+                'version = 4\n\n'
+                '[[package]]\n'
+                'name = "rsa"\n'
+                'version = "0.10.0"\n',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "must not contain package 'rsa'"):
+                security_exceptions.require_no_package(lock_path, "rsa")
+
+    def test_require_native_rsa_disposition_rejects_parent_or_version_drift(self) -> None:
+        valid_lock = {
+            "package": [
+                {"name": "rsa", "version": "0.10.0"},
+                {"name": "crypto-glue", "version": "0.2.3", "dependencies": ["rsa"]},
+            ]
+        }
+        security_exceptions.require_native_rsa_disposition(valid_lock)
+
+        parent_version_drift = {
+            "package": [
+                {"name": "rsa", "version": "0.10.0"},
+                {"name": "crypto-glue", "version": "0.2.4", "dependencies": ["rsa"]},
+            ]
+        }
+        with self.assertRaisesRegex(ValueError, "parent drift"):
+            security_exceptions.require_native_rsa_disposition(parent_version_drift)
+
+        extra_parent = {
+            "package": [
+                {"name": "rsa", "version": "0.10.0"},
+                {"name": "crypto-glue", "version": "0.2.3", "dependencies": ["rsa"]},
+                {"name": "rogue", "version": "1.0.0", "dependencies": ["rsa"]},
+            ]
+        }
+        with self.assertRaisesRegex(ValueError, "parent drift"):
+            security_exceptions.require_native_rsa_disposition(extra_parent)
+
+        wrong_edge_version = {
+            "package": [
+                {"name": "rsa", "version": "0.10.0"},
+                {"name": "crypto-glue", "version": "0.2.3", "dependencies": ["rsa 0.9.10"]},
+            ]
+        }
+        with self.assertRaisesRegex(ValueError, "unexpected RSA dependency edge"):
+            security_exceptions.require_native_rsa_disposition(wrong_edge_version)
+
+        rsa_version_drift = {
+            "package": [
+                {"name": "rsa", "version": "0.10.1"},
+                {"name": "crypto-glue", "version": "0.2.3", "dependencies": ["rsa"]},
+            ]
+        }
+        with self.assertRaisesRegex(ValueError, "version drift"):
+            security_exceptions.require_native_rsa_disposition(rsa_version_drift)
 
 
 if __name__ == "__main__":
