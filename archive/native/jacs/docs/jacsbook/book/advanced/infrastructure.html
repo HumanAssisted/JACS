@@ -174,45 +174,16 @@
 
                 <div id="content" class="content">
                     <main>
-                        <h1 id="infrastructure-vs-tools-jacs-as-middleware"><a class="header" href="#infrastructure-vs-tools-jacs-as-middleware">Infrastructure vs Tools: JACS as Middleware</a></h1>
-<p>Most signing libraries work as <strong>tools</strong>: the developer calls <code>sign()</code> and <code>verify()</code> manually at each point where integrity matters. JACS can work that way too, but its real value appears when it operates as <strong>infrastructure</strong> -- signing happens automatically as a side effect of normal framework usage.</p>
-<h2 id="the-difference"><a class="header" href="#the-difference">The difference</a></h2>
-<div class="table-wrapper"><table><thead><tr><th>Approach</th><th>Developer effort</th><th>Coverage</th></tr></thead><tbody>
-<tr><td><strong>Tool</strong></td><td>Call <code>sign()</code>/<code>verify()</code> at every boundary</td><td>Only where you remember to add it</td></tr>
-<tr><td><strong>Infrastructure</strong></td><td>Add 1-3 lines of setup</td><td>Every request/response automatically</td></tr>
-</tbody></table>
-</div>
-<h2 id="transport-level-mcp-proxies"><a class="header" href="#transport-level-mcp-proxies">Transport-level: MCP proxies</a></h2>
-<p>JACS MCP transport proxies sit between client and server. Every JSON-RPC message is signed on the way out and verified on the way in. The MCP tools themselves never call a signing function -- it happens at the transport layer.</p>
-<pre><code>Client --&gt; [JACS Proxy: sign] --&gt; Server
-Client &lt;-- [JACS Proxy: verify] &lt;-- Server
-</code></pre>
-<p>No application code changes. The proxy handles it.</p>
-<h2 id="framework-level-express--fastapi-middleware"><a class="header" href="#framework-level-express--fastapi-middleware">Framework-level: Express / FastAPI middleware</a></h2>
-<p>A single middleware line signs every HTTP response automatically:</p>
-<pre><code class="language-python"># FastAPI -- one line of setup
-app.add_middleware(JacsMiddleware, client=jacs_client)
-# Every response now carries a JACS signature header
-</code></pre>
-<pre><code class="language-typescript">// Express -- one line of setup
-app.use(jacsMiddleware({ client }));
-// Every response now carries a JACS signature header
-</code></pre>
-<p>The route handlers are unchanged. Signing is invisible to the developer writing business logic.</p>
-<h2 id="protocol-level-a2a-agent-cards"><a class="header" href="#protocol-level-a2a-agent-cards">Protocol-level: A2A agent cards</a></h2>
-<p>When JACS publishes an A2A agent card, the card includes the agent's public key and supported algorithms. Any other A2A-compatible agent can verify signatures without prior arrangement -- the trust bootstrapping is built into the protocol.</p>
-<h2 id="why-this-matters"><a class="header" href="#why-this-matters">Why this matters</a></h2>
-<p>Manual signing has the same problem as manual memory management: developers forget, and the places they forget are the places attackers target. Infrastructure-level signing eliminates that gap.</p>
-<ul>
-<li><strong>MCP transport</strong>: every tool call and result is signed, not just the ones you thought to protect</li>
-<li><strong>HTTP middleware</strong>: every API response is signed, including error responses and health checks</li>
-<li><strong>A2A integration</strong>: every agent interaction is verifiable, including discovery</li>
-</ul>
-<p>The developer adds setup code once. After that, signing happens everywhere automatically -- including in code paths the developer never explicitly considered.</p>
-<h2 id="when-to-use-each-approach"><a class="header" href="#when-to-use-each-approach">When to use each approach</a></h2>
-<p>Use JACS as a <strong>tool</strong> when you need fine-grained control: signing specific documents, creating agreements between named parties, or building custom verification workflows.</p>
-<p>Use JACS as <strong>infrastructure</strong> when you want blanket coverage: every message signed, every response verifiable, every agent interaction auditable. This is the recommended default for production deployments.</p>
-<p>Both approaches use the same keys, the same signatures, and the same verification. The difference is who calls <code>sign()</code> -- you, or the framework.</p>
+                        <h1 id="signing-at-integration-boundaries"><a class="header" href="#signing-at-integration-boundaries">Signing at Integration Boundaries</a></h1>
+<p>Use explicit signing calls for selected artifacts, or an adapter to apply signing at a framework boundary. Adapters cover their documented message/body types; they do not guarantee that every application path is signed or authorized.</p>
+<h2 id="mcp-transports"><a class="header" href="#mcp-transports">MCP transports</a></h2>
+<p>The ready-made Rust server exposes ordinary MCP tools to standard clients. Node/Python signed transport wrappers instead require a matching JACS wrapper at both endpoints, trusted peer keys and expected identities. They sign custom carriers over supported local transports; they do not encrypt them. See <a href="../integrations/mcp.html">MCP integration</a>.</p>
+<h2 id="http-middleware"><a class="header" href="#http-middleware">HTTP middleware</a></h2>
+<p>Express, Koa and FastAPI adapters sign or inspect supported document bodies. Coverage differs by adapter: FastAPI's request verifier handles signed JSON objects on POST, while unsigned/non-JSON bodies and other methods can reach the application even with strict mode. Do not treat middleware installation as caller authentication or route authorization.</p>
+<p>For request-bound authentication, bind method, URL, exact body bytes and audience, verify under independently trusted keys, enforce replay protection and apply application policy. See <a href="../nodejs/http.html">HTTP protocol</a>, <a href="../nodejs/express.html">Express</a>, <a href="../nodejs/koa.html">Koa</a> and <a href="../python/adapters.html">Python adapters</a>.</p>
+<h2 id="a2a-discovery"><a class="header" href="#a2a-discovery">A2A discovery</a></h2>
+<p>JACS publishes signed cards and public evidence using a persisted native PQ root or explicit ES256 compatibility. Peers need support for the chosen algorithm and independently trusted key selection. Discovery routers do not implement advertised message/task handlers or grant permission to call them. Follow the <a href="https://humanassisted.github.io/JACS/a2a.html">A2A how-to</a>.</p>
+<p>Choose the integration that covers the actual boundary, then test unsigned, malformed and unauthorized input as well as successful signing. Signature validity establishes integrity under a key; the host owns identity attribution, claim evaluation and authorization.</p>
 
                     </main>
 

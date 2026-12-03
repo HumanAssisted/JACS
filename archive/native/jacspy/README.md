@@ -65,7 +65,9 @@ password is otherwise retained only in-process. See the
 ## Public human-approved document verification
 
 The wheel build profile enables `human-approval-vendored`: the existing native
-WebAuthn verifier with OpenSSL compiled into the extension, without a separate
+WebAuthn verifier (whose assertion cryptographic verification uses RustCrypto
+and rejects RSA passkey credentials at runtime) with vendored OpenSSL compiled
+into the extension for self-contained native distribution, without a separate
 OpenSSL installation. `maturin develop` uses this same profile. This configures
 new builds; it does not claim that an older published wheel has the method.
 Release gates check the installed artifact and reject external OpenSSL linkage.

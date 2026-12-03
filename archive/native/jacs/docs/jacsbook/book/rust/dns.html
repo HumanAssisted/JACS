@@ -175,263 +175,59 @@
                 <div id="content" class="content">
                     <main>
                         <h1 id="dns-based-agent-verification"><a class="header" href="#dns-based-agent-verification">DNS-Based Agent Verification</a></h1>
-<p>JACS supports DNS-based agent verification using DNS TXT records and DNSSEC. This allows agents to publish their identity in a decentralized, verifiable way that doesn't require a central authority.</p>
-<h2 id="overview"><a class="header" href="#overview">Overview</a></h2>
-<p>DNS verification in JACS works by:</p>
-<ol>
-<li>Publishing an agent's public key fingerprint as a DNS TXT record</li>
-<li>Using DNSSEC to cryptographically verify the DNS response</li>
-<li>Comparing the fingerprint from DNS with the agent's actual public key</li>
-</ol>
-<p>This provides a secure, decentralized way to verify agent identity across the internet.</p>
-<h2 id="why-dns-verification"><a class="header" href="#why-dns-verification">Why DNS Verification?</a></h2>
-<ul>
-<li><strong>Decentralized</strong>: No central authority required</li>
-<li><strong>Existing Infrastructure</strong>: Uses established DNS infrastructure</li>
-<li><strong>DNSSEC Security</strong>: Cryptographic verification of DNS responses</li>
-<li><strong>Human-Readable</strong>: Agents can be identified by domain names</li>
-<li><strong>Widely Supported</strong>: Works with any DNS provider</li>
-</ul>
-<p>DNS verification is also a practical bridge for DID-style deployments: you can publish DID metadata for discovery while using DNS TXT + JACS signature verification as the operational trust anchor. No blockchain is required for this model.</p>
-<h2 id="publishing-agent-identity"><a class="header" href="#publishing-agent-identity">Publishing Agent Identity</a></h2>
-<h3 id="generate-dns-commands"><a class="header" href="#generate-dns-commands">Generate DNS Commands</a></h3>
-<pre><code class="language-bash"># Generate DNS TXT record commands for your agent
-jacs agent dns --domain myagent.example.com
-
-# Specify agent ID explicitly
-jacs agent dns --domain myagent.example.com --agent-id 550e8400-e29b-41d4-a716-446655440000
-
-# Use hex encoding instead of base64
-jacs agent dns --domain myagent.example.com --encoding hex
-
-# Set custom TTL (time-to-live)
-jacs agent dns --domain myagent.example.com --ttl 7200
+<p>Native JACS can publish a raw public-key fingerprint in DNS and retrieve a
+candidate key over HTTPS. Discovery is opt-in and does not enroll a trusted
+identity. Start with the <a href="https://github.com/HumanAssisted/JACS/blob/main/docs/key-discovery.md">key discovery and verification guide</a>
+for the current source's configuration, exact-version lookup and verifier coverage.
+Portable <code>jacs</code> CLI/MCP verification continues to require explicit key material.</p>
+<h2 id="generate-publication-material"><a class="header" href="#generate-publication-material">Generate publication material</a></h2>
+<p>With an existing native identity configured in <code>jacs.config.json</code>:</p>
+<pre><code class="language-sh">jacs-compat agent dns --domain agent.example.com --encoding hex
+jacs-compat agent dns --domain agent.example.com --provider aws
+jacs-compat agent dns --domain agent.example.com --provider azure
+jacs-compat agent dns --domain agent.example.com --provider cloudflare
 </code></pre>
-<h3 id="provider-specific-formats"><a class="header" href="#provider-specific-formats">Provider-Specific Formats</a></h3>
-<p>JACS can generate DNS commands for various providers:</p>
-<pre><code class="language-bash"># Plain text format (default)
-jacs agent dns --domain myagent.example.com --provider plain
-
-# AWS Route 53 format
-jacs agent dns --domain myagent.example.com --provider aws
-
-# Azure DNS format
-jacs agent dns --domain myagent.example.com --provider azure
-
-# Cloudflare DNS format
-jacs agent dns --domain myagent.example.com --provider cloudflare
+<p>These commands print records or provider-specific publication material. Review
+and publish it through your DNS operator; the CLI does not change DNS itself.
+<code>--ttl</code> selects the record TTL. The default digest encoding is standard Base64;
+<code>--encoding hex</code> selects hexadecimal. Both encode SHA-256 of the raw public key.</p>
+<p>The record at <code>_v1.agent.jacs.agent.example.com</code> has this shape:</p>
+<pre><code class="language-text">v=jacs; jacs_agent_id=&lt;agent-uuid&gt;; alg=SHA-256; enc=hex; jac_public_key_hash=&lt;64-hex-raw-key-digest&gt;
 </code></pre>
-<h3 id="dns-record-structure"><a class="header" href="#dns-record-structure">DNS Record Structure</a></h3>
-<p>The DNS TXT record follows this format:</p>
-<pre><code>_v1.agent.jacs.myagent.example.com. 3600 IN TXT "jacs-agent-fingerprint=&lt;fingerprint&gt;"
+<p>An optional <code>uri=https://...</code> identifies supported key-discovery JSON on the
+publisher origin or an explicitly configured registry's exact-version endpoint. Without
+it, the native resolver requests the domain's <code>/.well-known/jacs-pubkey.json</code>.
+The Rust <code>build_agent_dns_txt_with_uri</code> helper validates this field. Publish
+only public material. A served current-key document cannot substitute for the
+exact historical version named by an older signature.</p>
+<h2 id="configure-verification"><a class="header" href="#configure-verification">Configure verification</a></h2>
+<pre><code class="language-sh">export JACS_KEY_RESOLUTION=local,dns
+export JACS_ALLOW_DNS=true
+export JACS_ALLOW_REMOTE_KEY_FETCH=true
+export JACS_DNS_KEY_DOMAINS=agent.example.com
 </code></pre>
-<p>Where:</p>
-<ul>
-<li><code>_v1.agent.jacs.</code> is the JACS-specific subdomain prefix</li>
-<li><code>&lt;fingerprint&gt;</code> is the base64-encoded hash of the agent's public key</li>
-</ul>
-<h3 id="setting-up-with-route-53-aws"><a class="header" href="#setting-up-with-route-53-aws">Setting Up with Route 53 (AWS)</a></h3>
-<ol>
-<li>Generate the AWS-formatted command:</li>
-</ol>
-<pre><code class="language-bash">jacs agent dns --domain myagent.example.com --provider aws
+<p>A native v2 envelope may also contain a signed <code>agentDomain</code> routing hint.
+Until the complete signature verifies, treat that field as untrusted input.
+The fetched key must match the DNS fingerprint, signed key reference,
+algorithm and identity/version. A domain claim alone is not a trusted identity.</p>
+<p>For the configured native agent's own validation:</p>
+<pre><code class="language-sh">JACS_ALLOW_DNS=true jacs-compat agent verify --require-strict-dns
 </code></pre>
-<ol start="2">
-<li>The output will include an AWS CLI command like:</li>
-</ol>
-<pre><code class="language-bash">aws route53 change-resource-record-sets \
-  --hosted-zone-id YOUR_ZONE_ID \
-  --change-batch '{
-    "Changes": [{
-      "Action": "UPSERT",
-      "ResourceRecordSet": {
-        "Name": "_v1.agent.jacs.myagent.example.com",
-        "Type": "TXT",
-        "TTL": 3600,
-        "ResourceRecords": [{"Value": "\"jacs-agent-fingerprint=...\""}]
-      }
-    }]
-  }'
-</code></pre>
-<ol start="3">
-<li>Replace <code>YOUR_ZONE_ID</code> with your actual Route 53 hosted zone ID.</li>
-</ol>
-<h3 id="setting-up-with-cloudflare"><a class="header" href="#setting-up-with-cloudflare">Setting Up with Cloudflare</a></h3>
-<ol>
-<li>Generate the Cloudflare-formatted command:</li>
-</ol>
-<pre><code class="language-bash">jacs agent dns --domain myagent.example.com --provider cloudflare
-</code></pre>
-<ol start="2">
-<li>Or add manually in the Cloudflare dashboard:
-<ul>
-<li>Type: <code>TXT</code></li>
-<li>Name: <code>_v1.agent.jacs</code></li>
-<li>Content: <code>jacs-agent-fingerprint=&lt;your-fingerprint&gt;</code></li>
-<li>TTL: 3600</li>
-</ul>
-</li>
-</ol>
-<h3 id="setting-up-with-azure-dns"><a class="header" href="#setting-up-with-azure-dns">Setting Up with Azure DNS</a></h3>
-<ol>
-<li>Generate the Azure-formatted command:</li>
-</ol>
-<pre><code class="language-bash">jacs agent dns --domain myagent.example.com --provider azure
-</code></pre>
-<ol start="2">
-<li>The output will include an Azure CLI command that you can run directly.</li>
-</ol>
-<h2 id="verifying-agents-with-dns"><a class="header" href="#verifying-agents-with-dns">Verifying Agents with DNS</a></h2>
-<h3 id="look-up-another-agent"><a class="header" href="#look-up-another-agent">Look Up Another Agent</a></h3>
-<pre><code class="language-bash"># Look up an agent by their domain
-jacs agent lookup other-agent.example.com
-
-# With strict DNSSEC validation
-jacs agent lookup other-agent.example.com --strict
-
-# Skip DNS verification (not recommended)
-jacs agent lookup other-agent.example.com --no-dns
-</code></pre>
-<h3 id="verify-agent-with-dns"><a class="header" href="#verify-agent-with-dns">Verify Agent with DNS</a></h3>
-<p>When verifying an agent, you can specify DNS requirements:</p>
-<pre><code class="language-bash"># Default: Use DNS if available, but don't require it
-jacs agent verify -a ./agent.json
-
-# Require DNS validation (non-strict)
-jacs agent verify -a ./agent.json --require-dns
-
-# Require strict DNSSEC validation
-jacs agent verify -a ./agent.json --require-strict-dns
-
-# Disable DNS validation entirely
-jacs agent verify -a ./agent.json --no-dns
-
-# Ignore DNS (won't fail if DNS unavailable)
-jacs agent verify -a ./agent.json --ignore-dns
-</code></pre>
-<h2 id="dns-validation-modes"><a class="header" href="#dns-validation-modes">DNS Validation Modes</a></h2>
-<div class="table-wrapper"><table><thead><tr><th>Mode</th><th>Flag</th><th>Behavior</th></tr></thead><tbody>
-<tr><td>Default</td><td>(none)</td><td>Use DNS if available, fall back to local verification</td></tr>
-<tr><td>Require DNS</td><td><code>--require-dns</code></td><td>Fail if DNS record not found (DNSSEC not required)</td></tr>
-<tr><td>Require Strict</td><td><code>--require-strict-dns</code></td><td>Fail if DNSSEC validation fails</td></tr>
-<tr><td>No DNS</td><td><code>--no-dns</code></td><td>Skip DNS validation entirely</td></tr>
-<tr><td>Ignore DNS</td><td><code>--ignore-dns</code></td><td>Don't fail on DNS errors, just warn</td></tr>
-</tbody></table>
-</div>
-<h2 id="agent-domain-configuration"><a class="header" href="#agent-domain-configuration">Agent Domain Configuration</a></h2>
-<p>Agents can specify their domain in their agent document:</p>
-<pre><code class="language-json">{
-  "jacsId": "550e8400-e29b-41d4-a716-446655440000",
-  "jacsAgentType": "ai",
-  "jacsAgentDomain": "myagent.example.com"
-}
-</code></pre>
-<p>The <code>jacsAgentDomain</code> field is optional but enables DNS-based verification.</p>
-<h2 id="dnssec-requirements"><a class="header" href="#dnssec-requirements">DNSSEC Requirements</a></h2>
-<p>For maximum security, enable DNSSEC on your domain:</p>
-<ol>
-<li><strong>Enable DNSSEC at your registrar</strong>: Most registrars support DNSSEC</li>
-<li><strong>Configure your DNS provider</strong>: Ensure your DNS provider signs zones</li>
-<li><strong>Use <code>--require-strict-dns</code></strong>: Enforce DNSSEC validation</li>
-</ol>
-<h3 id="checking-dnssec-status"><a class="header" href="#checking-dnssec-status">Checking DNSSEC Status</a></h3>
-<p>You can verify DNSSEC is working using standard tools:</p>
-<pre><code class="language-bash"># Check if DNSSEC is enabled
-dig +dnssec _v1.agent.jacs.myagent.example.com TXT
-
-# Verify DNSSEC validation
-delv @8.8.8.8 _v1.agent.jacs.myagent.example.com TXT
-</code></pre>
-<h2 id="security-considerations"><a class="header" href="#security-considerations">Security Considerations</a></h2>
-<h3 id="trust-model"><a class="header" href="#trust-model">Trust Model</a></h3>
-<ul>
-<li><strong>With DNSSEC</strong>: Full cryptographic chain of trust from root DNS servers</li>
-<li><strong>Without DNSSEC</strong>: Trust depends on DNS infrastructure security</li>
-<li><strong>Local Only</strong>: Trust is limited to having the correct public key</li>
-</ul>
-<h3 id="best-practices"><a class="header" href="#best-practices">Best Practices</a></h3>
-<ol>
-<li><strong>Always enable DNSSEC</strong> for production agents</li>
-<li><strong>Use strict validation</strong> when verifying unknown agents</li>
-<li><strong>Rotate keys carefully</strong> - update DNS records before key changes</li>
-<li><strong>Monitor DNS records</strong> for unauthorized changes</li>
-<li><strong>Use short TTLs during transitions</strong> then increase for stability</li>
-</ol>
-<h3 id="caching"><a class="header" href="#caching">Caching</a></h3>
-<p>DNS responses are cached based on TTL. Consider:</p>
-<ul>
-<li><strong>Short TTL (300-600s)</strong>: Better for development or key rotation</li>
-<li><strong>Long TTL (3600-86400s)</strong>: Better for production stability</li>
-</ul>
-<h2 id="troubleshooting"><a class="header" href="#troubleshooting">Troubleshooting</a></h2>
-<h3 id="dns-record-not-found"><a class="header" href="#dns-record-not-found">"DNS record not found"</a></h3>
-<ol>
-<li>Verify the record exists:</li>
-</ol>
-<pre><code class="language-bash">dig _v1.agent.jacs.myagent.example.com TXT
-</code></pre>
-<ol start="2">
-<li>
-<p>Check DNS propagation (may take up to 48 hours for new records)</p>
-</li>
-<li>
-<p>Verify the domain in the agent document matches</p>
-</li>
-</ol>
-<h3 id="dnssec-validation-failed"><a class="header" href="#dnssec-validation-failed">"DNSSEC validation failed"</a></h3>
-<ol>
-<li>Check DNSSEC is enabled:</li>
-</ol>
-<pre><code class="language-bash">dig +dnssec myagent.example.com
-</code></pre>
-<ol start="2">
-<li>
-<p>Verify DS records at registrar</p>
-</li>
-<li>
-<p>Use <code>--require-dns</code> instead of <code>--require-strict-dns</code> if DNSSEC isn't available</p>
-</li>
-</ol>
-<h3 id="fingerprint-mismatch"><a class="header" href="#fingerprint-mismatch">"Fingerprint mismatch"</a></h3>
-<ol>
-<li>The public key may have changed - regenerate DNS record:</li>
-</ol>
-<pre><code class="language-bash">jacs agent dns --domain myagent.example.com
-</code></pre>
-<ol start="2">
-<li>
-<p>Update the DNS TXT record with the new fingerprint</p>
-</li>
-<li>
-<p>Wait for DNS propagation</p>
-</li>
-</ol>
-<h2 id="integration-with-cicd"><a class="header" href="#integration-with-cicd">Integration with CI/CD</a></h2>
-<p>Automate DNS updates in your deployment pipeline:</p>
-<pre><code class="language-bash">#!/bin/bash
-# deploy-agent.sh
-
-# 1. Create new agent keys
-jacs agent create --create-keys true
-
-# 2. Generate DNS update command
-DNS_CMD=$(jacs agent dns --domain $AGENT_DOMAIN --provider aws)
-
-# 3. Execute DNS update
-eval $DNS_CMD
-
-# 4. Wait for propagation
-sleep 60
-
-# 5. Verify DNS is working
-jacs agent verify --require-dns
-</code></pre>
-<h2 id="next-steps"><a class="header" href="#next-steps">Next Steps</a></h2>
-<ul>
-<li><a href="agent.html">Creating an Agent</a> - Set up agents with DNS domains</li>
-<li><a href="../advanced/security.html">Security Model</a> - Deep dive into JACS security</li>
-<li><a href="agreements.html">Agreements</a> - Use DNS-verified agents in agreements</li>
-</ul>
+<p>Strict mode requires an actual <code>Secure</code> DNSSEC proof; an AD flag by itself does
+not establish it. Configure zone signing and the registrar's DS delegation
+first. Do not silently weaken strict policy to make a failed check pass.
+The <a href="../advanced/dns-trust.html">DNS trust guide</a> explains the remaining boundaries.</p>
+<h2 id="rotation-and-troubleshooting"><a class="header" href="#rotation-and-troubleshooting">Rotation and troubleshooting</a></h2>
+<p>Agent-specific lookup accepts multiple agents and overlapping fingerprints in
+the same TXT record set. It rejects conflicting URIs for one agent/fingerprint.
+Retain historical key endpoints where your application needs old documents,
+and enforce revocation independently. TTLs, caches and retention policy govern
+your overlap; there is no fixed universal wait period.</p>
+<p>Use <code>dig +dnssec _v1.agent.jacs.agent.example.com TXT</code> to inspect records;
+requesting DNSSEC records with <code>dig</code> alone does not prove validation succeeded.
+On a mismatch, check the decoded raw key and selected agent/version rather than
+comparing the encoded DNS digest to <code>jacsSignature.publicKeyHash</code>. Their
+<a href="https://github.com/HumanAssisted/JACS/blob/main/docs/key-discovery.md#keep-the-three-hash-contracts-separate">hash contracts differ</a>.</p>
 
                     </main>
 

@@ -196,11 +196,11 @@
 <p>Trust policies (<code>open</code>, <code>verified</code>, <code>strict</code>) control admission:</p>
 <div class="table-wrapper"><table><thead><tr><th>Policy</th><th>Requirement</th></tr></thead><tbody>
 <tr><td><code>open</code></td><td>Accept all agents without identity assurance</td></tr>
-<tr><td><code>verified</code></td><td>Valid same-origin Agent Card JWS plus a durable ES256 TOFU pin; proves origin/key continuity, not native identity</td></tr>
-<tr><td><code>strict</code></td><td>Explicitly trusted native root plus a valid binding for the exact identity, version, ES256 key, scope, and binding lifecycle</td></tr>
+<tr><td><code>verified</code></td><td>Valid same-origin Agent Card JWS plus a durable signing-key TOFU pin; proves origin/key continuity, not native identity</td></tr>
+<tr><td><code>strict</code></td><td>Explicitly trusted native root matching a directly signed card; explicit ES256 additionally requires a valid binding for identity, version, key, scope and lifecycle</td></tr>
 </tbody></table>
 </div>
-<p>See <a href="../integrations/a2a.html">A2A Interoperability</a> for full details.</p>
+<p>These policies parse legacy cards, not A2A 1.0. See <a href="../integrations/a2a.html">A2A Interoperability</a> for full details.</p>
 <h3 id="layer-c-trust-context-attestation"><a class="header" href="#layer-c-trust-context-attestation">Layer C: Trust Context (Attestation)</a></h3>
 <p><strong>Scope:</strong> Why should this data be trusted?</p>
 <p><strong>APIs:</strong> <code>create_attestation()</code>, <code>verify_attestation()</code>, <code>lift_to_attestation()</code>, <code>export_attestation_dsse()</code></p>

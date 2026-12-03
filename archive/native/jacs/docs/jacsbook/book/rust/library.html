@@ -179,15 +179,14 @@
 <h2 id="adding-jacs-as-a-dependency"><a class="header" href="#adding-jacs-as-a-dependency">Adding JACS as a Dependency</a></h2>
 <p>Add JACS to your <code>Cargo.toml</code>:</p>
 <pre><code class="language-toml">[dependencies]
-jacs = "0.3"
+jacs = "=0.16.1"
 </code></pre>
 <h3 id="feature-flags"><a class="header" href="#feature-flags">Feature Flags</a></h3>
 <pre><code class="language-toml">[dependencies]
-jacs = { version = "0.3", features = ["cli", "observability"] }
+jacs = { version = "=0.16.1", features = ["otlp-logs", "otlp-metrics", "otlp-tracing"] }
 </code></pre>
 <div class="table-wrapper"><table><thead><tr><th>Feature</th><th>Description</th></tr></thead><tbody>
 <tr><td><code>sqlite</code></td><td>Lightweight sync SQLite backend (default)</td></tr>
-<tr><td><code>sqlx-sqlite</code></td><td>Async SQLite backend via sqlx (requires tokio)</td></tr>
 <tr><td><code>s3</code></td><td>AWS S3 storage; opt-in because it adds cloud HTTP/XML dependencies</td></tr>
 <tr><td><code>otlp-logs</code></td><td>OTLP log export support</td></tr>
 <tr><td><code>otlp-metrics</code></td><td>OTLP metrics export support</td></tr>
@@ -525,16 +524,16 @@ let storage = MultiStorage::new("fs".to_string())?;
 // In-memory storage
 let storage = MultiStorage::new("memory".to_string())?;
 
-// AWS object storage
+// AWS object storage (requires the native s3 feature)
 let storage = MultiStorage::new("aws".to_string())?;
 <span class="boring">}</span></code></pre></pre>
 <p>For signed document CRUD/search, prefer the unified <code>DocumentService</code> surface:</p>
 <pre><code class="language-rust ignore">use jacs::document::service_from_agent;
 
 let docs = service_from_agent(agent_handle)?;
-// `fs` and `rusqlite` currently resolve in JACS core.</code></pre>
+// `fs` and `rusqlite` resolve in the native document service.</code></pre>
 <h2 id="error-handling"><a class="header" href="#error-handling">Error Handling</a></h2>
-<p>JACS functions return <code>Result&lt;T, Box&lt;dyn Error&gt;&gt;</code>:</p>
+<p>Fallible APIs return <code>Result</code>; the exact error type depends on the API (including <code>JacsError</code> and storage-specific errors):</p>
 <pre><pre class="playground"><code class="language-rust">use jacs::get_empty_agent;
 
 fn main() {

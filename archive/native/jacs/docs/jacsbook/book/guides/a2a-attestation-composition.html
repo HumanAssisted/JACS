@@ -175,99 +175,30 @@
                 <div id="content" class="content">
                     <main>
                         <h1 id="a2a--attestation-using-both-together"><a class="header" href="#a2a--attestation-using-both-together">A2A + Attestation: Using Both Together</a></h1>
-<p>A2A provenance and attestation serve different purposes. This guide explains when and how to combine them.</p>
-<h2 id="when-you-need-both"><a class="header" href="#when-you-need-both">When You Need Both</a></h2>
-<p>Use A2A alone when you need to prove <em>who sent what</em> across agent boundaries. Use attestation alone when you need to record <em>why data should be trusted</em> within a single agent's workflow.</p>
-<p>Use both when:</p>
-<ul>
-<li>You send data to another agent AND need to explain why it's trustworthy</li>
-<li>You receive data from another agent AND want to attest that you reviewed it</li>
-<li>You're building a multi-agent pipeline where each step adds trust evidence</li>
-</ul>
-<h2 id="the-composition-rule"><a class="header" href="#the-composition-rule">The Composition Rule</a></h2>
-<blockquote>
-<p><strong>A2A chain-of-custody provides movement lineage. Attestation derivation provides claim lineage.</strong></p>
-</blockquote>
-<p>A2A tracks <em>where</em> an artifact has been (Agent A → Agent B → Agent C). Attestation tracks <em>what trust claims</em> have been made about it (scanned → reviewed → approved).</p>
-<p>They compose naturally: an agent receives a signed artifact via A2A, then creates an attestation recording its analysis of that artifact.</p>
-<h2 id="example-workflow"><a class="header" href="#example-workflow">Example Workflow</a></h2>
-<pre><code>Agent A: Signs artifact with A2A provenance
-    ↓ (cross-boundary exchange)
-Agent B: Verifies A2A signature, attests review with evidence
-    ↓ (cross-boundary exchange)
-Agent C: Verifies both the A2A chain and the attestation
-</code></pre>
-<h3 id="python"><a class="header" href="#python">Python</a></h3>
+<p>A2A artifact signatures cover an exchanged payload and its linked parent artifacts. Attestations record claims, evidence and derivation. Neither mechanism proves that a claim is true or that a human reviewed it.</p>
+<h2 id="create-distinct-identities"><a class="header" href="#create-distinct-identities">Create distinct identities</a></h2>
+<p>Different names alone do not create different agents: <code>quickstart</code> loads an existing config. Use distinct paths:</p>
 <pre><code class="language-python">from jacs.client import JacsClient
 
-# --- Agent A: Sign and send ---
-agent_a = JacsClient.quickstart(name="scanner", domain="scanner.example.com")
-a2a_a = agent_a.get_a2a()
-signed = a2a_a.sign_artifact(
-    {"scan_result": "clean", "target": "file.bin"},
-    "artifact",
+scanner = JacsClient.quickstart(
+    name="scanner", domain="scanner.example.com", config_path="scanner/jacs.config.json"
 )
-
-# --- Agent B: Receive, verify, attest ---
-agent_b = JacsClient.quickstart(name="reviewer", domain="reviewer.example.com")
-a2a_b = agent_b.get_a2a()
-
-# Verify the A2A artifact from Agent A
-verify_result = a2a_b.verify_wrapped_artifact(signed)
-assert verify_result["valid"]
-
-# Now attest WHY the review is trustworthy
-import hashlib, json
-content_hash = hashlib.sha256(json.dumps(signed, sort_keys=True).encode()).hexdigest()
-attestation = agent_b.create_attestation(
-    subject={"type": "artifact", "id": signed["jacsId"], "digests": {"sha256": content_hash}},
-    claims=[{"name": "reviewed", "value": True, "confidence": 0.9}],
-)
-
-# Send the attestation onward via A2A
-attested_artifact = a2a_b.sign_artifact(
-    {"attestation_id": attestation.document_id, "original_artifact": signed["jacsId"]},
-    "artifact",
-    parent_signatures=[signed],
+reviewer = JacsClient.quickstart(
+    name="reviewer", domain="reviewer.example.com", config_path="reviewer/jacs.config.json"
 )
 </code></pre>
-<h3 id="nodejs"><a class="header" href="#nodejs">Node.js</a></h3>
-<pre><code class="language-typescript">import { JacsClient } from '@hai.ai/jacs/client';
-
-// --- Agent A: Sign and send ---
-const agentA = await JacsClient.quickstart({ name: 'scanner', domain: 'scanner.example.com' });
-const a2aA = agentA.getA2A();
-const signed = await a2aA.signArtifact(
-  { scanResult: 'clean', target: 'file.bin' },
-  'artifact',
-);
-
-// --- Agent B: Receive, verify, attest ---
-const agentB = await JacsClient.quickstart({ name: 'reviewer', domain: 'reviewer.example.com' });
-const a2aB = agentB.getA2A();
-
-const verifyResult = await a2aB.verifyWrappedArtifact(signed);
-console.assert(verifyResult.valid);
-
-// Attest the review
-const attestation = agentB.createAttestation({
-  subject: { type: 'artifact', id: signed.jacsId, digests: { sha256: '...' } },
-  claims: [{ name: 'reviewed', value: true, confidence: 0.9 }],
-});
-</code></pre>
-<h2 id="what-not-to-do"><a class="header" href="#what-not-to-do">What NOT to Do</a></h2>
-<ul>
-<li><strong>Don't use A2A trust policy to validate attestation evidence.</strong> A2A policy (<code>open</code>/<code>verified</code>/<code>strict</code>) controls agent admission, not evidence quality. An <code>allowed</code> agent can still produce bad evidence.</li>
-<li><strong>Don't use attestation to determine transport trust.</strong> Attestation claims don't tell you whether an agent should be allowed to communicate. Use <code>assess_remote_agent()</code> for that.</li>
-<li><strong>Don't conflate chain-of-custody with derivation chain.</strong> A2A parent signatures track artifact movement. Attestation derivation tracks how one claim was produced from another. They are complementary, not interchangeable.</li>
-</ul>
-<h2 id="further-reading"><a class="header" href="#further-reading">Further Reading</a></h2>
-<ul>
-<li><a href="../getting-started/trust-layers.html">Trust Layers</a> — the three-layer model and terminology</li>
-<li><a href="../integrations/a2a.html">A2A Interoperability</a> — full A2A reference</li>
-<li><a href="../guides/attestation-tutorial.html">Attestation Tutorial</a> — creating and verifying attestations</li>
-<li><a href="../guides/sign-vs-attest.html">Sign vs. Attest</a> — choosing the right API</li>
-</ul>
+<p>The Node equivalent is <code>JacsClient.quickstart({name, domain, configPath})</code> with a separate <code>configPath</code> for each agent. Preserve each identity's encrypted keys and host password source.</p>
+<h2 id="configure-verification-before-exchanging-artifacts"><a class="header" href="#configure-verification-before-exchanging-artifacts">Configure verification before exchanging artifacts</a></h2>
+<p>Independently authenticate the sender's agent document and public key, then record them with <a href="../advanced/trust-store.html">trust-store enrollment</a>. With <code>local</code> in <code>JACS_KEY_RESOLUTION</code> (the default), the native A2A artifact verifier uses that enrollment for v2 artifacts signed by the exact enrolled <code>agent_id:version</code>, and refuses a key that conflicts with it. Other signers, and other versions that keep the enrolled key, need a cached local key or opt-in registry or DNS/HTTPS <a href="https://github.com/HumanAssisted/JACS/blob/main/docs/key-discovery.md">key discovery</a>. Neither enrollment nor discovery authorizes the sender. Test rejection of a wrong key before enabling the exchange.</p>
+<p>The following is an application workflow, not a complete cross-agent program:</p>
+<ol>
+<li>The scanner signs its result with <code>sign_artifact(result, "result")</code> and sends the full envelope.</li>
+<li>The reviewer resolves the authenticated scanner key, verifies the artifact and required parent signatures, then applies admission policy. Fetching a key beside a payload is not independent authentication.</li>
+<li>After performing its own checks, the reviewer creates an attestation about the exact artifact bytes, with explicit digest conventions and supporting evidence. A claim such as <code>reviewed=true</code> remains the reviewer's signed assertion.</li>
+<li>The reviewer may sign an A2A artifact referencing that attestation. The receiver verifies the exchanged envelope and separately evaluates the attestation's signature, evidence and claim policy.</li>
+</ol>
+<p>A <code>create_chain_of_custody</code> summary collects metadata; it does not verify signatures or establish ordering. Attestation full verification likewise has specific evidence/resolver limits; it is not automatic cross-agent trust evaluation.</p>
+<p>Continue with <a href="a2a-exchange.html">artifact exchange</a>, the <a href="attestation-tutorial.html">attestation tutorial</a>, and the <a href="https://github.com/HumanAssisted/JACS/blob/main/archive/native/jacs/tests/a2a_cross_language_tests.rs">cross-language A2A tests</a>.</p>
 
                     </main>
 

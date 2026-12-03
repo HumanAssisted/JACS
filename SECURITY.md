@@ -2,6 +2,8 @@
 
 ## Current hardening highlights
 
+- **No RSA key support in JACS:** Following the December 2, 2026 NSA/CISA/ONCD post-quantum acceleration advisory (CNSA 2.0), JACS prohibits RSA across all first-party signing, verification, key loading/rotation, A2A JWK/JWS, W3C `did:wba` request proofs, and native WebAuthn human-approval ceremonies (`RS256`/`RS384`/`RS512`/`PS256`/`PS384`/`PS512`/`INSECURE_RS1` and RSA COSE keys are rejected at runtime). New identities default to `pq2025` (ML-DSA-87); the active portable workspace has zero `rsa` crate dependencies.
+- **External RSA compatibility boundaries (deprecated):** External internet infrastructure and upstream libraries still negotiate or package RSA in limited native-only boundaries — outbound HTTPS/TLS web clients (`rustls`/`rustls-webpki`), public DNSSEC validation (`hickory-resolver` root trust anchors), optional `webauthn-rs`/`crypto-glue` crate linkage (RSA passkeys rejected at runtime), and the held `jacs-surrealdb` adapter. These external compatibility boundaries are explicitly marked for deprecation and tracked in [docs/PQ_CRYPTO_MIGRATION.md](docs/PQ_CRYPTO_MIGRATION.md) and [SECURITY_AUDIT.md](SECURITY_AUDIT.md).
 - Untrusted filesystem path inputs are validated centrally (`require_relative_path_safe`) and include checks for traversal segments, null bytes, and Windows drive-prefixed absolute paths.
 - Filesystem schema loading is opt-in and restricted to configured allowed roots via normalized/canonical path containment checks.
 - HAI registration verification endpoints require HTTPS (`HAI_API_URL`), with HTTP allowed only for localhost testing.

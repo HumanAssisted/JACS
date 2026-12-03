@@ -195,27 +195,27 @@
 }
 </code></pre>
 <p>Sign it with JACS:</p>
-<pre><code class="language-bash">jacs document create -f my-document.json
+<pre><code class="language-bash">jacs-compat document create -f my-document.json
 </code></pre>
 <p>This adds JACS headers and a signature, saves the document, and prints the
 exact path. Pass <code>--json</code> for a machine-readable document key/path result.</p>
 <h3 id="from-a-directory"><a class="header" href="#from-a-directory">From a Directory</a></h3>
 <p>Process multiple documents at once:</p>
-<pre><code class="language-bash">jacs document create -d ./documents/
+<pre><code class="language-bash">jacs-compat document create -d ./documents/
 </code></pre>
 <h3 id="with-custom-schema"><a class="header" href="#with-custom-schema">With Custom Schema</a></h3>
 <p>Validate against a custom JSON schema:</p>
-<pre><code class="language-bash">jacs document create -f my-document.json -s ./schemas/proposal.schema.json
+<pre><code class="language-bash">jacs-compat document create -f my-document.json -s ./schemas/proposal.schema.json
 </code></pre>
 <h3 id="output-options"><a class="header" href="#output-options">Output Options</a></h3>
 <pre><code class="language-bash"># Save to specific file
-jacs document create -f my-document.json -o ./output/signed-doc.json
+jacs-compat document create -f my-document.json -o ./output/signed-doc.json
 
 # Print to stdout instead of saving
-jacs document create -f my-document.json --no-save
+jacs-compat document create -f my-document.json --no-save
 
 # Verbose output
-jacs document create -f my-document.json -v
+jacs-compat document create -f my-document.json -v
 </code></pre>
 <h2 id="document-structure"><a class="header" href="#document-structure">Document Structure</a></h2>
 <p>After signing, a document looks like:</p>
@@ -270,17 +270,17 @@ jacs document create -f my-document.json -v
 <h2 id="file-attachments"><a class="header" href="#file-attachments">File Attachments</a></h2>
 <h3 id="attach-files"><a class="header" href="#attach-files">Attach Files</a></h3>
 <pre><code class="language-bash"># Attach a single file
-jacs document create -f my-document.json --attach ./report.pdf
+jacs-compat document create -f my-document.json --attach ./report.pdf
 
 # Attach a directory of files
-jacs document create -f my-document.json --attach ./attachments/
+jacs-compat document create -f my-document.json --attach ./attachments/
 </code></pre>
 <h3 id="embed-vs-reference"><a class="header" href="#embed-vs-reference">Embed vs. Reference</a></h3>
 <pre><code class="language-bash"># Embed files directly in the document (larger document, self-contained)
-jacs document create -f my-document.json --attach ./files/ --embed true
+jacs-compat document create -f my-document.json --attach ./files/ --embed true
 
 # Reference files (smaller document, files stored separately)
-jacs document create -f my-document.json --attach ./files/ --embed false
+jacs-compat document create -f my-document.json --attach ./files/ --embed false
 </code></pre>
 <h3 id="attachment-structure"><a class="header" href="#attachment-structure">Attachment Structure</a></h3>
 <p>Embedded attachments appear in the <code>jacsFiles</code> field:</p>
@@ -297,7 +297,7 @@ jacs document create -f my-document.json --attach ./files/ --embed false
 </code></pre>
 <h2 id="verifying-documents"><a class="header" href="#verifying-documents">Verifying Documents</a></h2>
 <h3 id="basic-verification"><a class="header" href="#basic-verification">Basic Verification</a></h3>
-<pre><code class="language-bash">jacs document verify -f ./signed-document.json
+<pre><code class="language-bash">jacs-compat document verify -f ./signed-document.json
 </code></pre>
 <p>Verification checks:</p>
 <ol>
@@ -306,17 +306,17 @@ jacs document create -f my-document.json --attach ./files/ --embed false
 <li>Schema compliance (if schema specified)</li>
 </ol>
 <h3 id="verify-with-schema"><a class="header" href="#verify-with-schema">Verify with Schema</a></h3>
-<pre><code class="language-bash">jacs document verify -f ./document.json -s ./schema.json
+<pre><code class="language-bash">jacs-compat document verify -f ./document.json -s ./schema.json
 </code></pre>
 <h3 id="verify-directory"><a class="header" href="#verify-directory">Verify Directory</a></h3>
-<pre><code class="language-bash">jacs document verify -d ./documents/
+<pre><code class="language-bash">jacs-compat document verify -d ./documents/
 </code></pre>
 <h3 id="verbose-output"><a class="header" href="#verbose-output">Verbose Output</a></h3>
-<pre><code class="language-bash">jacs document verify -f ./document.json -v
+<pre><code class="language-bash">jacs-compat document verify -f ./document.json -v
 </code></pre>
 <h2 id="updating-documents"><a class="header" href="#updating-documents">Updating Documents</a></h2>
 <p>Updates create a new version while maintaining the same <code>jacsId</code>:</p>
-<pre><code class="language-bash">jacs document update -f ./original.json -n ./modified.json
+<pre><code class="language-bash">jacs-compat document update -f ./original.json -n ./modified.json
 </code></pre>
 <p>The update process:</p>
 <ol>
@@ -327,14 +327,14 @@ jacs document create -f my-document.json --attach ./files/ --embed false
 <li>Re-signs with agent's key</li>
 </ol>
 <h3 id="update-with-attachments"><a class="header" href="#update-with-attachments">Update with Attachments</a></h3>
-<pre><code class="language-bash">jacs document update -f ./original.json -n ./modified.json --attach ./new-file.pdf
+<pre><code class="language-bash">jacs-compat document update -f ./original.json -n ./modified.json --attach ./new-file.pdf
 </code></pre>
 <h2 id="extracting-embedded-content"><a class="header" href="#extracting-embedded-content">Extracting Embedded Content</a></h2>
 <p>Extract attachments from a document:</p>
-<pre><code class="language-bash">jacs document extract -f ./document-with-attachments.json
+<pre><code class="language-bash">jacs-compat document extract -f ./document-with-attachments.json
 </code></pre>
 <p>Extract from multiple documents:</p>
-<pre><code class="language-bash">jacs document extract -d ./documents/
+<pre><code class="language-bash">jacs-compat document extract -d ./documents/
 </code></pre>
 <h2 id="document-payloads"><a class="header" href="#document-payloads">Document Payloads</a></h2>
 <h3 id="generic-documents"><a class="header" href="#generic-documents">Generic Documents</a></h3>
@@ -372,11 +372,11 @@ Current Version
 <h2 id="working-with-multiple-agents"><a class="header" href="#working-with-multiple-agents">Working with Multiple Agents</a></h2>
 <h3 id="different-agent-signs-document"><a class="header" href="#different-agent-signs-document">Different Agent Signs Document</a></h3>
 <pre><code class="language-bash"># Use a specific agent's keys
-jacs document create -f ./document.json -a ./other-agent.json
+jacs-compat document create -f ./document.json -a ./other-agent.json
 </code></pre>
 <h3 id="verify-document-from-unknown-agent"><a class="header" href="#verify-document-from-unknown-agent">Verify Document from Unknown Agent</a></h3>
 <pre><code class="language-bash"># Verify with strict DNS requirement
-jacs document verify -f ./document.json --require-strict-dns
+jacs-compat document verify -f ./document.json --require-strict-dns
 </code></pre>
 <h2 id="best-practices"><a class="header" href="#best-practices">Best Practices</a></h2>
 <h3 id="document-design"><a class="header" href="#document-design">Document Design</a></h3>
@@ -400,28 +400,28 @@ jacs document verify -f ./document.json --require-strict-dns
 <h2 id="common-workflows"><a class="header" href="#common-workflows">Common Workflows</a></h2>
 <h3 id="create-and-share-document"><a class="header" href="#create-and-share-document">Create and Share Document</a></h3>
 <pre><code class="language-bash"># 1. Create document
-jacs document create -f ./proposal.json -o ./signed-proposal.json
+jacs-compat document create -f ./proposal.json -o ./signed-proposal.json
 
 # 2. Share the signed document
 # The recipient can verify it:
-jacs document verify -f ./signed-proposal.json
+jacs-compat document verify -f ./signed-proposal.json
 </code></pre>
 <h3 id="track-document-changes"><a class="header" href="#track-document-changes">Track Document Changes</a></h3>
 <pre><code class="language-bash"># 1. Create initial version
-jacs document create -f ./contract-v1.json
+jacs-compat document create -f ./contract-v1.json
 
 # 2. Make changes and update
-jacs document update -f ./contract-v1.json -n ./contract-v2.json
+jacs-compat document update -f ./contract-v1.json -n ./contract-v2.json
 
 # 3. Continue updating
-jacs document update -f ./contract-v2.json -n ./contract-v3.json
+jacs-compat document update -f ./contract-v2.json -n ./contract-v3.json
 </code></pre>
 <h3 id="process-multiple-documents"><a class="header" href="#process-multiple-documents">Process Multiple Documents</a></h3>
 <pre><code class="language-bash"># Create all documents in a directory
-jacs document create -d ./input-docs/
+jacs-compat document create -d ./input-docs/
 
 # Verify all documents
-jacs document verify -d ./signed-docs/
+jacs-compat document verify -d ./signed-docs/
 </code></pre>
 <h2 id="next-steps"><a class="header" href="#next-steps">Next Steps</a></h2>
 <ul>

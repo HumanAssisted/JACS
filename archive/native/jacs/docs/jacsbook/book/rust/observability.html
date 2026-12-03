@@ -187,7 +187,7 @@
 <h2 id="feature-flags"><a class="header" href="#feature-flags">Feature Flags</a></h2>
 <p>Enable observability features in your <code>Cargo.toml</code>:</p>
 <pre><code class="language-toml">[dependencies]
-jacs = { version = "0.3", features = ["observability"] }
+jacs = { version = "=0.16.1", features = ["otlp-logs", "otlp-metrics", "otlp-tracing"] }
 </code></pre>
 <div class="table-wrapper"><table><thead><tr><th>Feature</th><th>Description</th></tr></thead><tbody>
 <tr><td><code>otlp-logs</code></td><td>OTLP log export support</td></tr>

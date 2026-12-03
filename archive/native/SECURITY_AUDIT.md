@@ -203,11 +203,12 @@ authorize a release.
 The exact secret-history allowlist is in `.gitleaksignore`; broader path or rule
 allowlists are prohibited.
 
-The two allowlisted private-key findings are deterministic public test fixtures
-that remain at `jacs/tests/fixtures/keys/agent-{one,two}.private.pem`. They must
-never be used as trusted identities or production credentials; the allowlist
-applies only to the exact historical fingerprints, not the current paths or the
-private-key detector generally.
+The two allowlisted private-key findings are historical deterministic public
+test fixtures that originally lived at `examples/keys/agent_{one,two}_private.pem`
+(and later encrypted RSA counterparts in `archive/native/jacs/tests/fixtures/keys/`).
+Both the plaintext and encrypted RSA key fixtures have been removed from the
+current tree; the allowlist applies only to the exact historical Git-history
+fingerprints, not current paths or the private-key detector generally.
 
 The 2026-10-27 source backports also retain public upstream JWT test keys and
 tokens, object_store's synthetic test credentials and documentation placeholders.
@@ -220,9 +221,13 @@ trusted credential, and no path or detector has been excluded.
 
 The remaining RSA disposition is additionally bound to the exact version and
 parent chain in the SurrealDB 4.0.1 lock and RSA 0.9.10 in the vendor test lock.
-The policy checker verifies RSA is absent from all-feature Linux, macOS and
-Windows trees and binds the reviewed JACS storage facade to SHA-256
-`06bf7503532266d231bf3f6abccb081b839cb8bbe76cff094a98e5170093d3fa`.
+The policy checker verifies the waived RustCrypto `rsa 0.9.10` package is absent
+from all-feature Linux, macOS and Windows SurrealDB trees, pins `archive/native/Cargo.lock`
+to `rsa 0.10.0` solely through `crypto-glue` (`webauthn-rs 0.6.2`, where JACS
+rejects RSA WebAuthn credentials at runtime and marks the upstream RSA crate
+dependency for deprecation), enforces zero `rsa` crates across the portable
+workspace and standalone tool locks, and binds the reviewed JACS storage facade
+to SHA-256 `06bf7503532266d231bf3f6abccb081b839cb8bbe76cff094a98e5170093d3fa`.
 Upstream SurrealDB can perform private-key JWT signing; the reachability claim
 applies only to this private, fixed-query, default `Mem(())` JACS facade.
 Any source, version, parent or native-target drift requires renewed review.

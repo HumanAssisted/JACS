@@ -176,17 +176,18 @@
                     <main>
                         <h1 id="what-is-an-attestation"><a class="header" href="#what-is-an-attestation">What Is an Attestation?</a></h1>
 <blockquote>
-<p><strong>Signing says WHO. Attestation says WHO plus WHY.</strong></p>
+<p><strong>Attestations bind a signer to claims and evidence references.</strong></p>
 </blockquote>
 <p>A JACS attestation is a cryptographically signed document that goes beyond
-proving <em>who</em> signed something. It records <em>why</em> a piece of data should be
-trusted -- the evidence, the claims, and the reasoning behind that trust.</p>
+checking a signature. It records claims, evidence and the signer's stated
+reasoning. The relying application decides whether those claims are true and
+whether the signer and evidence are trusted.</p>
 <h2 id="signing-vs-attestation"><a class="header" href="#signing-vs-attestation">Signing vs. Attestation</a></h2>
 <div class="table-wrapper"><table><thead><tr><th></th><th><code>sign_message()</code></th><th><code>create_attestation()</code></th></tr></thead><tbody>
-<tr><td><strong>Proves</strong></td><td>Who signed it</td><td>Who signed it + why it's trustworthy</td></tr>
+<tr><td><strong>Checks</strong></td><td>Integrity under the selected key</td><td>Integrity plus bounded evidence and derivation checks</td></tr>
 <tr><td><strong>Contains</strong></td><td>Signature + hash</td><td>Signature + hash + subject + claims + evidence</td></tr>
 <tr><td><strong>Use case</strong></td><td>Data integrity</td><td>Trust decisions, audit trails, compliance</td></tr>
-<tr><td><strong>Verification</strong></td><td>Was it tampered with?</td><td>Was it tampered with? Are the claims valid? Is the evidence fresh?</td></tr>
+<tr><td><strong>Verification</strong></td><td>Was it tampered with?</td><td>Integrity, evidence digests, derivation and configured freshness limits</td></tr>
 </tbody></table>
 </div>
 <h2 id="key-concepts"><a class="header" href="#key-concepts">Key Concepts</a></h2>
@@ -215,7 +216,9 @@ Layer 0: JACS Core (sign, verify, agreements, storage)
 </code></pre>
 <p>Attestations build <em>on top of</em> existing JACS signing. Every attestation is also
 a valid signed JACS document. You can verify an attestation with <code>verify()</code> for
-signature checks, or use <code>verify_attestation()</code> for the full trust evaluation.</p>
+signature checks, or use <code>verify_attestation()</code> for evidence and derivation
+checks. Freshness is checked when <code>maxEvidenceAge</code> is configured; claim truth,
+identity and application authorization are not established by this report.</p>
 <h2 id="quick-example"><a class="header" href="#quick-example">Quick Example</a></h2>
 <pre><code class="language-python">from jacs.client import JacsClient
 

@@ -196,9 +196,9 @@
 <ul>
 <li><a href="guides/inline-text-signing.html">Inline Text Signatures</a></li>
 </ul>
-<pre><code class="language-bash">JACS_CONFIG=./reviewer-a.config.json jacs sign-text DESIGN.md
-JACS_CONFIG=./reviewer-b.config.json jacs sign-text DESIGN.md
-jacs verify-text DESIGN.md
+<pre><code class="language-bash">JACS_CONFIG=./reviewer-a.config.json jacs-compat sign-text DESIGN.md
+JACS_CONFIG=./reviewer-b.config.json jacs-compat sign-text DESIGN.md
+jacs-compat verify-text DESIGN.md
 </code></pre>
 <p><strong>What JACS adds:</strong></p>
 <ul>
@@ -212,9 +212,9 @@ jacs verify-text DESIGN.md
 <ul>
 <li><a href="guides/media-signing.html">Image and Media Signatures</a></li>
 </ul>
-<pre><code class="language-bash">jacs sign-image photo.png --out signed.png
-jacs verify-image signed.png
-jacs extract-media-signature signed.png
+<pre><code class="language-bash">jacs-compat sign-image photo.png --out signed.png
+jacs-compat verify-image signed.png
+jacs-compat extract-media-signature signed.png
 </code></pre>
 <p><strong>What JACS adds:</strong></p>
 <ul>
@@ -242,14 +242,14 @@ jacs extract-media-signature signed.png
 <li><a href="integrations/mcp.html">MCP Overview</a></li>
 </ul>
 <p>For keyless verification, install the CLI and start the explicit verification profile:</p>
-<pre><code class="language-bash">cargo install jacs-cli
-jacs mcp --profile verify-only
+<pre><code class="language-bash">cargo install jacs-cli-compat --locked
+jacs-compat mcp --profile verify-only
 </code></pre>
-<p>For document signing, configure a <a href="getting-started/quick-start.html#password-bootstrap">password source</a>
+<p>For document signing, configure a <a href="getting-started/quick-start.html#native-password-bootstrap">password source</a>
 before creating an identity, or use an existing signing config. Then start the
 explicit signing profile:</p>
-<pre><code class="language-bash">jacs quickstart --name mcp-agent --domain mcp-agent.example
-jacs mcp --profile local-sign --config ./jacs.config.json
+<pre><code class="language-bash">jacs-compat quickstart --name mcp-agent --domain mcp-agent.example
+jacs-compat mcp --profile local-sign --config ./jacs.config.json
 </code></pre>
 <p>To also enable scoped text/image tools, prefix the final command with
 <code>JACS_MCP_BASE_DIR=/path/to/content</code>. Each server command runs until the MCP

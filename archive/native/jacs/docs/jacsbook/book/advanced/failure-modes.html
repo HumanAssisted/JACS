@@ -175,23 +175,23 @@
                 <div id="content" class="content">
                     <main>
                         <h1 id="failure-modes"><a class="header" href="#failure-modes">Failure Modes</a></h1>
-<p>This page documents the error messages you will see when multi-agent agreements fail, plus the <a href="#p2-compatibility-and-export-failures">P2 compatibility and export failure table</a> for operators. Each agreement scenario is validated by the chaos agreement tests in the JACS test suite.</p>
+<p>This page documents the error messages you will see when multi-agent agreements fail, plus the <a href="#p2-compatibility-and-export-failures">P2 compatibility and export failure table</a> for operators. The legacy diagnostics below inspect supplied metadata and signatures; they do not authenticate consent policy. Even a mathematically valid v1 report returns <code>complete=false</code> and <code>policy_accepted=false</code>. Native v2 also remains inspection-only.</p>
 <h2 id="partial-signing-agent-crash"><a class="header" href="#partial-signing-agent-crash">Partial Signing (Agent Crash)</a></h2>
 <p><strong>What happened:</strong> An agreement was created for N agents but one or more agents never signed -- they crashed, timed out, or disconnected before calling <code>sign_agreement</code>.</p>
 <p><strong>Error message:</strong></p>
 <pre><code>not all agents have signed: ["&lt;unsigned-agent-id&gt;"] { ... agreement object ... }
 </code></pre>
-<p><strong>What to do:</strong> Identify the unsigned agent from the error, re-establish contact, and have them call <code>sign_agreement</code> on the document. The partially-signed document is still valid and can accept additional signatures -- signing is additive.</p>
+<p><strong>What to do:</strong> Identify the unsigned agent from the error, re-establish contact, and have them call <code>sign_agreement</code> on the document. Additional signatures can be collected, but this does not turn unauthenticated legacy policy into authorization.</p>
 <h2 id="quorum-not-met"><a class="header" href="#quorum-not-met">Quorum Not Met</a></h2>
 <p><strong>What happened:</strong> An agreement with an explicit quorum (M-of-N via <code>AgreementOptions</code>) received fewer than M signatures.</p>
 <p><strong>Error message:</strong></p>
 <pre><code>Quorum not met: need 2 signatures, have 1 (unsigned: ["&lt;agent-id&gt;"])
 </code></pre>
-<p><strong>What to do:</strong> Either collect more signatures to meet the quorum threshold, or create a new agreement with a lower quorum if appropriate. The unsigned agent IDs in the error tell you exactly who still needs to sign.</p>
+<p><strong>What to do:</strong> Treat this as a diagnostic of the supplied legacy quorum metadata, not an authenticated consent decision. The unsigned agent IDs in the error tell you exactly who still needs to sign.</p>
 <h2 id="tampered-signature"><a class="header" href="#tampered-signature">Tampered Signature</a></h2>
 <p><strong>What happened:</strong> A signature byte was modified after an agent signed the agreement. The cryptographic verification layer detects that the signature does not match the signed content.</p>
 <p><strong>Error message:</strong></p>
-<p>The exact message comes from the crypto verification layer and varies by algorithm, but it will always fail on the signature check rather than reporting missing signatures. You will not see "not all agents have signed" for this case -- the error is a cryptographic verification failure.</p>
+<p>The message varies by algorithm and the first failed check. Legacy checking evaluates supplied quorum/missing-signer metadata before individual signatures, so an incomplete document may report that earlier diagnostic even if a signature is also corrupted. Do not infer that unexamined signatures are valid.</p>
 <p><strong>What to do:</strong> This indicates data corruption in transit or deliberate tampering. Discard the document and request a fresh copy from the signing agent. Do not attempt to re-sign a document with a corrupted signature.</p>
 <h2 id="tampered-document-body"><a class="header" href="#tampered-document-body">Tampered Document Body</a></h2>
 <p><strong>What happened:</strong> The document content was modified after signatures were applied. JACS stores an integrity hash of the agreement-relevant fields at signing time, and any body modification causes a mismatch.</p>
@@ -200,9 +200,8 @@
 </code></pre>
 <p><strong>What to do:</strong> The document body no longer matches what the agents originally signed. Discard the modified document and go back to the last known-good version. If the modification was intentional (e.g., an amendment), create a new agreement on the updated document and collect fresh signatures from all parties.</p>
 <h2 id="in-memory-consistency-after-signing"><a class="header" href="#in-memory-consistency-after-signing">In-Memory Consistency After Signing</a></h2>
-<p><strong>What happened:</strong> <code>sign_agreement</code> succeeded but <code>save()</code> was never called -- for example, a storage backend failure or process interruption before persistence.</p>
-<p><strong>Error message:</strong> None. This is not an error. After <code>sign_agreement</code> returns successfully, the signed document is immediately retrievable and verifiable from in-memory storage.</p>
-<p><strong>What to do:</strong> Retry the <code>save()</code> call to persist to disk. The in-memory state is consistent: you can retrieve the document with <code>get_document</code>, verify it with <code>check_agreement</code>, serialize it, and transfer it to other agents for additional signatures -- all without saving first.</p>
+<p><code>sign_agreement</code> stores the resulting document before returning. Storage errors make the operation fail; a separate later <code>save()</code> is not required to make a successful return persistent in the configured backend. An in-memory backend remains nonpersistent by design.</p>
+<p>After an error, inspect the actual stored state before retrying or broadcasting. Do not assume a failed call committed a complete signature update.</p>
 <h2 id="p2-compatibility-and-export-failures"><a class="header" href="#p2-compatibility-and-export-failures">P2 Compatibility and Export Failures</a></h2>
 <p>Beyond agreements, the P2 trust model (native signing with a post-quantum
 default, the ES256 compatibility key, and targeted ecosystem exports) emits structured log
@@ -211,16 +210,16 @@ what fired, which metric to alert on, which part of the model is involved,
 and the usual fix.</p>
 <p>Note on the Metric column: the counters exist only in builds with the
 <code>otlp-metrics</code> feature enabled — it is not in the default feature set of
-the <code>jacs</code> crate or of <code>cargo install jacs-cli</code>, so in a default build the
+the <code>jacs</code> crate or of <code>cargo install jacs-cli-compat</code>, so in a default build the
 counters compile to no-ops. The log events are always emitted once a
 tracing subscriber is installed (see
 <a href="../guides/observability.html">Observability</a>).</p>
 <div class="table-wrapper"><table><thead><tr><th>Log event</th><th>Metric</th><th>Failure class</th><th>Likely fix</th></tr></thead><tbody>
-<tr><td><code>compatibility_key_missing</code> (WARN)</td><td><code>jacs_compatibility_export_error_total{format,reason="missing_key"}</code></td><td>compatibility binding</td><td>An export was attempted (<code>requested_export</code> in the event; <code>format</code> on the metric) but the agent has no ES256 compatibility key — run <code>jacs agent add-compat-key</code>.</td></tr>
+<tr><td><code>compatibility_key_missing</code> (WARN)</td><td><code>jacs_compatibility_export_error_total{format,reason="missing_key"}</code></td><td>compatibility binding</td><td>An export was attempted (<code>requested_export</code> in the event; <code>format</code> on the metric) but the agent has no ES256 compatibility key — run <code>jacs-compat agent add-compat-key</code>.</td></tr>
 <tr><td><code>compatibility_key_unreadable</code> (WARN)</td><td>— (log event only, no counter)</td><td>compatibility binding</td><td>A gate-and-enrich export (<code>did</code>, <code>w3c-agent-identity</code>) found the ES256 key state corrupt or inconsistent — <code>jacs.keyring.json</code> unparseable, or the keyring and the key files disagree (<code>reason</code> in the event). The export still succeeds in its native-only shape (a corrupt keyring must not take down DID serving), so this WARN is the only signal — inspect <code>jacs.keyring.json</code> and the <code>jacs.ecosystem.*</code> key files in the key directory. Distinct from <code>compatibility_key_missing</code>, which is the quiet never-migrated state.</td></tr>
-<tr><td><code>compatibility_binding_verify_failed</code> (WARN)</td><td><code>jacs_compatibility_binding_verify_failed_total{reason}</code></td><td>compatibility binding</td><td>The native-root-signed binding no longer verifies (<code>jacs_id</code> + compat <code>kid</code> in the event) — re-issue after key rotation (<code>jacs agent issue-compat-binding</code>) and check <code>expiresAt</code>. Fixed <code>reason</code> values: <code>schema_invalid</code> (also covers a <code>jacsSha256</code> content-hash mismatch — the document lies about itself), <code>signature_invalid</code>, <code>rotated_root</code>, <code>root_kid_mismatch</code>, <code>compat_kid_mismatch</code>, <code>jwk_mismatch</code>, <code>identity_mismatch</code>, <code>version_mismatch</code> (identity discovery safely reissues an otherwise-authentic same-root stale-version binding), <code>superseded</code> (an older validly-signed binding was restored over a re-issue; latest <code>issuedAt</code> wins), and <code>expired</code> (also an unparseable <code>expiresAt</code>, which fails closed).</td></tr>
+<tr><td><code>compatibility_binding_verify_failed</code> (WARN)</td><td><code>jacs_compatibility_binding_verify_failed_total{reason}</code></td><td>compatibility binding</td><td>The native-root-signed binding no longer verifies (<code>jacs_id</code> + compat <code>kid</code> in the event) — re-issue after key rotation (<code>jacs-compat agent issue-compat-binding</code>) and check <code>expiresAt</code>. Fixed <code>reason</code> values: <code>schema_invalid</code> (also covers a <code>jacsSha256</code> content-hash mismatch — the document lies about itself), <code>signature_invalid</code>, <code>rotated_root</code>, <code>root_kid_mismatch</code>, <code>compat_kid_mismatch</code>, <code>jwk_mismatch</code>, <code>identity_mismatch</code>, <code>version_mismatch</code> (identity discovery safely reissues an otherwise-authentic same-root stale-version binding), <code>superseded</code> (an older validly-signed binding was restored over a re-issue; latest <code>issuedAt</code> wins), and <code>expired</code> (also an unparseable <code>expiresAt</code>, which fails closed).</td></tr>
 <tr><td><code>content_export_scope_denied</code> (WARN)</td><td><code>jacs_content_export_scope_denied_total{format}</code></td><td>ecosystem export</td><td>The binding (<code>binding_hash</code> in the event) lacks the requested scope (<code>ap2-mandate</code>, <code>agreement-vc</code> are never auto-issued) — re-issue the binding with that scope; the current native root signs the grant.</td></tr>
-<tr><td><code>compatibility_binding_created</code> (INFO)</td><td>— (log event only, no counter)</td><td>compatibility binding</td><td>Success, not a failure — the current native root (re-)issued the compatibility key binding (<code>jacs_id</code>, compat <code>kid</code>, <code>binding_hash</code>, and granted <code>scopes</code> in the event). Expect one per <code>jacs agent issue-compat-binding</code> or first identity-export auto-issue; its absence after a key rotation means the required re-issue has not happened yet.</td></tr>
+<tr><td><code>compatibility_binding_created</code> (INFO)</td><td>— (log event only, no counter)</td><td>compatibility binding</td><td>Success, not a failure — the current native root (re-)issued the compatibility key binding (<code>jacs_id</code>, compat <code>kid</code>, <code>binding_hash</code>, and granted <code>scopes</code> in the event). Expect one per <code>jacs-compat agent issue-compat-binding</code> or first identity-export auto-issue; its absence after a key rotation means the required re-issue has not happened yet.</td></tr>
 <tr><td><code>ecosystem_export_generated</code> (INFO)</td><td><code>jacs_compatibility_export_total{format}</code></td><td>ecosystem export</td><td>Success, not a failure — six formats, exactly the six binding scopes: <code>jwks</code>, <code>did</code>, <code>a2a-agent-card</code>, <code>w3c-agent-identity</code>, <code>ap2-mandate</code>, <code>agreement-vc</code>.</td></tr>
 </tbody></table>
 </div>
@@ -236,7 +235,7 @@ authorized (compat-enriched) exports appear under
 the compat key state exists but is unreadable (corrupt keyring,
 missing key file), the native-only fallback emits the
 <code>compatibility_key_unreadable</code> WARN above.</li>
-<li>Exporting the compatibility key binding itself (<code>jacs agent export-compat-binding</code>) is the trust artifact behind the six scoped
+<li>Exporting the compatibility key binding itself (<code>jacs-compat agent export-compat-binding</code>) is the trust artifact behind the six scoped
 exports, not one of them — it logs a plain INFO line and never appears
 under the <code>format</code> label.</li>
 </ul>

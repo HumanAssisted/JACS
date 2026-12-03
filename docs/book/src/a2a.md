@@ -45,7 +45,10 @@ For an existing config, restart with `jacs-compat a2a serve`. Behind a TLS
 reverse proxy, pass `--origin https://agent.example.com`; the signed public
 origin must match the service clients use. A classical peer requires explicit
 `--a2a-algorithm ES256` and the scoped compatibility binding (a sixth document).
-Selecting an Ed25519 root alone does not enable ES256 card signing.
+Selecting an Ed25519 root alone does not enable ES256 card signing. RSA is not
+supported for Agent Card signing, JWKS keys, or JACS artifacts; external HTTPS
+web-client TLS compatibility with RSA server certificates is marked for
+deprecation (see `docs/PQ_CRYPTO_MIGRATION.md`).
 
 ## Export an A2A 1.0 card
 

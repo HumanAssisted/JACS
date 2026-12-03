@@ -175,258 +175,66 @@
                 <div id="content" class="content">
                     <main>
                         <h1 id="writing-a-custom-evidence-adapter"><a class="header" href="#writing-a-custom-evidence-adapter">Writing a Custom Evidence Adapter</a></h1>
-<p>Evidence adapters normalize external proof sources into JACS attestation claims and
-evidence references. JACS ships with A2A and Email adapters; you can add your own
-for JWT tokens, TLSNotary proofs, or any custom evidence source.</p>
-<p>The built-in A2A and Email adapters are deliberately <strong>digest-only</strong>. They record
-and later compare the exact evidence digest, but do not verify A2A protocol
-signatures, DKIM, S/MIME, PGP, JACS signatures, sender identity, or signer trust.
-Their generated claims therefore use <code>self-asserted</code> assurance and names ending in
-<code>evidence-digest-recorded</code>. First verify protocol provenance with the corresponding
-protocol API, then create an explicit claim from that typed verification result if
-your application needs to attest signature validity.</p>
-<h2 id="what-is-an-evidenceadapter"><a class="header" href="#what-is-an-evidenceadapter">What Is an EvidenceAdapter?</a></h2>
-<p>An <code>EvidenceAdapter</code> is a Rust trait with three methods:</p>
+<p>Evidence adapters normalize external bytes into claims and evidence references.
+They belong to the retained native Rust <code>jacs</code> crate with the <code>attestation</code>
+feature enabled.</p>
+<p>The built-in A2A and Email adapters are <strong>digest-only</strong>: they do not verify
+A2A/JACS signatures, DKIM, S/MIME, PGP, sender identity or signer trust. Their
+claims use <code>self-asserted</code> assurance and names ending in
+<code>evidence-digest-recorded</code>. Use the corresponding protocol verifier before
+asserting protocol or identity verification.</p>
+<h2 id="trait-contract"><a class="header" href="#trait-contract">Trait contract</a></h2>
+<p>External implementations import the public types from <code>jacs</code>:</p>
 <pre><pre class="playground"><code class="language-rust"><span class="boring">#![allow(unused)]
 </span><span class="boring">fn main() {
-</span>pub trait EvidenceAdapter: Send + Sync + std::fmt::Debug {
-    /// Returns the kind string (e.g., "jwt", "tlsnotary", "custom").
-    fn kind(&amp;self) -&gt; &amp;str;
-
-    /// Normalize raw evidence bytes + metadata into claims + evidence reference.
-    fn normalize(
-        &amp;self,
-        raw: &amp;[u8],
-        metadata: &amp;serde_json::Value,
-    ) -&gt; Result&lt;(Vec&lt;Claim&gt;, EvidenceRef), Box&lt;dyn Error&gt;&gt;;
-
-    /// Verify a previously created evidence reference.
-    fn verify_evidence(
-        &amp;self,
-        evidence: &amp;EvidenceRef,
-    ) -&gt; Result&lt;EvidenceVerificationResult, Box&lt;dyn Error&gt;&gt;;
-}
-<span class="boring">}</span></code></pre></pre>
-<p>The adapter lifecycle:</p>
-<ol>
-<li><strong>At attestation creation time:</strong> <code>normalize()</code> is called with raw evidence bytes
-and optional metadata. It returns structured claims and an <code>EvidenceRef</code> that will
-be embedded in the attestation document.</li>
-<li><strong>At verification time (full tier):</strong> <code>verify_evidence()</code> is called with the stored
-<code>EvidenceRef</code> to re-validate the evidence.</li>
-</ol>
-<h2 id="the-normalize-contract"><a class="header" href="#the-normalize-contract">The normalize() Contract</a></h2>
-<p><code>normalize()</code> must:</p>
-<ul>
-<li>Compute content-addressable digests of the raw evidence using <code>compute_digest_set_bytes()</code></li>
-<li>Decide whether to embed the evidence (recommended for data under 64KB)</li>
-<li>Extract meaningful claims from the evidence</li>
-<li>Set appropriate <code>confidence</code> and <code>assuranceLevel</code> values</li>
-<li>Include a <code>collectedAt</code> timestamp</li>
-<li>Return a <code>VerifierInfo</code> identifying your adapter and version</li>
-</ul>
-<p><code>normalize()</code> must NOT:</p>
-<ul>
-<li>Make network calls (normalization should be deterministic and fast)</li>
-<li>Modify the raw evidence</li>
-<li>Set confidence to 1.0 unless the evidence is self-verifying (e.g., a valid cryptographic proof)</li>
-<li>Treat caller-supplied metadata or successful digest computation as proof that a
-protocol signature, sender identity, or trust policy was verified</li>
-</ul>
-<h2 id="the-verify_evidence-contract"><a class="header" href="#the-verify_evidence-contract">The verify_evidence() Contract</a></h2>
-<p><code>verify_evidence()</code> must:</p>
-<ul>
-<li>Verify the digest integrity (re-hash and compare)</li>
-<li>Check freshness (is the <code>collectedAt</code> timestamp within acceptable bounds?)</li>
-<li>Return a detailed <code>EvidenceVerificationResult</code> with <code>digest_valid</code>, <code>freshness_valid</code>, and human-readable <code>detail</code></li>
-</ul>
-<p><code>verify_evidence()</code> may:</p>
-<ul>
-<li>Make network calls (for remote evidence resolution)</li>
-<li>Access the file system (for local evidence files)</li>
-<li>Return partial results (e.g., digest valid but freshness expired)</li>
-</ul>
-<h2 id="step-by-step-building-a-jwt-adapter"><a class="header" href="#step-by-step-building-a-jwt-adapter">Step-by-Step: Building a JWT Adapter</a></h2>
-<p>Here is a complete example of a JWT evidence adapter:</p>
-<pre><pre class="playground"><code class="language-rust"><span class="boring">#![allow(unused)]
-</span><span class="boring">fn main() {
-</span>use crate::attestation::adapters::EvidenceAdapter;
-use crate::attestation::digest::compute_digest_set_bytes;
-use crate::attestation::types::*;
+</span>use jacs::attestation::adapters::EvidenceAdapter;
+use jacs::attestation::types::{Claim, EvidenceRef, EvidenceVerificationResult};
+use jacs::error::JacsError;
 use serde_json::Value;
-use std::error::Error;
-
-#[derive(Debug)]
-pub struct JwtAdapter;
-
-impl EvidenceAdapter for JwtAdapter {
-    fn kind(&amp;self) -&gt; &amp;str {
-        "jwt"
-    }
-
-    fn normalize(
-        &amp;self,
-        raw: &amp;[u8],
-        metadata: &amp;Value,
-    ) -&gt; Result&lt;(Vec&lt;Claim&gt;, EvidenceRef), Box&lt;dyn Error&gt;&gt; {
-        // 1. Parse the JWT (header.payload.signature)
-        let jwt_str = std::str::from_utf8(raw)?;
-        let parts: Vec&lt;&amp;str&gt; = jwt_str.split('.').collect();
-        if parts.len() != 3 {
-            return Err("Invalid JWT: expected 3 dot-separated parts".into());
-        }
-
-        // 2. Decode the payload (base64url). These fields are UNVERIFIED until
-        // a separate JWT verifier validates the signature, algorithm, issuer,
-        // audience, and time claims against an explicit trust policy.
-        let payload_bytes = base64::Engine::decode(
-            &amp;base64::engine::general_purpose::URL_SAFE_NO_PAD,
-            parts[1],
-        )?;
-        let payload: Value = serde_json::from_slice(&amp;payload_bytes)?;
-
-        // 3. Compute content-addressable digests
-        let digests = compute_digest_set_bytes(raw);
-
-        // 4. Extract claims (only non-PII fields per TRD Decision 14)
-        let mut claims = vec![];
-        if let Some(iss) = payload.get("iss") {
-            claims.push(Claim {
-                name: "jwt-unverified-issuer".into(),
-                value: iss.clone(),
-                confidence: None,
-                assurance_level: Some(AssuranceLevel::SelfAsserted),
-                issuer: None,
-                issued_at: Some(crate::time_utils::now_rfc3339()),
-            });
-        }
-        if let Some(sub) = payload.get("sub") {
-            claims.push(Claim {
-                name: "jwt-unverified-subject".into(),
-                value: sub.clone(),
-                confidence: None,
-                assurance_level: Some(AssuranceLevel::SelfAsserted),
-                issuer: None,
-                issued_at: None,
-            });
-        }
-
-        // 5. Build the evidence reference
-        let evidence = EvidenceRef {
-            kind: EvidenceKind::Jwt,
-            digests,
-            uri: metadata.get("uri").and_then(|v| v.as_str()).map(String::from),
-            embedded: raw.len() &lt; 65536,
-            embedded_data: if raw.len() &lt; 65536 {
-                Some(Value::String(jwt_str.to_string()))
-            } else {
-                None
-            },
-            collected_at: crate::time_utils::now_rfc3339(),
-            resolved_at: None,
-            sensitivity: EvidenceSensitivity::Restricted, // JWTs may contain PII
-            verifier: VerifierInfo {
-                name: "jacs-jwt-adapter".into(),
-                version: env!("CARGO_PKG_VERSION").into(),
-            },
-        };
-
-        Ok((claims, evidence))
-    }
-
-    fn verify_evidence(
-        &amp;self,
-        evidence: &amp;EvidenceRef,
-    ) -&gt; Result&lt;EvidenceVerificationResult, Box&lt;dyn Error&gt;&gt; {
-        // Re-verify the digest
-        let digest_valid = if let Some(ref data) = evidence.embedded_data {
-            let raw = data.as_str().unwrap_or("").as_bytes();
-            let recomputed = compute_digest_set_bytes(raw);
-            recomputed.sha256 == evidence.digests.sha256
-        } else {
-            // Cannot verify without embedded data or fetchable URI
-            false
-        };
-
-        // Check freshness (example: 5 minute max age)
-        let freshness_valid = true; // Implement actual time check
-
-        Ok(EvidenceVerificationResult {
-            kind: "jwt".into(),
-            digest_valid,
-            freshness_valid,
-            detail: if digest_valid {
-                "JWT bytes match the recorded digest; JWT signature and claims were not verified".into()
-            } else {
-                "JWT digest mismatch or data unavailable; JWT signature and claims were not verified".into()
-            },
-        })
-    }
-}
 <span class="boring">}</span></code></pre></pre>
-<h2 id="testing-your-adapter"><a class="header" href="#testing-your-adapter">Testing Your Adapter</a></h2>
-<p>Write tests that cover:</p>
-<ol>
-<li><strong>Normal case:</strong> Valid evidence normalizes to expected claims</li>
-<li><strong>Invalid input:</strong> Malformed evidence returns a clear error</li>
-<li><strong>Digest verification:</strong> Round-trip through normalize + verify_evidence</li>
-<li><strong>Empty evidence:</strong> Edge case handling</li>
-</ol>
-<pre><pre class="playground"><code class="language-rust"><span class="boring">#![allow(unused)]
-</span><span class="boring">fn main() {
-</span>#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn jwt_normalize_extracts_issuer() {
-        let adapter = JwtAdapter;
-        // Build a minimal JWT (header.payload.signature)
-        let header = base64::Engine::encode(
-            &amp;base64::engine::general_purpose::URL_SAFE_NO_PAD,
-            b"{\"alg\":\"EdDSA\"}",
-        );
-        let payload = base64::Engine::encode(
-            &amp;base64::engine::general_purpose::URL_SAFE_NO_PAD,
-            b"{\"iss\":\"auth.example.com\",\"sub\":\"user-123\"}",
-        );
-        let jwt = format!("{}.{}.fake-sig", header, payload);
-
-        let (claims, evidence) = adapter
-            .normalize(jwt.as_bytes(), &amp;json!({}))
-            .expect("normalize should succeed");
-
-        assert!(claims.iter().any(|c| c.name == "jwt-unverified-issuer"));
-        assert!(claims.iter().all(|c| c.assurance_level != Some(AssuranceLevel::Verified)));
-        assert_eq!(evidence.kind, EvidenceKind::Jwt);
-    }
-}
-<span class="boring">}</span></code></pre></pre>
-<h2 id="registering-your-adapter-with-the-agent"><a class="header" href="#registering-your-adapter-with-the-agent">Registering Your Adapter with the Agent</a></h2>
-<p>Adapters are registered on the <code>Agent</code> struct via the evidence adapter list. To add
-your adapter to the default set, modify <code>adapters/mod.rs</code>:</p>
-<pre><pre class="playground"><code class="language-rust"><span class="boring">#![allow(unused)]
-</span><span class="boring">fn main() {
-</span>pub fn default_adapters() -&gt; Vec&lt;Box&lt;dyn EvidenceAdapter&gt;&gt; {
-    vec![
-        Box::new(a2a::A2aAdapter),
-        Box::new(email::EmailAdapter),
-        Box::new(jwt::JwtAdapter),  // Add your adapter here
-    ]
-}
-<span class="boring">}</span></code></pre></pre>
-<p>For runtime registration (without modifying JACS source), use the agent's adapter
-API (when available in a future release).</p>
-<h2 id="privacy-considerations"><a class="header" href="#privacy-considerations">Privacy Considerations</a></h2>
-<p>The <code>EvidenceSensitivity</code> enum controls how evidence is handled:</p>
-<ul>
-<li><strong>Public:</strong> Evidence can be freely shared and embedded</li>
-<li><strong>Restricted:</strong> Evidence should be handled with care; consider redacting PII</li>
-<li><strong>Confidential:</strong> Evidence should not be embedded; use content-addressable URI references only</li>
-</ul>
-<p>For JWTs and other credential-based evidence, default to <code>Restricted</code> and only
-include non-PII fields (<code>iss</code>, <code>sub</code>, <code>aud</code>, <code>iat</code>, <code>exp</code>) in claims.</p>
+<p>The required method signatures are:</p>
+<pre><code class="language-text">fn kind(&amp;self) -&gt; &amp;str;
+fn normalize(&amp;self, raw: &amp;[u8], metadata: &amp;Value)
+    -&gt; Result&lt;(Vec&lt;Claim&gt;, EvidenceRef), JacsError&gt;;
+fn verify_evidence(&amp;self, evidence: &amp;EvidenceRef)
+    -&gt; Result&lt;EvidenceVerificationResult, JacsError&gt;;
+</code></pre>
+<p>An implementation must also implement <code>Send + Sync + Debug</code>.
+See the <a href="https://github.com/HumanAssisted/JACS/tree/main/archive/native/jacs/src/attestation/adapters">trait and built-in implementations</a>
+for complete types and executable examples.</p>
+<h2 id="normalize-and-register-explicitly"><a class="header" href="#normalize-and-register-explicitly">Normalize and register explicitly</a></h2>
+<p>Call your adapter's <code>normalize()</code> on the raw bytes and metadata, then supply
+the returned claims and evidence to attestation creation. The raw creation API
+takes already-normalized values; it does not automatically call every adapter.</p>
+<p>Register a custom adapter on a mutable native <code>Agent</code> with
+<code>agent.register_adapter(Box::new(adapter))</code>. This API exists now. Registration
+makes matching evidence kinds available during full attestation verification;
+it does not require editing JACS's default adapter list.</p>
+<h2 id="preserve-the-evidences-meaning"><a class="header" href="#preserve-the-evidences-meaning">Preserve the evidence's meaning</a></h2>
+<p>Compute digests over an explicitly defined byte representation and preserve that
+representation for later verification. Reformatting JSON, decoding strings or
+redacting fields can change the bytes. Keep parsing separate from authentication:
+decoding a JWT payload does not verify its signature, issuer, audience or expiry.</p>
+<p><code>normalize()</code> receives untrusted data and metadata. Do not promote a caller's
+<code>verified=true</code> or a successful digest computation into verified assurance.
+A confidence value is an assertion, not proof. State exactly which protocol
+checks your implementation performs and which trust policy supplies its keys.</p>
+<p><code>verify_evidence()</code> returns <code>digest_valid</code>, <code>freshness_valid</code> and a
+human-readable <code>detail</code> in Rust. Implement actual checks before reporting
+success. If required bytes, trust anchors or time context are unavailable, return
+a failure or an explicit error rather than a fabricated passing result. The
+built-in full verifier does not fetch URI-only evidence.</p>
+<h2 id="privacy-and-testing"><a class="header" href="#privacy-and-testing">Privacy and testing</a></h2>
+<p>Sensitivity labels do not encrypt evidence or grant access control. JWT subject,
+issuer and audience fields may identify people or organizations; minimize them
+and avoid embedding bearer tokens or other credentials. Select URI resolution,
+retention and access policy in the application.</p>
+<p>Test malformed input, digest mutations, unavailable evidence, expired or
+future-dated evidence, untrusted keys, incorrect issuer/audience, and round trips
+that preserve exact bytes. Include assertions that an unauthenticated source
+never produces a claim of verified identity.</p>
+<p>See <a href="attestation-tutorial.html">attestation creation and verification</a> and
+<a href="../advanced/testing.html">testing</a>.</p>
 
                     </main>
 

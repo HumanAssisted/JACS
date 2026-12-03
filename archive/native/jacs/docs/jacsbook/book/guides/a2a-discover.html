@@ -175,15 +175,17 @@
                 <div id="content" class="content">
                     <main>
                         <h1 id="discover--trust-remote-agents"><a class="header" href="#discover--trust-remote-agents">Discover &amp; Trust Remote Agents</a></h1>
-<p>Find other A2A agents and decide whether to trust them.</p>
+<p>Find other A2A agents and apply an explicit admission policy. Node.js snippets below run inside an async function. Remote evidence variables denote values obtained through an independently authenticated channel.</p>
 <div class="tabs">
 <div class="tab">
 <input type="radio" id="discover-python" name="discover-group" checked>
 <label for="discover-python">Python</label>
 <div class="content">
 <pre><code class="language-python">from jacs.a2a_discovery import discover_and_assess_sync
+from jacs.client import JacsClient
 
-result = discover_and_assess_sync("https://agent.example.com")
+client = JacsClient.quickstart(name="my-agent", domain="my-agent.example.com")
+result = discover_and_assess_sync("https://agent.example.com", client=client)
 if result["allowed"]:
     print(f"Trusted: {result['card']['name']} ({result['trust_level']})")
 </code></pre>
@@ -197,13 +199,15 @@ from jacs.a2a import JACSA2AIntegration
 client = JacsClient.quickstart(name="my-agent", domain="my-agent.example.com")
 a2a = JACSA2AIntegration(client, trust_policy="strict")
 
+# Enroll independently authenticated evidence before assessment
+a2a.trust_a2a_agent(remote_native_agent_json, remote_native_public_key_pem)
+
 # Assess a remote agent's trustworthiness
 assessment = a2a.assess_remote_agent(remote_card_json)
 print(f"JACS registered: {assessment['jacs_registered']}")
 print(f"Allowed: {assessment['allowed']}")
 
-# Obtain both values through an authenticated out-of-band channel.
-a2a.trust_a2a_agent(remote_native_agent_json, remote_native_public_key_pem)
+
 </code></pre>
 <h3 id="async-api"><a class="header" href="#async-api">Async API</a></h3>
 <pre><code class="language-python">from jacs.a2a_discovery import discover_agent, discover_and_assess
@@ -219,7 +223,9 @@ result = await discover_and_assess("https://agent.example.com", policy="verified
 <div class="content">
 <pre><code class="language-javascript">const { discoverAndAssess } = require('@hai.ai/jacs/a2a-discovery');
 
-const result = await discoverAndAssess('https://agent.example.com');
+const { JacsClient } = require('@hai.ai/jacs/client');
+const client = await JacsClient.quickstart({ name: 'my-agent', domain: 'my-agent.example.com' });
+const result = await discoverAndAssess('https://agent.example.com', { client });
 if (result.allowed) {
   console.log(`Trusted: ${result.card.name} (${result.trustLevel})`);
 }
@@ -234,14 +240,15 @@ const client = await JacsClient.quickstart({
 });
 const a2a = new JACSA2AIntegration(client, 'strict');
 
+// Enroll independently authenticated evidence before assessment.
+a2a.trustA2AAgent(remoteNativeAgentDocument, remoteNativePublicKeyPem);
+
 // Assess a remote agent
 const assessment = a2a.assessRemoteAgent(remoteCardJson);
 console.log(`JACS registered: ${assessment.jacsRegistered}`);
 console.log(`Allowed: ${assessment.allowed}`);
 
-// Obtain both through an authenticated out-of-band channel. Passing an
-// Agent Card here is rejected.
-a2a.trustA2AAgent(remoteNativeAgentDocument, remoteNativePublicKeyPem);
+
 </code></pre>
 </div>
 </div>
@@ -250,7 +257,7 @@ a2a.trustA2AAgent(remoteNativeAgentDocument, remoteNativePublicKeyPem);
 <div class="table-wrapper"><table><thead><tr><th>Policy</th><th>Behavior</th></tr></thead><tbody>
 <tr><td><code>open</code></td><td>Accept all agents without verification</td></tr>
 <tr><td><code>verified</code></td><td>Require a valid Agent Card JWS against the same-origin JWKS and a durable <code>jacsId:jacsVersion</code> key pin (<strong>default</strong>). This is origin/key continuity, not proof of the claimed native JACS identity.</td></tr>
-<tr><td><code>strict</code></td><td>Require an explicitly trusted native JACS root. ES256 cards must also carry the fixed-path compatibility binding, whose native signature, identity/version, binding hash, compatibility JWK/kid, scope, expiry, and signed issuance time all verify. Bindings are accepted for at most seven days after <code>issuedAt</code> (with five minutes of future clock skew), and the verifier durably pins the latest observed hash, kid, and <code>issuedAt</code>; a newer root-signed binding advances the pin and older replays fail closed.</td></tr>
+<tr><td><code>strict</code></td><td>Require an explicitly trusted native JACS root. Direct ML-DSA-87 cards must use that exact key. ES256 cards must also carry the fixed-path compatibility binding, whose native signature, identity/version, binding hash, compatibility JWK/kid, scope, expiry, and signed issuance time all verify. Bindings are accepted for at most seven days after <code>issuedAt</code> (with five minutes of future clock skew), and the verifier durably pins the latest observed hash, kid, and <code>issuedAt</code>; a newer root-signed binding advances the pin and older replays fail closed.</td></tr>
 </tbody></table>
 </div>
 <blockquote>
@@ -266,20 +273,23 @@ distribute the refreshed binding promptly after rotation or compromise.</p>
 <pre><code>1. Discover  -- Fetch /.well-known/agent-card.json from a remote URL
 2. Assess    -- Check for JACS extension, verify signatures
 3. Decide    -- Trust policy determines if the agent is allowed
-4. Trust     -- Optionally add the agent to your local trust store
+4. Authorize -- Apply application policy; strict enrollment precedes assessment
 </code></pre>
 <p>With <code>open</code>, all agents pass step 3 without identity assurance. With
 <code>verified</code>, the Agent Card JWS must verify against the same-origin JWKS and the
-ES256 key must match its durable TOFU pin; this proves origin/key continuity,
+signing key must match its durable TOFU pin; this proves origin/key continuity,
 not native identity. With <code>strict</code>, the native root must be explicitly trusted
-and its signed compatibility binding must authorize the exact card key,
-identity, version, scope, and current binding hash.</p>
+and a directly signed card must use that exact root key. ES256 compatibility
+additionally requires a signed binding authorizing the exact card key, identity,
+version, scope, and current binding hash. These policies parse the legacy card
+format; they are not an A2A 1.0 verifier.</p>
 <h2 id="next-steps"><a class="header" href="#next-steps">Next Steps</a></h2>
 <ul>
 <li><strong><a href="a2a-exchange.html">Exchange Signed Artifacts</a></strong> -- Sign and verify artifacts with trusted agents</li>
 <li><strong><a href="a2a-serve.html">Serve Your Agent Card</a></strong> -- Make your agent discoverable</li>
 <li><strong><a href="../advanced/trust-store.html">Trust Store</a></strong> -- Managing the local trust store</li>
 </ul>
+<p>CLI <code>a2a discover</code> is an inspection command: <code>--json</code> skips trust assessment, and a disallowed assessment can still exit successfully. Use the assessor's explicit <code>allowed</code> result for admission; an exit code or fetched card is not authentication.</p>
 
                     </main>
 

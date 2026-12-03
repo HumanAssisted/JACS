@@ -176,25 +176,28 @@
                     <main>
                         <h1 id="api-reference"><a class="header" href="#api-reference">API Reference</a></h1>
 <blockquote>
-<p><strong>Registry status (observed 2026-07-11):</strong> npm serves
-<code>@hai.ai/jacs@0.10.1</code>, while these pages describe source <code>0.11.4</code>. The
-registry package does not expose every method shown here. Pin the version and
-inspect its exports; use a source build only when that is an explicit
-deployment choice.</p>
+<p><strong>Source and published packages:</strong> Version 0.16.1 has a recorded
+<a href="https://github.com/HumanAssisted/JACS/blob/main/docs/release-status.md">release inventory</a>.
+Version 0.16.0 is the first release whose source includes the native PQ DID/JWK and Agent
+Card behavior. See the
+<a href="https://github.com/HumanAssisted/JACS/blob/main/docs/identity-standards.md">identity integration guide</a>.</p>
 </blockquote>
-<p>Complete API documentation for the <code>@hai.ai/jacs</code> Node.js package.</p>
+<p>Native API reference for the <code>@hai.ai/jacs</code> Node.js package.</p>
 <h2 id="installation"><a class="header" href="#installation">Installation</a></h2>
 <pre><code class="language-bash">npm install @hai.ai/jacs
 </code></pre>
-<h2 id="v070-async-first-api"><a class="header" href="#v070-async-first-api">v0.7.0: Async-First API</a></h2>
-<p>All NAPI operations now return Promises by default. Sync variants are available with a <code>Sync</code> suffix, following the Node.js convention (like <code>fs.readFile</code> vs <code>fs.readFileSync</code>).</p>
+<h2 id="async-and-synchronous-methods"><a class="header" href="#async-and-synchronous-methods">Async and synchronous methods</a></h2>
+<p>The standard <code>JacsAgent</code> I/O methods and simple signing helpers are async.
+Selected operations also provide <code>Sync</code> variants. Standalone verification,
+trust helpers and several low-level <code>JacsSimpleAgent</code> methods are synchronous;
+check the API signature for the method you call.</p>
 <pre><code class="language-javascript">// Async (default, recommended)
 await agent.load('./jacs.config.json');
 const doc = await agent.createDocument(JSON.stringify(content));
 
 // Sync (blocks event loop)
 agent.loadSync('./jacs.config.json');
-const doc = agent.createDocumentSync(JSON.stringify(content));
+const syncDoc = agent.createDocumentSync(JSON.stringify(content));
 </code></pre>
 <h2 id="core-module"><a class="header" href="#core-module">Core Module</a></h2>
 <pre><code class="language-javascript">import { JacsAgent, hashString, createConfig } from '@hai.ai/jacs';
@@ -225,7 +228,7 @@ await agent.load('./jacs.config.json');
 const agentJson = await agent.load('./jacs.config.json');
 
 // Sync
-const agentJson = agent.loadSync('./jacs.config.json');
+const syncAgentJson = agent.loadSync('./jacs.config.json');
 
 console.log('Agent loaded:', JSON.parse(agentJson).jacsId);
 </code></pre>
@@ -262,7 +265,8 @@ const tempDoc = agent.createDocumentSync(
 <ul>
 <li><code>documentString</code> (string): The signed document JSON string</li>
 </ul>
-<p><strong>Returns:</strong> <code>Promise&lt;boolean&gt;</code> (async) or <code>boolean</code> (sync) -- True if the document is valid</p>
+<p><strong>Returns:</strong> <code>Promise&lt;boolean&gt;</code> (async) or <code>boolean</code> (sync) — true on success.
+Invalid documents can reject/throw; handle errors rather than relying on false.</p>
 <p><strong>Example:</strong></p>
 <pre><code class="language-javascript">const isValid = await agent.verifyDocument(signedDocumentJson);
 if (isValid) {
@@ -299,7 +303,10 @@ const updatedDoc = await agent.updateDocument(
 </code></pre>
 <hr />
 <h3 id="agentcreateagreement--agentcreateagreementsync"><a class="header" href="#agentcreateagreement--agentcreateagreementsync">agent.createAgreement(...) / agent.createAgreementSync(...)</a></h3>
-<p>Legacy sidecar API. Use Agreement v2 for new standalone consent workflows.</p>
+<p>Legacy sidecar API for mathematical signature inspection. The report keeps
+<code>complete</code>, <code>policy_authenticated</code>, and <code>policy_accepted</code> false: participant and
+role policy are not authenticated. Agreement v2 is also inspection-only; see
+<a href="../guides/agreement-v2.html">its guide</a> before interpreting reports.</p>
 <p>Add an agreement requiring multiple agent signatures to a document.</p>
 <p><strong>Parameters:</strong></p>
 <ul>
@@ -434,8 +441,10 @@ const updatedDoc = await agent.updateDocument(
 const hash = hashString('data to hash');
 </code></pre>
 <hr />
-<h3 id="createconfigoptions"><a class="header" href="#createconfigoptions">createConfig(options)</a></h3>
-<p>Create a JACS configuration JSON string programmatically.</p>
+<h3 id="createconfigfields"><a class="header" href="#createconfigfields">createConfig(...fields)</a></h3>
+<p>Create a JACS configuration JSON string using the positional arguments below.
+This does not generate keys or create an agent. Never persist a private-key
+password in the generated configuration.</p>
 <p><strong>Parameters:</strong></p>
 <ul>
 <li><code>jacsUseSecurity</code> (string, optional)</li>
@@ -444,51 +453,27 @@ const hash = hashString('data to hash');
 <li><code>jacsAgentPrivateKeyFilename</code> (string, optional)</li>
 <li><code>jacsAgentPublicKeyFilename</code> (string, optional)</li>
 <li><code>jacsAgentKeyAlgorithm</code> (string, optional)</li>
-<li><code>jacsPrivateKeyPassword</code> (string, optional)</li>
+<li><code>jacsPrivateKeyPassword</code> (legacy slot; leave undefined)</li>
 <li><code>jacsAgentIdAndVersion</code> (string, optional)</li>
 <li><code>jacsDefaultStorage</code> (string, optional)</li>
 </ul>
 <p><strong>Returns:</strong> string -- Configuration as JSON string</p>
 <hr />
-<h2 id="http-module"><a class="header" href="#http-module">HTTP Module</a></h2>
-<pre><code class="language-javascript">import { JACSExpressMiddleware, JACSKoaMiddleware } from '@hai.ai/jacs/http';
+<h2 id="http-integration"><a class="header" href="#http-integration">HTTP integration</a></h2>
+<p>Use <code>jacsMiddleware</code> from <code>@hai.ai/jacs/express</code> or <code>jacsKoaMiddleware</code> from
+<code>@hai.ai/jacs/koa</code> for signed document bodies. The old <code>/http</code> adapter calls
+removed root helpers. Request-bound authorization and pinned event verification
+use <code>JacsSimpleAgent</code> instance methods; see <a href="http.html">HTTP</a>.</p>
+<h2 id="mcp-module"><a class="header" href="#mcp-module">MCP module</a></h2>
+<pre><code class="language-typescript">createJACSTransportProxy(transport, loadedClientOrAgent, role, peerPolicy)
+createJACSTransportProxyAsync(transport, configPath, role, peerPolicy)
 </code></pre>
-<h3 id="jacsexpressmiddlewareoptions"><a class="header" href="#jacsexpressmiddlewareoptions">JACSExpressMiddleware(options)</a></h3>
-<p>Express middleware for JACS request/response handling.</p>
-<p><strong>Parameters:</strong></p>
-<ul>
-<li><code>options.configPath</code> (string): Path to JACS configuration file</li>
-</ul>
-<p><strong>Returns:</strong> Express middleware function</p>
-<hr />
-<h3 id="jacskoamiddlewareoptions"><a class="header" href="#jacskoamiddlewareoptions">JACSKoaMiddleware(options)</a></h3>
-<p>Koa middleware for JACS request/response handling.</p>
-<p><strong>Parameters:</strong></p>
-<ul>
-<li><code>options.configPath</code> (string): Path to JACS configuration file</li>
-</ul>
-<p><strong>Returns:</strong> Koa middleware function</p>
-<hr />
-<h2 id="mcp-module"><a class="header" href="#mcp-module">MCP Module</a></h2>
-<pre><code class="language-javascript">import {
-  JACSTransportProxy,
-  createJACSTransportProxy,
-  createJACSTransportProxyAsync
-} from '@hai.ai/jacs/mcp';
-</code></pre>
-<h3 id="createjacstransportproxytransport-configpath-role"><a class="header" href="#createjacstransportproxytransport-configpath-role">createJACSTransportProxy(transport, configPath, role)</a></h3>
-<p>Factory function for creating a transport proxy.</p>
-<p><strong>Parameters:</strong></p>
-<ul>
-<li><code>transport</code>: The underlying MCP transport</li>
-<li><code>configPath</code> (string): Path to JACS configuration file</li>
-<li><code>role</code> (string): 'server' or 'client'</li>
-</ul>
-<p><strong>Returns:</strong> JACSTransportProxy instance</p>
-<hr />
-<h3 id="createjacstransportproxyasynctransport-configpath-role"><a class="header" href="#createjacstransportproxyasynctransport-configpath-role">createJACSTransportProxyAsync(transport, configPath, role)</a></h3>
-<p>Async factory that waits for JACS to be fully loaded.</p>
-<p><strong>Returns:</strong> Promise<JACSTransportProxy></p>
+<p>The first returns <code>JACSTransportProxy</code>; the second returns a Promise after
+loading the agent. <code>role</code> is <code>'client'</code> or <code>'server'</code>. Configure
+<code>peerPolicy.expectedPeerAgentId</code> or <code>peerPolicy.allowedPeerAgentIds</code> on both
+ends and provision trusted verification keys. The transport is local-only.
+See <a href="mcp.html">MCP integration</a> for actual SDK handlers, tool registration and
+failure behavior.</p>
 <hr />
 <h2 id="typescript-support"><a class="header" href="#typescript-support">TypeScript Support</a></h2>
 <p>The package includes full TypeScript definitions. Import types as needed:</p>
@@ -498,43 +483,17 @@ const agent: JacsAgent = new JacsAgent();
 const hash: string = hashString('data');
 </code></pre>
 <hr />
-<h2 id="deprecated-functions"><a class="header" href="#deprecated-functions">Deprecated Functions</a></h2>
-<p>The following module-level functions are deprecated. Use <code>new JacsAgent()</code> and instance methods instead:</p>
-<ul>
-<li><code>load()</code> -&gt; Use <code>agent.load()</code> / <code>agent.loadSync()</code></li>
-<li><code>signAgent()</code> -&gt; Use <code>agent.signAgent()</code> / <code>agent.signAgentSync()</code></li>
-<li><code>verifyString()</code> -&gt; Use <code>agent.verifyString()</code> / <code>agent.verifyStringSync()</code></li>
-<li><code>signString()</code> -&gt; Use <code>agent.signString()</code> / <code>agent.signStringSync()</code></li>
-<li><code>verifyAgent()</code> -&gt; Use <code>agent.verifyAgent()</code> / <code>agent.verifyAgentSync()</code></li>
-<li><code>updateAgent()</code> -&gt; Use <code>agent.updateAgent()</code> / <code>agent.updateAgentSync()</code></li>
-<li><code>verifyDocument()</code> -&gt; Use <code>agent.verifyDocument()</code> / <code>agent.verifyDocumentSync()</code></li>
-<li><code>updateDocument()</code> -&gt; Use <code>agent.updateDocument()</code> / <code>agent.updateDocumentSync()</code></li>
-<li><code>verifySignature()</code> -&gt; Use <code>agent.verifySignature()</code> / <code>agent.verifySignatureSync()</code></li>
-<li><code>createAgreement()</code> -&gt; Use <code>agent.createAgreement()</code> / <code>agent.createAgreementSync()</code></li>
-<li><code>signAgreement()</code> -&gt; Use <code>agent.signAgreement()</code> / <code>agent.signAgreementSync()</code></li>
-<li><code>createDocument()</code> -&gt; Use <code>agent.createDocument()</code> / <code>agent.createDocumentSync()</code></li>
-<li><code>checkAgreement()</code> -&gt; Use <code>agent.checkAgreement()</code> / <code>agent.checkAgreementSync()</code></li>
-<li><code>signRequest()</code> -&gt; Use <code>agent.signRequest()</code> (V8-thread-only, sync)</li>
-<li><code>verifyResponse()</code> -&gt; Use <code>agent.verifyResponse()</code> (V8-thread-only, sync)</li>
-<li><code>verifyResponseWithAgentId()</code> -&gt; Use <code>agent.verifyResponseWithAgentId()</code> (V8-thread-only, sync)</li>
-</ul>
-<p><strong>Migration Example:</strong></p>
-<pre><code class="language-javascript">// Old (deprecated, v0.6.x)
-import jacs from '@hai.ai/jacs';
-jacs.load('./jacs.config.json');
-const doc = jacs.createDocument(JSON.stringify({ data: 'test' }));
+<h2 id="root-exports-and-legacy-functions"><a class="header" href="#root-exports-and-legacy-functions">Root exports and legacy functions</a></h2>
+<p>Root exports include <code>JacsAgent</code>, <code>JacsSimpleAgent</code>, <code>hashString</code>, and the
+positional <code>createConfig</code> helper. Historical module-level entry points now
+have explicit names such as <code>legacyLoad</code> and <code>legacyCreateDocument</code>. The old
+<code>jacs.load()</code> and <code>jacs.createDocument()</code> globals are not exported.</p>
+<p>Use instance methods or the separate <code>@hai.ai/jacs/simple</code> module:</p>
+<pre><code class="language-javascript">import { JacsAgent } from '@hai.ai/jacs';
 
-// New (v0.7.0, async)
-import { JacsAgent } from '@hai.ai/jacs';
 const agent = new JacsAgent();
 await agent.load('./jacs.config.json');
 const doc = await agent.createDocument(JSON.stringify({ data: 'test' }));
-
-// New (v0.7.0, sync)
-import { JacsAgent } from '@hai.ai/jacs';
-const agent = new JacsAgent();
-agent.loadSync('./jacs.config.json');
-const doc = agent.createDocumentSync(JSON.stringify({ data: 'test' }));
 </code></pre>
 <hr />
 <h2 id="error-handling"><a class="header" href="#error-handling">Error Handling</a></h2>

@@ -174,56 +174,32 @@
 
                 <div id="content" class="content">
                     <main>
-                        <h1 id="did-integration-no-blockchain-required"><a class="header" href="#did-integration-no-blockchain-required">DID Integration (No Blockchain Required)</a></h1>
-<p>This chapter describes an integration pattern. JACS ships a lightweight <code>did:wba</code> export surface (<code>jacs w3c did</code>, <code>jacs w3c did-document</code>, and the W3C MCP tools) but no general-purpose DID resolver or full DID method toolchain.</p>
-<p>The DID domain comes from <code>--domain</code> at agent creation (stamped into the config as <code>jacs_agent_domain</code>); override it per-export with <code>--origin</code>.</p>
-<p>You can still use JACS in DID-oriented architectures without requiring a blockchain or ledger.</p>
-<h2 id="core-position"><a class="header" href="#core-position">Core Position</a></h2>
-<ul>
-<li>JACS already gives you signed, verifiable agent identity and artifact provenance</li>
-<li>DID is an interoperability format you can layer on top when needed</li>
-<li>Blockchain is optional infrastructure, not a dependency of JACS</li>
-</ul>
-<h2 id="how-identity-maps"><a class="header" href="#how-identity-maps">How Identity Maps</a></h2>
-<p>JACS identity primitives:</p>
-<ul>
-<li><code>jacsId</code> (stable agent identity)</li>
-<li><code>agentVersion</code> (key/version lifecycle)</li>
-<li><code>publicKeyHash</code> (verification anchor)</li>
-<li>Optional DNS domain for public verification</li>
-</ul>
-<p>Typical DID mappings:</p>
-<ul>
-<li><code>did:web:agent.example.com</code> for web-hosted identity metadata</li>
-<li><code>did:key:&lt;multibase&gt;</code> for direct key-based identity</li>
-<li>Organization-specific DID methods for internal ecosystems</li>
-</ul>
-<h2 id="practical-integration-pattern"><a class="header" href="#practical-integration-pattern">Practical Integration Pattern</a></h2>
-<ol>
-<li>Keep JACS as the source of truth for signing and verification.</li>
-<li>Publish a DID representation that references the same public key material.</li>
-<li>Verify payload signatures with JACS runtime policy (<code>local</code>, <code>dns</code>, <code>registry</code>).</li>
-<li>Use DID resolution for discovery/routing metadata where useful.</li>
-</ol>
-<p>This avoids duplicate trust stacks while still supporting DID-based interoperability requirements.</p>
-<h2 id="why-teams-choose-this-model"><a class="header" href="#why-teams-choose-this-model">Why Teams Choose This Model</a></h2>
-<ul>
-<li>No chain operations, gas costs, or ledger finality concerns</li>
-<li>Works in private networks and regulated environments</li>
-<li>Easier migration path from existing PKI/DNS systems</li>
-<li>Clear separation: JACS for provenance, DID for interoperable identity documents</li>
-</ul>
-<h2 id="example-didweb--jacs-dns"><a class="header" href="#example-didweb--jacs-dns">Example: <code>did:web</code> + JACS DNS</a></h2>
-<ul>
-<li>Serve DID metadata via <code>did:web</code></li>
-<li>Publish JACS public key fingerprint in DNS TXT</li>
-<li>Accept external artifacts only when JACS verification succeeds under your trust policy</li>
-</ul>
-<p>This gives human-readable identity, standards-friendly discovery, and strong cryptographic verification without blockchain dependencies.</p>
-<h2 id="es256-compatibility-entries-in-did-documents-p2"><a class="header" href="#es256-compatibility-entries-in-did-documents-p2">ES256 Compatibility Entries in DID Documents (P2)</a></h2>
+                        <h1 id="did-integration"><a class="header" href="#did-integration">DID integration</a></h1>
+<p>JACS exports <code>did:wba</code> identifiers and public DID documents using the persisted
+native signing identity. It has no general-purpose DID resolver. See the
+<a href="https://github.com/HumanAssisted/JACS/blob/main/docs/identity-standards.md">current identity guide</a>
+for source installation, ML-DSA-87 JWK exports, checked standards and release
+boundaries. The extended CLI is named <code>jacs-compat</code>:</p>
+<pre><code class="language-sh">jacs-compat w3c did --origin https://agent.example.com
+jacs-compat w3c did-document --origin https://agent.example.com
+</code></pre>
+<p>These commands load the existing native agent configuration. The DID is
+<code>did:wba:&lt;host&gt;:agent:&lt;jacsId&gt;</code> and its document is hosted at
+<code>/agent/&lt;jacsId&gt;/did.json</code>. The domain comes from configured <code>jacs_agent_domain</code>
+or an explicit <code>--origin</code>; publish under an origin you control. The exporter
+does not prove that control or deploy the document.</p>
+<p>Current source represents the native <code>pq2025</code> root as a <code>JsonWebKey</code> verification
+method with an RFC 9964 ML-DSA-87 AKP <code>publicKeyJwk</code>. DID v1 and Controlled
+Identifiers v1 contexts describe that representation. Exporting a different
+format does not rotate the key or create another root identity. A valid
+signature must still be tied to independently trusted identity evidence and
+application authorization. No blockchain is required.</p>
+<p>Generic <code>did:web</code> and <code>did:key</code> mappings are possible integration designs;
+they are not implemented exporters in this library.</p>
+<h2 id="es256-compatibility-entries"><a class="header" href="#es256-compatibility-entries">ES256 compatibility entries</a></h2>
 <p>When the agent has an ES256 compatibility key <strong>and</strong> a valid
 native-root-signed compatibility key binding granting the <code>did</code> scope,
-generated DID documents (<code>jacs w3c did-document</code>) include two
+generated DID documents (<code>jacs-compat w3c did-document</code>) include two
 verification-method entries for that key:</p>
 <ul>
 <li>a <code>JsonWebKey</code> entry (<code>publicKeyJwk</code>) for JOSE consumers, and</li>
@@ -234,7 +210,7 @@ Data Integrity proofs reference.</li>
 lacks the <code>did</code> scope, the DID document is still exported — it simply
 omits the ES256 entries. The ES256 entries prove possession of the
 compatibility key only; native-root trust comes from the binding
-(<code>jacs agent export-compat-binding</code>) — see the
+(<code>jacs-compat agent export-compat-binding</code>) — see the
 <a href="../advanced/security.html#compatibility-key-binding-p2">Security Model</a>.</p>
 <h2 id="jacs-specific-request-proofs"><a class="header" href="#jacs-specific-request-proofs">JACS-Specific Request Proofs</a></h2>
 <p>The request-proof helpers (<code>jacs_w3c_sign_request</code> and
@@ -252,6 +228,15 @@ body; inspecting only the proof's own method and URL does not establish that
 match. A supplied DID document is not, by itself, trusted identity evidence or
 permission to act. Apply trusted resolution and current authorization policy at
 the receiving application boundary.</p>
+<p>The request-proof verifier infers ML-DSA-87 or Ed25519 from a standard public
+JWK. An optional <code>jacsSigningAlgorithm</code> must agree with that key. DID document
+method IDs and authentication references may use absolute local DID URLs or
+<code>#fragment</code> references, with matching controller and no ambiguous IDs. The
+proof itself must name an absolute local DID URL. Scoped ES256 entries are not
+supported by this JACS-specific request-proof protocol.</p>
+<p>JACS's ML-DSA-87 public AKP profile uses a thumbprint <code>kid</code>; Ed25519 DID exports
+retain the existing method URL and use its fragment as <code>kid</code>. CID thumbprint
+naming is recommended, not a requirement to rename every existing method.</p>
 <h2 id="where-to-combine-with-other-standards"><a class="header" href="#where-to-combine-with-other-standards">Where to Combine With Other Standards</a></h2>
 <ul>
 <li><a href="a2a.html">A2A Interoperability</a>: cross-organization agent discovery and artifact exchange</li>

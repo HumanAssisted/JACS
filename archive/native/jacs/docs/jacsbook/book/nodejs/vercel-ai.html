@@ -176,14 +176,15 @@
                     <main>
                         <h1 id="vercel-ai-sdk"><a class="header" href="#vercel-ai-sdk">Vercel AI SDK</a></h1>
 <blockquote>
-<p><strong>Registry status (observed 2026-07-11):</strong> npm serves
-<code>@hai.ai/jacs@0.10.1</code>, while these pages describe source <code>0.11.4</code>. The
-registry package does not expose every method shown here. Pin the version and
-inspect its exports; use a source build only when that is an explicit
-deployment choice.</p>
+<p><strong>Source and published packages:</strong> Version 0.16.1 has a recorded
+<a href="https://github.com/HumanAssisted/JACS/blob/main/docs/release-status.md">release inventory</a>.
+Version 0.16.0 is the first release whose source includes the native PQ DID/JWK and Agent
+Card behavior. See the
+<a href="https://github.com/HumanAssisted/JACS/blob/main/docs/identity-standards.md">identity integration guide</a>.</p>
 </blockquote>
 <p><strong>Sign it. Prove it.</strong> -- for every AI model output.</p>
-<p>The JACS Vercel AI SDK adapter adds cryptographic provenance to AI-generated text and tool results using the <code>LanguageModelV3Middleware</code> pattern. Works with <code>generateText</code>, <code>streamText</code>, and any model provider (OpenAI, Anthropic, etc.).</p>
+<p>The JACS Vercel AI SDK adapter adds cryptographic provenance to AI-generated text and tool results using the <code>LanguageModelV3Middleware</code> pattern. Use the nonstreaming <code>generateText</code> path with a compatible V3 provider.
+The current streaming path has an SDK shape limitation described below.</p>
 <h2 id="5-minute-quickstart"><a class="header" href="#5-minute-quickstart">5-Minute Quickstart</a></h2>
 <h3 id="1-install"><a class="header" href="#1-install">1. Install</a></h3>
 <pre><code class="language-bash">npm install @hai.ai/jacs ai @ai-sdk/openai
@@ -257,58 +258,59 @@ const model = wrapLanguageModel({
   client: JacsClient;                  // Required: initialized JacsClient
   signText?: boolean;                  // Sign generated text (default: true)
   signToolResults?: boolean;           // Sign tool call results (default: true)
-  strict?: boolean;                    // Throw on signing failure (default: false)
+  strict?: boolean;                    // Enforce signing; override unsigned-output opt-ins
+  maxBufferedStreamBytes?: number;     // Default 1 MiB; maximum 16 MiB
   metadata?: Record&lt;string, unknown&gt;;  // Extra metadata in provenance records
 }
 </code></pre>
-<h2 id="streaming"><a class="header" href="#streaming">Streaming</a></h2>
-<p>Streaming works automatically. Text chunks are accumulated and signed when the stream completes:</p>
-<pre><code class="language-typescript">import { streamText } from 'ai';
-
-const result = streamText({
-  model: withProvenance(openai('gpt-4'), { client }),
-  prompt: 'Write a haiku.',
-});
-
-for await (const chunk of result.textStream) {
-  process.stdout.write(chunk);
-}
-
-// Provenance is available after stream completes
-const metadata = await result.providerMetadata;
-console.log(metadata?.jacs?.text?.signed); // true
-</code></pre>
+<h2 id="streaming-limitation"><a class="header" href="#streaming-limitation">Streaming limitation</a></h2>
+<p>Use <code>generateText</code> for this guide. The current stream adapter reads
+<code>text-delta</code> chunks from a <code>textDelta</code> property and throws if it is absent.
+The repository tests supply that mocked shape; they do not qualify actual
+provider streams. The package declares broad optional <code>ai &gt;=4</code> and
+<code>@ai-sdk/provider &gt;=1</code> peer ranges rather than a tested pinned V3 provider.
+Do not assume a provider emitting a different delta shape is supported.</p>
+<p>When compatible chunks are supplied, the adapter buffers the whole stream,
+signs it, and only then releases chunks. The default bound is 1 MiB;
+<code>maxBufferedStreamBytes</code> can raise it to at most 16 MiB. Overflow or signing
+failure withholds output. Explicit unsigned/post-hoc options weaken that
+boundary and are not a remedy for an incompatible SDK shape.</p>
 <h2 id="tool-call-signing"><a class="header" href="#tool-call-signing">Tool Call Signing</a></h2>
 <p>When <code>signToolResults</code> is true (default), tool results in the prompt are signed:</p>
-<pre><code class="language-typescript">import { generateText, tool } from 'ai';
+<pre><code class="language-typescript">import { generateText, tool, stepCountIs } from 'ai';
 import { z } from 'zod';
 
 const { text, providerMetadata } = await generateText({
   model: withProvenance(openai('gpt-4'), { client }),
   tools: {
     getWeather: tool({
-      parameters: z.object({ city: z.string() }),
+      inputSchema: z.object({ city: z.string() }),
       execute: async ({ city }) =&gt; `Weather in ${city}: sunny, 72F`,
     }),
   },
   prompt: 'What is the weather in Paris?',
+  stopWhen: stepCountIs(2),
 });
 
-// Both text output and tool results are signed
+// Tool results are signed when fed back into a subsequent model step
 console.log(providerMetadata?.jacs?.text?.signed);
 console.log(providerMetadata?.jacs?.toolResults?.signed);
 </code></pre>
 <h2 id="provenance-record"><a class="header" href="#provenance-record">Provenance Record</a></h2>
 <p>Each signed output produces a <code>ProvenanceRecord</code>:</p>
-<pre><code class="language-typescript">interface ProvenanceRecord {
-  signed: boolean;       // Whether signing succeeded
+<pre><code class="language-typescript">interface SignedProvenanceRecord {
+  signed: true;
   documentId: string;    // JACS document ID
   agentId: string;       // Signing agent's ID
   timestamp: string;     // ISO 8601 timestamp
-  error?: string;        // Error message if signing failed
+  signedDocument: string; // Full portable signed JACS document
   metadata?: Record&lt;string, unknown&gt;;
 }
 </code></pre>
+<p><code>ProvenanceRecord</code> is a union of that signed shape and an unsigned failure
+shape (<code>signed: false</code>, empty IDs/timestamp, and <code>error</code>). Unsigned records are
+only returned through explicit compatibility options. Verify <code>signedDocument</code>
+and compare its signed output and metadata; the other fields alone are not proof.</p>
 <p>Access records from <code>providerMetadata.jacs</code>:</p>
 <pre><code class="language-typescript">const { providerMetadata } = await generateText({ model, prompt: '...' });
 
@@ -316,7 +318,9 @@ const textProvenance = providerMetadata?.jacs?.text;
 const toolProvenance = providerMetadata?.jacs?.toolResults;
 </code></pre>
 <h2 id="strict-mode"><a class="header" href="#strict-mode">Strict Mode</a></h2>
-<p>By default, signing failures are logged but do not throw. Enable <code>strict</code> to throw on failure:</p>
+<p>Signing fails closed by default: a failed signature withholds the output.
+<code>strict: true</code> also overrides explicit unsigned-output compatibility opt-ins.
+Do not enable unsigned or post-hoc streaming options when signed output is required:</p>
 <pre><code class="language-typescript">const model = withProvenance(openai('gpt-4'), {
   client,
   strict: true,  // Throws if signing fails

@@ -176,11 +176,11 @@
                     <main>
                         <h1 id="koa-middleware"><a class="header" href="#koa-middleware">Koa Middleware</a></h1>
 <blockquote>
-<p><strong>Registry status (observed 2026-07-11):</strong> npm serves
-<code>@hai.ai/jacs@0.10.1</code>, while these pages describe source <code>0.11.4</code>. The
-registry package does not expose every method shown here. Pin the version and
-inspect its exports; use a source build only when that is an explicit
-deployment choice.</p>
+<p><strong>Source and published packages:</strong> Version 0.16.1 has a recorded
+<a href="https://github.com/HumanAssisted/JACS/blob/main/docs/release-status.md">release inventory</a>.
+Version 0.16.0 is the first release whose source includes the native PQ DID/JWK and Agent
+Card behavior. See the
+<a href="https://github.com/HumanAssisted/JACS/blob/main/docs/identity-standards.md">identity integration guide</a>.</p>
 </blockquote>
 <p><strong>Sign it. Prove it.</strong> -- in your Koa app.</p>
 <p>JACS provides <code>jacsKoaMiddleware</code> for Koa with the same design as the <a href="express.html">Express middleware</a> -- verify incoming signed bodies, optionally auto-sign responses.</p>
@@ -207,26 +207,26 @@ app.use(async (ctx) =&gt; {
 app.listen(3000);
 </code></pre>
 <h2 id="options"><a class="header" href="#options">Options</a></h2>
-<pre><code class="language-typescript">jacsKoaMiddleware({
+<pre><code class="language-typescript">interface JacsKoaMiddlewareOptions {
   client?: JacsClient;      // Pre-initialized client (preferred)
   configPath?: string;       // Path to jacs.config.json (if no client)
   sign?: boolean;            // Auto-sign ctx.body after next() (default: false)
   verify?: boolean;          // Verify incoming POST/PUT/PATCH bodies (default: true)
-  optional?: boolean;        // Allow unsigned requests through (default: false)
-  authReplay?: boolean | {   // Replay protection for auth-style endpoints (default: false)
+  optional?: boolean;        // Allow unsigned/invalid bodies through (default: false)
+  authReplay?: boolean | {   // Signed-body freshness/deduplication (default: false)
     enabled?: boolean;
     maxAgeSeconds?: number;    // default: 30
     clockSkewSeconds?: number; // default: 5
     cacheTtlSeconds?: number;  // default: maxAge + skew
   };
-})
+}
 </code></pre>
 <h2 id="how-it-works"><a class="header" href="#how-it-works">How It Works</a></h2>
 <p><strong>Every request</strong> gets <code>ctx.state.jacsClient</code> for manual use.</p>
-<p><strong>POST/PUT/PATCH with <code>verify: true</code></strong>: The string body is verified. On success, <code>ctx.state.jacsPayload</code> is set. On failure, 401 is returned (unless <code>optional: true</code>).</p>
-<p><strong>With <code>sign: true</code></strong>: After downstream middleware runs, if <code>ctx.body</code> is a non-Buffer object, it is signed before the response is sent.</p>
-<h2 id="auth-replay-protection-auth-endpoints"><a class="header" href="#auth-replay-protection-auth-endpoints">Auth Replay Protection (Auth Endpoints)</a></h2>
-<p>Enable replay protection when signed JACS bodies are used as authentication artifacts:</p>
+<p><strong>POST/PUT/PATCH with <code>verify: true</code></strong>: A supplied body is verified. On success, <code>ctx.state.jacsPayload</code> is set. On failure, 401 is returned (unless <code>optional: true</code>).</p>
+<p><strong>With <code>sign: true</code></strong>: After downstream middleware runs, if <code>ctx.body</code> is defined and not a Buffer, it is signed (including JSON scalars) before the response is sent.</p>
+<h2 id="signed-body-replay-checks"><a class="header" href="#signed-body-replay-checks">Signed-body replay checks</a></h2>
+<p>This option adds freshness and deduplication to signed bodies. It does not authorize a route or bind the HTTP method, URL, body bytes, and audience. Use <a href="http.html">request-bound authorization</a> and a configured signer policy for that boundary:</p>
 <pre><code class="language-typescript">app.use(
   jacsKoaMiddleware({
     client,
@@ -245,6 +245,10 @@ app.listen(3000);
 <li>Keep this mode scoped to auth-style endpoints.</li>
 <li>Cache is in-memory per process; use a shared cache for multi-instance deployments.</li>
 </ul>
+<p>Response signing fails closed by default: errors withhold the unsigned body.
+The explicit <code>allowUnsignedOutput: true</code> compatibility option relaxes this;
+<code>strict: true</code> overrides that option. Routes requiring a signed body should
+also reject a missing payload, since body verification is not route authorization.</p>
 <h2 id="auto-sign-responses"><a class="header" href="#auto-sign-responses">Auto-Sign Responses</a></h2>
 <pre><code class="language-typescript">app.use(jacsKoaMiddleware({ client, sign: true }));
 

@@ -175,48 +175,23 @@
                 <div id="content" class="content">
                     <main>
                         <h1 id="deployment-compatibility"><a class="header" href="#deployment-compatibility">Deployment Compatibility</a></h1>
-<p>JACS has several distribution surfaces, and they do not currently ship at the
-same version or for the same targets. This page distinguishes four different
-claims:</p>
-<ul>
-<li><strong>Source-compilable:</strong> the repository has a build path for the target. The
-consumer may still need Rust, a C toolchain, system headers, and network
-access to dependency registries.</li>
-<li><strong>Prebuilt:</strong> the public registry or GitHub release contained a native
-artifact for the target at the observation date.</li>
-<li><strong>CI-tested:</strong> project CI compiled or tested source on that runner. A
-cross-compiled binary is only a build result, not a runtime test.</li>
-<li><strong>Runtime-smoked:</strong> CI executed or imported the packaged artifact on that
-target. This is narrower than full feature testing.</li>
-</ul>
-<p>The shipped rows below come from <code>release/shipped-artifacts.json</code>, observed
-2026-09-10 against source <code>0.13.0</code> at <code>743df757</code>. Registry contents can change;
-run <code>python3 scripts/check-release-matrix.py --online</code> or inspect the registry
-before choosing a deployment target.</p>
-<h2 id="what-users-could-install-at-the-review-baseline"><a class="header" href="#what-users-could-install-at-the-review-baseline">What users could install at the review baseline</a></h2>
-<!-- BEGIN GENERATED SHIPPED ARTIFACT MATRIX -->
-<div class="table-wrapper"><table><thead><tr><th>Surface</th><th>Shipped version/status</th><th>Prebuilt targets</th><th>CI/runtime evidence and limits</th></tr></thead><tbody>
-<tr><td>Rust library (<code>jacs</code>)</td><td>crates.io <code>0.13.0</code>; published</td><td>source only; no prebuilt library artifact</td><td>Full source suites run on Ubuntu and macOS release runners; other Rust targets are not implied. The four storage crates (jacs-duckdb, jacs-redb, jacs-postgresql 0.1.20; jacs-surrealdb 0.1.21) are published against jacs 0.13.0.</td></tr>
-<tr><td>CLI (<code>jacs-cli</code>)</td><td>crates.io and GitHub Releases <code>0.13.0</code>; published</td><td>macOS arm64; macOS x86_64; Linux x86_64 glibc; Linux arm64 glibc; Windows x86_64</td><td>Release jobs build each listed target, run a launch smoke, and install the staged archive through the Python and Node CLI installers (sign/verify smoke on Unix only: the trust model refuses to create key files on Windows). cargo install remains a source build.</td></tr>
-<tr><td>Python (<code>jacs</code>)</td><td>PyPI <code>0.13.0</code>; published</td><td>macOS arm64; macOS x86_64; Linux x86_64 manylinux_2_28; Linux arm64 manylinux_2_28; Linux x86_64 musllinux</td><td>glibc wheels are built inside the pinned manylinux_2_28 images; release candidate smokes install and sign/verify on Ubuntu x86_64 and arm64, macOS x86_64 and arm64, and Alpine x86_64. No Windows or arm64 musllinux wheel is recorded.</td></tr>
-<tr><td>Node (<code>@hai.ai/jacs</code>)</td><td>npm <code>0.10.1</code>; published behind source</td><td>macOS arm64; macOS x86_64; Linux x86_64 glibc; Linux x86_64 musl; Linux arm64 glibc</td><td>Source CI runtime-smokes Node 20 on Ubuntu x86_64. Other listed native binaries are not runtime-smoked here.</td></tr>
-<tr><td>Browser (<code>@jacs/wasm</code>)</td><td>npm unpublished; source only not published</td><td>browser source build; release package unavailable</td><td>Source CI builds wasm32 and runs Firefox plus Chromium/Playwright tests; Safari and Windows-hosted browsers are unverified.</td></tr>
-<tr><td>Go (<code>github.com/HumanAssisted/JACS/jacsgo</code>)</td><td>Go module proxy <code>v0.13.0</code>; published</td><td>macOS arm64; macOS x86_64; Linux x86_64 glibc; Linux arm64 glibc</td><td>Release publishes libjacsgo for each listed target with SHA-256 digests and GitHub attestations; consumer smokes passed on Ubuntu x86_64 and arm64 and macOS x86_64. The macOS arm64 consumer smoke failed only because its Go 1.21 toolchain cannot run on macOS 26 (fixed for the next release).</td></tr>
-</tbody></table>
-</div><!-- END GENERATED SHIPPED ARTIFACT MATRIX -->
+<p>The <a href="https://github.com/HumanAssisted/JACS/blob/main/docs/release-status.md">release inventory</a>
+records verified 0.16.1 packages, platforms, checksums and provenance. Prebuilt,
+CI-tested and runtime-tested coverage differ; source compilation alone does not
+establish them. Later source changes need separate release evidence.</p>
 <h2 id="declared-toolchain-baselines"><a class="header" href="#declared-toolchain-baselines">Declared toolchain baselines</a></h2>
 <div class="table-wrapper"><table><thead><tr><th>Surface</th><th>Declared or tested baseline</th></tr></thead><tbody>
 <tr><td>Rust library, CLI, and WASM source</td><td>Rust 1.97; Edition 2024</td></tr>
-<tr><td>Python</td><td>Python 3.10–3.14 is declared by <code>pyproject.toml</code>; the source release workflow smoke-tests the exact wheel candidate on each version before publication.</td></tr>
-<tr><td>Node</td><td>npm <code>0.10.1</code> does not declare an <code>engines.node</code> constraint. Current source and release workflows use Node 20, so the previous generic “Node 18+” statement was not a tested support guarantee.</td></tr>
+<tr><td>Python</td><td>Python 3.11–3.14 is declared by <code>pyproject.toml</code>; the source release workflow smoke-tests the exact wheel candidate on each version before publication.</td></tr>
+<tr><td>Node</td><td>Installed native addon: Node 20+. Building with NAPI-RS CLI 3 requires Node <code>^20.17.0</code>, <code>^22.13.0</code> or <code>&gt;=23.5.0</code>.</td></tr>
 <tr><td>Go</td><td><code>go.mod</code> declares Go 1.21; CGo and a platform C toolchain are also required</td></tr>
 </tbody></table>
 </div>
 <h2 id="platform-decisions"><a class="header" href="#platform-decisions">Platform decisions</a></h2>
 <h3 id="windows"><a class="header" href="#windows">Windows</a></h3>
 <p>The observed Windows prebuilt is the x86_64 CLI only. Do not infer Windows
-Python or Node support from the CLI artifact: PyPI <code>0.13.0</code> has no Windows
-wheel, npm <code>0.10.1</code> has no Windows <code>.node</code> binary, and the Go bindings have no
+Python or Node support from the CLI artifact: PyPI <code>0.16.1</code> has no Windows
+wheel, npm <code>0.16.1</code> has no Windows <code>.node</code> binary, and the Go bindings have no
 Windows CGo linker directive or native asset. The browser/WASM source may be
 portable at the WebAssembly level, but no Windows browser runtime lane was
 recorded.</p>
@@ -226,9 +201,9 @@ recorded.</p>
 <li>Python glibc wheels are tagged <code>manylinux_2_28</code>; systems with glibc older
 than 2.28 cannot use those wheels. The observed musllinux wheel is x86_64
 only.</li>
-<li>Node <code>0.10.1</code> ships x86_64 glibc and musl binaries, plus an arm64 glibc
-binary. It does not ship arm64 musl.</li>
-<li>CLI <code>0.13.0</code> ships glibc Linux x86_64 and arm64 archives. No musl CLI archive
+<li>Node <code>0.16.1</code> ships glibc x86_64 and arm64 binaries and a musl x86_64 binary;
+there is no musl arm64 binary.</li>
+<li>CLI <code>0.16.1</code> ships glibc Linux x86_64 and arm64 archives. No musl CLI archive
 is recorded in the shipped inventory.</li>
 <li>A source build is a separate claim. It may work on additional targets when
 the required compiler, linker, libc headers, Rust dependencies, and system
@@ -242,7 +217,7 @@ x86_64 Alpine-style image, while its glibc wheels require glibc 2.28 or newer.</
 <p>This x86_64 example deliberately requires a prebuilt musllinux wheel instead of
 silently falling back to an undocumented source build:</p>
 <pre><code class="language-dockerfile">FROM --platform=linux/amd64 python:3.12-alpine
-RUN python -m pip install --only-binary=:all: "jacs==0.13.0"
+RUN python -m pip install --only-binary=:all: "jacs==0.16.1"
 ENV JACS_KEYCHAIN_BACKEND=disabled
 WORKDIR /app
 COPY . /app
@@ -252,13 +227,13 @@ CMD ["python", "main.py"]
 runtime-smoke lanes in the recorded matrix. Treat them as unverified. For
 Lambda or another native serverless runtime, build and test a layer against
 the exact runtime image and architecture; do not assume a generic Linux
-artifact is ABI-compatible. Browser-only runtimes require the WASM package,
-which was not published at the observation date.</p>
+artifact is ABI-compatible. Browser-only runtimes require the published <code>@hai.ai/jacs-wasm</code> package.</p>
 <p>For headless native environments, set <code>JACS_KEYCHAIN_BACKEND=disabled</code> and
 supply key passwords through the deployment platform's secret mechanism. Do
 not bake passwords or private keys into an image.</p>
 <h2 id="browserwasm-capability-limits"><a class="header" href="#browserwasm-capability-limits">Browser/WASM capability limits</a></h2>
-<p>The source-built WASM surface can create both Ed25519 and <code>pq2025</code> identities,
+<p>The WASM surface defaults to <code>pq2025</code> identities, with explicit Ed25519 and
+ES256 compatibility, and can
 sign and verify JSON, and use encrypted browser persistence. It does not expose
 native filesystem storage, DNS resolution, MCP, or the native CLI. Browser
 WebAssembly memory is JavaScript-visible; source compatibility is not a claim
@@ -272,13 +247,13 @@ cd JACS
 
 # Python development build
 python -m pip install maturin
-(cd jacspy &amp;&amp; maturin develop --release)
+make build-jacspy
 
 # Node development build
-(cd jacsnpm &amp;&amp; npm ci &amp;&amp; npm run build)
+make build-jacsnpm
 
 # Go native library + module
-make -C jacsgo build
+make build-jacsgo
 
 # Browser package
 make build-wasm

@@ -183,8 +183,8 @@ canonical wire label <code>ring-Ed25519</code>; the requested label, generated k
 persisted configuration, and emitted signature algorithm always agree.
 <code>ring-Ed25519</code> remains accepted as a legacy input alias. ES256 is an ecosystem
 compatibility key, never a native <code>jacsSignature</code> algorithm.</p>
-<p>All key rotations currently resolve to <code>pq2025</code>, so rotation is also the
-supported Ed25519-to-post-quantum migration path — see
+<p>Native rotation preserves the current algorithm unless an Ed25519 identity
+explicitly upgrades to <code>pq2025</code>; PQ-to-Ed25519 downgrade is rejected. See
 <a href="key-rotation.html">Key Rotation</a>.</p>
 <h2 id="supported-algorithms"><a class="header" href="#supported-algorithms">Supported Algorithms</a></h2>
 <div class="table-wrapper"><table><thead><tr><th>Algorithm</th><th>Config Value</th><th>Public Key</th><th>Signature</th><th>Status</th></tr></thead><tbody>
@@ -225,7 +225,7 @@ client = JacsClient.quickstart(
     algorithm="pq2025",
 )
 </code></pre>
-<pre><code class="language-typescript">import { JacsClient } from "@hai.ai/jacs";
+<pre><code class="language-typescript">import { JacsClient } from "@hai.ai/jacs/client";
 const client = await JacsClient.quickstart({
   name: "algo-agent",
   domain: "algo.example.com",
@@ -234,7 +234,9 @@ const client = await JacsClient.quickstart({
 </code></pre>
 <h2 id="current-limitations"><a class="header" href="#current-limitations">Current Limitations</a></h2>
 <ul>
-<li>Each agent uses one algorithm, chosen at creation time. You cannot change an agent's algorithm after creation.</li>
+<li><strong>RSA is removed and rejected.</strong> JACS does not support RSA key creation, signing, verification, key loading, key rotation, A2A JWK/JWS, W3C DID proofs, or WebAuthn human-approval credentials. External transport/infrastructure boundaries where third-party servers or public DNSSEC roots still use RSA (HTTPS/TLS web clients, public DNSSEC validation, upstream WebAuthn crate linkage, and the held SurrealDB adapter) are kept only for external interoperability and are marked for deprecation.</li>
+<li>Each active native key has one algorithm. Changing it requires an authorized
+key rotation; editing the config does not convert an existing key.</li>
 <li>Algorithm negotiation between agents is planned but not yet implemented.</li>
 <li>Use <code>pq2025</code> for ML-DSA-87 post-quantum signatures and verification hints.</li>
 </ul>

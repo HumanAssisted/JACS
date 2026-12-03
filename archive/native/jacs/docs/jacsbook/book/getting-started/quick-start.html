@@ -176,60 +176,41 @@
                     <main>
                         <h1 id="quick-start-guide"><a class="header" href="#quick-start-guide">Quick Start Guide</a></h1>
 <p>Get a persistent agent identity, sign data, and verify it.</p>
-<h2 id="let-your-agent-sign-documents-with-mcp"><a class="header" href="#let-your-agent-sign-documents-with-mcp">Let your agent sign documents with MCP</a></h2>
-<p>The unified <code>jacs</code> binary includes a stdio-only MCP server. After installing
-it and creating an identity with the <a href="#cli">CLI setup</a>, or selecting an
-existing signed config, explicitly enable local signing:</p>
-<pre><code class="language-bash">jacs mcp --profile local-sign --config /absolute/path/to/jacs.config.json
+<h2 id="start-with-mcp"><a class="header" href="#start-with-mcp">Start with MCP</a></h2>
+<p>Install the portable CLI and start its default verification-only MCP server:</p>
+<pre><code class="language-bash">cargo install jacs-cli --locked
+jacs mcp
 </code></pre>
-<p>Configure your MCP client with the same arguments:</p>
 <pre><code class="language-json">{
   "mcpServers": {
-    "jacs": {
-      "command": "jacs",
-      "args": ["mcp", "--profile", "local-sign", "--config", "/absolute/path/to/jacs.config.json"]
-    }
+    "jacs": { "command": "jacs", "args": ["mcp"] }
   }
 }
 </code></pre>
-<p>Local signing uses the selected config's persistent encrypted keys and its
-<a href="#password-bootstrap">keychain or password source</a>. It grants agent signing
-authority; a signature does not establish a person's approval of the content.
-Key and trust administration are not enabled by this profile.</p>
-<p>To verify documents without creating an identity or unlocking private keys,
-use the default verification-only configuration instead:</p>
-<pre><code class="language-json">{
-  "mcpServers": {
-    "jacs": {
-      "command": "jacs",
-      "args": ["mcp"]
-    }
-  }
-}
+<p>Verification requires independently trusted public evidence. A valid signature
+proves integrity under that key; your application decides identity and authority.</p>
+<h2 id="portable-cli"><a class="header" href="#portable-cli">Portable CLI</a></h2>
+<p>Create an encrypted identity, sign JSON and verify with the exported public identity:</p>
+<pre><code class="language-bash">mkdir -m 700 .jacs
+jacs create --output .jacs/agent.json &gt; public-identity.json
+printf '%s' '{"message":"hello"}' | jacs sign --agent .jacs/agent.json --input - &gt; signed.json
+jacs verify --public-identity public-identity.json --input signed.json
 </code></pre>
-<p>The default <code>verify-only</code> profile stays verification-only when a config or
-password is available; selecting <code>local-sign</code> is explicit. Set
-<code>JACS_MCP_BASE_DIR</code> only when you intend to add scoped text/image
-file tools to <code>local-sign</code>; no content directory is granted implicitly. See the
-<a href="../integrations/mcp.html#1-ready-made-server-jacs-mcp">canonical MCP guide</a> for
-file scope, overwrite behavior and the actual tool inventory.</p>
-<h2 id="cli"><a class="header" href="#cli">CLI</a></h2>
-<p>Install the unified CLI/MCP binary:</p>
-<pre><code class="language-bash">cargo install jacs-cli
+<p>The terminal prompts for the password. For an MCP client that can provide the
+host's configured secret source, explicitly enable signing with
+<code>jacs mcp --profile local-sign --agent /absolute/path/to/.jacs/agent.json</code>.
+Use the same arguments in its <code>mcpServers</code> configuration. See the
+<a href="https://humanassisted.github.io/JACS/mcp-quickstart.html">current MCP guide</a>
+for secret handling and the available tools.</p>
+<p>The remaining native examples use a separate installation:</p>
+<pre><code class="language-bash">cargo install jacs-cli-compat --locked
+jacs-compat quickstart --name my-agent --domain my-agent.example.com
 </code></pre>
-<p>Create or load an agent, then sign and verify a JSON file:</p>
-<pre><code class="language-bash">export JACS_PRIVATE_KEY_PASSWORD='use-a-strong-password'
-
-jacs quickstart --name my-agent --domain my-agent.example.com
-jacs document create -f mydata.json --output signed-document.json
-jacs verify jacs_data/signed-document.json
-</code></pre>
-<p>Homebrew is also supported:</p>
-<pre><code class="language-bash">brew tap HumanAssisted/homebrew-jacs
-brew install jacs
-</code></pre>
+<p>This creates <code>jacs.config.json</code> and persistent native keys for direct libraries
+and extended text/image commands. The native MCP profiles use <code>jacs-compat mcp</code>;
+see <a href="https://humanassisted.github.io/JACS/native-mcp.html">extended profiles</a>.</p>
 <h2 id="python"><a class="header" href="#python">Python</a></h2>
-<pre><code class="language-bash">pip install jacs
+<pre><code class="language-bash">python -m pip install jacs==0.16.1
 </code></pre>
 <pre><code class="language-python">import jacs.simple as jacs
 
@@ -240,15 +221,15 @@ print(f"Valid: {result.valid}, Signer: {result.signer_id}")
 </code></pre>
 <h2 id="nodejs"><a class="header" href="#nodejs">Node.js</a></h2>
 <blockquote>
-<p><strong>Registry status (observed 2026-07-11):</strong> npm serves
-<code>@hai.ai/jacs@0.10.1</code>, while these pages describe source <code>0.11.4</code>. The
-registry package does not expose every method shown here. Pin the version and
-inspect its exports; use a source build only when that is an explicit
-deployment choice.</p>
+<p><strong>Source and published packages:</strong> Version 0.16.1 has a recorded
+<a href="https://github.com/HumanAssisted/JACS/blob/main/docs/release-status.md">release inventory</a>.
+Version 0.16.0 is the first release whose source includes the native PQ DID/JWK and Agent
+Card behavior. See the
+<a href="https://github.com/HumanAssisted/JACS/blob/main/docs/identity-standards.md">identity integration guide</a>.</p>
 </blockquote>
-<pre><code class="language-bash">npm install @hai.ai/jacs
+<pre><code class="language-bash">npm install --save-exact @hai.ai/jacs@0.16.1
 </code></pre>
-<pre><code class="language-javascript">const jacs = require('@hai.ai/jacs/simple');
+<pre><code class="language-javascript">import * as jacs from '@hai.ai/jacs/simple';
 
 await jacs.quickstart({
   name: 'my-agent',
@@ -260,36 +241,30 @@ const result = await jacs.verify(signed.raw);
 console.log(`Valid: ${result.valid}, Signer: ${result.signerId}`);
 </code></pre>
 <h2 id="sign-markdown-or-text"><a class="header" href="#sign-markdown-or-text">Sign Markdown or text</a></h2>
-<pre><code class="language-bash">jacs sign-text README.md
-jacs verify-text README.md
-jacs verify-text --strict README.md
+<pre><code class="language-bash">jacs-compat sign-text README.md
+jacs-compat verify-text README.md
+jacs-compat verify-text --strict README.md
 </code></pre>
 <p><code>sign-text</code> appends a <code>-----BEGIN JACS SIGNATURE-----</code> block at the end of the file. The original content remains readable and can be counter-signed by another agent.</p>
 <p>See <a href="../guides/inline-text-signing.html">Inline Text Signatures</a> for multi-signer flows, strict mode, and <code>--key-dir</code>.</p>
 <h2 id="sign-images"><a class="header" href="#sign-images">Sign images</a></h2>
-<pre><code class="language-bash">jacs sign-image photo.png --out signed.png
-jacs verify-image signed.png
-jacs extract-media-signature signed.png
+<pre><code class="language-bash">jacs-compat sign-image photo.png --out signed.png
+jacs-compat verify-image signed.png
+jacs-compat extract-media-signature signed.png
 </code></pre>
 <p>JACS embeds the signature in PNG, JPEG, or WebP metadata. See <a href="../guides/media-signing.html">Image and Media Signatures</a> for overwrite policy, robust mode, and verification details.</p>
-<h2 id="password-bootstrap"><a class="header" href="#password-bootstrap">Password bootstrap</a></h2>
-<p>The Rust CLI needs a password source before it can sign:</p>
-<pre><code class="language-bash"># CI/server
-export JACS_PRIVATE_KEY_PASSWORD='use-a-strong-password'
-
-# Developer workstation
-jacs keychain set --agent-id &lt;YOUR_AGENT_UUID&gt;
-
-# File-based secret
-export JACS_PASSWORD_FILE=/secure/path/jacs-password.txt
-</code></pre>
-<p>If both <code>JACS_PRIVATE_KEY_PASSWORD</code> and <code>JACS_PASSWORD_FILE</code> are set, the CLI fails fast to avoid ambiguity. The OS keychain is only consulted when neither environment source is set.</p>
-<p>Python and Node quickstart can auto-generate a secure password if <code>JACS_PRIVATE_KEY_PASSWORD</code> is unset. In production, set <code>JACS_PRIVATE_KEY_PASSWORD</code> explicitly.</p>
+<h2 id="native-password-bootstrap"><a class="header" href="#native-password-bootstrap">Native password bootstrap</a></h2>
+<p>Choose one explicit password source for <code>jacs-compat</code>: the host-provided
+<code>JACS_PRIVATE_KEY_PASSWORD</code>, or <code>JACS_PASSWORD_FILE</code> pointing to a protected
+secret file. Setting both is an error. When neither is set, the native CLI can
+use the OS keychain; see <a href="../reference/cli-commands.html#jacs-compat-keychain">password and keychain setup</a>.</p>
+<p>Python and Node quickstart can generate a password in-process. Retain it through
+your host secret source for later processes; see the language quickstart guide.</p>
 <h2 id="algorithm"><a class="header" href="#algorithm">Algorithm</a></h2>
 <p>The default signing algorithm is <code>pq2025</code> (ML-DSA-87 / FIPS-204). Use the
 user-facing <code>ed25519</code> choice if you need a smaller classical signature. JACS
 stores and emits the canonical Ed25519 wire label as <code>ring-Ed25519</code>:</p>
-<pre><code class="language-bash">jacs quickstart --name my-agent --domain my-agent.example.com --algorithm ed25519
+<pre><code class="language-bash">jacs-compat quickstart --name my-agent --domain my-agent.example.com --algorithm ed25519
 </code></pre>
 <h2 id="next-steps"><a class="header" href="#next-steps">Next steps</a></h2>
 <ul>

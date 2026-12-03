@@ -175,101 +175,18 @@
                 <div id="content" class="content">
                     <main>
                         <h1 id="integration-examples"><a class="header" href="#integration-examples">Integration Examples</a></h1>
-<p>This page is now a curated index of examples that still line up with the current APIs. The old monolithic example chapter mixed outdated agent APIs with supported workflows.</p>
-<h2 id="mcp"><a class="header" href="#mcp">MCP</a></h2>
-<ul>
-<li><code>jacs mcp</code>
-<ul>
-<li>Best starting point for the full Rust MCP server</li>
-</ul>
-</li>
-<li><code>jacspy/examples/mcp/server.py</code>
-<ul>
-<li>Python FastMCP server wrapped with <code>JACSMCPServer</code></li>
-</ul>
-</li>
-<li><code>jacspy/examples/mcp/client.py</code>
-<ul>
-<li>Python FastMCP client wrapped with <code>JACSMCPClient</code></li>
-</ul>
-</li>
-<li><code>jacsnpm/examples/mcp.stdio.server.js</code>
-<ul>
-<li>Node stdio server with <code>createJACSTransportProxy()</code></li>
-</ul>
-</li>
-<li><code>jacsnpm/examples/mcp.stdio.client.js</code>
-<ul>
-<li>Node stdio client with signed transport</li>
-</ul>
-</li>
-</ul>
-<h2 id="langchain--langgraph"><a class="header" href="#langchain--langgraph">LangChain / LangGraph</a></h2>
-<ul>
-<li><code>jacspy/examples/langchain/signing_callback.py</code>
-<ul>
-<li>Best current Python example for signed LangGraph tool execution</li>
-</ul>
-</li>
-<li><code>jacsnpm/examples/langchain/basic-agent.ts</code>
-<ul>
-<li>Node LangChain.js agent using JACS tools</li>
-</ul>
-</li>
-<li><code>jacsnpm/examples/langchain/signing-callback.ts</code>
-<ul>
-<li>Node auto-signing pattern for LangGraph-style flows</li>
-</ul>
-</li>
-</ul>
-<h2 id="a2a"><a class="header" href="#a2a">A2A</a></h2>
-<ul>
-<li><code>jacspy/tests/test_a2a_server.py</code>
-<ul>
-<li>Best current Python reference for generated <code>.well-known</code> routes</li>
-</ul>
-</li>
-<li><code>jacsnpm/src/a2a-server.js</code>
-<ul>
-<li>Node Express A2A discovery middleware</li>
-</ul>
-</li>
-<li><code>jacsnpm/examples/a2a-agent-example.js</code>
-<ul>
-<li>Node A2A card and artifact demo</li>
-</ul>
-</li>
-<li><code>jacs/tests/a2a_cross_language_tests.rs</code>
-<ul>
-<li>Cross-language behavior reference for signing and verification</li>
-</ul>
-</li>
-</ul>
-<h2 id="http--app-middleware"><a class="header" href="#http--app-middleware">HTTP / App Middleware</a></h2>
-<ul>
-<li><code>jacspy/examples/http/server.py</code>
-<ul>
-<li>FastAPI app with <code>JacsMiddleware</code></li>
-</ul>
-</li>
-<li><code>jacspy/examples/http/client.py</code>
-<ul>
-<li>Python client consuming signed responses</li>
-</ul>
-</li>
-<li><code>jacsnpm/examples/expressmiddleware.js</code>
-<ul>
-<li>Express middleware example</li>
-</ul>
-</li>
-</ul>
-<h2 id="rule-of-thumb"><a class="header" href="#rule-of-thumb">Rule Of Thumb</a></h2>
-<p>If an example and a higher-level prose page disagree, trust:</p>
-<ol>
-<li>the current binding README</li>
-<li>the current tests</li>
-<li>the example that imports the API you intend to use today</li>
-</ol>
+<p>Choose a maintained guide for the integration you need. Each guide identifies its supported surface and trust requirements.</p>
+<div class="table-wrapper"><table><thead><tr><th>Integration</th><th>Walkthrough</th></tr></thead><tbody>
+<tr><td>Standard MCP clients</td><td><a href="https://humanassisted.github.io/JACS/mcp-quickstart.html">Portable MCP setup</a> and <a href="../integrations/mcp.html">extended profiles</a></td></tr>
+<tr><td>Signed MCP transport</td><td><a href="../nodejs/mcp.html">Node.js</a> or <a href="../python/mcp.html">Python</a>; matching wrappers and peer trust are required at both ends</td></tr>
+<tr><td>A2A discovery and messaging</td><td><a href="https://humanassisted.github.io/JACS/a2a.html">A2A how-to</a> and <a href="https://github.com/HumanAssisted/JACS/tree/main/archive/native/examples/a2a_v1_sdk">official SDK examples</a></td></tr>
+<tr><td>W3C DID export and request proofs</td><td><a href="https://humanassisted.github.io/JACS/w3c-did.html">W3C DID how-to</a></td></tr>
+<tr><td>HTTP request authentication</td><td><a href="../nodejs/http.html">Node.js HTTP protocol</a>; bind method, URL, body and audience, then authorize independently</td></tr>
+<tr><td>Document middleware</td><td><a href="../nodejs/express.html">Express</a>, <a href="../nodejs/koa.html">Koa</a>, <a href="../python/adapters.html">FastAPI</a>; document verification is not route authorization</td></tr>
+<tr><td>LangChain / LangGraph</td><td><a href="../nodejs/langchain.html">Node.js</a> and <a href="../python/adapters.html">Python adapters</a></td></tr>
+</tbody></table>
+</div>
+<p>Source examples and tests describe this checkout. Consult the <a href="https://github.com/HumanAssisted/JACS/blob/main/docs/release-status.md">release inventory</a> before relying on an API from an installed package.</p>
 
                     </main>
 

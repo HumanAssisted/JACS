@@ -50,7 +50,7 @@ There is also a public and private key created in the directory set with `jacs_k
       "jacsVersionDate",
       "name"
     ],
-    "publicKeyHash": "8878ef8b8eae9420475f692f75bce9b6a0512c4d91e4674ae21330394539c5e6",
+    "publicKeyHash": "d7c385dec55a072476b6331058ea96efd1e13eac20fa637b62f2de2522fcab6f",
     "signature": "base64-ed25519-signature",
     "signingAlgorithm": "ring-Ed25519",
     "signatureContentVersion": "jacs-signature-v2"

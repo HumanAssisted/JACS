@@ -179,7 +179,7 @@
 <p><strong><code>pq2025</code> (ML-DSA-87 / FIPS-204) is the native default.</strong> Explicit
 <code>ed25519</code> selection creates genuine Ed25519 keys and emits the canonical
 <code>ring-Ed25519</code> wire label; JACS never silently substitutes one supported
-algorithm for another. Every key rotation currently resolves to <code>pq2025</code>.
+algorithm for another. Native rotation preserves the current algorithm unless explicitly upgraded.
 ES256 exists in JACS only as an ecosystem
 compatibility key for targeted exports; it is never a native
 <code>jacsSignature</code> algorithm. See the
@@ -282,7 +282,7 @@ out of scope in P2.</p>
   "jacs_agent_key_algorithm": "pq2025"
 }
 </code></pre>
-<p>Native signing defaults to <code>pq2025</code>; explicitly selected Ed25519 agents remain Ed25519 until rotation.</p>
+<p>Native signing defaults to <code>pq2025</code>; explicitly selected Ed25519 agents remain Ed25519 until an explicit algorithm upgrade.</p>
 <p><strong>Legal/Financial Documents</strong>:</p>
 <pre><code class="language-json">{
   "jacs_agent_key_algorithm": "pq2025"
@@ -334,7 +334,7 @@ jacs_keys/
 <ul>
 <li>Document content hashing (<code>jacsSha256</code>)</li>
 <li>Public key fingerprints (<code>publicKeyHash</code>)</li>
-<li>Agreement content locking (<code>jacsAgreementHash</code>)</li>
+<li>Legacy agreement payload hashing (<code>jacsAgreementHash</code>), without authenticated consent policy</li>
 </ul>
 <pre><code class="language-json">{
   "jacsSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -342,14 +342,12 @@ jacs_keys/
 </code></pre>
 <h2 id="algorithm-migration"><a class="header" href="#algorithm-migration">Algorithm Migration</a></h2>
 <p><strong>Key rotation is the designated Ed25519 → <code>pq2025</code> migration path.</strong>
-Every rotation resolves to <code>pq2025</code> — with or without an explicit
-algorithm argument — so an Ed25519 agent becomes PQ-rooted
-the first time it rotates. Requesting any other rotation target is a
-typed error.</p>
+Rotation without an override preserves the current algorithm. Explicit
+Ed25519-to-<code>pq2025</code> upgrades are supported; PQ-to-Ed25519 downgrades are rejected.</p>
 <ol>
 <li>
 <p><strong>Rotate Keys</strong></p>
-<pre><code class="language-bash">jacs agent rotate-keys
+<pre><code class="language-bash">jacs-compat agent rotate-keys --algorithm pq2025
 </code></pre>
 </li>
 <li>
@@ -357,7 +355,7 @@ typed error.</p>
 <p>The ES256 compatibility key binding is signed by the native root, so
 rotation supersedes it. Ecosystem exports fail with a "re-issue"
 error until a new binding is signed by the current native root:</p>
-<pre><code class="language-bash">jacs agent issue-compat-binding
+<pre><code class="language-bash">jacs-compat agent issue-compat-binding
 </code></pre>
 </li>
 <li>
@@ -401,7 +399,7 @@ error until a new binding is signed by the current native root:</p>
 <ul>
 <li><a href="security.html">Security Model</a> - Overall security architecture</li>
 <li><a href="../schemas/configuration.html">Configuration</a> - Algorithm configuration</li>
-<li><a href="../dns.html">DNS Verification</a> - Public key fingerprint verification</li>
+<li><a href="../rust/dns.html">DNS Verification</a> - Public key fingerprint verification</li>
 </ul>
 
                     </main>

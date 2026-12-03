@@ -75,7 +75,8 @@ and the [request-proof reference](native/integrations/did.html#jacs-specific-req
 Explicit ES256 compatibility uses a persisted key and a scoped binding signed
 by the native root. A peer without ML-DSA support needs that deliberate
 integration; an error never triggers a downgrade. Current VC/Data Integrity
-exports retain the ES256 path. An AKP JWK is not a claim of a finalized
+exports retain the ES256 path. RSA keys and verification methods are not
+supported in JACS DID documents or request proofs. An AKP JWK is not a claim of a finalized
 ML-DSA-87 Data Integrity cryptosuite.
 
 Next: [A2A discovery](a2a.md), [native DID reference](native/integrations/did.html)
