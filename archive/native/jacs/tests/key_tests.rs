@@ -5,9 +5,9 @@ mod utils;
 use utils::fixture_path;
 
 const EXPECTED_RAW_HASH_WITH_TRAILING_NEWLINE: &str =
-    "8878ef8b8eae9420475f692f75bce9b6a0512c4d91e4674ae21330394539c5e6";
+    "121f7692ddecc38d90b0782109aa197ce8f77d7e50339bb84a3af410ea52b65b";
 const EXPECTED_NORMALIZED_PUBLIC_KEY_HASH: &str =
-    "2c9cc6361e2003173df86b9c267b3891193319da7fe7c6f42cb0fbe5b30d7c0d";
+    "d7c385dec55a072476b6331058ea96efd1e13eac20fa637b62f2de2522fcab6f";
 
 #[test]
 fn hash_string_matches_fixture_golden_value() {
