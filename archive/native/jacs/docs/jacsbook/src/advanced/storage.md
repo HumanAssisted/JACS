@@ -110,7 +110,7 @@ Several richer database backends now live outside the JACS core crate:
 - `jacs-postgresql`
 - `jacs-duckdb`
 - `jacs-redb`
-- `jacs-surrealdb`
+- `jacs-surrealdb` (**Held / DEPRECATED** — held from publication due to upstream transitive `jsonwebtoken 10.4.0 → rsa 0.9.10` WASM dependency; prefer `rusqlite`, `jacs-postgresql`, `jacs-duckdb`, or `jacs-redb`)
 
 These crates implement the same storage/search traits in their own packages. They are not built-in `jacs_default_storage` values for the core crate.
 

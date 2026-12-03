@@ -74,7 +74,7 @@ PQ2025 uses ML-DSA-87, the FIPS-204 post-quantum signature algorithm currently s
 - **Speed**: Moderate (slower than Ed25519)
 - **Key Size**: 2,592-byte public keys
 - **Signature Size**: 4,627 bytes
-- **Security Level**: NIST Level 3 (quantum-resistant)
+- **Security Level**: NIST Category 5 (quantum-resistant, CNSA 2.0)
 
 ### Configuration
 
@@ -159,7 +159,12 @@ Use `pq2025` where cross-organization retention or compliance expectations favor
   "jacs_agent_key_algorithm": "pq2025"
 }
 ```
-Belt-and-suspenders approach for maximum protection.
+Pure ML-DSA-87 (FIPS-204, NIST Category 5) for CNSA 2.0–aligned post-quantum protection; pair with optional FIPS-205 SLH-DSA cold identity roots in `jacs-core` when hash-based root resilience is also required.
+
+## RSA Status and DEPRECATED External Boundaries
+
+- **JACS keys and signatures (Removed):** RSA is prohibited and rejected across all JACS signing, verification, key loading/caching, key rotation, A2A JWK/JWS, W3C `did:wba` proofs, and WebAuthn human-approval ceremonies.
+- **External interoperability boundaries (DEPRECATED):** Outbound HTTPS/TLS web clients (`rustls-webpki`), public DNSSEC root trust anchors (`KSK 20326`/`38696` via `hickory-resolver` `dnssec-ring`), upstream `webauthn-rs`/`crypto-glue` crate linkage (RSA passkeys rejected at runtime), and the held `jacs-surrealdb` adapter remain only for external ecosystem compatibility so existing web clients and strict DNSSEC validation do not break. These external boundaries are explicitly marked **DEPRECATED** and tracked in [PQ_CRYPTO_MIGRATION.md](https://github.com/HumanAssisted/JACS/blob/main/docs/PQ_CRYPTO_MIGRATION.md).
 
 ## Key Generation
 

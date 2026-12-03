@@ -83,7 +83,7 @@ const client = await JacsClient.quickstart({
 
 ## Current Limitations
 
-- **RSA is removed and rejected.** JACS does not support RSA key creation, signing, verification, key loading, key rotation, A2A JWK/JWS, W3C DID proofs, or WebAuthn human-approval credentials. External transport/infrastructure boundaries where third-party servers or public DNSSEC roots still use RSA (HTTPS/TLS web clients, public DNSSEC validation, upstream WebAuthn crate linkage, and the held SurrealDB adapter) are kept only for external interoperability and are marked for deprecation.
+- **RSA is removed from JACS; external compatibility boundaries are DEPRECATED.** JACS rejects RSA across key creation, signing, verification, key loading, key rotation, A2A JWK/JWS, W3C DID proofs, and WebAuthn human-approval credentials. External transport and infrastructure boundaries where third-party servers or public DNSSEC roots still rely on RSA (outbound HTTPS/TLS web clients, public DNSSEC root validation, upstream WebAuthn crate linkage, and the held SurrealDB adapter) are retained only for external interoperability and are explicitly marked **DEPRECATED** in [PQ_CRYPTO_MIGRATION.md](https://github.com/HumanAssisted/JACS/blob/main/docs/PQ_CRYPTO_MIGRATION.md).
 - Each active native key has one algorithm. Changing it requires an authorized
   key rotation; editing the config does not convert an existing key.
 - Algorithm negotiation between agents is planned but not yet implemented.

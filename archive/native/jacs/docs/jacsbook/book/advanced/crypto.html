@@ -232,7 +232,7 @@ assert json.loads(signed["raw"])["jacsSignature"]["signingAlgorithm"] == "ring-E
 <li><strong>Speed</strong>: Moderate (slower than Ed25519)</li>
 <li><strong>Key Size</strong>: 2,592-byte public keys</li>
 <li><strong>Signature Size</strong>: 4,627 bytes</li>
-<li><strong>Security Level</strong>: NIST Level 3 (quantum-resistant)</li>
+<li><strong>Security Level</strong>: NIST Category 5 (quantum-resistant, CNSA 2.0)</li>
 </ul>
 <h3 id="configuration-1"><a class="header" href="#configuration-1">Configuration</a></h3>
 <pre><code class="language-json">{
@@ -300,7 +300,12 @@ out of scope in P2.</p>
   "jacs_agent_key_algorithm": "pq2025"
 }
 </code></pre>
-<p>Belt-and-suspenders approach for maximum protection.</p>
+<p>Pure ML-DSA-87 (FIPS-204, NIST Category 5) for CNSA 2.0–aligned post-quantum protection; pair with optional FIPS-205 SLH-DSA cold identity roots in <code>jacs-core</code> when hash-based root resilience is also required.</p>
+<h2 id="rsa-status-and-deprecated-external-boundaries"><a class="header" href="#rsa-status-and-deprecated-external-boundaries">RSA Status and DEPRECATED External Boundaries</a></h2>
+<ul>
+<li><strong>JACS keys and signatures (Removed):</strong> RSA is prohibited and rejected across all JACS signing, verification, key loading/caching, key rotation, A2A JWK/JWS, W3C <code>did:wba</code> proofs, and WebAuthn human-approval ceremonies.</li>
+<li><strong>External interoperability boundaries (DEPRECATED):</strong> Outbound HTTPS/TLS web clients (<code>rustls-webpki</code>), public DNSSEC root trust anchors (<code>KSK 20326</code>/<code>38696</code> via <code>hickory-resolver</code> <code>dnssec-ring</code>), upstream <code>webauthn-rs</code>/<code>crypto-glue</code> crate linkage (RSA passkeys rejected at runtime), and the held <code>jacs-surrealdb</code> adapter remain only for external ecosystem compatibility so existing web clients and strict DNSSEC validation do not break. These external boundaries are explicitly marked <strong>DEPRECATED</strong> and tracked in <a href="https://github.com/HumanAssisted/JACS/blob/main/docs/PQ_CRYPTO_MIGRATION.md">PQ_CRYPTO_MIGRATION.md</a>.</li>
+</ul>
 <h2 id="key-generation"><a class="header" href="#key-generation">Key Generation</a></h2>
 <p>Keys are generated automatically when creating an agent:</p>
 <pre><code class="language-bash"># Directory structure after agent creation

@@ -256,7 +256,7 @@ export AWS_REGION="us-west-2"
 <li><code>jacs-postgresql</code></li>
 <li><code>jacs-duckdb</code></li>
 <li><code>jacs-redb</code></li>
-<li><code>jacs-surrealdb</code></li>
+<li><code>jacs-surrealdb</code> (<strong>Held / DEPRECATED</strong> — held from publication due to upstream transitive <code>jsonwebtoken 10.4.0 → rsa 0.9.10</code> WASM dependency; prefer <code>rusqlite</code>, <code>jacs-postgresql</code>, <code>jacs-duckdb</code>, or <code>jacs-redb</code>)</li>
 </ul>
 <p>These crates implement the same storage/search traits in their own packages. They are not built-in <code>jacs_default_storage</code> values for the core crate.</p>
 <h2 id="choosing-a-backend"><a class="header" href="#choosing-a-backend">Choosing a Backend</a></h2>

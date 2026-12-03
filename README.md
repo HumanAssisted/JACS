@@ -5,9 +5,9 @@ messages, artifacts and identity updates. New identities use `pq2025`
 (ML-DSA-87); classical algorithms (`ed25519`, explicit `es256` compatibility)
 require an explicit choice, with no automatic fallback. RSA keys and signatures
 are not supported anywhere in JACS; remaining external compatibility boundaries
-(such as Web PKI TLS certificates and public DNSSEC roots) are documented and
-marked for deprecation in [SECURITY.md](SECURITY.md) and
-[docs/PQ_CRYPTO_MIGRATION.md](docs/PQ_CRYPTO_MIGRATION.md). Keep the same key
+(such as Web PKI TLS certificates and public DNSSEC root anchors) remain intact
+for interoperability and are marked **DEPRECATED** in [SECURITY.md](SECURITY.md)
+and [docs/PQ_CRYPTO_MIGRATION.md](docs/PQ_CRYPTO_MIGRATION.md). Keep the same key
 across sessions; rotate it deliberately with a signed identity transition.
 
 **Start with MCP.** For direct service integration, jump to

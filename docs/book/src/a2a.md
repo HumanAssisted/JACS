@@ -47,8 +47,8 @@ origin must match the service clients use. A classical peer requires explicit
 `--a2a-algorithm ES256` and the scoped compatibility binding (a sixth document).
 Selecting an Ed25519 root alone does not enable ES256 card signing. RSA is not
 supported for Agent Card signing, JWKS keys, or JACS artifacts; external HTTPS
-web-client TLS compatibility with RSA server certificates is marked for
-deprecation (see `docs/PQ_CRYPTO_MIGRATION.md`).
+web-client TLS compatibility with RSA server certificates is marked **DEPRECATED**
+(see [PQ crypto migration](https://github.com/HumanAssisted/JACS/blob/main/docs/PQ_CRYPTO_MIGRATION.md)).
 
 ## Export an A2A 1.0 card
 

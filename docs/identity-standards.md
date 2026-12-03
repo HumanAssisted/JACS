@@ -179,5 +179,6 @@ A2A, JWK/JWKS, and `did:wba` interfaces do not support RSA keys (`kty: "RSA"`,
 `n`/`e` JWK members, and RSA JWS algorithms are rejected). PQ signatures alone
 do not make DID resolution, TLS, or an entire A2A deployment post-quantum
 secure; external HTTPS/TLS web-client and public DNSSEC compatibility
-boundaries where upstream ecosystems still negotiate RSA are tracked and marked
-for deprecation in [PQ_CRYPTO_MIGRATION.md](PQ_CRYPTO_MIGRATION.md).
+boundaries where upstream ecosystems still negotiate RSA remain intact for
+interoperability and are marked **DEPRECATED** in
+[PQ_CRYPTO_MIGRATION.md](PQ_CRYPTO_MIGRATION.md).

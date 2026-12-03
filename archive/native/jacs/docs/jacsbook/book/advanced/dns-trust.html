@@ -201,7 +201,11 @@ has no equivalent cryptographic DNS authentication.</p>
 authorized DNS administrator from publishing a new key. Short TTLs do not fix
 that threat. Keep application identity pins, authorization and revocation
 policy separate from discovery. HTTPS and DNSSEC support also do not make the
-entire channel post-quantum secure.</p>
+entire channel post-quantum secure. Because public DNSSEC root trust anchors
+(<code>KSK 20326</code>/<code>38696</code>) still sign with <code>RSASHA256</code>, <code>hickory-resolver</code> retains
+external DNSSEC RSA verification so strict DNSSEC validation continues to work;
+this external compatibility boundary is explicitly marked <strong>DEPRECATED</strong> in the
+<a href="https://github.com/HumanAssisted/JACS/blob/main/docs/PQ_CRYPTO_MIGRATION.md">PQ migration guide</a>.</p>
 <h2 id="rotation-limits"><a class="header" href="#rotation-limits">Rotation limits</a></h2>
 <p>Agent-specific lookup selects the relevant agent's records and matches a
 candidate's raw digest. Multiple agents and overlapping keys can coexist;

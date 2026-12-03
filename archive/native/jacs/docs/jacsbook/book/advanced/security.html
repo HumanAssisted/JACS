@@ -531,6 +531,9 @@ certificate-chain validation. This setting does not describe every network
 client in the repository.</p>
 <p>Registry verification requires HTTPS (<code>JACS_REGISTRY_URL</code>, legacy alias
 <code>HAI_API_URL</code>); localhost HTTP is restricted to test/development endpoints.</p>
+<blockquote>
+<p><strong>DEPRECATED external RSA compatibility:</strong> Outbound HTTPS/TLS clients (<code>rustls-webpki</code>) continue accepting public Web PKI servers that still present RSA certificates so existing web clients do not break. This external RSA TLS compatibility is marked <strong>DEPRECATED</strong> pending Web PKI migration to non-RSA and PQ-hybrid TLS 1.3; operators should prefer TLS 1.3 with non-RSA certificates.</p>
+</blockquote>
 <h2 id="signature-timestamp-validation"><a class="header" href="#signature-timestamp-validation">Signature Timestamp Validation</a></h2>
 <p>A document's signed timestamp records the signer's claimed signing time. It is
 not an independently trusted timestamp or proof that a later request is fresh.
@@ -624,6 +627,9 @@ Agents claiming 'verified-registry' must be registered with a reachable registry
 <li>Strict mode validates DNSSEC; optional modes have different guarantees</li>
 <li>Fingerprint is compared against agent's public key</li>
 </ol>
+<blockquote>
+<p><strong>DEPRECATED external RSA compatibility:</strong> Public DNSSEC root trust anchors (<code>KSK 20326</code>/<code>38696</code>) and many public zones still sign with <code>RSASHA256</code>. Strict DNSSEC validation via <code>hickory-resolver</code> (<code>dnssec-ring</code>) remains intact and unaffected by JACS's removal of RSA document keys; external RSA DNSSEC compatibility is marked <strong>DEPRECATED</strong> pending public DNSSEC migration off RSA.</p>
+</blockquote>
 <h3 id="configuration"><a class="header" href="#configuration">Configuration</a></h3>
 <p>Select strict validation explicitly:</p>
 <pre><code class="language-bash">jacs-compat agent verify --require-strict-dns
