@@ -344,6 +344,9 @@ fn inline_body(version: InlineEmailTemplateVersion) -> &'static str {
         InlineEmailTemplateVersion::V3 => {
             "Welcome to MediationBench practice.\nhttps://example.com/practice"
         }
+        // V4 HTML is the producer's own; this fixture's is V2's shape with
+        // the V4 marker, which JACS signs by hash like any V4 design.
+        InlineEmailTemplateVersion::V4 => "A designed message.\nhttps://example.com/start",
     }
 }
 
@@ -789,10 +792,11 @@ fn unsigned_parts_sign_email_refuses_parts_it_cannot_cover() {
 // HTML-inline transport
 // ---------------------------------------------------------------------------
 
-const INLINE_VERSIONS: [InlineEmailTemplateVersion; 3] = [
+const INLINE_VERSIONS: [InlineEmailTemplateVersion; 4] = [
     InlineEmailTemplateVersion::V1,
     InlineEmailTemplateVersion::V2,
     InlineEmailTemplateVersion::V3,
+    InlineEmailTemplateVersion::V4,
 ];
 
 #[test]

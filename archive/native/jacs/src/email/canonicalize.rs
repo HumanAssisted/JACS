@@ -369,19 +369,24 @@ fn base64_decode(input: &str) -> Option<Vec<u8>> {
         .ok()
 }
 
-/// Decode Q-encoding (RFC 2047 Q).
+/// Decode Q-encoding (RFC 2047 Q). `=` takes exactly two ASCII hex digits;
+/// anything else after it, including a non-ASCII character or a sign, is kept
+/// as written.
 fn q_decode(input: &str) -> Option<Vec<u8>> {
+    fn hex_value(byte: u8) -> Option<u8> {
+        (byte as char).to_digit(16).map(|digit| digit as u8)
+    }
     let mut result = Vec::new();
     let bytes = input.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'=' && i + 2 < bytes.len() {
-            let hex = &input[i + 1..i + 3];
-            if let Ok(byte) = u8::from_str_radix(hex, 16) {
-                result.push(byte);
-                i += 3;
-                continue;
-            }
+        if bytes[i] == b'='
+            && i + 2 < bytes.len()
+            && let (Some(high), Some(low)) = (hex_value(bytes[i + 1]), hex_value(bytes[i + 2]))
+        {
+            result.push(high << 4 | low);
+            i += 3;
+            continue;
         }
         if bytes[i] == b'_' {
             result.push(b' ');
@@ -614,6 +619,28 @@ mod tests {
     fn canonicalize_header_decodes_rfc2047_subject() {
         let result = canonicalize_header("Subject", "=?UTF-8?B?Q2Fmw6k=?=").unwrap();
         assert_eq!(result, "Caf\u{00e9}");
+    }
+
+    #[test]
+    fn canonicalize_header_q_decoding_takes_only_two_ascii_hex_digits() {
+        // A non-ASCII character after `=` used to slice inside it and panic.
+        for value in [
+            "=?utf-8?q?=\u{3042}?=",
+            "=?utf-8?q?a=\u{3042}b?=",
+            "=?utf-8?q?=4\u{3042}?=",
+        ] {
+            let decoded = canonicalize_header("Subject", value).unwrap();
+            assert!(decoded.contains('\u{3042}'), "{value:?} -> {decoded:?}");
+        }
+        // A sign is not a hex digit, though `u8::from_str_radix` accepts one.
+        assert_eq!(
+            canonicalize_header("Subject", "=?utf-8?q?=+1?=").unwrap(),
+            "=+1"
+        );
+        assert_eq!(
+            canonicalize_header("Subject", "=?utf-8?q?caf=C3=a9_ok?=").unwrap(),
+            "caf\u{00e9} ok"
+        );
     }
 
     #[test]

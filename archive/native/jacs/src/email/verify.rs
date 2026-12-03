@@ -403,6 +403,15 @@ fn html_inline_presentation_equivalent(
         None => InlineEmailTemplateVersion::V1,
         Some("v2") => InlineEmailTemplateVersion::V2,
         Some("v3") => InlineEmailTemplateVersion::V3,
+        // The HTML hash itself is checked with the signed content
+        // (`verify_html_inline_email_content`); here only the marker.
+        Some("v4") => {
+            return doc.payload.body_html.is_some()
+                && parts.body_html.as_ref().is_some_and(|html| {
+                    inline_email_template_version(&String::from_utf8_lossy(&html.content))
+                        == Some(InlineEmailTemplateVersion::V4)
+                });
+        }
         _ => return false,
     };
     inline_email_presentation_matches(parts, signed_version)
@@ -418,10 +427,15 @@ fn html_inline_presentation_equivalent(
 ///
 /// This is a noncryptographic shape check, also used for ingress safety. Call
 /// `verify_signed_email` to authenticate the plaintext and version binding.
+/// V4 HTML is the producer's own, checked only against its signed hash, so it
+/// never matches here.
 pub fn inline_email_presentation_matches(
     parts: &ParsedEmailParts,
     version: InlineEmailTemplateVersion,
 ) -> bool {
+    if version == InlineEmailTemplateVersion::V4 {
+        return false;
+    }
     let (Some(text_part), Some(html_part)) = (&parts.body_plain, &parts.body_html) else {
         return false;
     };
@@ -794,6 +808,10 @@ pub fn verify_email_content(
 /// strict presentation comparison instead) before delegating to the existing
 /// content verifier. User attachments remain covered; a second logo part, a
 /// second HTML body or any other part outside the signed structure fails.
+///
+/// A V4 payload signs its HTML: the received HTML part must have the signed
+/// preimage hash and MIME headers. A missing HTML part, a missing signed hash
+/// or HTML with no preimage fails; it is never left unverifiable.
 pub fn verify_html_inline_email_content(
     doc: &JacsEmailSignatureDocument,
     parts: &ParsedEmailParts,
@@ -806,10 +824,57 @@ pub fn verify_html_inline_email_content(
     {
         parts_without_artifacts.attachments.remove(logo);
     }
+    if doc.payload.inline_template_version.as_deref()
+        == Some(InlineEmailTemplateVersion::V4.as_str())
+    {
+        return verify_inline_v4_content(doc, parts_without_artifacts);
+    }
     if doc.payload.body_html.is_none() {
         parts_without_artifacts.body_html = None;
     }
     verify_email_content(doc, &parts_without_artifacts)
+}
+
+/// V4 content: everything but the HTML as usual, then the HTML against its
+/// signed preimage entry. Any HTML failure invalidates the result and the
+/// signer's chain entry.
+fn verify_inline_v4_content(
+    doc: &JacsEmailSignatureDocument,
+    mut parts: ParsedEmailParts,
+) -> ContentVerificationResult {
+    let received = parts.body_html.take();
+    let mut without_html = doc.clone();
+    let signed = without_html.payload.body_html.take();
+    let mut result = verify_email_content(&without_html, &parts);
+
+    let current = received
+        .as_ref()
+        .and_then(super::sign::inline_signed_html_entry);
+    let matches = matches!(
+        (&signed, &current),
+        (Some(signed), Some(current))
+            if signed.content_hash == current.content_hash
+                && signed.mime_headers_hash == current.mime_headers_hash
+    );
+    result.field_results.push(FieldResult {
+        field: "body_html".to_string(),
+        status: if matches {
+            FieldStatus::Pass
+        } else {
+            FieldStatus::Fail
+        },
+        original_hash: signed.map(|entry| entry.content_hash),
+        current_hash: current.map(|entry| entry.content_hash),
+        original_value: None,
+        current_value: None,
+    });
+    if !matches {
+        result.valid = false;
+        if let Some(signer) = result.chain.first_mut() {
+            signer.valid = false;
+        }
+    }
+    result
 }
 
 /// Build the parent chain by walking parent_signature_hash links.
@@ -2421,10 +2486,17 @@ mod tests {
                 ),
             ),
             (
-                "unknown version",
+                "relabelled as the signed-HTML version",
                 original.replace(
                     r#"data-hai-template-version="v2""#,
                     r#"data-hai-template-version="v4""#,
+                ),
+            ),
+            (
+                "unknown version",
+                original.replace(
+                    r#"data-hai-template-version="v2""#,
+                    r#"data-hai-template-version="v5""#,
                 ),
             ),
             (
@@ -2731,10 +2803,17 @@ mod tests {
                 ),
             ),
             (
-                "unknown version",
+                "relabelled as the signed-HTML version",
                 original.replace(
                     r#"data-hai-template-version="v3""#,
                     r#"data-hai-template-version="v4""#,
+                ),
+            ),
+            (
+                "unknown version",
+                original.replace(
+                    r#"data-hai-template-version="v3""#,
+                    r#"data-hai-template-version="v5""#,
                 ),
             ),
             ("missing direction", original.replace(r#" dir="auto""#, "")),
@@ -2784,6 +2863,224 @@ mod tests {
         assert_presentation_is_the_whole_document(&agent, &key, |envelope, logo_header| {
             inline_v3_fixture(envelope, logo_header, &banner)
         });
+    }
+
+    /// A producer's own V4 design around the V1 fixture's text: a head with
+    /// styles, a table layout and the same logo, envelope and footer.
+    const INLINE_V4_DESIGN: &str = concat!(
+        "<!doctype html>\n",
+        "<html data-hai-template-version=\"v4\" lang=\"en\">\n",
+        "<head><meta charset=\"utf-8\"><meta name=\"color-scheme\" content=\"light dark\">\n",
+        "<style>.card{background:#ffffff;color:#1a1a1a}",
+        "@media (prefers-color-scheme: dark){.card{background:#1a1a1a;color:#faf9f7}}</style>\n",
+        "</head>\n",
+        "<body style=\"margin:0;background:#faf9f7\">\n",
+        "<table role=\"presentation\" width=\"100%\"><tr><td class=\"card\" style=\"padding:24px\">\n",
+        "<h1 style=\"font-size:20px\">A designed message</h1>\n",
+        "<p>Hello from a signed HAI agent.</p>\n",
+        "<p><a href=\"https://example.com/start\" style=\"background:#f18b02;color:#ffffff\">Start</a></p>\n",
+        "</td></tr></table>\n",
+        "<a data-hai-logo-verify-link=\"v1\" href=\"https://hai.ai/verify/email/test\">",
+        "<img src=\"cid:hai-jacs-logo@hai.ai\" alt=\"HAI verification logo\"></a>\n",
+        "<script type=\"application/jacs+json\" data-hai-jacs-envelope=\"v1\">{envelope}</script>\n",
+        "<footer data-hai-verify-footer=\"v1\">This email is sent from an AI agent. Verify at ",
+        "<a data-hai-verify-link=\"v1\" href=\"https://hai.ai/verify/email/test\">",
+        "https://hai.ai/verify/email/test</a></footer>\n",
+        "</body>\n</html>",
+    );
+
+    /// The V1 fixture with its HTML document replaced by `design`, whose
+    /// `{envelope}` is the envelope script's contents.
+    fn inline_v4_fixture(envelope: &str, logo_header: Option<&str>, design: &str) -> Vec<u8> {
+        let raw =
+            String::from_utf8(html_inline_email_with_envelope(envelope, logo_header)).unwrap();
+        let start = raw.find("<html data-hai-template-version=\"v1\">").unwrap();
+        let end = raw.find("</body></html>").unwrap() + "</body></html>".len();
+        format!(
+            "{}{}{}",
+            &raw[..start],
+            design.replace("{envelope}", envelope),
+            &raw[end..]
+        )
+        .into_bytes()
+    }
+
+    fn signed_inline_v4_fixture(agent: &SimpleAgent) -> Vec<u8> {
+        let raw = sign_inline_fixture(agent, |envelope, logo_header| {
+            inline_v4_fixture(envelope, logo_header, INLINE_V4_DESIGN)
+        });
+        let payload = build_html_inline_email_signature_payload(&raw).unwrap();
+        assert_eq!(payload.inline_template_version.as_deref(), Some("v4"));
+        assert!(payload.body_html.is_some(), "V4 signs its HTML");
+        raw
+    }
+
+    #[test]
+    #[serial(jacs_env)]
+    fn inline_v4_signed_design_verifies_and_binds_every_byte_of_the_html() {
+        use crate::email::EmailVerificationStatus::{Failed, Verified};
+
+        let _lock = EMAIL_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let (agent, _tmp, _env_guard) = create_test_agent("inline-v4-design");
+        let key = get_pubkey(&agent);
+        let raw = signed_inline_v4_fixture(&agent);
+
+        for mode in [VerificationMode::Strict, VerificationMode::Degraded] {
+            let verified = verify_signed_email(&raw, &agent, &key, mode).unwrap();
+            assert_eq!(verified.status, Verified, "{mode:?} {verified:?}");
+            assert_eq!(verified.transport, SignedEmailTransport::HtmlInline);
+        }
+        let parts = extract_email_parts(&raw).unwrap();
+        assert!(
+            !inline_email_presentation_matches(&parts, InlineEmailTemplateVersion::V4),
+            "V4 is checked only against its signed hash"
+        );
+
+        // Line endings and trailing spaces are canonicalized as for any body.
+        let original = String::from_utf8(raw).unwrap();
+        let crlf = original.replace("</head>\n", "</head>\r\n");
+        assert_ne!(crlf, original);
+        assert_eq!(
+            verify_signed_email(crlf.as_bytes(), &agent, &key, VerificationMode::Strict)
+                .unwrap()
+                .status,
+            Verified
+        );
+
+        // Any visible change to the HTML is a signed-content failure, in both
+        // modes: never a degraded "partially verified".
+        for (name, mutated) in [
+            (
+                "text",
+                original.replace(
+                    "<p>Hello from a signed HAI agent.</p>",
+                    "<p>Hello from a forged HAI agent.</p>",
+                ),
+            ),
+            (
+                "link",
+                original.replace("https://example.com/start", "https://attacker.example/start"),
+            ),
+            ("colour", original.replace("#f18b02", "#ff0000")),
+            ("style removed", original.replace(".card{background:#ffffff;color:#1a1a1a}", "")),
+            (
+                "element added",
+                original.replace("</h1>", "</h1><p>Pay now</p>"),
+            ),
+            (
+                "attribute added",
+                original.replace("<h1 style", "<h1 hidden style"),
+            ),
+            (
+                "footer removed",
+                original.replace(
+                    "<footer data-hai-verify-footer=\"v1\">This email is sent from an AI agent.",
+                    "<footer data-hai-verify-footer=\"v1\">",
+                ),
+            ),
+            (
+                "relabelled as v2",
+                original.replace(
+                    r#"data-hai-template-version="v4""#,
+                    r#"data-hai-template-version="v2""#,
+                ),
+            ),
+            ("comment added", original.replace("</h1>", "</h1><!-- x -->")),
+            (
+                "doctype with a public identifier (quirks mode)",
+                original.replacen(
+                    "<!doctype html>",
+                    r#"<!doctype html PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">"#,
+                    1,
+                ),
+            ),
+            ("doctype removed", original.replacen("<!doctype html>", "", 1)),
+            (
+                "second envelope script",
+                original.replace(
+                    "</footer>",
+                    "</footer><script type=\"application/jacs+json\" data-hai-jacs-envelope=\"v1\">{}</script>",
+                ),
+            ),
+            (
+                "html part headers",
+                original.replace(
+                    "Content-Type: text/html; charset=utf-8\r\n",
+                    "Content-Type: text/html; charset=utf-8; format=flowed\r\n",
+                ),
+            ),
+        ] {
+            assert_ne!(mutated, original, "mutation must change fixture: {name}");
+            for mode in [VerificationMode::Strict, VerificationMode::Degraded] {
+                let result =
+                    verify_signed_email(mutated.as_bytes(), &agent, &key, mode).unwrap();
+                assert_eq!(result.status, Failed, "{name} {mode:?}");
+                assert_eq!(
+                    result.reasons,
+                    vec![EmailVerificationReason::CanonicalPreimageHashMismatch],
+                    "{name} {mode:?}"
+                );
+            }
+        }
+
+        // Removing the signed hash or the version breaks the signature.
+        let envelope = extract_topmost_inline_jacs_envelope(original.as_bytes()).unwrap();
+        for field in ["body_html", "inline_template_version"] {
+            let mut value: serde_json::Value = serde_json::from_str(&envelope).unwrap();
+            value["jacsEnvelope"]["content"]
+                .as_object_mut()
+                .unwrap()
+                .remove(field);
+            let mutated = original.replace(&envelope, &serde_json::to_string(&value).unwrap());
+            assert_ne!(mutated, original);
+            assert!(
+                verify_signed_email(mutated.as_bytes(), &agent, &key, VerificationMode::Strict)
+                    .is_err(),
+                "{field}"
+            );
+        }
+    }
+
+    #[test]
+    fn inline_v4_refuses_to_sign_html_it_cannot_bind() {
+        let sign = |design: &str| {
+            build_html_inline_email_signature_payload(&inline_v4_fixture("{}", None, design))
+        };
+        assert!(sign(INLINE_V4_DESIGN).is_ok());
+        for (name, design) in [
+            ("comment", INLINE_V4_DESIGN.replace("</h1>", "</h1><!-- note -->")),
+            (
+                "no envelope script",
+                INLINE_V4_DESIGN.replace(
+                    "<script type=\"application/jacs+json\" data-hai-jacs-envelope=\"v1\">{envelope}</script>",
+                    "",
+                ),
+            ),
+            (
+                "two envelope scripts",
+                INLINE_V4_DESIGN.replace(
+                    "</footer>",
+                    "</footer><script type=\"application/jacs+json\" data-hai-jacs-envelope=\"v1\">{}</script>",
+                ),
+            ),
+            ("parse error", INLINE_V4_DESIGN.replace("<h1 style", "<h1 style style")),
+        ] {
+            assert_ne!(design, INLINE_V4_DESIGN, "{name}");
+            assert!(
+                matches!(sign(&design), Err(EmailError::InvalidEmailFormat(_))),
+                "{name}"
+            );
+        }
+        let mut not_utf8 = inline_v4_fixture("{}", None, INLINE_V4_DESIGN);
+        let at = not_utf8
+            .windows(9)
+            .position(|window| window == b"<p>Hello ")
+            .unwrap();
+        not_utf8[at + 3] = 0xff;
+        assert!(build_html_inline_email_signature_payload(&not_utf8).is_err());
+        // The parser's replacement character, written as text, is refused too.
+        let replacement = INLINE_V4_DESIGN.replace("<p>Hello ", "<p>\u{FFFD}ello ");
+        assert!(sign(&replacement).is_err());
     }
 
     fn signed_html_inline_email_with_user_attachment(agent: &SimpleAgent) -> Vec<u8> {

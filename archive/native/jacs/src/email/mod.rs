@@ -101,7 +101,7 @@ pub use transport::{
     escape_html_attr, escape_html_text, extract_inline_logo_part,
     extract_jacs_header_from_logo_png, extract_topmost_inline_jacs_envelope,
     extract_topmost_inline_jacs_envelope_from_html, html_bodies_equivalent,
-    inline_email_template_version, normalize_html_for_equivalence,
+    inline_email_template_version, inline_signed_html_preimage, normalize_html_for_equivalence,
     remove_inline_signature_artifacts, render_inline_email_message_body,
     render_inline_email_message_main, strip_inline_signature_artifacts_from_html,
 };

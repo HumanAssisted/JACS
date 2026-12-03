@@ -45,11 +45,19 @@ pub const HAI_LOGO_PNG: &[u8] = include_bytes!("hai-jacs-logo.png");
 /// escaped-text rendering; V2 adds links derived only from signed plaintext.
 /// V3 is V2 with one picture above the text: the `HAI_BANNER_CID` inline part,
 /// which the signed payload covers as an ordinary inline attachment.
+///
+/// V4 is the signer's own presentation. JACS renders nothing for it: the
+/// signed payload carries a hash of the HTML part as
+/// [`inline_signed_html_preimage`] serializes it (the whole document with the
+/// JACS envelope script emptied), so a V4 email verifies only if its HTML is
+/// exactly the HTML that was signed. Pictures it shows are inline parts the
+/// payload covers as attachments.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InlineEmailTemplateVersion {
     V1,
     V2,
     V3,
+    V4,
 }
 
 impl InlineEmailTemplateVersion {
@@ -58,11 +66,12 @@ impl InlineEmailTemplateVersion {
             Self::V1 => "v1",
             Self::V2 => "v2",
             Self::V3 => "v3",
+            Self::V4 => "v4",
         }
     }
 }
 
-/// Render user content for the canonical inline template. V2 and V3 link only
+/// Render user content for the canonical inline template. V2, V3 and V4 link only
 /// an entire, unpadded HTTPS URL line. The original URL is both the visible
 /// label and destination, including its query and fragment. Credentials,
 /// whitespace, controls and markup delimiters are never interpreted as links.
@@ -98,10 +107,11 @@ pub fn render_inline_email_message_body(
         .join("<br>")
 }
 
-/// Render the canonical message container. V2 and V3 let the email client
+/// Render the canonical message container. V2, V3 and V4 let the email client
 /// choose direction from the first strong character of the exact signed text;
 /// V1 retains its historical container bytes. URLs remain unchanged. V3 puts
-/// the `HAI_BANNER_CID` picture, shown at 96x96, before the container.
+/// the `HAI_BANNER_CID` picture, shown at 96x96, before the container. A V4
+/// producer may use this container inside its own design; nothing requires it.
 pub fn render_inline_email_message_main(
     plain_text: &str,
     version: InlineEmailTemplateVersion,
@@ -109,7 +119,9 @@ pub fn render_inline_email_message_main(
     let body = render_inline_email_message_body(plain_text, version);
     let (picture, direction) = match version {
         InlineEmailTemplateVersion::V1 => (String::new(), ""),
-        InlineEmailTemplateVersion::V2 => (String::new(), r#" dir="auto""#),
+        InlineEmailTemplateVersion::V2 | InlineEmailTemplateVersion::V4 => {
+            (String::new(), r#" dir="auto""#)
+        }
         InlineEmailTemplateVersion::V3 => (
             format!(
                 r#"<img src="cid:{HAI_BANNER_CID}" alt="{HAI_BANNER_ALT}" width="96" height="96"><br>"#
@@ -181,6 +193,7 @@ impl TokenSink for TemplateVersionSink {
                             "v1" => Some(InlineEmailTemplateVersion::V1),
                             "v2" => Some(InlineEmailTemplateVersion::V2),
                             "v3" => Some(InlineEmailTemplateVersion::V3),
+                            "v4" => Some(InlineEmailTemplateVersion::V4),
                             _ => {
                                 self.invalid.set(true);
                                 None
@@ -204,6 +217,33 @@ impl TokenSink for TemplateVersionSink {
 /// other members are refused). Any comment, a second envelope script or a
 /// tokenizer parse error returns `None`.
 pub(crate) fn normalize_inline_presentation_html(html: &str) -> Option<String> {
+    normalize_presentation(html).map(|(normalized, _)| normalized)
+}
+
+/// The text a V4 signature covers for an HTML part's decoded bytes: the
+/// document serialized as [`normalize_inline_presentation_html`] does, with
+/// the envelope script emptied and HTML whitespace around the document
+/// trimmed. Signing fills only the envelope, so the text is the same before
+/// and after signing. `None` (refuse to sign, fail to verify) unless the bytes
+/// are UTF-8 with no U+FFFD and the document holds exactly one JACS envelope
+/// script, no comment and no tokenizer parse error. The MIME parser replaces
+/// bytes its charset can't decode with U+FFFD, so refusing U+FFFD keeps two
+/// different byte strings from sharing one signed preimage.
+pub fn inline_signed_html_preimage(html: &[u8]) -> Option<String> {
+    let html = std::str::from_utf8(html).ok()?;
+    if html.contains('\u{FFFD}') {
+        return None;
+    }
+    let (normalized, has_envelope) = normalize_presentation(html)?;
+    has_envelope.then(|| {
+        normalized
+            .trim_matches(['\t', '\n', '\x0C', '\r', ' '])
+            .to_string()
+    })
+}
+
+/// Serialize for comparison; also report whether an envelope script was seen.
+fn normalize_presentation(html: &str) -> Option<(String, bool)> {
     let input = BufferQueue::default();
     input.push_back(StrTendril::from(html));
 
@@ -212,7 +252,8 @@ pub(crate) fn normalize_inline_presentation_html(html: &str) -> Option<String> {
     tokenizer.end();
 
     let sink = tokenizer.sink;
-    (!sink.invalid.get()).then(|| sink.output.into_inner())
+    let has_envelope = sink.seen_envelope.get();
+    (!sink.invalid.get()).then(|| (sink.output.into_inner(), has_envelope))
 }
 
 #[derive(Default)]
@@ -706,11 +747,29 @@ fn is_void_element(name: &str) -> bool {
     )
 }
 
+/// Every part of the doctype is kept, so a public or system identifier, or a
+/// malformed doctype that forces quirks mode (and so changes the layout),
+/// never normalizes to the same text as `<!doctype html>`. Quirks is written
+/// `<!doctype!`, joined to the keyword: a name always follows a space and
+/// holds no space, so no name can spell it.
 fn write_doctype(output: &mut String, doctype: &Doctype) {
     output.push_str("<!doctype");
+    if doctype.force_quirks {
+        output.push('!');
+    }
     if let Some(name) = &doctype.name {
         output.push(' ');
         output.push_str(name);
+    }
+    if let Some(public_id) = &doctype.public_id {
+        output.push_str(" PUBLIC \"");
+        output.push_str(&escape_html_attr(public_id));
+        output.push('"');
+    }
+    if let Some(system_id) = &doctype.system_id {
+        output.push_str(" SYSTEM \"");
+        output.push_str(&escape_html_attr(system_id));
+        output.push('"');
     }
     output.push('>');
 }
@@ -782,6 +841,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_doctype_identifier_or_quirks_mode_is_not_the_same_document() {
+        let plain = normalize_inline_presentation_html("<!doctype html><p>a</p>").unwrap();
+        for other in [
+            r#"<!doctype html PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN"><p>a</p>"#,
+            r#"<!doctype html SYSTEM "about:legacy-compat"><p>a</p>"#,
+            "<p>a</p>",
+        ] {
+            assert_ne!(
+                normalize_inline_presentation_html(other).as_ref(),
+                Some(&plain),
+                "{other}"
+            );
+        }
+        // The equivalence normalizer keeps malformed doctypes; quirks mode and
+        // a doctype named after the marker stay apart.
+        assert_ne!(
+            normalize_html_for_equivalence("<!DOCTYPE>"),
+            normalize_html_for_equivalence("<!DOCTYPE force-quirks>")
+        );
+        assert_ne!(
+            normalize_html_for_equivalence("<!DOCTYPE>"),
+            normalize_html_for_equivalence("<!DOCTYPE !>")
+        );
+    }
+
+    #[test]
     fn canonical_inline_v2_links_only_complete_safe_https_lines() {
         let url = "https://example.com/path?a=1&b=2#exact-token";
         assert_eq!(
@@ -849,6 +934,11 @@ mod tests {
             render_inline_email_message_body(text, InlineEmailTemplateVersion::V2)
         );
         assert_eq!(InlineEmailTemplateVersion::V3.as_str(), "v3");
+        assert_eq!(InlineEmailTemplateVersion::V4.as_str(), "v4");
+        assert_eq!(
+            render_inline_email_message_main("Hi", InlineEmailTemplateVersion::V4),
+            render_inline_email_message_main("Hi", InlineEmailTemplateVersion::V2)
+        );
         assert_eq!(HAI_BANNER_CID, "mediationbench-judge@hai.ai");
         assert_eq!(HAI_BANNER_CONTENT_ID_HEADER, format!("<{HAI_BANNER_CID}>"));
         assert_eq!(HAI_BANNER_FILENAME, "mediationbench-judge.png");
@@ -859,7 +949,8 @@ mod tests {
             ("v1", Some(InlineEmailTemplateVersion::V1)),
             ("v2", Some(InlineEmailTemplateVersion::V2)),
             ("v3", Some(InlineEmailTemplateVersion::V3)),
-            ("v4", None),
+            ("v4", Some(InlineEmailTemplateVersion::V4)),
+            ("v5", None),
         ] {
             assert_eq!(
                 inline_email_template_version(&format!(

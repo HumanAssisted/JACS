@@ -1,5 +1,19 @@
 ## Unreleased
 
+### 2026-12-03 — Inline email V4 signs the producer's own HTML
+
+- Native email adds inline template version `v4`. JACS renders nothing for it:
+  the signed payload's `body_html` hashes the sender's own HTML part, decoded,
+  normalized, with the envelope script emptied
+  (`inline_signed_html_preimage`). Verification fails, in Strict and Degraded
+  mode, on any change to that HTML. The HTML must be UTF-8 with exactly one
+  envelope script, no comment and no parse error. Versions 1 to 3 are unchanged.
+- Presentation normalization now keeps a doctype's public and system
+  identifiers and its quirks flag, so a doctype that changes layout no longer
+  matches `<!doctype html>`.
+- Header `Q` decoding no longer panics on a non-ASCII character after `=`, and
+  `=+1` is no longer read as a hex byte.
+
 ### 2026-12-03 — Opt-in RFC 10073 hybrid signing (`mldsa87-ecdsa-p384-sha512`)
 
 - **Portable core (`jacs-core`):** Added opt-in IETF RFC 10073 composite signing (`SigningAlgorithm::CompositeMldsa87P384`, canonical wire identifier `mldsa87-ecdsa-p384-sha512`, OID `1.3.6.1.5.5.7.6.49`, aliases `id-MLDSA87-ECDSA-P384-SHA512` / `MLDSA87-ECDSA-P384-SHA512`) combining FIPS 204 ML-DSA-87 + ECDSA P-384 (`secp384r1`) with SHA-512 composite pre-hash (`CompositeMldsa87P384Signer`). `pq2025` remains the default for new identities. Enforces strict boolean AND verification (no fallback), 2,689-byte raw public keys / 2,710-byte X.509 SPKI DER `PUBLIC KEY` PEM / 96-byte raw private keys / 115-byte PKCS#8 v0 DER / 4,635–4,731-byte signatures (low-S normalized on sign), monotonic lifecycle & rotation partial orders (composite cannot downgrade to non-composite; `pq2025` and classical may upgrade to composite), and RFC 10073 Appendix E KAT verification.

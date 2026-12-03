@@ -119,7 +119,9 @@ fn sign_email_inner(
 /// Inline transport signs the same header scope as attachment mode, plus the
 /// text body and user attachments. Generated HTML and inline signature
 /// artifacts are excluded because they are added after the signed content is
-/// authored. Returns [`EmailError::UnsupportedFeature`] for a MIME part that
+/// authored. A V4 HTML part is the producer's own design and is signed: the
+/// payload's `body_html` hashes [`super::transport::inline_signed_html_preimage`]
+/// (the HTML with its envelope script emptied). Returns [`EmailError::UnsupportedFeature`] for a MIME part that
 /// is neither a body nor an attachment, or for more than one HAI logo part.
 pub fn build_html_inline_email_signature_payload(
     raw_email: &[u8],
@@ -154,7 +156,33 @@ pub fn build_html_inline_email_signature_payload(
     if version != super::transport::InlineEmailTemplateVersion::V1 {
         payload.inline_template_version = Some(version.as_str().into());
     }
+    // V4 is the producer's own presentation, so the HTML itself is signed.
+    if version == super::transport::InlineEmailTemplateVersion::V4 {
+        let entry = parts
+            .body_html
+            .as_ref()
+            .and_then(inline_signed_html_entry)
+            .ok_or_else(|| {
+                EmailError::InvalidEmailFormat(
+                    "inline V4 HTML must be UTF-8 with exactly one JACS envelope script, \
+                     no comment and no HTML parse error"
+                        .into(),
+                )
+            })?;
+        payload.body_html = Some(entry);
+    }
     Ok(payload)
+}
+
+/// The signed entry for a V4 HTML part: its MIME headers, and the content hash
+/// of [`super::transport::inline_signed_html_preimage`]. `None` when the part
+/// has no preimage.
+pub(crate) fn inline_signed_html_entry(bp: &super::types::ParsedBodyPart) -> Option<BodyPartEntry> {
+    let preimage = super::transport::inline_signed_html_preimage(&bp.content)?;
+    Some(build_body_part_entry(&super::types::ParsedBodyPart {
+        content: preimage.into_bytes(),
+        ..bp.clone()
+    }))
 }
 
 /// Refuse to sign an email with a MIME part outside the signed structure.
