@@ -125,31 +125,23 @@ impl StructuralLifecycleState {
                 "genesis does not match independently selected identity anchor",
             ));
         }
-        let mut seen_keys = BTreeSet::new();
-        let mut binding_history = BTreeMap::new();
         for key in std::iter::once(&manifest.identity_root).chain(&manifest.keys) {
             if !key.eligible_at(acceptance_time) {
                 return Err(invalid(
                     "genesis keys must all be active and time-valid at acceptance",
                 ));
             }
-            seen_keys.insert(key.key_id.clone());
-            remember_bindings(key, &mut binding_history)?;
         }
         for authority in &manifest.recovery_authorities {
-            if authority.status != KeyStatus::Active
-                || &authority.not_before > acceptance_time
-                || authority
-                    .not_after
-                    .as_ref()
-                    .is_some_and(|end| acceptance_time >= end)
-            {
+            if !authority.eligible_at(acceptance_time) {
                 return Err(invalid(
                     "genesis recovery authorities must be active and time-valid",
                 ));
             }
-            seen_keys.insert(authority.key_id.clone());
         }
+        let mut seen_keys = BTreeSet::new();
+        let mut binding_history = BTreeMap::new();
+        record_manifest_history(&manifest, &mut seen_keys, &mut binding_history)?;
         verify_authorization(None, &manifest, acceptance_time, policy)?;
         Ok(Self {
             anchor,
@@ -208,6 +200,37 @@ impl StructuralLifecycleState {
         verify_authorization(Some(&self.manifest), &candidate, at, policy)?;
         let mut expected = self.manifest.clone();
         let mut history = self.historical_roots.clone();
+        self.apply_event(&candidate, at, selected, &mut expected, &mut history)?;
+        expected.keys.sort_by(|a, b| a.key_id.cmp(&b.key_id));
+        expected.current_bindings.sort_by_key(binding_order);
+        if expected.state_value() != candidate.state_value() {
+            return Err(invalid(
+                "lifecycle event does not explain the complete resulting state",
+            ));
+        }
+        let mut result = self.clone();
+        result.historical_roots = history;
+        record_manifest_history(
+            &candidate,
+            &mut result.seen_keys,
+            &mut result.binding_history,
+        )?;
+        result.digest = candidate.digest()?;
+        result
+            .evaluation_times
+            .insert(result.digest.clone(), at.clone());
+        result.manifest = candidate;
+        Ok(result)
+    }
+
+    fn apply_event(
+        &self,
+        candidate: &IdentityManifest,
+        at: &JacsTime,
+        selected: Option<&Self>,
+        expected: &mut IdentityManifest,
+        history: &mut BTreeMap<String, KeyRecord>,
+    ) -> Result<(), CoreError> {
         let sequence = candidate.sequence;
         match &candidate.event {
             LifecycleEvent::Genesis {} => {
@@ -218,34 +241,13 @@ impl StructuralLifecycleState {
                 status_bootstrap_mode,
                 new_current_binding,
             } => {
-                fresh_key(key, &self.seen_keys, at)?;
-                if key.purposes == [KeyPurpose::Status] {
-                    if *status_bootstrap_mode != StatusBootstrapMode::RootBootstrap
-                        || status_key(&self.manifest).is_some()
-                        || new_current_binding.as_ref().is_none_or(|binding| {
-                            binding.operation != SigningOperation::PublishStatusCheckpoint
-                                || binding.signature_profile != "jacs-status-checkpoint-v1"
-                                || binding.canonical_key_id != key.key_id
-                        })
-                    {
-                        return Err(invalid(
-                            "status key authorization is only the one-time root bootstrap",
-                        ));
-                    }
-                } else if *status_bootstrap_mode != StatusBootstrapMode::NotApplicable
-                    || key.purposes.contains(&KeyPurpose::Status)
-                {
-                    return Err(invalid(
-                        "invalid status bootstrap mode or combined status purpose",
-                    ));
-                }
-                expected.keys.push(key.clone());
-                if let Some(binding) = new_current_binding {
-                    if binding.canonical_key_id != key.key_id {
-                        return Err(invalid("new binding must select authorized new key"));
-                    }
-                    expected.current_bindings.push(binding.clone());
-                }
+                self.apply_authorize_operational_key(
+                    key,
+                    status_bootstrap_mode,
+                    new_current_binding,
+                    at,
+                    expected,
+                )?;
             }
             LifecycleEvent::BindLegacyVersion {
                 key_id,
@@ -293,7 +295,7 @@ impl StructuralLifecycleState {
                     &expected.current_bindings,
                     prior_current_bindings_digest,
                 )?;
-                require_status_mode(&expected, &candidate, status_transition_mode)?;
+                require_status_mode(expected, candidate, status_transition_mode)?;
                 expected.current_bindings = new_current_bindings.clone();
             }
             LifecycleEvent::RotateOperationalKey {
@@ -309,7 +311,7 @@ impl StructuralLifecycleState {
                 if *reason_category != ReasonCategory::Superseded {
                     return Err(invalid("rotation retirement reason must be superseded"));
                 }
-                let key = operational_mut(&mut expected, old_key_id, old_key_record_digest)?;
+                let key = operational_mut(expected, old_key_id, old_key_record_digest)?;
                 *key = retired_record(key, retired_at, reason_category, sequence)?;
                 replace_bindings(
                     &mut expected.current_bindings,
@@ -318,7 +320,7 @@ impl StructuralLifecycleState {
                     binding_replacements,
                 )?;
                 expected.keys.push(new_key.clone());
-                require_status_mode(&self.manifest, &candidate, status_transition_mode)?;
+                require_status_mode(&self.manifest, candidate, status_transition_mode)?;
             }
             LifecycleEvent::RetireOperationalKey {
                 key_id,
@@ -327,7 +329,7 @@ impl StructuralLifecycleState {
                 reason_category,
                 removed_current_bindings,
             } => {
-                let key = operational_mut(&mut expected, key_id, prior_key_record_digest)?;
+                let key = operational_mut(expected, key_id, prior_key_record_digest)?;
                 *key = retired_record(key, retired_at, reason_category, sequence)?;
                 remove_bindings(
                     &mut expected.current_bindings,
@@ -345,7 +347,7 @@ impl StructuralLifecycleState {
                 cutoff,
                 cutoff_evidence,
             } => {
-                let key = operational_mut(&mut expected, key_id, prior_key_record_digest)?;
+                let key = operational_mut(expected, key_id, prior_key_record_digest)?;
                 *key = revoked_record(
                     key,
                     reason_category,
@@ -475,16 +477,15 @@ impl StructuralLifecycleState {
                     &json!({"authorities":self.manifest.recovery_authorities,"threshold":self.manifest.recovery_threshold}),
                     previous_recovery_set_digest,
                 )?;
-                let (authorities, threshold) =
-                    recovery_changes(&self.manifest, changes, at, sequence, &self.seen_keys)?;
-                if authorities != *new_recovery_authorities || threshold != *new_recovery_threshold
-                {
-                    return Err(invalid("recovery change projection mismatch"));
-                }
-                expected.recovery_authorities = authorities;
-                expected.recovery_threshold = threshold;
-                expected.independent_compromise_recovery =
-                    configured_recovery(&expected.recovery_authorities, threshold)?;
+                self.apply_recovery_set_update(
+                    changes,
+                    new_recovery_authorities,
+                    *new_recovery_threshold,
+                    at,
+                    sequence,
+                    expected,
+                    "recovery change projection mismatch",
+                )?;
             }
             LifecycleEvent::CompromiseRecovery {
                 base_manifest_digest,
@@ -526,24 +527,20 @@ impl StructuralLifecycleState {
                     return Err(invalid("compromise recovery old-root transform mismatch"));
                 }
                 if let Some(children) = superseded_child_digests {
-                    ordered_unique(children.iter(), "superseded children")?;
-                    for child in children {
-                        identity::validate_digest(child)?;
-                    }
+                    validate_digest_list(children, "superseded children")?;
                 }
                 validate_root_replacement(old, new_root, &self.seen_keys, at)?;
-                let (authorities, threshold) =
-                    recovery_changes(&self.manifest, changes, at, sequence, &self.seen_keys)?;
-                if authorities != *new_recovery_authorities || threshold != *new_recovery_threshold
-                {
-                    return Err(invalid("compromise recovery set transform mismatch"));
-                }
+                self.apply_recovery_set_update(
+                    changes,
+                    new_recovery_authorities,
+                    *new_recovery_threshold,
+                    at,
+                    sequence,
+                    expected,
+                    "compromise recovery set transform mismatch",
+                )?;
                 expected.identity_root = new_root.clone();
                 history.insert(old.key_id.clone(), revoked_old_root.clone());
-                expected.recovery_authorities = authorities;
-                expected.recovery_threshold = threshold;
-                expected.independent_compromise_recovery =
-                    configured_recovery(&expected.recovery_authorities, threshold)?;
                 replace_bindings(
                     &mut expected.current_bindings,
                     revoked_root_key_id,
@@ -557,7 +554,11 @@ impl StructuralLifecycleState {
                 rejected_child_digests,
                 selected_state_digest,
             } => {
-                let selected=selected.ok_or_else(||invalid("fork resolution requires the complete independently verified selected child"))?;
+                let selected = selected.ok_or_else(|| {
+                    invalid(
+                        "fork resolution requires the complete independently verified selected child",
+                    )
+                })?;
                 if base_manifest_digest != &self.digest
                     || selected_child_digest != &selected.digest
                     || selected_state_digest != &selected.manifest.state_digest()?
@@ -568,12 +569,9 @@ impl StructuralLifecycleState {
                         "fork resolution base, selected state, or rejected-child set mismatch",
                     ));
                 }
-                ordered_unique(rejected_child_digests.iter(), "rejected child digests")?;
-                for child in rejected_child_digests {
-                    identity::validate_digest(child)?;
-                }
-                expected = selected.manifest.clone();
-                history = selected.historical_roots.clone();
+                validate_digest_list(rejected_child_digests, "rejected child digests")?;
+                *expected = selected.manifest.clone();
+                *history = selected.historical_roots.clone();
             }
             LifecycleEvent::StrengthenRevocation {
                 target_collection,
@@ -583,66 +581,200 @@ impl StructuralLifecycleState {
                 prior_semantics,
                 new_semantics,
             } => {
-                if *prior_semantics != RevocationSemantics::DenyAtOrAfter
-                    || *new_semantics != RevocationSemantics::DenyAll
-                {
-                    return Err(invalid(
-                        "revocation can only strengthen deny_at_or_after to deny_all",
-                    ));
-                }
-                match target_collection {
-                    TargetCollection::Operational => {
-                        let key = operational_mut(&mut expected, key_id, prior_key_record_digest)?;
-                        strengthen_record(key, strengthened_key_record)?;
-                    }
-                    TargetCollection::HistoricalRoot => {
-                        let key = history
-                            .get_mut(key_id)
-                            .ok_or_else(|| invalid("historical root missing"))?;
-                        require_hash("JACS-KEY-RECORD-DIGEST-V1", key, prior_key_record_digest)?;
-                        strengthen_record(key, strengthened_key_record)?;
-                    }
-                    TargetCollection::Recovery => {
-                        let key = expected
-                            .recovery_authorities
-                            .iter_mut()
-                            .find(|key| &key.key_id == key_id)
-                            .ok_or_else(|| invalid("recovery key missing"))?;
-                        require_hash("JACS-KEY-RECORD-DIGEST-V1", key, prior_key_record_digest)?;
-                        let mut next = key.clone();
-                        strengthen_revocation(&mut next.revocation)?;
-                        if value(&next)? != *strengthened_key_record {
-                            return Err(invalid(
-                                "strengthened recovery record changed unrelated fields",
-                            ));
-                        }
-                        *key = next;
-                    }
-                }
+                apply_strengthen_revocation(
+                    target_collection,
+                    key_id,
+                    prior_key_record_digest,
+                    strengthened_key_record,
+                    prior_semantics,
+                    new_semantics,
+                    expected,
+                    history,
+                )?;
             }
         }
-        expected.keys.sort_by(|a, b| a.key_id.cmp(&b.key_id));
-        expected.current_bindings.sort_by_key(binding_order);
-        if expected.state_value() != candidate.state_value() {
+        Ok(())
+    }
+
+    fn apply_authorize_operational_key(
+        &self,
+        key: &KeyRecord,
+        status_bootstrap_mode: &StatusBootstrapMode,
+        new_current_binding: &Option<CurrentBinding>,
+        at: &JacsTime,
+        expected: &mut IdentityManifest,
+    ) -> Result<(), CoreError> {
+        fresh_key(key, &self.seen_keys, at)?;
+        if key.purposes == [KeyPurpose::Status] {
+            if *status_bootstrap_mode != StatusBootstrapMode::RootBootstrap
+                || status_key(&self.manifest).is_some()
+                || new_current_binding.as_ref().is_none_or(|binding| {
+                    !is_status_binding(binding) || binding.canonical_key_id != key.key_id
+                })
+            {
+                return Err(invalid(
+                    "status key authorization is only the one-time root bootstrap",
+                ));
+            }
+        } else if *status_bootstrap_mode != StatusBootstrapMode::NotApplicable
+            || key.purposes.contains(&KeyPurpose::Status)
+        {
             return Err(invalid(
-                "lifecycle event does not explain the complete resulting state",
+                "invalid status bootstrap mode or combined status purpose",
             ));
         }
-        let mut result = self.clone();
-        result.historical_roots = history;
-        for key in std::iter::once(&candidate.identity_root).chain(&candidate.keys) {
-            result.seen_keys.insert(key.key_id.clone());
-            remember_bindings(key, &mut result.binding_history)?;
+        expected.keys.push(key.clone());
+        if let Some(binding) = new_current_binding {
+            if binding.canonical_key_id != key.key_id {
+                return Err(invalid("new binding must select authorized new key"));
+            }
+            expected.current_bindings.push(binding.clone());
         }
-        for key in &candidate.recovery_authorities {
-            result.seen_keys.insert(key.key_id.clone());
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn apply_recovery_set_update(
+        &self,
+        changes: &[RecoveryChange],
+        new_recovery_authorities: &[RecoveryAuthority],
+        new_recovery_threshold: Option<u64>,
+        at: &JacsTime,
+        sequence: u64,
+        expected: &mut IdentityManifest,
+        mismatch_error: &str,
+    ) -> Result<(), CoreError> {
+        let (authorities, threshold) =
+            recovery_changes(&self.manifest, changes, at, sequence, &self.seen_keys)?;
+        if authorities != new_recovery_authorities || threshold != new_recovery_threshold {
+            return Err(invalid(mismatch_error));
         }
-        result.digest = candidate.digest()?;
-        result
-            .evaluation_times
-            .insert(result.digest.clone(), at.clone());
-        result.manifest = candidate;
-        Ok(result)
+        expected.recovery_authorities = authorities;
+        expected.recovery_threshold = threshold;
+        expected.independent_compromise_recovery =
+            configured_recovery(&expected.recovery_authorities, threshold)?;
+        Ok(())
+    }
+}
+
+fn record_manifest_history(
+    manifest: &IdentityManifest,
+    seen_keys: &mut BTreeSet<String>,
+    binding_history: &mut BTreeMap<String, String>,
+) -> Result<(), CoreError> {
+    for key in std::iter::once(&manifest.identity_root).chain(&manifest.keys) {
+        seen_keys.insert(key.key_id.clone());
+        remember_bindings(key, binding_history)?;
+    }
+    for authority in &manifest.recovery_authorities {
+        seen_keys.insert(authority.key_id.clone());
+    }
+    Ok(())
+}
+
+fn validate_digest_list(digests: &[String], what: &str) -> Result<(), CoreError> {
+    ordered_unique(digests.iter(), what)?;
+    for digest in digests {
+        identity::validate_digest(digest)?;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_strengthen_revocation(
+    target_collection: &TargetCollection,
+    key_id: &str,
+    prior_key_record_digest: &str,
+    strengthened_key_record: &Value,
+    prior_semantics: &RevocationSemantics,
+    new_semantics: &RevocationSemantics,
+    expected: &mut IdentityManifest,
+    history: &mut BTreeMap<String, KeyRecord>,
+) -> Result<(), CoreError> {
+    if *prior_semantics != RevocationSemantics::DenyAtOrAfter
+        || *new_semantics != RevocationSemantics::DenyAll
+    {
+        return Err(invalid(
+            "revocation can only strengthen deny_at_or_after to deny_all",
+        ));
+    }
+    match target_collection {
+        TargetCollection::Operational => {
+            let key = operational_mut(expected, key_id, prior_key_record_digest)?;
+            strengthen_typed_record(
+                key,
+                strengthened_key_record,
+                "strengthened key record changed unrelated fields",
+            )
+        }
+        TargetCollection::HistoricalRoot => {
+            let key = history
+                .get_mut(key_id)
+                .ok_or_else(|| invalid("historical root missing"))?;
+            require_hash("JACS-KEY-RECORD-DIGEST-V1", key, prior_key_record_digest)?;
+            strengthen_typed_record(
+                key,
+                strengthened_key_record,
+                "strengthened key record changed unrelated fields",
+            )
+        }
+        TargetCollection::Recovery => {
+            let key = expected
+                .recovery_authorities
+                .iter_mut()
+                .find(|key| key.key_id == key_id)
+                .ok_or_else(|| invalid("recovery key missing"))?;
+            require_hash("JACS-KEY-RECORD-DIGEST-V1", key, prior_key_record_digest)?;
+            strengthen_typed_record(
+                key,
+                strengthened_key_record,
+                "strengthened recovery record changed unrelated fields",
+            )
+        }
+    }
+}
+
+trait LifecycleKeyRecord: Clone + Serialize {
+    fn status(&self) -> &KeyStatus;
+    fn set_status(&mut self, status: KeyStatus);
+    fn retirement(&self) -> &Option<Option<Retirement>>;
+    fn set_retirement(&mut self, retirement: Option<Option<Retirement>>);
+    fn revocation_mut(&mut self) -> &mut Option<Revocation>;
+}
+
+impl LifecycleKeyRecord for KeyRecord {
+    fn status(&self) -> &KeyStatus {
+        &self.status
+    }
+    fn set_status(&mut self, status: KeyStatus) {
+        self.status = status;
+    }
+    fn retirement(&self) -> &Option<Option<Retirement>> {
+        &self.retirement
+    }
+    fn set_retirement(&mut self, retirement: Option<Option<Retirement>>) {
+        self.retirement = retirement;
+    }
+    fn revocation_mut(&mut self) -> &mut Option<Revocation> {
+        &mut self.revocation
+    }
+}
+
+impl LifecycleKeyRecord for RecoveryAuthority {
+    fn status(&self) -> &KeyStatus {
+        &self.status
+    }
+    fn set_status(&mut self, status: KeyStatus) {
+        self.status = status;
+    }
+    fn retirement(&self) -> &Option<Option<Retirement>> {
+        &self.retirement
+    }
+    fn set_retirement(&mut self, retirement: Option<Option<Retirement>>) {
+        self.retirement = retirement;
+    }
+    fn revocation_mut(&mut self) -> &mut Option<Revocation> {
+        &mut self.revocation
     }
 }
 
@@ -709,13 +841,17 @@ fn strengthen_revocation(revocation: &mut Option<Revocation>) -> Result<(), Core
     Ok(())
 }
 
-fn strengthen_record(key: &mut KeyRecord, expected: &Value) -> Result<(), CoreError> {
-    let mut next = key.clone();
-    strengthen_revocation(&mut next.revocation)?;
+fn strengthen_typed_record<K: LifecycleKeyRecord>(
+    record: &mut K,
+    expected: &Value,
+    mismatch_error: &str,
+) -> Result<(), CoreError> {
+    let mut next = record.clone();
+    strengthen_revocation(next.revocation_mut())?;
     if value(&next)? != *expected {
-        return Err(invalid("strengthened key record changed unrelated fields"));
+        return Err(invalid(mismatch_error));
     }
-    *key = next;
+    *record = next;
     Ok(())
 }
 
@@ -727,27 +863,70 @@ fn require_hash<T: Serialize>(label: &str, record: &T, expected: &str) -> Result
     Ok(())
 }
 
+fn apply_retirement<K: LifecycleKeyRecord>(
+    record: &mut K,
+    at: &JacsTime,
+    reason: &ReasonCategory,
+    sequence: u64,
+    invalid_error: &str,
+) -> Result<(), CoreError> {
+    if *record.status() != KeyStatus::Active
+        || !matches!(
+            reason,
+            ReasonCategory::AdministrativeWithdrawal | ReasonCategory::Superseded
+        )
+    {
+        return Err(invalid(invalid_error));
+    }
+    record.set_status(KeyStatus::Retired);
+    record.set_retirement(Some(Some(Retirement {
+        declared_at: at.clone(),
+        reason_category: reason.clone(),
+        lifecycle_sequence: sequence,
+    })));
+    Ok(())
+}
+
+fn apply_revocation<K: LifecycleKeyRecord>(
+    record: &mut K,
+    reason: &ReasonCategory,
+    semantics: &RevocationSemantics,
+    cutoff: &Option<JacsTime>,
+    evidence: &Option<String>,
+    sequence: u64,
+    terminal_error: &str,
+) -> Result<(), CoreError> {
+    if *record.status() == KeyStatus::Revoked {
+        return Err(invalid(terminal_error));
+    }
+    validate_revocation(reason, semantics, cutoff, evidence)?;
+    record.set_status(KeyStatus::Revoked);
+    let prior_retirement = record.retirement().clone().flatten();
+    record.set_retirement(Some(prior_retirement));
+    *record.revocation_mut() = Some(Revocation {
+        reason_category: reason.clone(),
+        semantics: semantics.clone(),
+        cutoff: cutoff.clone(),
+        cutoff_evidence: evidence.clone(),
+        lifecycle_sequence: sequence,
+    });
+    Ok(())
+}
+
 fn retired_record(
     key: &KeyRecord,
     at: &JacsTime,
     reason: &ReasonCategory,
     sequence: u64,
 ) -> Result<KeyRecord, CoreError> {
-    if key.status != KeyStatus::Active
-        || !matches!(
-            reason,
-            ReasonCategory::AdministrativeWithdrawal | ReasonCategory::Superseded
-        )
-    {
-        return Err(invalid("invalid retirement transition"));
-    }
     let mut result = key.clone();
-    result.status = KeyStatus::Retired;
-    result.retirement = Some(Some(Retirement {
-        declared_at: at.clone(),
-        reason_category: reason.clone(),
-        lifecycle_sequence: sequence,
-    }));
+    apply_retirement(
+        &mut result,
+        at,
+        reason,
+        sequence,
+        "invalid retirement transition",
+    )?;
     Ok(result)
 }
 
@@ -759,22 +938,16 @@ fn revoked_record(
     evidence: &Option<String>,
     sequence: u64,
 ) -> Result<KeyRecord, CoreError> {
-    if key.status == KeyStatus::Revoked {
-        return Err(invalid(
-            "revoked keys cannot be revoked again or reactivated",
-        ));
-    }
-    validate_revocation(reason, semantics, cutoff, evidence)?;
     let mut result = key.clone();
-    result.status = KeyStatus::Revoked;
-    result.retirement = Some(key.retirement.clone().flatten());
-    result.revocation = Some(Revocation {
-        reason_category: reason.clone(),
-        semantics: semantics.clone(),
-        cutoff: cutoff.clone(),
-        cutoff_evidence: evidence.clone(),
-        lifecycle_sequence: sequence,
-    });
+    apply_revocation(
+        &mut result,
+        reason,
+        semantics,
+        cutoff,
+        evidence,
+        sequence,
+        "revoked keys cannot be revoked again or reactivated",
+    )?;
     Ok(result)
 }
 
@@ -875,6 +1048,16 @@ fn fresh_key(key: &KeyRecord, seen: &BTreeSet<String>, at: &JacsTime) -> Result<
     Ok(())
 }
 
+fn find_authority_mut<'a>(
+    authorities: &'a mut [RecoveryAuthority],
+    key_id: &str,
+) -> Result<&'a mut RecoveryAuthority, CoreError> {
+    authorities
+        .iter_mut()
+        .find(|authority| authority.key_id == key_id)
+        .ok_or_else(|| invalid("recovery authority missing"))
+}
+
 fn recovery_changes(
     previous: &IdentityManifest,
     changes: &[RecoveryChange],
@@ -905,11 +1088,7 @@ fn recovery_changes(
         ));
         match change {
             RecoveryChange::AddAuthority { authority } => {
-                if seen.contains(&authority.key_id)
-                    || authority.status != KeyStatus::Active
-                    || &authority.not_before > at
-                    || authority.not_after.as_ref().is_some_and(|end| at >= end)
-                {
+                if seen.contains(&authority.key_id) || !authority.eligible_at(at) {
                     return Err(invalid("new recovery authority is reused or ineligible"));
                 }
                 authorities.push(authority.clone());
@@ -919,24 +1098,14 @@ fn recovery_changes(
                 retired_at,
                 reason_category,
             } => {
-                let authority = authorities
-                    .iter_mut()
-                    .find(|authority| &authority.key_id == key_id)
-                    .ok_or_else(|| invalid("recovery authority missing"))?;
-                if authority.status != KeyStatus::Active
-                    || !matches!(
-                        reason_category,
-                        ReasonCategory::AdministrativeWithdrawal | ReasonCategory::Superseded
-                    )
-                {
-                    return Err(invalid("invalid recovery-authority retirement"));
-                }
-                authority.status = KeyStatus::Retired;
-                authority.retirement = Some(Some(Retirement {
-                    declared_at: retired_at.clone(),
-                    reason_category: reason_category.clone(),
-                    lifecycle_sequence: sequence,
-                }));
+                let authority = find_authority_mut(&mut authorities, key_id)?;
+                apply_retirement(
+                    authority,
+                    retired_at,
+                    reason_category,
+                    sequence,
+                    "invalid recovery-authority retirement",
+                )?;
             }
             RecoveryChange::RevokeAuthority {
                 key_id,
@@ -945,33 +1114,23 @@ fn recovery_changes(
                 cutoff,
                 cutoff_evidence,
             } => {
-                let authority = authorities
-                    .iter_mut()
-                    .find(|authority| &authority.key_id == key_id)
-                    .ok_or_else(|| invalid("recovery authority missing"))?;
-                if authority.status == KeyStatus::Revoked {
-                    return Err(invalid("recovery authority revocation is terminal"));
-                }
-                validate_revocation(reason_category, semantics, cutoff, cutoff_evidence)?;
-                authority.status = KeyStatus::Revoked;
-                authority.retirement = Some(authority.retirement.clone().flatten());
-                authority.revocation = Some(Revocation {
-                    reason_category: reason_category.clone(),
-                    semantics: semantics.clone(),
-                    cutoff: cutoff.clone(),
-                    cutoff_evidence: cutoff_evidence.clone(),
-                    lifecycle_sequence: sequence,
-                });
+                let authority = find_authority_mut(&mut authorities, key_id)?;
+                apply_revocation(
+                    authority,
+                    reason_category,
+                    semantics,
+                    cutoff,
+                    cutoff_evidence,
+                    sequence,
+                    "recovery authority revocation is terminal",
+                )?;
             }
             RecoveryChange::SetAuthorityWeight {
                 key_id,
                 old_weight,
                 new_weight,
             } => {
-                let authority = authorities
-                    .iter_mut()
-                    .find(|authority| &authority.key_id == key_id)
-                    .ok_or_else(|| invalid("recovery authority missing"))?;
+                let authority = find_authority_mut(&mut authorities, key_id)?;
                 if authority.threshold_weight != *old_weight
                     || old_weight == new_weight
                     || *new_weight == 0
@@ -998,17 +1157,6 @@ fn recovery_changes(
     Ok((authorities, threshold))
 }
 
-fn status_key(manifest: &IdentityManifest) -> Option<&str> {
-    manifest
-        .current_bindings
-        .iter()
-        .find(|binding| {
-            binding.operation == SigningOperation::PublishStatusCheckpoint
-                && binding.signature_profile == "jacs-status-checkpoint-v1"
-        })
-        .map(|binding| binding.canonical_key_id.as_str())
-}
-
 fn requires_recovery(event: &LifecycleEvent) -> bool {
     matches!(
         event,
@@ -1022,13 +1170,11 @@ fn requires_recovery(event: &LifecycleEvent) -> bool {
     )
 }
 
-fn verify_authorization(
-    previous: Option<&IdentityManifest>,
+fn collect_verifier_keys(
+    prior: &IdentityManifest,
     candidate: &IdentityManifest,
     at: &JacsTime,
-    policy: &LifecyclePolicy,
-) -> Result<(), CoreError> {
-    let prior = previous.unwrap_or(candidate);
+) -> Result<BTreeMap<String, (String, Vec<u8>, bool)>, CoreError> {
     let mut records: BTreeMap<String, (String, Vec<u8>, bool)> = BTreeMap::new();
     for key in std::iter::once(&prior.identity_root).chain(&prior.keys) {
         records.insert(
@@ -1040,15 +1186,13 @@ fn verify_authorization(
             ),
         );
     }
-    for key in &prior.recovery_authorities {
+    for authority in &prior.recovery_authorities {
         records.insert(
-            key.key_id.clone(),
+            authority.key_id.clone(),
             (
-                key.algorithm.clone(),
-                identity::decode_binary(&key.public_key)?,
-                key.status == KeyStatus::Active
-                    && &key.not_before <= at
-                    && key.not_after.as_ref().is_none_or(|end| at < end),
+                authority.algorithm.clone(),
+                identity::decode_binary(&authority.public_key)?,
+                authority.eligible_at(at),
             ),
         );
     }
@@ -1069,6 +1213,13 @@ fn verify_authorization(
             ),
         );
     }
+    Ok(records)
+}
+
+fn verify_manifest_signatures<'a>(
+    candidate: &'a IdentityManifest,
+    records: &BTreeMap<String, (String, Vec<u8>, bool)>,
+) -> Result<BTreeSet<&'a str>, CoreError> {
     let input = candidate.signature_input()?;
     let mut signers = BTreeSet::new();
     for signature in &candidate.signatures {
@@ -1090,6 +1241,62 @@ fn verify_authorization(
             return Err(invalid("duplicate lifecycle signer"));
         }
     }
+    Ok(signers)
+}
+
+fn verify_status_transition_signers(
+    prior: &IdentityManifest,
+    candidate: &IdentityManifest,
+    signers: &BTreeSet<&str>,
+) -> Result<(), CoreError> {
+    let new = status_key(candidate)
+        .ok_or_else(|| invalid("portable status selection cannot disappear"))?;
+    if !signers.contains(new) {
+        return Err(invalid(
+            "proposed status key must acknowledge lifecycle event",
+        ));
+    }
+    let mode = match &candidate.event {
+        LifecycleEvent::UpdateCurrentBindings {
+            status_transition_mode,
+            ..
+        }
+        | LifecycleEvent::RotateOperationalKey {
+            status_transition_mode,
+            ..
+        } => Some(status_transition_mode),
+        LifecycleEvent::AuthorizeOperationalKey {
+            status_bootstrap_mode: StatusBootstrapMode::RootBootstrap,
+            ..
+        } if status_key(prior).is_none() => None,
+        _ => {
+            return Err(invalid(
+                "status selection change requires explicit status transition mode",
+            ));
+        }
+    };
+    match mode {
+        Some(StatusTransitionMode::Normal)
+            if status_key(prior).is_some_and(|old| signers.contains(old)) =>
+        {
+            Ok(())
+        }
+        Some(StatusTransitionMode::RootEmergency) | None => Ok(()),
+        _ => Err(invalid(
+            "normal status transition requires both old and new status-key acknowledgments",
+        )),
+    }
+}
+
+fn verify_authorization(
+    previous: Option<&IdentityManifest>,
+    candidate: &IdentityManifest,
+    at: &JacsTime,
+    policy: &LifecyclePolicy,
+) -> Result<(), CoreError> {
+    let prior = previous.unwrap_or(candidate);
+    let records = collect_verifier_keys(prior, candidate, at)?;
+    let signers = verify_manifest_signatures(candidate, &records)?;
     if !matches!(candidate.event, LifecycleEvent::CompromiseRecovery { .. })
         && !signers.contains(prior.identity_root.key_id.as_str())
     {
@@ -1121,42 +1328,7 @@ fn verify_authorization(
         && previous.is_some()
         && status_key(prior) != status_key(candidate)
     {
-        let new = status_key(candidate)
-            .ok_or_else(|| invalid("portable status selection cannot disappear"))?;
-        if !signers.contains(new) {
-            return Err(invalid(
-                "proposed status key must acknowledge lifecycle event",
-            ));
-        }
-        let mode = match &candidate.event {
-            LifecycleEvent::UpdateCurrentBindings {
-                status_transition_mode,
-                ..
-            }
-            | LifecycleEvent::RotateOperationalKey {
-                status_transition_mode,
-                ..
-            } => Some(status_transition_mode),
-            LifecycleEvent::AuthorizeOperationalKey {
-                status_bootstrap_mode: StatusBootstrapMode::RootBootstrap,
-                ..
-            } if status_key(prior).is_none() => None,
-            _ => {
-                return Err(invalid(
-                    "status selection change requires explicit status transition mode",
-                ));
-            }
-        };
-        match mode {
-            Some(StatusTransitionMode::Normal)
-                if status_key(prior).is_some_and(|old| signers.contains(old)) => {}
-            Some(StatusTransitionMode::RootEmergency) | None => {}
-            _ => {
-                return Err(invalid(
-                    "normal status transition requires both old and new status-key acknowledgments",
-                ));
-            }
-        }
+        verify_status_transition_signers(prior, candidate, &signers)?;
     }
     Ok(())
 }

@@ -44,313 +44,237 @@ pub fn is_slh_dsa_algorithm(algorithm: &str) -> bool {
     )
 }
 
-#[derive(Zeroize, ZeroizeOnDrop)]
-struct ZeroizingSlh128sPrivate {
-    key: slh_dsa_sha2_128s::PrivateKey,
-}
+macro_rules! impl_slh_dsa_signer {
+    (
+        $(#[$struct_doc:meta])*
+        signer: $signer:ident,
+        holder: $holder:ident,
+        module: $module:ident,
+        algorithm: $algorithm:ident,
+        label: $label:literal,
+        pk_size: $pk_size:ident,
+        sk_size: $sk_size:ident,
+        sig_size: $sig_size:ident,
+        seed_len: $seed_len:literal,
+    ) => {
+        #[derive(Zeroize, ZeroizeOnDrop)]
+        struct $holder {
+            key: $module::PrivateKey,
+        }
 
-#[derive(Zeroize, ZeroizeOnDrop)]
-struct ZeroizingSlh256sPrivate {
-    key: slh_dsa_sha2_256s::PrivateKey,
-}
+        $(#[$struct_doc])*
+        pub struct $signer {
+            private_key: Option<$holder>,
+            public_key: [u8; $pk_size],
+        }
 
-/// FIPS 205 `SLH-DSA-SHA2-128s` signer (32-byte public key, NIST Category 1).
-///
-/// Private key material is zeroized on drop and can be explicitly evicted with
-/// [`Self::clear_secrets`] while keeping the public key readable.
-pub struct SlhDsaSha2_128sSigner {
-    private_key: Option<ZeroizingSlh128sPrivate>,
-    public_key: [u8; SLH_DSA_SHA2_128S_PUBLIC_KEY_SIZE],
-}
+        impl std::fmt::Debug for $signer {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.debug_struct(stringify!($signer))
+                    .field("algorithm", &$algorithm)
+                    .field(
+                        "state",
+                        &if self.private_key.is_some() {
+                            "unlocked([REDACTED])"
+                        } else {
+                            "locked"
+                        },
+                    )
+                    .field("public_key_len", &self.public_key.len())
+                    .finish()
+            }
+        }
 
-impl std::fmt::Debug for SlhDsaSha2_128sSigner {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SlhDsaSha2_128sSigner")
-            .field("algorithm", &SLH_DSA_SHA2_128S_ALGORITHM)
-            .field(
-                "state",
-                &if self.private_key.is_some() {
-                    "unlocked([REDACTED])"
+        impl $signer {
+            /// Generate a fresh keypair using the OS CSPRNG.
+            pub fn generate() -> Result<Self, CoreError> {
+                let (pk, sk) = $module::try_keygen().map_err(|e| {
+                    CoreError::SignerUnavailable(format!(concat!($label, " keygen failed: {}"), e))
+                })?;
+                Ok(Self {
+                    private_key: Some($holder { key: sk }),
+                    public_key: pk.into_bytes(),
+                })
+            }
+
+            /// Deterministically derive a keypair from three FIPS 205 seeds
+            /// (`SK.seed`, `SK.prf`, `PK.seed`). Intended for KATs and deterministic tests.
+            pub fn from_seed(
+                sk_seed: &[u8; $seed_len],
+                sk_prf: &[u8; $seed_len],
+                pk_seed: &[u8; $seed_len],
+            ) -> Self {
+                let (pk, sk) = $module::KG::keygen_from_seed(sk_seed, sk_prf, pk_seed);
+                Self {
+                    private_key: Some($holder { key: sk }),
+                    public_key: pk.into_bytes(),
+                }
+            }
+
+            /// Construct from a serialized FIPS 205 private key.
+            pub fn from_private_bytes(bytes: &[u8]) -> Result<Self, CoreError> {
+                let arr: Zeroizing<[u8; $sk_size]> = Zeroizing::new(bytes.try_into().map_err(|_| {
+                    CoreError::MalformedKey(format!(
+                        concat!($label, " private key requires {} bytes, got {}"),
+                        $sk_size,
+                        bytes.len()
+                    ))
+                })?);
+                let sk = $module::PrivateKey::try_from_bytes(*arr).map_err(|e| {
+                    CoreError::MalformedKey(format!(concat!("invalid ", $label, " private key: {}"), e))
+                })?;
+                let pk = sk.get_public_key().into_bytes();
+                Ok(Self {
+                    private_key: Some($holder { key: sk }),
+                    public_key: pk,
+                })
+            }
+
+            /// Canonical algorithm token.
+            pub fn algorithm_id(&self) -> &'static str {
+                $algorithm
+            }
+
+            /// Raw canonical public key bytes.
+            pub fn public_key(&self) -> &[u8] {
+                &self.public_key
+            }
+
+            /// Canonical TP-07 key identifier.
+            pub fn canonical_key_id(&self) -> String {
+                identity::canonical_key_id($algorithm, &self.public_key)
+                    .expect(concat!("generated ", $label, " public key is canonical"))
+            }
+
+            /// Whether secrets have been evicted via [`Self::clear_secrets`].
+            pub fn is_locked(&self) -> bool {
+                self.private_key.is_none()
+            }
+
+            /// Idempotently zeroize and drop the private key.
+            pub fn clear_secrets(&mut self) {
+                self.private_key = None;
+            }
+
+            /// Export the serialized private key bytes for immediate encryption.
+            pub fn export_private_key_bytes(&self) -> Result<Zeroizing<Vec<u8>>, CoreError> {
+                let holder = self.private_key.as_ref().ok_or(CoreError::Locked)?;
+                let raw = Zeroizing::new(holder.key.clone().into_bytes());
+                Ok(Zeroizing::new(raw.to_vec()))
+            }
+
+            fn sign_with_mode(&self, message: &[u8], hedged: bool) -> Result<Vec<u8>, CoreError> {
+                let holder = self.private_key.as_ref().ok_or(CoreError::Locked)?;
+                let sig = holder.key.try_sign(message, b"", hedged).map_err(|e| {
+                    CoreError::SignerUnavailable(format!(concat!($label, " signing failed: {}"), e))
+                })?;
+                Ok(sig.to_vec())
+            }
+
+            /// Sign `message` using hedged FIPS 205 (`ctx = b""`, `hedged = true`).
+            pub fn sign(&self, message: &[u8]) -> Result<Vec<u8>, CoreError> {
+                self.sign_with_mode(message, true)
+            }
+
+            /// Sign `message` deterministically (`ctx = b""`, `hedged = false`).
+            pub fn sign_deterministic(&self, message: &[u8]) -> Result<Vec<u8>, CoreError> {
+                self.sign_with_mode(message, false)
+            }
+
+            fn parse_public_key_with(
+                public_key: &[u8],
+                wrong_len: impl FnOnce(usize) -> String,
+                decode_err: impl FnOnce(String) -> String,
+            ) -> Result<$module::PublicKey, CoreError> {
+                let pk_arr: [u8; $pk_size] = public_key
+                    .try_into()
+                    .map_err(|_| CoreError::MalformedKey(wrong_len(public_key.len())))?;
+                $module::PublicKey::try_from_bytes(pk_arr)
+                    .map_err(|e| CoreError::MalformedKey(decode_err(e.to_string())))
+            }
+
+            pub(crate) fn canonical_public_key(
+                public_key: &[u8],
+            ) -> Result<$module::PublicKey, CoreError> {
+                Self::parse_public_key_with(
+                    public_key,
+                    |_| format!(concat!($label, " requires {} canonical bytes"), $pk_size),
+                    |e| e,
+                )
+            }
+
+            pub(crate) fn verify_with_key(
+                pk: &$module::PublicKey,
+                message: &[u8],
+                signature: &[u8],
+            ) -> Result<(), CoreError> {
+                let sig_arr: &[u8; $sig_size] = signature.try_into().map_err(|_| {
+                    CoreError::SignatureInvalid(format!(
+                        concat!($label, " signature requires {} bytes, got {}"),
+                        $sig_size,
+                        signature.len()
+                    ))
+                })?;
+                if pk.verify(message, sig_arr, b"") {
+                    Ok(())
                 } else {
-                    "locked"
-                },
-            )
-            .field("public_key_len", &self.public_key.len())
-            .finish()
-    }
+                    Err(CoreError::SignatureInvalid(
+                        concat!($label, " signature verification failed").into(),
+                    ))
+                }
+            }
+
+            /// Verify a FIPS 205 signature against a raw canonical public key.
+            pub fn verify(
+                public_key: &[u8],
+                message: &[u8],
+                signature: &[u8],
+            ) -> Result<(), CoreError> {
+                let pk = Self::parse_public_key_with(
+                    public_key,
+                    |len| {
+                        format!(
+                            concat!($label, " public key requires {} bytes, got {}"),
+                            $pk_size, len
+                        )
+                    },
+                    |e| format!(concat!("invalid ", $label, " public key: {}"), e),
+                )?;
+                Self::verify_with_key(&pk, message, signature)
+            }
+        }
+    };
 }
 
-impl SlhDsaSha2_128sSigner {
-    /// Generate a fresh `SLH-DSA-SHA2-128s` keypair using the OS CSPRNG.
-    pub fn generate() -> Result<Self, CoreError> {
-        let (pk, sk) = slh_dsa_sha2_128s::try_keygen().map_err(|e| {
-            CoreError::SignerUnavailable(format!("SLH-DSA-SHA2-128s keygen failed: {e}"))
-        })?;
-        Ok(Self {
-            private_key: Some(ZeroizingSlh128sPrivate { key: sk }),
-            public_key: pk.into_bytes(),
-        })
-    }
-
-    /// Deterministically derive a keypair from three 16-byte FIPS 205 seeds
-    /// (`SK.seed`, `SK.prf`, `PK.seed`). Intended for KATs and deterministic tests.
-    pub fn from_seed(sk_seed: &[u8; 16], sk_prf: &[u8; 16], pk_seed: &[u8; 16]) -> Self {
-        let (pk, sk) = slh_dsa_sha2_128s::KG::keygen_from_seed(sk_seed, sk_prf, pk_seed);
-        Self {
-            private_key: Some(ZeroizingSlh128sPrivate { key: sk }),
-            public_key: pk.into_bytes(),
-        }
-    }
-
-    /// Construct from a serialized 64-byte FIPS 205 `SLH-DSA-SHA2-128s` private key.
-    pub fn from_private_bytes(bytes: &[u8]) -> Result<Self, CoreError> {
-        let arr: Zeroizing<[u8; SLH_DSA_SHA2_128S_PRIVATE_KEY_SIZE]> =
-            Zeroizing::new(bytes.try_into().map_err(|_| {
-                CoreError::MalformedKey(format!(
-                    "SLH-DSA-SHA2-128s private key requires {} bytes, got {}",
-                    SLH_DSA_SHA2_128S_PRIVATE_KEY_SIZE,
-                    bytes.len()
-                ))
-            })?);
-        let sk = slh_dsa_sha2_128s::PrivateKey::try_from_bytes(*arr).map_err(|e| {
-            CoreError::MalformedKey(format!("invalid SLH-DSA-SHA2-128s private key: {e}"))
-        })?;
-        let pk = sk.get_public_key().into_bytes();
-        Ok(Self {
-            private_key: Some(ZeroizingSlh128sPrivate { key: sk }),
-            public_key: pk,
-        })
-    }
-
-    /// Canonical algorithm token (`"slh-dsa-sha2-128s"`).
-    pub fn algorithm_id(&self) -> &'static str {
-        SLH_DSA_SHA2_128S_ALGORITHM
-    }
-
-    /// Raw 32-byte canonical public key.
-    pub fn public_key(&self) -> &[u8] {
-        &self.public_key
-    }
-
-    /// Canonical TP-07 key identifier (`jacs-key-v1:slh-dsa-sha2-128s:...`).
-    pub fn canonical_key_id(&self) -> String {
-        identity::canonical_key_id(SLH_DSA_SHA2_128S_ALGORITHM, &self.public_key)
-            .expect("generated SLH-DSA-SHA2-128s public key is canonical")
-    }
-
-    /// Whether secrets have been evicted via [`Self::clear_secrets`].
-    pub fn is_locked(&self) -> bool {
-        self.private_key.is_none()
-    }
-
-    /// Idempotently zeroize and drop the private key.
-    pub fn clear_secrets(&mut self) {
-        self.private_key = None;
-    }
-
-    /// Export the serialized 64-byte private key for immediate encryption.
-    pub fn export_private_key_bytes(&self) -> Result<Zeroizing<Vec<u8>>, CoreError> {
-        let holder = self.private_key.as_ref().ok_or(CoreError::Locked)?;
-        let raw = Zeroizing::new(holder.key.clone().into_bytes());
-        Ok(Zeroizing::new(raw.to_vec()))
-    }
-
-    /// Sign `message` using hedged FIPS 205 (`ctx = b""`, `hedged = true`).
-    pub fn sign(&self, message: &[u8]) -> Result<Vec<u8>, CoreError> {
-        let holder = self.private_key.as_ref().ok_or(CoreError::Locked)?;
-        let sig = holder.key.try_sign(message, b"", true).map_err(|e| {
-            CoreError::SignerUnavailable(format!("SLH-DSA-SHA2-128s signing failed: {e}"))
-        })?;
-        Ok(sig.to_vec())
-    }
-
-    /// Sign `message` deterministically (`ctx = b""`, `hedged = false`).
-    pub fn sign_deterministic(&self, message: &[u8]) -> Result<Vec<u8>, CoreError> {
-        let holder = self.private_key.as_ref().ok_or(CoreError::Locked)?;
-        let sig = holder.key.try_sign(message, b"", false).map_err(|e| {
-            CoreError::SignerUnavailable(format!("SLH-DSA-SHA2-128s signing failed: {e}"))
-        })?;
-        Ok(sig.to_vec())
-    }
-
-    /// Verify a FIPS 205 `SLH-DSA-SHA2-128s` signature against a raw 32-byte public key.
-    pub fn verify(public_key: &[u8], message: &[u8], signature: &[u8]) -> Result<(), CoreError> {
-        let pk_arr: [u8; SLH_DSA_SHA2_128S_PUBLIC_KEY_SIZE] =
-            public_key.try_into().map_err(|_| {
-                CoreError::MalformedKey(format!(
-                    "SLH-DSA-SHA2-128s public key requires {} bytes, got {}",
-                    SLH_DSA_SHA2_128S_PUBLIC_KEY_SIZE,
-                    public_key.len()
-                ))
-            })?;
-        let pk = slh_dsa_sha2_128s::PublicKey::try_from_bytes(pk_arr).map_err(|e| {
-            CoreError::MalformedKey(format!("invalid SLH-DSA-SHA2-128s public key: {e}"))
-        })?;
-        let sig_arr: &[u8; SLH_DSA_SHA2_128S_SIGNATURE_SIZE] =
-            signature.try_into().map_err(|_| {
-                CoreError::SignatureInvalid(format!(
-                    "SLH-DSA-SHA2-128s signature requires {} bytes, got {}",
-                    SLH_DSA_SHA2_128S_SIGNATURE_SIZE,
-                    signature.len()
-                ))
-            })?;
-        if pk.verify(message, sig_arr, b"") {
-            Ok(())
-        } else {
-            Err(CoreError::SignatureInvalid(
-                "SLH-DSA-SHA2-128s signature verification failed".into(),
-            ))
-        }
-    }
+impl_slh_dsa_signer! {
+    /// FIPS 205 `SLH-DSA-SHA2-128s` signer (32-byte public key, NIST Category 1).
+    ///
+    /// Private key material is zeroized on drop and can be explicitly evicted with
+    /// [`Self::clear_secrets`] while keeping the public key readable.
+    signer: SlhDsaSha2_128sSigner,
+    holder: ZeroizingSlh128sPrivate,
+    module: slh_dsa_sha2_128s,
+    algorithm: SLH_DSA_SHA2_128S_ALGORITHM,
+    label: "SLH-DSA-SHA2-128s",
+    pk_size: SLH_DSA_SHA2_128S_PUBLIC_KEY_SIZE,
+    sk_size: SLH_DSA_SHA2_128S_PRIVATE_KEY_SIZE,
+    sig_size: SLH_DSA_SHA2_128S_SIGNATURE_SIZE,
+    seed_len: 16,
 }
 
-/// FIPS 205 `SLH-DSA-SHA2-256s` signer (64-byte public key, NIST Category 5).
-///
-/// Matches ML-DSA-87's Category 5 security bar with pure hash-based security
-/// while keeping the raw public key compact enough (64 bytes -> 86 base64url chars)
-/// to publish directly inside a single 255-octet DNSSEC TXT record.
-pub struct SlhDsaSha2_256sSigner {
-    private_key: Option<ZeroizingSlh256sPrivate>,
-    public_key: [u8; SLH_DSA_SHA2_256S_PUBLIC_KEY_SIZE],
-}
-
-impl std::fmt::Debug for SlhDsaSha2_256sSigner {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SlhDsaSha2_256sSigner")
-            .field("algorithm", &SLH_DSA_SHA2_256S_ALGORITHM)
-            .field(
-                "state",
-                &if self.private_key.is_some() {
-                    "unlocked([REDACTED])"
-                } else {
-                    "locked"
-                },
-            )
-            .field("public_key_len", &self.public_key.len())
-            .finish()
-    }
-}
-
-impl SlhDsaSha2_256sSigner {
-    /// Generate a fresh `SLH-DSA-SHA2-256s` keypair using the OS CSPRNG.
-    pub fn generate() -> Result<Self, CoreError> {
-        let (pk, sk) = slh_dsa_sha2_256s::try_keygen().map_err(|e| {
-            CoreError::SignerUnavailable(format!("SLH-DSA-SHA2-256s keygen failed: {e}"))
-        })?;
-        Ok(Self {
-            private_key: Some(ZeroizingSlh256sPrivate { key: sk }),
-            public_key: pk.into_bytes(),
-        })
-    }
-
-    /// Deterministically derive a keypair from three 32-byte FIPS 205 seeds
-    /// (`SK.seed`, `SK.prf`, `PK.seed`). Intended for KATs and deterministic tests.
-    pub fn from_seed(sk_seed: &[u8; 32], sk_prf: &[u8; 32], pk_seed: &[u8; 32]) -> Self {
-        let (pk, sk) = slh_dsa_sha2_256s::KG::keygen_from_seed(sk_seed, sk_prf, pk_seed);
-        Self {
-            private_key: Some(ZeroizingSlh256sPrivate { key: sk }),
-            public_key: pk.into_bytes(),
-        }
-    }
-
-    /// Construct from a serialized 128-byte FIPS 205 `SLH-DSA-SHA2-256s` private key.
-    pub fn from_private_bytes(bytes: &[u8]) -> Result<Self, CoreError> {
-        let arr: Zeroizing<[u8; SLH_DSA_SHA2_256S_PRIVATE_KEY_SIZE]> =
-            Zeroizing::new(bytes.try_into().map_err(|_| {
-                CoreError::MalformedKey(format!(
-                    "SLH-DSA-SHA2-256s private key requires {} bytes, got {}",
-                    SLH_DSA_SHA2_256S_PRIVATE_KEY_SIZE,
-                    bytes.len()
-                ))
-            })?);
-        let sk = slh_dsa_sha2_256s::PrivateKey::try_from_bytes(*arr).map_err(|e| {
-            CoreError::MalformedKey(format!("invalid SLH-DSA-SHA2-256s private key: {e}"))
-        })?;
-        let pk = sk.get_public_key().into_bytes();
-        Ok(Self {
-            private_key: Some(ZeroizingSlh256sPrivate { key: sk }),
-            public_key: pk,
-        })
-    }
-
-    /// Canonical algorithm token (`"slh-dsa-sha2-256s"`).
-    pub fn algorithm_id(&self) -> &'static str {
-        SLH_DSA_SHA2_256S_ALGORITHM
-    }
-
-    /// Raw 64-byte canonical public key.
-    pub fn public_key(&self) -> &[u8] {
-        &self.public_key
-    }
-
-    /// Canonical TP-07 key identifier (`jacs-key-v1:slh-dsa-sha2-256s:...`).
-    pub fn canonical_key_id(&self) -> String {
-        identity::canonical_key_id(SLH_DSA_SHA2_256S_ALGORITHM, &self.public_key)
-            .expect("generated SLH-DSA-SHA2-256s public key is canonical")
-    }
-
-    /// Whether secrets have been evicted via [`Self::clear_secrets`].
-    pub fn is_locked(&self) -> bool {
-        self.private_key.is_none()
-    }
-
-    /// Idempotently zeroize and drop the private key.
-    pub fn clear_secrets(&mut self) {
-        self.private_key = None;
-    }
-
-    /// Export the serialized 128-byte private key for immediate encryption.
-    pub fn export_private_key_bytes(&self) -> Result<Zeroizing<Vec<u8>>, CoreError> {
-        let holder = self.private_key.as_ref().ok_or(CoreError::Locked)?;
-        let raw = Zeroizing::new(holder.key.clone().into_bytes());
-        Ok(Zeroizing::new(raw.to_vec()))
-    }
-
-    /// Sign `message` using hedged FIPS 205 (`ctx = b""`, `hedged = true`).
-    pub fn sign(&self, message: &[u8]) -> Result<Vec<u8>, CoreError> {
-        let holder = self.private_key.as_ref().ok_or(CoreError::Locked)?;
-        let sig = holder.key.try_sign(message, b"", true).map_err(|e| {
-            CoreError::SignerUnavailable(format!("SLH-DSA-SHA2-256s signing failed: {e}"))
-        })?;
-        Ok(sig.to_vec())
-    }
-
-    /// Sign `message` deterministically (`ctx = b""`, `hedged = false`).
-    pub fn sign_deterministic(&self, message: &[u8]) -> Result<Vec<u8>, CoreError> {
-        let holder = self.private_key.as_ref().ok_or(CoreError::Locked)?;
-        let sig = holder.key.try_sign(message, b"", false).map_err(|e| {
-            CoreError::SignerUnavailable(format!("SLH-DSA-SHA2-256s signing failed: {e}"))
-        })?;
-        Ok(sig.to_vec())
-    }
-
-    /// Verify a FIPS 205 `SLH-DSA-SHA2-256s` signature against a raw 64-byte public key.
-    pub fn verify(public_key: &[u8], message: &[u8], signature: &[u8]) -> Result<(), CoreError> {
-        let pk_arr: [u8; SLH_DSA_SHA2_256S_PUBLIC_KEY_SIZE] =
-            public_key.try_into().map_err(|_| {
-                CoreError::MalformedKey(format!(
-                    "SLH-DSA-SHA2-256s public key requires {} bytes, got {}",
-                    SLH_DSA_SHA2_256S_PUBLIC_KEY_SIZE,
-                    public_key.len()
-                ))
-            })?;
-        let pk = slh_dsa_sha2_256s::PublicKey::try_from_bytes(pk_arr).map_err(|e| {
-            CoreError::MalformedKey(format!("invalid SLH-DSA-SHA2-256s public key: {e}"))
-        })?;
-        let sig_arr: &[u8; SLH_DSA_SHA2_256S_SIGNATURE_SIZE] =
-            signature.try_into().map_err(|_| {
-                CoreError::SignatureInvalid(format!(
-                    "SLH-DSA-SHA2-256s signature requires {} bytes, got {}",
-                    SLH_DSA_SHA2_256S_SIGNATURE_SIZE,
-                    signature.len()
-                ))
-            })?;
-        if pk.verify(message, sig_arr, b"") {
-            Ok(())
-        } else {
-            Err(CoreError::SignatureInvalid(
-                "SLH-DSA-SHA2-256s signature verification failed".into(),
-            ))
-        }
-    }
+impl_slh_dsa_signer! {
+    /// FIPS 205 `SLH-DSA-SHA2-256s` signer (64-byte public key, NIST Category 5).
+    ///
+    /// Matches ML-DSA-87's Category 5 security bar with pure hash-based security
+    /// while keeping the raw public key compact enough (64 bytes -> 86 base64url chars)
+    /// to publish directly inside a single 255-octet DNSSEC TXT record.
+    signer: SlhDsaSha2_256sSigner,
+    holder: ZeroizingSlh256sPrivate,
+    module: slh_dsa_sha2_256s,
+    algorithm: SLH_DSA_SHA2_256S_ALGORITHM,
+    label: "SLH-DSA-SHA2-256s",
+    pk_size: SLH_DSA_SHA2_256S_PUBLIC_KEY_SIZE,
+    sk_size: SLH_DSA_SHA2_256S_PRIVATE_KEY_SIZE,
+    sig_size: SLH_DSA_SHA2_256S_SIGNATURE_SIZE,
+    seed_len: 32,
 }

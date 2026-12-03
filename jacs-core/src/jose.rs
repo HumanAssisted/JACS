@@ -51,10 +51,8 @@ pub fn mldsa87_public_key(jwk: &Value) -> Result<Vec<u8>, CoreError> {
         return Err(invalid());
     }
     let encoded = jwk["pub"].as_str().ok_or_else(invalid)?;
-    let key = URL_SAFE_NO_PAD.decode(encoded).map_err(|_| invalid())?;
-    if key.len() != crate::sign::ML_DSA_87_PUBLIC_KEY_SIZE
-        || URL_SAFE_NO_PAD.encode(&key) != encoded
-    {
+    let key = crate::identity::decode_binary(encoded).map_err(|_| invalid())?;
+    if key.len() != crate::sign::ML_DSA_87_PUBLIC_KEY_SIZE {
         return Err(invalid());
     }
     if let Some(kid) = jwk.get("kid") {

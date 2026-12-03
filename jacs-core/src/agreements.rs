@@ -239,117 +239,17 @@ pub fn verify(
             CoreError::AgreementFailed("missing 'jacsAgreement.signatures' array".into())
         })?;
 
-    let mut per_signer = Vec::with_capacity(signatures.len());
-    let mut verified = 0usize;
-
-    for sig_obj in signatures {
-        let agent_id = sig_obj
-            .get("agentID")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-
-        // Find the matching key in `signers`.
-        let lookup = signers.iter().find(|(id, _, _)| *id == agent_id.as_str());
-        let Some(&(_, pk, expected_algo)) = lookup else {
-            per_signer.push(SignerResult {
-                agent_id,
-                status: SignerStatus::SignerKeyMissing,
-            });
-            continue;
-        };
-
-        // The signature object stores its own algorithm tag. Compare to
-        // the caller's expectation.
-        let doc_algo_str = sig_obj
-            .get("signingAlgorithm")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        let doc_algo = SigningAlgorithm::from_wire_str(doc_algo_str);
-        if doc_algo != Some(expected_algo) {
-            per_signer.push(SignerResult {
-                agent_id,
-                status: SignerStatus::KeyAlgorithmMismatch,
-            });
-            continue;
-        }
-
-        // Extract signature bytes + signed-fields list.
-        let signature_b64 = match sig_obj.get("signature").and_then(|v| v.as_str()) {
-            Some(s) => s,
-            None => {
-                per_signer.push(SignerResult {
-                    agent_id,
-                    status: SignerStatus::Invalid("'signature' missing on signer entry".into()),
-                });
-                continue;
-            }
-        };
-        let signature_bytes =
-            match base64::Engine::decode(&base64::engine::general_purpose::STANDARD, signature_b64)
-            {
-                Ok(b) => b,
-                Err(e) => {
-                    per_signer.push(SignerResult {
-                        agent_id,
-                        status: SignerStatus::Invalid(format!("base64 signature decode: {e}")),
-                    });
-                    continue;
-                }
-            };
-        let fields: Vec<String> = sig_obj
-            .get("fields")
-            .and_then(|v| v.as_array())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|v| v.as_str().map(str::to_string))
-                    .collect()
-            })
-            .unwrap_or_default();
-
-        // Reconstruct canonical bytes using the per-signer metadata. The
-        // signature object IS the metadata (sans `signature` field, which
-        // `build_signature_content_v2` strips on its own; we strip
-        // `role` here because it is a sibling traceability field, not
-        // part of the canonical payload).
-        let metadata_for_canonical = canonical_signature_metadata(sig_obj);
-        let canonical = match build_signature_content_v2(
-            document,
-            &fields,
-            JACS_AGREEMENT_FIELDNAME,
-            &metadata_for_canonical,
-        ) {
-            Ok(s) => s,
-            Err(e) => {
-                per_signer.push(SignerResult {
-                    agent_id,
-                    status: SignerStatus::Invalid(format!("canonical reconstruction: {e}")),
-                });
-                continue;
-            }
-        };
-
-        match verify_detached(expected_algo, pk, canonical.as_bytes(), &signature_bytes) {
-            Ok(()) => {
-                per_signer.push(SignerResult {
-                    agent_id,
-                    status: SignerStatus::Valid,
-                });
-                verified += 1;
-            }
-            Err(e) => {
-                per_signer.push(SignerResult {
-                    agent_id,
-                    status: SignerStatus::Invalid(format!("{e}")),
-                });
-            }
-        }
-    }
+    let per_signer: Vec<SignerResult> = signatures
+        .iter()
+        .map(|sig_obj| verify_v1_signer(document, sig_obj, signers))
+        .collect();
+    let verified = per_signer
+        .iter()
+        .filter(|s| matches!(s.status, SignerStatus::Valid))
+        .count();
 
     Ok(QuorumOutcome {
-        all_valid: per_signer
-            .iter()
-            .all(|s| matches!(s.status, SignerStatus::Valid)),
+        all_valid: verified == per_signer.len(),
         verified_signers: verified,
         expected_signers: per_signer.len(),
         per_signer,
@@ -361,6 +261,76 @@ pub fn verify(
                 .to_string(),
         ],
     })
+}
+
+fn verify_v1_signer(
+    document: &Value,
+    sig_obj: &Value,
+    signers: &[(&str, &[u8], SigningAlgorithm)],
+) -> SignerResult {
+    let agent_id = sig_obj
+        .get("agentID")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+
+    let status = verify_v1_signer_status(document, sig_obj, &agent_id, signers);
+    SignerResult { agent_id, status }
+}
+
+fn verify_v1_signer_status(
+    document: &Value,
+    sig_obj: &Value,
+    agent_id: &str,
+    signers: &[(&str, &[u8], SigningAlgorithm)],
+) -> SignerStatus {
+    let Some(&(_, pk, expected_algo)) = signers.iter().find(|(id, _, _)| *id == agent_id) else {
+        return SignerStatus::SignerKeyMissing;
+    };
+
+    let doc_algo_str = sig_obj
+        .get("signingAlgorithm")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if SigningAlgorithm::from_wire_str(doc_algo_str) != Some(expected_algo) {
+        return SignerStatus::KeyAlgorithmMismatch;
+    }
+
+    let Some(signature_b64) = sig_obj.get("signature").and_then(|v| v.as_str()) else {
+        return SignerStatus::Invalid("'signature' missing on signer entry".into());
+    };
+    let signature_bytes =
+        match base64::Engine::decode(&base64::engine::general_purpose::STANDARD, signature_b64) {
+            Ok(b) => b,
+            Err(e) => return SignerStatus::Invalid(format!("base64 signature decode: {e}")),
+        };
+    let fields: Vec<String> = sig_obj
+        .get("fields")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    // Reconstruct canonical bytes using the per-signer metadata (`role` is a
+    // sibling traceability field stripped before canonicalization).
+    let metadata_for_canonical = canonical_signature_metadata(sig_obj);
+    let canonical = match build_signature_content_v2(
+        document,
+        &fields,
+        JACS_AGREEMENT_FIELDNAME,
+        &metadata_for_canonical,
+    ) {
+        Ok(s) => s,
+        Err(e) => return SignerStatus::Invalid(format!("canonical reconstruction: {e}")),
+    };
+
+    match verify_detached(expected_algo, pk, canonical.as_bytes(), &signature_bytes) {
+        Ok(()) => SignerStatus::Valid,
+        Err(e) => SignerStatus::Invalid(format!("{e}")),
+    }
 }
 
 // =========================================================================
@@ -434,19 +404,6 @@ pub mod v2 {
         segment.replace('~', "~0").replace('/', "~1")
     }
 
-    /// Frozen native v2 compatibility hash. New portable artifacts hash raw
-    /// canonical key bytes; historical native artifacts decoded arbitrary key
-    /// bytes as UTF-8 with replacement, trimmed them, and removed CR bytes.
-    /// The outer signature authenticates the selected hash value, so accepting
-    /// either exact convention during v2 inspection does not authorize a key
-    /// substitution and keeps old local/HAI artifacts readable.
-    fn legacy_public_key_hash(bytes: &[u8]) -> String {
-        let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
-        let decoded = String::from_utf8_lossy(bytes);
-        let normalized = decoded.trim().replace('\r', "");
-        sha256_hex(normalized.as_bytes())
-    }
-
     fn select_signed_key<'a>(
         signature: &Value,
         signers: &[(&str, &'a [u8], SigningAlgorithm)],
@@ -463,10 +420,33 @@ pub mod v2 {
             .find(|(id, key, algorithm)| {
                 normalize_agent_id(id) == normalize_agent_id(claimed_id)
                     && *algorithm == signed_algorithm
-                    && (sha256_hex(key) == signed_hash
-                        || legacy_public_key_hash(key) == signed_hash)
+                    && crate::verify::matches_public_key_hash(key, signed_hash)
             })
             .map(|(_, key, algorithm)| (key, algorithm))
+    }
+
+    fn has_non_empty_transcript(document: &Value) -> bool {
+        document
+            .get("transcript")
+            .and_then(Value::as_array)
+            .is_some_and(|items| !items.is_empty())
+    }
+
+    fn build_party_signature_context(
+        jacs_id: Value,
+        agreement_hash: Value,
+        agreement_signature: Value,
+        signed_transcript_hash: Option<Value>,
+    ) -> Value {
+        let mut context = json!({
+            "jacsId": jacs_id,
+            "jacsAgreementHash": agreement_hash,
+            "agreementSignature": agreement_signature,
+        });
+        if let Some(transcript_hash) = signed_transcript_hash {
+            context["signedTranscriptHash"] = transcript_hash;
+        }
+        context
     }
 
     fn party_proof_pointers(
@@ -531,12 +511,9 @@ pub mod v2 {
         signers: &[(&str, &[u8], SigningAlgorithm)],
     ) -> Result<AgreementV2CoverageReport, CoreError> {
         use crate::identity::{digest_bytes, digest_json};
-        use crate::signing::SigningOperation;
         use crate::verification::{
-            DetachedProofInput, DocumentIntegrityChecks, ExactExpectation, FieldStatus,
-            ReportField, VerificationIntent, VerificationPolicy, VersionExpectation,
-            detached_proof_integrity_report, document_integrity_report,
-            missing_proof_integrity_report,
+            DocumentIntegrityChecks, FieldStatus, ReportField, VerificationIntent,
+            VerificationPolicy, document_integrity_report,
         };
 
         let raw = std::str::from_utf8(artifact_bytes).map_err(|_| {
@@ -563,18 +540,13 @@ pub mod v2 {
                     "agreement v2 outer jacsSignature.agentID missing".into(),
                 )
             })?;
+        // `select_signed_key` already verified `matches_public_key_hash(outer_key, signed_hash)`.
         let (outer_key, outer_algorithm) =
             select_signed_key(outer_signature, signers).ok_or_else(|| {
                 CoreError::AgreementFailed(format!(
                     "no caller-selected key matching the authenticated ID, algorithm, and key hash for agreement v2 outer signer '{outer_agent_id}'"
                 ))
             })?;
-        let recomputed_public_key_hash = sha256_hex(outer_key);
-        let legacy_recomputed_public_key_hash = legacy_public_key_hash(outer_key);
-        let signed_public_key_hash = outer_signature.get("publicKeyHash").and_then(Value::as_str);
-        let public_key_hash_matches = signed_public_key_hash
-            == Some(recomputed_public_key_hash.as_str())
-            || signed_public_key_hash == Some(legacy_recomputed_public_key_hash.as_str());
         let registry_digest = digest_json(
             "JACS-SECURITY-PROFILE-REGISTRY-V1",
             &json!({"profiles":["jacs-document-v2"]}),
@@ -593,7 +565,7 @@ pub mod v2 {
             DocumentIntegrityChecks {
                 header_valid: true,
                 content_hash_valid: content_hash_matches,
-                public_key_hash_valid: public_key_hash_matches,
+                public_key_hash_valid: true,
                 referenced_content_valid: None,
             },
         )?;
@@ -614,122 +586,24 @@ pub mod v2 {
         };
 
         let transcript_hash = compute_transcript_hash(&document)?;
-        let transcript_non_empty = document
-            .get("transcript")
-            .and_then(Value::as_array)
-            .is_some_and(|items| !items.is_empty());
-        let mut party_proofs = Vec::new();
-        for (index, entry) in signatures(&document).into_iter().enumerate() {
-            let signature = entry.get("signature").unwrap_or(&Value::Null);
-            let party_id = signature
-                .get("agentID")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let proof_id = digest_json(
-                "JACS-AGREEMENT-V2-PARTY-PROOF-ID-V1",
-                &json!({"partyId":party_id,"proofIndex":index,"signature":signature}),
-            )?;
-            let fields = signature
-                .get("fields")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect::<Vec<_>>();
-            let required_fields_covered = fields.iter().any(|field| field == "jacsId")
-                && fields.iter().any(|field| field == "jacsAgreementHash")
-                && (!transcript_non_empty
-                    || fields.iter().any(|field| field == "signedTranscriptHash"));
-            let transcript_hash_matches = !transcript_non_empty
-                || entry.get("signedTranscriptHash").and_then(Value::as_str)
-                    == Some(transcript_hash.as_str());
-            let mut errors = Vec::new();
-            let mut signature_valid = false;
-            let mut proof_intent = VerificationIntent::document_integrity();
-            proof_intent.expected_identity = if party_id.is_empty() {
-                ExactExpectation::not_applicable()
-            } else {
-                ExactExpectation::exact(party_id.clone())
-            };
-            proof_intent.expected_jacs_version = signature
-                .get("agentVersion")
-                .and_then(Value::as_str)
-                .map(VersionExpectation::exact)
-                .unwrap_or_else(VersionExpectation::not_applicable);
-            proof_intent.operation = SigningOperation::SignAgreementConsent;
-            proof_intent.signature_profile = "jacs-signature-v2".into();
-            let mut selected_proof_report = None;
-            if party_id.is_empty() {
-                errors.push("party proof signature agentID is missing".to_string());
-            } else if let Some((public_key, algorithm)) = select_signed_key(signature, signers) {
-                let mut context = json!({
-                    "jacsId": document.get("jacsId").cloned().unwrap_or(Value::Null),
-                    "jacsAgreementHash": document
-                        .get("jacsAgreementHash")
-                        .cloned()
-                        .unwrap_or(Value::Null),
-                    "agreementSignature": signature.clone(),
-                });
-                if let Some(signed_transcript_hash) = entry.get("signedTranscriptHash") {
-                    context["signedTranscriptHash"] = signed_transcript_hash.clone();
-                }
-                match detached_proof_integrity_report(
+        let transcript_non_empty = has_non_empty_transcript(&document);
+        let mut party_proofs = signatures(&document)
+            .into_iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                inspect_party_proof(
                     raw,
-                    public_key,
-                    algorithm.as_str(),
-                    &proof_intent,
+                    &document,
+                    entry,
+                    index,
+                    signers,
                     &policy,
-                    DetachedProofInput::AgreementV2 { context: &context },
-                ) {
-                    Ok(proof_report) => {
-                        let field = proof_report.field(ReportField::SignatureValid);
-                        signature_valid =
-                            field.status == FieldStatus::Valid && field.value == Value::Bool(true);
-                        selected_proof_report = Some(proof_report);
-                    }
-                    Err(error) => errors.push(error.to_string()),
-                }
-            } else {
-                errors.push(format!(
-                    "no caller-selected key for party proof '{party_id}'"
-                ));
-            }
-            if !agreement_hash_matches {
-                errors.push("jacsAgreementHash does not match the complete consent scope".into());
-            }
-            if !transcript_hash_matches {
-                errors.push("signedTranscriptHash mismatch".into());
-            }
-            if !required_fields_covered {
-                errors.push("party proof omits a required v2 consent/transcript field".into());
-            }
-            let mathematical_valid = signature_valid
-                && agreement_hash_matches
-                && transcript_hash_matches
-                && required_fields_covered
-                && errors.is_empty();
-            let proof_report = match selected_proof_report {
-                Some(report) => report,
-                None => missing_proof_integrity_report(raw, &proof_intent, &policy)?,
-            };
-            let verification_report_digest = proof_report.digest()?;
-            let (actual_signed_field_pointers, unsigned_field_pointers) =
-                party_proof_pointers(&document, entry, index);
-            party_proofs.push(AgreementV2PartyProofCoverage {
-                proof_id,
-                party_id,
-                actual_signed_field_pointers,
-                unsigned_field_pointers,
-                verification_report_digest,
-                cryptographic_result: if mathematical_valid {
-                    CoverageCryptographicResult::Valid
-                } else {
-                    CoverageCryptographicResult::Invalid
-                },
-            });
-        }
+                    agreement_hash_matches,
+                    transcript_non_empty,
+                    &transcript_hash,
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         party_proofs.sort_by(|left, right| {
             (&left.party_id, &left.proof_id).cmp(&(&right.party_id, &right.proof_id))
         });
@@ -752,10 +626,126 @@ pub mod v2 {
             overall_scope: "consent_signatures_only".into(),
             cryptographic_result: if outer_signature_valid
                 && content_hash_matches
-                && public_key_hash_matches
                 && agreement_hash_matches
                 && all_party_proofs_valid
             {
+                CoverageCryptographicResult::Valid
+            } else {
+                CoverageCryptographicResult::Invalid
+            },
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn inspect_party_proof(
+        raw: &str,
+        document: &Value,
+        entry: &Value,
+        index: usize,
+        signers: &[(&str, &[u8], SigningAlgorithm)],
+        policy: &crate::verification::VerificationPolicy,
+        agreement_hash_matches: bool,
+        transcript_non_empty: bool,
+        transcript_hash: &str,
+    ) -> Result<AgreementV2PartyProofCoverage, CoreError> {
+        use crate::identity::digest_json;
+        use crate::signing::SigningOperation;
+        use crate::verification::{
+            DetachedProofInput, ExactExpectation, FieldStatus, ReportField, VerificationIntent,
+            VersionExpectation, detached_proof_integrity_report, missing_proof_integrity_report,
+        };
+
+        let signature = entry.get("signature").unwrap_or(&Value::Null);
+        let party_id = signature
+            .get("agentID")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let proof_id = digest_json(
+            "JACS-AGREEMENT-V2-PARTY-PROOF-ID-V1",
+            &json!({"partyId":party_id,"proofIndex":index,"signature":signature}),
+        )?;
+        let fields = signature
+            .get("fields")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>();
+        let required_fields_covered = fields.contains(&"jacsId")
+            && fields.contains(&"jacsAgreementHash")
+            && (!transcript_non_empty || fields.contains(&"signedTranscriptHash"));
+        let transcript_hash_matches = !transcript_non_empty
+            || entry.get("signedTranscriptHash").and_then(Value::as_str) == Some(transcript_hash);
+
+        let mut proof_intent = VerificationIntent::document_integrity();
+        proof_intent.expected_identity = if party_id.is_empty() {
+            ExactExpectation::not_applicable()
+        } else {
+            ExactExpectation::exact(party_id.clone())
+        };
+        proof_intent.expected_jacs_version = signature
+            .get("agentVersion")
+            .and_then(Value::as_str)
+            .map(VersionExpectation::exact)
+            .unwrap_or_else(VersionExpectation::not_applicable);
+        proof_intent.operation = SigningOperation::SignAgreementConsent;
+        proof_intent.signature_profile = "jacs-signature-v2".into();
+
+        let mut has_error = false;
+        let mut signature_valid = false;
+        let mut selected_proof_report = None;
+        if party_id.is_empty() {
+            has_error = true;
+        } else if let Some((public_key, algorithm)) = select_signed_key(signature, signers) {
+            let context = build_party_signature_context(
+                document.get("jacsId").cloned().unwrap_or(Value::Null),
+                document
+                    .get("jacsAgreementHash")
+                    .cloned()
+                    .unwrap_or(Value::Null),
+                signature.clone(),
+                entry.get("signedTranscriptHash").cloned(),
+            );
+            match detached_proof_integrity_report(
+                raw,
+                public_key,
+                algorithm.as_str(),
+                &proof_intent,
+                policy,
+                DetachedProofInput::AgreementV2 { context: &context },
+            ) {
+                Ok(proof_report) => {
+                    let field = proof_report.field(ReportField::SignatureValid);
+                    signature_valid =
+                        field.status == FieldStatus::Valid && field.value == Value::Bool(true);
+                    selected_proof_report = Some(proof_report);
+                }
+                Err(_) => has_error = true,
+            }
+        } else {
+            has_error = true;
+        }
+
+        let mathematical_valid = signature_valid
+            && agreement_hash_matches
+            && transcript_hash_matches
+            && required_fields_covered
+            && !has_error;
+        let proof_report = match selected_proof_report {
+            Some(report) => report,
+            None => missing_proof_integrity_report(raw, &proof_intent, policy)?,
+        };
+        let verification_report_digest = proof_report.digest()?;
+        let (actual_signed_field_pointers, unsigned_field_pointers) =
+            party_proof_pointers(document, entry, index);
+        Ok(AgreementV2PartyProofCoverage {
+            proof_id,
+            party_id,
+            actual_signed_field_pointers,
+            unsigned_field_pointers,
+            verification_report_digest,
+            cryptographic_result: if mathematical_valid {
                 CoverageCryptographicResult::Valid
             } else {
                 CoverageCryptographicResult::Invalid
@@ -809,6 +799,13 @@ pub mod v2 {
         mutation: &Value,
     ) -> Result<Value, CoreError> {
         assert_agreement(document)?;
+        validate_mutation_allowed(document, mutation)?;
+        let mut next = document.clone();
+        apply_mutation(&mut next, mutation)?;
+        emit_successor(agent, document, next)
+    }
+
+    fn validate_mutation_allowed(document: &Value, mutation: &Value) -> Result<(), CoreError> {
         if document.get("status").and_then(Value::as_str) == Some("final")
             && mutation_touches_consent_scope(mutation)
         {
@@ -817,10 +814,7 @@ pub mod v2 {
                     .into(),
             ));
         }
-        enforce_signature_policy_mutation_guard(document, mutation)?;
-        let mut next = document.clone();
-        apply_mutation(&mut next, mutation)?;
-        emit_successor(agent, document, next)
+        enforce_signature_policy_mutation_guard(document, mutation)
     }
 
     fn enforce_signature_policy_mutation_guard(
@@ -917,19 +911,14 @@ pub mod v2 {
         }
 
         let transcript_hash = compute_transcript_hash(document)?;
-        let transcript_non_empty = document
-            .get("transcript")
-            .and_then(Value::as_array)
-            .is_some_and(|items| !items.is_empty());
+        let transcript_non_empty = has_non_empty_transcript(document);
         let agreement_jacs_id = required_string(document, "jacsId")?;
-        let mut context = json!({
-            "jacsId": agreement_jacs_id,
-            "jacsAgreementHash": stored_hash,
-            "agreementSignature": {}
-        });
-        if transcript_non_empty {
-            context["signedTranscriptHash"] = json!(transcript_hash.clone());
-        }
+        let mut context = build_party_signature_context(
+            json!(agreement_jacs_id),
+            json!(stored_hash),
+            json!({}),
+            transcript_non_empty.then(|| json!(transcript_hash.clone())),
+        );
         agent.sign_document_inplace(&mut context, "agreementSignature")?;
         let signature = context
             .get("agreementSignature")
@@ -979,175 +968,43 @@ pub mod v2 {
             ));
         }
 
-        let transcript_non_empty = document
-            .get("transcript")
-            .and_then(Value::as_array)
-            .is_some_and(|items| !items.is_empty());
+        let transcript_non_empty = has_non_empty_transcript(document);
         let mut signer_agents = HashSet::new();
         let mut witness_agents = HashSet::new();
         let mut notary_agents = HashSet::new();
         let mut signature_results = Vec::new();
         for entry in signatures(document) {
-            let role = entry.get("role").and_then(Value::as_str).unwrap_or("");
-            let signature = entry.get("signature");
-            let agent_id = signature
-                .and_then(|s| s.get("agentID"))
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let mut entry_errors = Vec::new();
-
-            if !matches!(role, "signer" | "witness" | "notary") {
-                entry_errors.push(format!("invalid agreement signature role '{}'", role));
-            }
-
-            let Some(signature) = signature else {
-                entry_errors.push("agreement signature object missing".to_string());
-                let error = entry_errors.join("; ");
-                errors.push(error.clone());
-                signature_results.push(json!({
-                    "agentID": agent_id,
-                    "role": role,
-                    "valid": false,
-                    "error": error,
-                }));
-                continue;
-            };
-
-            if agent_id.is_empty() {
-                entry_errors.push("agreement signature agentID missing".to_string());
-            } else if !is_listed_party(document, &agent_id, role) {
-                entry_errors.push(format!(
-                    "agreement signature agentID '{}' is not a listed {} party",
-                    agent_id, role
-                ));
-            }
-
-            if transcript_non_empty
-                && entry.get("signedTranscriptHash").and_then(Value::as_str)
-                    != Some(recomputed_transcript_hash.as_str())
-            {
-                entry_errors.push("signedTranscriptHash mismatch".to_string());
-            }
-
-            let normalized_agent_id = normalize_agent_id(&agent_id);
-            let declared_pk_hash = signature
-                .get("publicKeyHash")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|h| !h.is_empty());
-            let id_candidates: Vec<_> = signers
-                .iter()
-                .filter(|(id, _, _)| normalize_agent_id(id) == normalized_agent_id)
-                .collect();
-            let signer = match declared_pk_hash {
-                Some(expected_hash) => id_candidates.iter().copied().find(|(_, pk, _)| {
-                    sha256_hex(pk) == expected_hash
-                        || crate::verify::legacy_public_key_hash(pk) == expected_hash
-                }),
-                None => None,
-            };
-            let Some(&(_, public_key, algorithm)) = signer else {
-                entry_errors.push(if declared_pk_hash.is_none() {
-                    format!(
-                        "agreement signature for '{}' is missing a valid publicKeyHash",
-                        agent_id
-                    )
-                } else if !id_candidates.is_empty() {
-                    format!(
-                        "no supplied key for agreement signer '{}' matches publicKeyHash",
-                        agent_id
-                    )
-                } else {
-                    format!("no key supplied for agreement signer '{}'", agent_id)
-                });
-                let error = entry_errors.join("; ");
-                errors.push(error.clone());
-                signature_results.push(json!({
-                    "agentID": agent_id,
-                    "role": role,
-                    "valid": false,
-                    "error": error,
-                }));
-                continue;
-            };
-
-            let wire_alg = signature
-                .get("signingAlgorithm")
-                .and_then(Value::as_str)
-                .unwrap_or(algorithm.as_str());
-            if let Err(err) = verify_signature_policy_for_algorithm(document, algorithm, wire_alg) {
-                entry_errors.push(err.to_string());
-            }
-
-            let mut context = json!({
-                "jacsId": document
-                    .get("jacsId")
-                    .and_then(Value::as_str)
-                    .unwrap_or(""),
-                "jacsAgreementHash": document
-                    .get("jacsAgreementHash")
-                    .and_then(Value::as_str)
-                    .unwrap_or(""),
-                "agreementSignature": signature.clone(),
-            });
-            let mut required_fields = vec!["jacsId", "jacsAgreementHash"];
-            if let Some(signed_transcript_hash) =
-                entry.get("signedTranscriptHash").and_then(Value::as_str)
-            {
-                context["signedTranscriptHash"] = json!(signed_transcript_hash);
-                required_fields.push("signedTranscriptHash");
-            }
-            let signed_fields: Vec<&str> = signature
-                .get("fields")
-                .and_then(Value::as_array)
-                .map(|fields| fields.iter().filter_map(Value::as_str).collect())
-                .unwrap_or_default();
-            for required_field in required_fields {
-                if !signed_fields.contains(&required_field) {
-                    entry_errors.push(format!(
-                        "agreement signature fields missing '{}'",
-                        required_field
-                    ));
-                }
-            }
-
-            match verify_document(&context, public_key, algorithm, "agreementSignature") {
-                Ok(outcome) if outcome.valid => {}
-                Ok(outcome) => {
-                    entry_errors.push(if outcome.errors.is_empty() {
-                        "agreement signature verification failed".to_string()
-                    } else {
-                        outcome.errors.join("; ")
-                    });
-                }
-                Err(err) => entry_errors.push(err.to_string()),
-            }
-
-            if entry_errors.is_empty() {
-                match role {
+            let verified = verify_party_signature_entry(
+                document,
+                entry,
+                signers,
+                transcript_non_empty,
+                &recomputed_transcript_hash,
+            );
+            if verified.errors.is_empty() {
+                match verified.role.as_str() {
                     "signer" => {
-                        signer_agents.insert(normalized_agent_id.to_string());
+                        signer_agents.insert(verified.normalized_agent_id);
                     }
                     "witness" => {
-                        witness_agents.insert(normalized_agent_id.to_string());
+                        witness_agents.insert(verified.normalized_agent_id);
                     }
                     "notary" => {
-                        notary_agents.insert(normalized_agent_id.to_string());
+                        notary_agents.insert(verified.normalized_agent_id);
                     }
                     _ => {}
                 }
                 signature_results.push(json!({
-                    "agentID": agent_id,
-                    "role": role,
+                    "agentID": verified.agent_id,
+                    "role": verified.role,
                     "valid": true,
                 }));
             } else {
-                let error = entry_errors.join("; ");
+                let error = verified.errors.join("; ");
                 errors.push(error.clone());
                 signature_results.push(json!({
-                    "agentID": agent_id,
-                    "role": role,
+                    "agentID": verified.agent_id,
+                    "role": verified.role,
                     "valid": false,
                     "error": error,
                 }));
@@ -1167,6 +1024,155 @@ pub mod v2 {
             "signatures": signature_results,
             "errors": errors,
         }))
+    }
+
+    struct VerifiedPartySignature {
+        agent_id: String,
+        normalized_agent_id: String,
+        role: String,
+        errors: Vec<String>,
+    }
+
+    fn verify_party_signature_entry(
+        document: &Value,
+        entry: &Value,
+        signers: &[(&str, &[u8], SigningAlgorithm)],
+        transcript_non_empty: bool,
+        recomputed_transcript_hash: &str,
+    ) -> VerifiedPartySignature {
+        let role = entry.get("role").and_then(Value::as_str).unwrap_or("");
+        let signature = entry.get("signature");
+        let agent_id = signature
+            .and_then(|s| s.get("agentID"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let normalized_agent_id = normalize_agent_id(&agent_id).to_string();
+        let mut entry_errors = Vec::new();
+
+        if !matches!(role, "signer" | "witness" | "notary") {
+            entry_errors.push(format!("invalid agreement signature role '{}'", role));
+        }
+
+        let Some(signature) = signature else {
+            entry_errors.push("agreement signature object missing".to_string());
+            return VerifiedPartySignature {
+                agent_id,
+                normalized_agent_id,
+                role: role.to_string(),
+                errors: entry_errors,
+            };
+        };
+
+        if agent_id.is_empty() {
+            entry_errors.push("agreement signature agentID missing".to_string());
+        } else if !is_listed_party(document, &agent_id, role) {
+            entry_errors.push(format!(
+                "agreement signature agentID '{}' is not a listed {} party",
+                agent_id, role
+            ));
+        }
+
+        if transcript_non_empty
+            && entry.get("signedTranscriptHash").and_then(Value::as_str)
+                != Some(recomputed_transcript_hash)
+        {
+            entry_errors.push("signedTranscriptHash mismatch".to_string());
+        }
+
+        let declared_pk_hash = signature
+            .get("publicKeyHash")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|h| !h.is_empty());
+        let id_candidates: Vec<_> = signers
+            .iter()
+            .filter(|(id, _, _)| normalize_agent_id(id) == normalized_agent_id)
+            .collect();
+        let signer = declared_pk_hash.and_then(|expected_hash| {
+            id_candidates
+                .iter()
+                .copied()
+                .find(|(_, pk, _)| crate::verify::matches_public_key_hash(pk, expected_hash))
+        });
+        let Some(&(_, public_key, algorithm)) = signer else {
+            entry_errors.push(if declared_pk_hash.is_none() {
+                format!(
+                    "agreement signature for '{}' is missing a valid publicKeyHash",
+                    agent_id
+                )
+            } else if !id_candidates.is_empty() {
+                format!(
+                    "no supplied key for agreement signer '{}' matches publicKeyHash",
+                    agent_id
+                )
+            } else {
+                format!("no key supplied for agreement signer '{}'", agent_id)
+            });
+            return VerifiedPartySignature {
+                agent_id,
+                normalized_agent_id,
+                role: role.to_string(),
+                errors: entry_errors,
+            };
+        };
+
+        let wire_alg = signature
+            .get("signingAlgorithm")
+            .and_then(Value::as_str)
+            .unwrap_or(algorithm.as_str());
+        if let Err(err) = verify_signature_policy_for_algorithm(document, algorithm, wire_alg) {
+            entry_errors.push(err.to_string());
+        }
+
+        let signed_transcript_hash = entry.get("signedTranscriptHash").and_then(Value::as_str);
+        let context = build_party_signature_context(
+            json!(document.get("jacsId").and_then(Value::as_str).unwrap_or("")),
+            json!(
+                document
+                    .get("jacsAgreementHash")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+            ),
+            signature.clone(),
+            signed_transcript_hash.map(|hash| json!(hash)),
+        );
+        let mut required_fields = vec!["jacsId", "jacsAgreementHash"];
+        if signed_transcript_hash.is_some() {
+            required_fields.push("signedTranscriptHash");
+        }
+        let signed_fields: Vec<&str> = signature
+            .get("fields")
+            .and_then(Value::as_array)
+            .map(|fields| fields.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        for required_field in required_fields {
+            if !signed_fields.contains(&required_field) {
+                entry_errors.push(format!(
+                    "agreement signature fields missing '{}'",
+                    required_field
+                ));
+            }
+        }
+
+        match verify_document(&context, public_key, algorithm, "agreementSignature") {
+            Ok(outcome) if outcome.valid => {}
+            Ok(outcome) => {
+                entry_errors.push(if outcome.errors.is_empty() {
+                    "agreement signature verification failed".to_string()
+                } else {
+                    outcome.errors.join("; ")
+                });
+            }
+            Err(err) => entry_errors.push(err.to_string()),
+        }
+
+        VerifiedPartySignature {
+            agent_id,
+            normalized_agent_id,
+            role: role.to_string(),
+            errors: entry_errors,
+        }
     }
 
     pub fn detect_branch_conflict(
@@ -1274,15 +1280,7 @@ pub mod v2 {
                 "agreement branches cannot be resolved from supplied base".into(),
             ));
         }
-        if previous.get("status").and_then(Value::as_str) == Some("final")
-            && mutation_touches_consent_scope(mutation)
-        {
-            return Err(CoreError::AgreementFailed(
-                "final agreements cannot change consent-scope fields; create a superseding agreement"
-                    .into(),
-            ));
-        }
-        enforce_signature_policy_mutation_guard(previous, mutation)?;
+        validate_mutation_allowed(previous, mutation)?;
         let mut resolved = previous.clone();
         apply_mutation(&mut resolved, mutation)?;
         append_link(&mut resolved, side)?;
@@ -1368,12 +1366,7 @@ pub mod v2 {
     /// stripped, sha256 hex. Mirrors native `hash_doc`; this is the value stored
     /// in `jacsSha256` and bound into merge links.
     fn content_hash(doc: &Value) -> Result<String, CoreError> {
-        let mut clone = doc.clone();
-        if let Some(obj) = clone.as_object_mut() {
-            obj.remove("jacsSha256");
-        }
-        let canonical = canonicalize_json_try(&clone)?;
-        Ok(sha256_hex(canonical.as_bytes()))
+        crate::signing::document_hash_v1(doc)
     }
 
     fn update_document_hash(doc: &mut Value) -> Result<(), CoreError> {
@@ -1588,21 +1581,19 @@ pub mod v2 {
             .map(|dt| dt.unix_timestamp())
     }
 
-    fn agreement_expired(doc: &Value) -> bool {
-        doc.get("expiresAt")
+    fn is_past_deadline(value: Option<&Value>) -> bool {
+        value
             .and_then(Value::as_str)
             .and_then(parse_rfc3339_timestamp)
-            .map(|deadline| deadline < now_timestamp())
-            .unwrap_or(false)
+            .is_some_and(|deadline| deadline < now_timestamp())
+    }
+
+    fn agreement_expired(doc: &Value) -> bool {
+        is_past_deadline(doc.get("expiresAt"))
     }
 
     fn timeout_expired(doc: &Value) -> bool {
-        doc.get("signaturePolicy")
-            .and_then(|p| p.get("timeout"))
-            .and_then(Value::as_str)
-            .and_then(parse_rfc3339_timestamp)
-            .map(|deadline| deadline < now_timestamp())
-            .unwrap_or(false)
+        is_past_deadline(doc.get("signaturePolicy").and_then(|p| p.get("timeout")))
     }
 
     fn parties_by_role(doc: &Value, role: &str) -> Vec<String> {
@@ -1818,7 +1809,7 @@ pub mod v2 {
 
     fn agent_id(agent: &CoreAgent) -> String {
         agent
-            .export_agent()
+            .agent_json
             .get("jacsId")
             .and_then(Value::as_str)
             .unwrap_or("")

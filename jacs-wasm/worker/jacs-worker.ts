@@ -28,10 +28,9 @@ import init, { workerHandleMessage } from "../jacs_wasm.js";
 // `ready` is shared by every dispatch — start it eagerly so callers
 // don't pay the init latency twice, but await it *inside* the per-
 // message try so init failures get a structured reply.
+let isReady = false;
 const ready: Promise<void> = init().then(() => {
-  // Nothing else to do — the wasm module is instantiated lazily and
-  // every dispatched message awaits `ready` before invoking the Rust
-  // handler.
+  isReady = true;
 });
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
@@ -55,19 +54,7 @@ scope.addEventListener("message", async (event: MessageEvent) => {
     //   - `workerHandleMessage` threw (the wasm-bindgen serialization
     //     layer can throw before reaching the Rust handler) →
     //     `WorkerDispatchError`.
-    // We can't distinguish them reliably from JS, so we tag based on
-    // whether `ready` has resolved.
-    let code = "WorkerDispatchError";
-    try {
-      // `Promise.race` against an immediately-resolved sentinel tells us
-      // whether `ready` has settled without throwing.
-      await Promise.race([ready, Promise.resolve("pending")]).then((v) => {
-        if (v === "pending") code = "WorkerBootstrapError";
-      });
-    } catch {
-      // `ready` rejected → bootstrap failure.
-      code = "WorkerBootstrapError";
-    }
+    const code = isReady ? "WorkerDispatchError" : "WorkerBootstrapError";
     scope.postMessage({
       id: inboundId,
       ok: false,

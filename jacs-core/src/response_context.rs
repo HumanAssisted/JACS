@@ -64,6 +64,22 @@ pub enum ResponseOperation {
     SignAsyncEvent,
 }
 
+impl ResponseOperation {
+    pub(crate) const fn signature_profile(self) -> &'static str {
+        match self {
+            Self::SignBoundResponse => "jacs-response-v2/direct-response",
+            Self::SignAsyncEvent => "jacs-response-v2/async-event",
+        }
+    }
+
+    pub(crate) fn signing_operation(self) -> crate::signing::SigningOperation {
+        match self {
+            Self::SignBoundResponse => crate::signing::SigningOperation::SignBoundResponse,
+            Self::SignAsyncEvent => crate::signing::SigningOperation::SignAsyncEvent,
+        }
+    }
+}
+
 /// Exactly the signed `/data` object from TP-34. Event provenance is filled by
 /// the signer from its own envelope metadata, never from unsigned wire labels.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

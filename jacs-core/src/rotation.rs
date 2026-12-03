@@ -12,8 +12,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    AgentMaterial, CoreAgent, CoreError, DetachedSigner, Ed25519DalekSigner, P256Signer,
-    Pq2025Signer, SigningAlgorithm, canonical::canonicalize_json_try, verify::sha256_hex,
+    AgentMaterial, CoreAgent, CoreError, DetachedSigner, SigningAlgorithm,
+    agent::{
+        IDENTITY_ALGORITHM_FIELDS, IDENTITY_IMMUTABLE_PROVENANCE_FIELDS,
+        IDENTITY_PUBLIC_KEY_FIELDS, IDENTITY_PUBLIC_KEY_HASH_FIELDS,
+    },
+    canonical::canonicalize_json_try,
+    verify::sha256_hex,
 };
 
 const PROOF_VERSION: &str = "jacs-key-rotation-v2";
@@ -189,11 +194,7 @@ impl CoreAgent {
         let algorithm = algorithm.unwrap_or(SigningAlgorithm::Pq2025);
         rotation_policy(self.algorithm, algorithm)?;
         self.signer.as_ref().ok_or(CoreError::Locked)?;
-        let signer: Box<dyn DetachedSigner> = match algorithm {
-            SigningAlgorithm::Ed25519 => Box::new(Ed25519DalekSigner::generate()?),
-            SigningAlgorithm::Pq2025 => Box::new(Pq2025Signer::generate()?),
-            SigningAlgorithm::Es256 => Box::new(P256Signer::generate()?),
-        };
+        let signer = crate::sign::generate_software_signer(algorithm)?;
         self.prepare_key_rotation_with_signer(signer)
     }
 
@@ -216,43 +217,12 @@ impl CoreAgent {
             return Err(invalid("key rotation requires a different public key"));
         }
         let timestamp = crate::timestamp::now_rfc3339();
-        let mut candidate = self.agent_json.clone();
-        let object = candidate
-            .as_object_mut()
-            .ok_or_else(|| invalid("identity must be an object"))?;
-        for field in [
-            "jacsSignature",
-            "jacsSha256",
-            "jacsRegistration",
-            "jacsKeyRotationProof",
-        ] {
-            object.remove(field);
-        }
-        object.insert(
-            "jacsPreviousVersion".into(),
-            self.agent_json["jacsVersion"].clone(),
-        );
-        object.insert(
-            "jacsVersion".into(),
-            json!(uuid::Uuid::new_v4().to_string()),
-        );
-        object.insert("jacsVersionDate".into(), json!(timestamp));
-        for field in ["algorithm", "signingAlgorithm", "jacsAgentKeyAlgorithm"] {
-            if field == "algorithm" || object.contains_key(field) {
-                object.insert(field.into(), json!(algorithm.as_str()));
-            }
-        }
-        for field in ["publicKey", "jacsPublicKey"] {
-            if field == "publicKey" || object.contains_key(field) {
-                object.insert(field.into(), json!(STANDARD.encode(&public_key)));
-            }
-        }
-        object.insert("publicKeyLen".into(), json!(public_key.len()));
-        for field in ["publicKeyHash", "jacsPublicKeyHash"] {
-            if object.contains_key(field) {
-                object.insert(field.into(), json!(sha256_hex(&public_key)));
-            }
-        }
+        let mut candidate = build_unsigned_rotation_candidate(
+            &self.agent_json,
+            algorithm,
+            &public_key,
+            &timestamp,
+        )?;
         let context = RotationContext {
             version: PROOF_VERSION.into(),
             agent_id: required(&self.agent_json, "jacsId")?.into(),
@@ -269,17 +239,15 @@ impl CoreAgent {
         let mut proof = serde_json::to_value(context)
             .map_err(|_| invalid("rotation context encoding failed"))?;
         let transition_message = format!("{ROTATION_DOMAIN}{}", canonicalize_json_try(&proof)?);
-        let signature = self.sign_raw_bytes(transition_message.as_bytes())?;
-        if !Self::verify_raw_bytes_with_key(
-            &self.public_key,
-            self.algorithm,
-            transition_message.as_bytes(),
-            &signature,
-        )? {
-            return Err(CoreError::SignatureInvalid(
-                "old provider returned invalid rotation authorization".into(),
-            ));
-        }
+        // `sign_raw_bytes` self-verifies against `(self.algorithm, &self.public_key)`.
+        let signature = self
+            .sign_raw_bytes(transition_message.as_bytes())
+            .map_err(|error| match error {
+                CoreError::SignatureInvalid(_) => CoreError::SignatureInvalid(
+                    "old provider returned invalid rotation authorization".into(),
+                ),
+                other => other,
+            })?;
         proof["transitionMessage"] = json!(transition_message);
         proof["signature"] = json!(STANDARD.encode(signature));
         candidate["jacsKeyRotationProof"] = proof;
@@ -362,17 +330,17 @@ impl CoreAgent {
             "{COMMIT_DOMAIN}{}",
             canonicalize_json_try(&prepared.proof())?
         );
-        let signature = prepared.candidate.sign_raw_bytes(challenge.as_bytes())?;
-        if !Self::verify_raw_bytes_with_key(
-            prepared.public_key(),
-            prepared.algorithm(),
-            challenge.as_bytes(),
-            &signature,
-        )? {
-            return Err(CoreError::SignatureInvalid(
-                "candidate provider no longer controls the prepared key".into(),
-            ));
-        }
+        // Probe candidate key possession at commit time; `sign_raw_bytes`
+        // self-verifies against the candidate's public key and algorithm.
+        let _ = prepared
+            .candidate
+            .sign_raw_bytes(challenge.as_bytes())
+            .map_err(|error| match error {
+                CoreError::SignatureInvalid(_) => CoreError::SignatureInvalid(
+                    "candidate provider no longer controls the prepared key".into(),
+                ),
+                other => other,
+            })?;
         before_commit()?;
         self.clear_secrets();
         self.signer = prepared.candidate.signer.take();
@@ -397,6 +365,100 @@ pub fn verify_key_rotation(
     rotation_policy(old_algorithm, new_algorithm)?;
     CoreAgent::validate_identity(old_identity, old_public_key, old_algorithm)?;
     CoreAgent::validate_identity(candidate, new_public_key, new_algorithm)?;
+    let parsed_proof = parse_rotation_proof(candidate)?;
+    validate_rotation_bindings(
+        old_identity,
+        old_public_key,
+        old_algorithm,
+        candidate,
+        new_public_key,
+        new_algorithm,
+        &parsed_proof.context,
+    )?;
+    for field in IDENTITY_IMMUTABLE_PROVENANCE_FIELDS {
+        if old_identity.get(*field) != candidate.get(*field) {
+            return Err(invalid("rotation changes immutable identity provenance"));
+        }
+    }
+    if crate::agent::verification_claim_level(candidate)
+        < crate::agent::verification_claim_level(old_identity)
+    {
+        return Err(invalid("rotation cannot downgrade verification claim"));
+    }
+    validate_candidate_complete_signature(candidate)?;
+    let expected_message = format!(
+        "{ROTATION_DOMAIN}{}",
+        canonicalize_json_try(&parsed_proof.unsigned_context)?
+    );
+    if parsed_proof.transition_message != expected_message
+        || !CoreAgent::verify_raw_bytes_with_key(
+            old_public_key,
+            old_algorithm,
+            expected_message.as_bytes(),
+            &parsed_proof.signature,
+        )?
+    {
+        return Err(CoreError::SignatureInvalid(
+            "rotation is not authorized by the trusted old key".into(),
+        ));
+    }
+    Ok(())
+}
+
+struct ParsedRotationProof<'a> {
+    transition_message: &'a str,
+    signature: Vec<u8>,
+    unsigned_context: Value,
+    context: RotationContext,
+}
+
+fn build_unsigned_rotation_candidate(
+    old_identity: &Value,
+    algorithm: SigningAlgorithm,
+    public_key: &[u8],
+    timestamp: &str,
+) -> Result<Value, CoreError> {
+    let mut candidate = old_identity.clone();
+    let object = candidate
+        .as_object_mut()
+        .ok_or_else(|| invalid("identity must be an object"))?;
+    for field in [
+        "jacsSignature",
+        "jacsSha256",
+        "jacsRegistration",
+        "jacsKeyRotationProof",
+    ] {
+        object.remove(field);
+    }
+    object.insert(
+        "jacsPreviousVersion".into(),
+        old_identity["jacsVersion"].clone(),
+    );
+    object.insert(
+        "jacsVersion".into(),
+        json!(uuid::Uuid::new_v4().to_string()),
+    );
+    object.insert("jacsVersionDate".into(), json!(timestamp));
+    for field in IDENTITY_ALGORITHM_FIELDS {
+        if *field == "algorithm" || object.contains_key(*field) {
+            object.insert((*field).into(), json!(algorithm.as_str()));
+        }
+    }
+    for field in IDENTITY_PUBLIC_KEY_FIELDS {
+        if *field == "publicKey" || object.contains_key(*field) {
+            object.insert((*field).into(), json!(STANDARD.encode(public_key)));
+        }
+    }
+    object.insert("publicKeyLen".into(), json!(public_key.len()));
+    for field in IDENTITY_PUBLIC_KEY_HASH_FIELDS {
+        if object.contains_key(*field) {
+            object.insert((*field).into(), json!(sha256_hex(public_key)));
+        }
+    }
+    Ok(candidate)
+}
+
+fn parse_rotation_proof(candidate: &Value) -> Result<ParsedRotationProof<'_>, CoreError> {
     let proof = candidate
         .get("jacsKeyRotationProof")
         .ok_or_else(|| invalid("missing rotation proof"))?;
@@ -404,14 +466,31 @@ pub fn verify_key_rotation(
     let signature = STANDARD
         .decode(required(proof, "signature")?)
         .map_err(|_| invalid("rotation signature must be base64"))?;
-    let mut unsigned = proof.clone();
-    let object = unsigned
+    let mut unsigned_context = proof.clone();
+    let object = unsigned_context
         .as_object_mut()
         .ok_or_else(|| invalid("rotation proof must be an object"))?;
     object.remove("transitionMessage");
     object.remove("signature");
-    let context: RotationContext = serde_json::from_value(unsigned.clone())
+    let context: RotationContext = serde_json::from_value(unsigned_context.clone())
         .map_err(|_| invalid("invalid or unsupported rotation proof fields"))?;
+    Ok(ParsedRotationProof {
+        transition_message,
+        signature,
+        unsigned_context,
+        context,
+    })
+}
+
+fn validate_rotation_bindings(
+    old_identity: &Value,
+    old_public_key: &[u8],
+    old_algorithm: SigningAlgorithm,
+    candidate: &Value,
+    new_public_key: &[u8],
+    new_algorithm: SigningAlgorithm,
+    context: &RotationContext,
+) -> Result<(), CoreError> {
     let old_version = required(old_identity, "jacsVersion")?;
     let new_version = required(candidate, "jacsVersion")?;
     let mut new_unsigned = candidate.clone();
@@ -421,45 +500,35 @@ pub fn verify_key_rotation(
             .expect("validated identity")
             .remove(field);
     }
-    if context.version != PROOF_VERSION
-        || context.agent_id != required(old_identity, "jacsId")?
-        || context.agent_id != required(candidate, "jacsId")?
-        || context.old_agent_version != old_version
-        || context.new_agent_version != new_version
-        || old_version == new_version
-        || candidate["jacsPreviousVersion"].as_str() != Some(old_version)
-        || candidate["jacsSignature"]["agentVersion"].as_str() != Some(new_version)
-        || context.signing_algorithm != old_algorithm.as_str()
-        || context.new_signing_algorithm != new_algorithm.as_str()
-        || context.old_public_key_hash != sha256_hex(old_public_key)
-        || context.new_public_key_hash != sha256_hex(new_public_key)
-        || old_public_key == new_public_key
-        || context.old_agent_hash != identity_hash(old_identity)?
-        || context.new_agent_hash != identity_hash(&new_unsigned)?
-        || context.timestamp != required(candidate, "jacsVersionDate")?
-        || crate::timestamp::parse_rfc3339(&context.timestamp).is_err()
-        || candidate.get("jacsRegistration").is_some()
-        || candidate.get("jacsSha256").is_none()
-    {
+    let identities_and_versions_match = context.version == PROOF_VERSION
+        && context.agent_id == required(old_identity, "jacsId")?
+        && context.agent_id == required(candidate, "jacsId")?
+        && context.old_agent_version == old_version
+        && context.new_agent_version == new_version
+        && old_version != new_version
+        && candidate["jacsPreviousVersion"].as_str() == Some(old_version)
+        && candidate["jacsSignature"]["agentVersion"].as_str() == Some(new_version);
+    let keys_and_hashes_match = context.signing_algorithm == old_algorithm.as_str()
+        && context.new_signing_algorithm == new_algorithm.as_str()
+        && context.old_public_key_hash == sha256_hex(old_public_key)
+        && context.new_public_key_hash == sha256_hex(new_public_key)
+        && old_public_key != new_public_key
+        && context.old_agent_hash == identity_hash(old_identity)?
+        && context.new_agent_hash == identity_hash(&new_unsigned)?;
+    let metadata_valid = context.timestamp == required(candidate, "jacsVersionDate")?
+        && crate::timestamp::parse_rfc3339(&context.timestamp).is_ok()
+        && candidate.get("jacsRegistration").is_none()
+        && candidate.get("jacsSha256").is_some();
+
+    if !identities_and_versions_match || !keys_and_hashes_match || !metadata_valid {
         return Err(invalid(
             "rotation proof does not bind the exact identities, versions and keys",
         ));
     }
-    for field in [
-        "jacsOriginalVersion",
-        "jacsOriginalDate",
-        "jacsType",
-        "$schema",
-    ] {
-        if old_identity.get(field) != candidate.get(field) {
-            return Err(invalid("rotation changes immutable identity provenance"));
-        }
-    }
-    if crate::agent::verification_claim_level(candidate)
-        < crate::agent::verification_claim_level(old_identity)
-    {
-        return Err(invalid("rotation cannot downgrade verification claim"));
-    }
+    Ok(())
+}
+
+fn validate_candidate_complete_signature(candidate: &Value) -> Result<(), CoreError> {
     let signed_fields = candidate["jacsSignature"]["fields"]
         .as_array()
         .ok_or_else(|| invalid("rotation self-signature has no authenticated field set"))?;
@@ -474,19 +543,6 @@ pub fn verify_key_rotation(
                 "rotation self-signature must authenticate the complete candidate",
             ));
         }
-    }
-    let expected_message = format!("{ROTATION_DOMAIN}{}", canonicalize_json_try(&unsigned)?);
-    if transition_message != expected_message
-        || !CoreAgent::verify_raw_bytes_with_key(
-            old_public_key,
-            old_algorithm,
-            expected_message.as_bytes(),
-            &signature,
-        )?
-    {
-        return Err(CoreError::SignatureInvalid(
-            "rotation is not authorized by the trusted old key".into(),
-        ));
     }
     Ok(())
 }

@@ -75,7 +75,7 @@ pub fn build_request_auth_header_at(
     audience: &str,
     now: u64,
 ) -> Result<String, CoreError> {
-    let identity = agent.export_agent();
+    let identity = &agent.agent_json;
     let id = identity
         .get("jacsId")
         .and_then(serde_json::Value::as_str)
@@ -103,16 +103,8 @@ pub fn build_request_auth_header_at(
         now,
         &uuid::Uuid::new_v4().simple().to_string(),
         |input| {
+            // `sign_raw_bytes` self-verifies against `(agent.algorithm(), agent.public_key())`.
             let signature = agent.sign_raw_bytes(input.as_bytes())?;
-            // A platform callback may return bytes for a replaced key, corrupt
-            // bytes, or an incorrect wire encoding. Fail before request send or
-            // committing a metadata update authenticated with this header.
-            verify_detached(
-                agent.algorithm(),
-                agent.public_key(),
-                input.as_bytes(),
-                &signature,
-            )?;
             Ok(STANDARD.encode(signature))
         },
     )
@@ -135,9 +127,7 @@ pub fn build_request_auth_header_with_signer_at(
     sign: impl FnOnce(&str) -> Result<String, CoreError>,
 ) -> Result<String, CoreError> {
     let (scheme, authority, target) = canonical_request_url_components(url)?;
-    if nonce.len() != 32 || !nonce.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(malformed("request auth nonce must be a UUIDv4 hex value"));
-    }
+    validate_request_auth_nonce(nonce)?;
     let claims = RequestAuthClaims {
         version: REQUEST_AUTH_VERSION.into(),
         key_id: nonempty_request_auth_value(key_id, "key_id")?.into(),
@@ -299,13 +289,51 @@ fn verify_request_auth_header_inner(
     max_age_seconds: u64,
     now: u64,
 ) -> Result<RequestAuthClaims, CoreError> {
-    if max_age_seconds == 0 {
-        return Err(malformed(
-            "request auth max_age_seconds must be greater than zero",
-        ));
-    }
+    validate_max_age_seconds(max_age_seconds)?;
     let parsed = parse_request_auth_header(header)?;
-    let claims = &parsed.claims;
+    validate_request_auth_claims(
+        &parsed.claims,
+        public_key,
+        expected_key_id,
+        expected_method,
+        expected_url,
+        expected_body,
+        expected_audience,
+        max_age_seconds,
+        now,
+    )?;
+    let algorithm = SigningAlgorithm::from_wire_str(&parsed.claims.signing_algorithm)
+        .ok_or_else(|| CoreError::UnsupportedAlgorithm(parsed.claims.signing_algorithm.clone()))?;
+    if let Some(expected) = expected_algorithm
+        && algorithm != expected
+    {
+        return Err(CoreError::AlgorithmMismatch {
+            expected: expected.to_string(),
+            actual: parsed.claims.signing_algorithm.clone(),
+        });
+    }
+    crate::identity::canonical_key_id(algorithm.as_str(), public_key)?;
+    verify_detached(
+        algorithm,
+        public_key,
+        format!("{REQUEST_AUTH_DOMAIN}{}", parsed.canonical).as_bytes(),
+        &parsed.signature,
+    )?;
+    Ok(parsed.claims)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn validate_request_auth_claims(
+    claims: &RequestAuthClaims,
+    public_key: &[u8],
+    expected_key_id: &str,
+    expected_method: &str,
+    expected_url: &str,
+    expected_body: &[u8],
+    expected_audience: &str,
+    max_age_seconds: u64,
+    now: u64,
+) -> Result<(), CoreError> {
     if claims.version != REQUEST_AUTH_VERSION {
         return Err(invalid("unsupported request auth version"));
     }
@@ -333,9 +361,7 @@ fn verify_request_auth_header_inner(
     if claims.audience != nonempty_request_auth_value(expected_audience, "expected_audience")? {
         return Err(invalid("request auth audience does not match this service"));
     }
-    if claims.nonce.len() != 32 || !claims.nonce.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(malformed("request auth nonce must be a UUIDv4 hex value"));
-    }
+    validate_request_auth_nonce(&claims.nonce)?;
     if claims.issued_at > now.saturating_add(MAX_FUTURE_TIMESTAMP_SECONDS) {
         return Err(invalid("request auth timestamp is too far in the future"));
     }
@@ -347,24 +373,7 @@ fn verify_request_auth_header_inner(
             "request auth publicKeyHash does not match the trusted key",
         ));
     }
-    let algorithm = SigningAlgorithm::from_wire_str(&claims.signing_algorithm)
-        .ok_or_else(|| CoreError::UnsupportedAlgorithm(claims.signing_algorithm.clone()))?;
-    if let Some(expected) = expected_algorithm
-        && algorithm != expected
-    {
-        return Err(CoreError::AlgorithmMismatch {
-            expected: expected.to_string(),
-            actual: claims.signing_algorithm.clone(),
-        });
-    }
-    crate::identity::canonical_key_id(algorithm.as_str(), public_key)?;
-    verify_detached(
-        algorithm,
-        public_key,
-        format!("{REQUEST_AUTH_DOMAIN}{}", parsed.canonical).as_bytes(),
-        &parsed.signature,
-    )?;
-    Ok(parsed.claims)
+    Ok(())
 }
 
 /// Required nonce-retention seconds through inclusive absolute expiry. Use only
@@ -374,17 +383,29 @@ pub fn request_auth_replay_ttl(
     max_age_seconds: u64,
     now: u64,
 ) -> Result<u64, CoreError> {
-    if max_age_seconds == 0 {
-        return Err(malformed(
-            "request auth max_age_seconds must be greater than zero",
-        ));
-    }
+    validate_max_age_seconds(max_age_seconds)?;
     verified_claims
         .issued_at
         .checked_add(max_age_seconds)
         .and_then(|expiry| expiry.checked_sub(now))
         .and_then(|remaining| remaining.checked_add(1))
         .ok_or_else(|| invalid("request auth credential expired or expiry exceeds timestamp range"))
+}
+
+fn validate_request_auth_nonce(nonce: &str) -> Result<(), CoreError> {
+    if nonce.len() != 32 || !nonce.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(malformed("request auth nonce must be a UUIDv4 hex value"));
+    }
+    Ok(())
+}
+
+fn validate_max_age_seconds(max_age_seconds: u64) -> Result<(), CoreError> {
+    if max_age_seconds == 0 {
+        return Err(malformed(
+            "request auth max_age_seconds must be greater than zero",
+        ));
+    }
+    Ok(())
 }
 
 fn request_auth_claims_canonical(claims: &RequestAuthClaims) -> Result<String, CoreError> {

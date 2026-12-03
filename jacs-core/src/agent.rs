@@ -32,6 +32,43 @@ use serde_json::{Value, json};
 /// jacs-core does not depend on jacs.
 const JACS_SIGNATURE_FIELDNAME: &str = "jacsSignature";
 
+/// Shared identity field groups enforced across identity validation, metadata
+/// updates, and key rotation so aliases stay in sync.
+pub(crate) const IDENTITY_ALGORITHM_FIELDS: &[&str] =
+    &["algorithm", "signingAlgorithm", "jacsAgentKeyAlgorithm"];
+pub(crate) const IDENTITY_PUBLIC_KEY_FIELDS: &[&str] = &["publicKey", "jacsPublicKey"];
+pub(crate) const IDENTITY_PUBLIC_KEY_HASH_FIELDS: &[&str] = &["publicKeyHash", "jacsPublicKeyHash"];
+pub(crate) const IDENTITY_IMMUTABLE_PROVENANCE_FIELDS: &[&str] = &[
+    "jacsOriginalVersion",
+    "jacsOriginalDate",
+    "jacsType",
+    "$schema",
+];
+
+fn commit_protected_identity_fields() -> impl Iterator<Item = &'static str> {
+    ["jacsId"]
+        .into_iter()
+        .chain(IDENTITY_IMMUTABLE_PROVENANCE_FIELDS.iter().copied())
+        .chain(IDENTITY_ALGORITHM_FIELDS.iter().copied())
+        .chain(IDENTITY_PUBLIC_KEY_FIELDS.iter().copied())
+        .chain(["publicKeyLen"])
+        .chain(IDENTITY_PUBLIC_KEY_HASH_FIELDS.iter().copied())
+        .chain(["jacsKeyRotationProof"])
+}
+
+fn is_update_protected_identity_field(field: &str) -> bool {
+    const UPDATE_GENERATED_FIELDS: &[&str] = &[
+        "jacsVersion",
+        "jacsPreviousVersion",
+        "jacsVersionDate",
+        "jacsSignature",
+        "jacsSha256",
+        "jacsRegistration",
+    ];
+    UPDATE_GENERATED_FIELDS.contains(&field)
+        || commit_protected_identity_fields().any(|protected| protected == field)
+}
+
 // =========================================================================
 // CoreAgent
 // =========================================================================
@@ -199,11 +236,7 @@ impl CoreAgent {
     }
 
     fn create_identity(algorithm: SigningAlgorithm, agent_type: &str) -> Result<Self, CoreError> {
-        let signer: Box<dyn DetachedSigner> = match algorithm {
-            SigningAlgorithm::Ed25519 => Box::new(Ed25519DalekSigner::generate()?),
-            SigningAlgorithm::Pq2025 => Box::new(Pq2025Signer::generate()?),
-            SigningAlgorithm::Es256 => Box::new(P256Signer::generate()?),
-        };
+        let signer = crate::sign::generate_software_signer(algorithm)?;
         let mut agent_json = ephemeral_agent_json(algorithm, signer.public_key());
         agent_json["jacsAgentType"] = json!(agent_type);
         Self::from_signer(signer, agent_json)
@@ -249,30 +282,10 @@ impl CoreAgent {
         let updates = updates.as_object().ok_or_else(|| {
             CoreError::MalformedDocument("agent updates must be a JSON object".into())
         })?;
-        const PROTECTED: &[&str] = &[
-            "jacsId",
-            "jacsVersion",
-            "jacsPreviousVersion",
-            "jacsVersionDate",
-            "jacsOriginalVersion",
-            "jacsOriginalDate",
-            "jacsType",
-            "$schema",
-            "algorithm",
-            "signingAlgorithm",
-            "jacsAgentKeyAlgorithm",
-            "publicKey",
-            "jacsPublicKey",
-            "publicKeyLen",
-            "publicKeyHash",
-            "jacsPublicKeyHash",
-            "jacsSignature",
-            "jacsSha256",
-            "jacsKeyRotationProof",
-            "jacsRegistration",
-        ];
         for (field, value) in updates {
-            if PROTECTED.contains(&field.as_str()) && self.agent_json.get(field) != Some(value) {
+            if is_update_protected_identity_field(field.as_str())
+                && self.agent_json.get(field) != Some(value)
+            {
                 return Err(CoreError::MalformedDocument(format!(
                     "identity field '{field}' cannot be changed by update_agent"
                 )));
@@ -316,22 +329,7 @@ impl CoreAgent {
     ) -> Result<Value, CoreError> {
         self.signer.as_ref().ok_or(CoreError::Locked)?;
         Self::validate_identity(prepared, &self.public_key, self.algorithm)?;
-        for field in [
-            "jacsId",
-            "jacsOriginalVersion",
-            "jacsOriginalDate",
-            "jacsType",
-            "$schema",
-            "algorithm",
-            "signingAlgorithm",
-            "jacsAgentKeyAlgorithm",
-            "publicKey",
-            "jacsPublicKey",
-            "publicKeyLen",
-            "publicKeyHash",
-            "jacsPublicKeyHash",
-            "jacsKeyRotationProof",
-        ] {
+        for field in commit_protected_identity_fields() {
             if prepared.get(field) != self.agent_json.get(field) {
                 return Err(CoreError::MalformedDocument(format!(
                     "prepared update changes protected identity field '{field}'"
@@ -660,30 +658,12 @@ impl CoreAgent {
         bytes: &[u8],
         signature: &[u8],
     ) -> Result<bool, CoreError> {
-        match algorithm {
-            SigningAlgorithm::Ed25519 => {
-                match Ed25519DalekSigner::verify(public_key, bytes, signature) {
-                    Ok(()) => Ok(true),
-                    // The underlying verify surface returns `CoreError::SignatureInvalid`
-                    // for a cryptographic mismatch and a structural error for
-                    // bad inputs (wrong key length, bad signature length).
-                    // Surface the structural errors as Err; map signature
-                    // mismatch to Ok(false) so callers can branch on a
-                    // valid bool without try-catching for the happy-path.
-                    Err(CoreError::SignatureInvalid(_)) => Ok(false),
-                    Err(other) => Err(other),
-                }
-            }
-            SigningAlgorithm::Es256 => match P256Signer::verify(public_key, bytes, signature) {
-                Ok(()) => Ok(true),
-                Err(CoreError::SignatureInvalid(_)) => Ok(false),
-                Err(other) => Err(other),
-            },
-            SigningAlgorithm::Pq2025 => match Pq2025Signer::verify(public_key, bytes, signature) {
-                Ok(()) => Ok(true),
-                Err(CoreError::SignatureInvalid(_)) => Ok(false),
-                Err(other) => Err(other),
-            },
+        match verify_detached(algorithm, public_key, bytes, signature) {
+            Ok(()) => Ok(true),
+            // Surface structural errors (wrong key length, etc.) as Err; map
+            // signature mismatch to Ok(false) so callers can branch cleanly.
+            Err(CoreError::SignatureInvalid(_)) => Ok(false),
+            Err(other) => Err(other),
         }
     }
 
@@ -811,8 +791,20 @@ fn validate_agent_identity(
     }
     let id = required_identity_string(agent, "jacsId")?;
     let version = required_identity_string(agent, "jacsVersion")?;
-    for field in ["algorithm", "signingAlgorithm", "jacsAgentKeyAlgorithm"] {
-        if let Some(value) = agent.get(field) {
+    validate_identity_key_metadata(agent, algorithm, public_key)?;
+    if require_signature {
+        validate_identity_self_signature(agent, id, version, algorithm, public_key)?;
+    }
+    Ok(())
+}
+
+fn validate_identity_key_metadata(
+    agent: &Value,
+    algorithm: SigningAlgorithm,
+    public_key: &[u8],
+) -> Result<(), CoreError> {
+    for field in IDENTITY_ALGORITHM_FIELDS {
+        if let Some(value) = agent.get(*field) {
             let raw = value.as_str().ok_or_else(|| {
                 CoreError::MalformedDocument(format!("agent '{field}' must be a string"))
             })?;
@@ -826,8 +818,8 @@ fn validate_agent_identity(
             }
         }
     }
-    for field in ["publicKey", "jacsPublicKey"] {
-        if let Some(value) = agent.get(field) {
+    for field in IDENTITY_PUBLIC_KEY_FIELDS {
+        if let Some(value) = agent.get(*field) {
             let encoded = value.as_str().ok_or_else(|| {
                 CoreError::MalformedKey(format!("agent '{field}' must be base64"))
             })?;
@@ -850,9 +842,9 @@ fn validate_agent_identity(
         ));
     }
     let key_hash = sha256_hex(public_key);
-    for field in ["publicKeyHash", "jacsPublicKeyHash"] {
+    for field in IDENTITY_PUBLIC_KEY_HASH_FIELDS {
         if agent
-            .get(field)
+            .get(*field)
             .is_some_and(|value| value.as_str() != Some(key_hash.as_str()))
         {
             return Err(CoreError::MalformedKey(format!(
@@ -860,63 +852,67 @@ fn validate_agent_identity(
             )));
         }
     }
-    if require_signature {
-        let signature = agent.get(JACS_SIGNATURE_FIELDNAME).ok_or_else(|| {
-            CoreError::MalformedDocument(
-                "agent self-signature required; unsigned legacy material needs explicit migration"
-                    .into(),
-            )
-        })?;
-        if signature.get("agentID").and_then(Value::as_str) != Some(id) {
+    Ok(())
+}
+
+fn validate_identity_self_signature(
+    agent: &Value,
+    id: &str,
+    version: &str,
+    algorithm: SigningAlgorithm,
+    public_key: &[u8],
+) -> Result<(), CoreError> {
+    let signature = agent.get(JACS_SIGNATURE_FIELDNAME).ok_or_else(|| {
+        CoreError::MalformedDocument(
+            "agent self-signature required; unsigned legacy material needs explicit migration"
+                .into(),
+        )
+    })?;
+    if signature.get("agentID").and_then(Value::as_str) != Some(id) {
+        return Err(CoreError::MalformedDocument(
+            "agent self-signature ID mismatch".into(),
+        ));
+    }
+    let signature_version = signature.get("agentVersion").and_then(Value::as_str);
+    if signature_version != Some(version) {
+        // Native update_self historically recorded the authorizing previous
+        // agent version in the signature. Accept only that exact link, with
+        // both endpoints authenticated by the verified document signature.
+        let previous = agent
+            .get("jacsPreviousVersion")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty() && *value != version);
+        let fields = signature.get("fields").and_then(Value::as_array);
+        let endpoints_signed = ["jacsVersion", "jacsPreviousVersion"].iter().all(|field| {
+            fields.is_some_and(|fields| fields.iter().any(|value| value.as_str() == Some(field)))
+        });
+        if previous.is_none() || signature_version != previous || !endpoints_signed {
             return Err(CoreError::MalformedDocument(
-                "agent self-signature ID mismatch".into(),
+                "agent self-signature version mismatch".into(),
             ));
         }
-        let signature_version = signature.get("agentVersion").and_then(Value::as_str);
-        if signature_version != Some(version) {
-            // Native update_self historically recorded the authorizing previous
-            // agent version in the signature. Accept only that exact link, with
-            // both endpoints authenticated by the verified document signature.
-            let previous = agent
-                .get("jacsPreviousVersion")
-                .and_then(Value::as_str)
-                .filter(|value| !value.is_empty() && *value != version);
-            let fields = signature.get("fields").and_then(Value::as_array);
-            let endpoints_signed = ["jacsVersion", "jacsPreviousVersion"].iter().all(|field| {
-                fields
-                    .is_some_and(|fields| fields.iter().any(|value| value.as_str() == Some(field)))
-            });
-            if previous.is_none() || signature_version != previous || !endpoints_signed {
-                return Err(CoreError::MalformedDocument(
-                    "agent self-signature version mismatch".into(),
-                ));
-            }
-        }
-        let outcome = verify_document(agent, public_key, algorithm, JACS_SIGNATURE_FIELDNAME)?;
-        if !outcome.valid {
-            return Err(CoreError::SignatureInvalid(
-                "agent self-signature did not verify".into(),
+    }
+    let outcome = verify_document(agent, public_key, algorithm, JACS_SIGNATURE_FIELDNAME)?;
+    if !outcome.valid {
+        return Err(CoreError::SignatureInvalid(
+            "agent self-signature did not verify".into(),
+        ));
+    }
+    // Native releases hashed a BOM-aware, lossy Unicode rendering of the
+    // raw key. Accept that historical spelling only after exact-key
+    // cryptographic verification, never as a substitute for verification.
+    let declared_hash = signature.get("publicKeyHash").and_then(Value::as_str);
+    if declared_hash.is_none_or(|hash| !crate::verify::matches_public_key_hash(public_key, hash)) {
+        return Err(CoreError::MalformedKey(
+            "agent self-signature publicKeyHash mismatch".into(),
+        ));
+    }
+    if let Some(checksum) = agent.get("jacsSha256") {
+        let expected = crate::document_hash_v1(agent)?;
+        if checksum.as_str() != Some(expected.as_str()) {
+            return Err(CoreError::MalformedDocument(
+                "agent jacsSha256 checksum mismatch".into(),
             ));
-        }
-        // Native releases hashed a BOM-aware, lossy Unicode rendering of the
-        // raw key. Accept that historical spelling only after exact-key
-        // cryptographic verification, never as a substitute for verification.
-        let declared_hash = signature.get("publicKeyHash").and_then(Value::as_str);
-        if declared_hash != Some(key_hash.as_str()) {
-            let legacy_hash = crate::verify::legacy_public_key_hash(public_key);
-            if declared_hash != Some(legacy_hash.as_str()) {
-                return Err(CoreError::MalformedKey(
-                    "agent self-signature publicKeyHash mismatch".into(),
-                ));
-            }
-        }
-        if let Some(checksum) = agent.get("jacsSha256") {
-            let expected = crate::document_hash_v1(agent)?;
-            if checksum.as_str() != Some(expected.as_str()) {
-                return Err(CoreError::MalformedDocument(
-                    "agent jacsSha256 checksum mismatch".into(),
-                ));
-            }
         }
     }
     Ok(())

@@ -47,16 +47,14 @@ pub enum VaultError {
 
 pub type Result<T> = std::result::Result<T, VaultError>;
 
-fn password_policy(password: &str) -> Result<()> {
+pub(crate) fn password_policy(password: &str) -> Result<()> {
     if password.is_empty() || password.len() > MAX_PASSWORD_BYTES {
         return Err(VaultError::InvalidPassword);
     }
     Ok(())
 }
 
-/// Validate encrypted representation and authenticate its public identity.
-/// This does not establish registry trust; applications must pin the public key.
-pub fn validate_material(material: &AgentMaterial) -> Result<()> {
+fn encode_validated_material(material: &AgentMaterial) -> Result<Vec<u8>> {
     jacs_core::envelope::validate_encrypted_private_key(&material.encrypted_private_key)
         .map_err(|_| VaultError::InvalidMaterial)?;
     CoreAgent::validate_identity(&material.agent, &material.public_key, material.algorithm)
@@ -68,7 +66,13 @@ pub fn validate_material(material: &AgentMaterial) -> Result<()> {
     if encoded.len() > MAX_MATERIAL_BYTES {
         return Err(VaultError::InvalidMaterial);
     }
-    Ok(())
+    Ok(encoded)
+}
+
+/// Validate encrypted representation and authenticate its public identity.
+/// This does not establish registry trust; applications must pin the public key.
+pub fn validate_material(material: &AgentMaterial) -> Result<()> {
+    encode_validated_material(material).map(|_| ())
 }
 
 pub fn parse_material(input: &[u8]) -> Result<AgentMaterial> {
@@ -193,19 +197,20 @@ fn safe_options() -> OpenOptions {
     options
 }
 
-fn open_private(path: &Path) -> Result<File> {
+fn open_private(path: &Path) -> Result<(File, fs::Metadata)> {
     let file = safe_options()
         .read(true)
         .open(path)
         .map_err(|_| VaultError::Io)?;
-    private_metadata(&file.metadata().map_err(|_| VaultError::Io)?, false)?;
-    Ok(file)
+    let metadata = file.metadata().map_err(|_| VaultError::Io)?;
+    private_metadata(&metadata, false)?;
+    Ok((file, metadata))
 }
 
 pub fn read_material(path: &Path) -> Result<AgentMaterial> {
     let path = checked_path(path)?;
-    let file = open_private(&path)?;
-    if file.metadata().map_err(|_| VaultError::Io)?.len() > MAX_MATERIAL_BYTES as u64 {
+    let (file, metadata) = open_private(&path)?;
+    if metadata.len() > MAX_MATERIAL_BYTES as u64 {
         return Err(VaultError::InvalidMaterial);
     }
     let mut bytes = Vec::new();
@@ -233,8 +238,7 @@ fn lock(path: &Path) -> Result<File> {
 }
 
 fn persist(path: &Path, material: &AgentMaterial, replace: bool) -> Result<()> {
-    validate_material(material)?;
-    let bytes = serde_json::to_vec(material).map_err(|_| VaultError::InvalidMaterial)?;
+    let bytes = encode_validated_material(material)?;
     let parent = path.parent().ok_or(VaultError::UnsafePath)?;
     let mut temporary = tempfile::NamedTempFile::new_in(parent).map_err(|_| VaultError::Io)?;
     temporary.write_all(&bytes).map_err(|_| VaultError::Io)?;

@@ -78,7 +78,7 @@ pub enum UnlockSecret<'a> {
 // configs / agent JSON documents.
 // -----------------------------------------------------------------------------
 
-mod base64_bytes {
+pub(crate) mod base64_bytes {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     use serde::{Deserialize, Deserializer, Serializer};
 

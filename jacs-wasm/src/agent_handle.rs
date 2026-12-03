@@ -11,19 +11,19 @@
 //! `CoreError`). Browser callers can `try { … } catch (e) { e.code }` and
 //! pattern-match on the stable code discriminator.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
-use base64::Engine as _;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use jacs_core::agreements;
 use jacs_core::{
     AgentMaterial, CoreAgent, CoreError, SigningAlgorithm, UnlockSecret, VerificationOutcome,
 };
 use secrecy::SecretBox;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use wasm_bindgen::prelude::*;
 
-use crate::init_jacs_wasm;
+use crate::{init_jacs_wasm, json_error_to_js, parse_algorithm_core};
 
 // ---------------------------------------------------------------------------
 // Per-handle metrics + debug logging (Issue 006 / Task 031 — PRD §10.2)
@@ -119,9 +119,55 @@ fn now_ms() -> f64 {
 /// `{ code, message, details? }`. JS callers do
 /// `JSON.parse(err.message).code` to dispatch.
 fn map_core_err(err: CoreError) -> JsError {
-    let payload = serde_json::to_string(&err)
-        .unwrap_or_else(|_| format!("{{\"code\":\"{}\",\"message\":\"{}\"}}", err.code(), err));
-    JsError::new(&payload)
+    json_error_to_js(&err, err.code(), &err.to_string())
+}
+
+fn parse_json(raw: &str, label: &str) -> Result<Value, JsError> {
+    jacs_core::strict_json::parse_strict_json(raw)
+        .map_err(|e| map_core_err(CoreError::MalformedDocument(format!("{label}: {e}"))))
+}
+
+fn deserialize_json<T: DeserializeOwned>(raw: &str, label: &str) -> Result<T, JsError> {
+    jacs_core::strict_json::deserialize_strict_json(raw)
+        .map_err(|e| map_core_err(CoreError::MalformedDocument(format!("{label}: {e}"))))
+}
+
+fn serialize_json<T: Serialize>(value: &T, label: &str) -> Result<String, JsError> {
+    serde_json::to_string(value)
+        .map_err(|e| map_core_err(CoreError::MalformedDocument(format!("{label}: {e}"))))
+}
+
+fn serialize_recovery_export(
+    recovery: &jacs_core::recovery::RecoveryExport,
+) -> Result<String, JsError> {
+    let material_json = serialize_json(&recovery.material, "material encoding failed")?;
+    serialize_json(
+        &serde_json::json!({ "code": recovery.code.as_str(), "materialJson": material_json }),
+        "serialize recovery export",
+    )
+}
+
+fn decode_signer_specs(
+    signers_json: &str,
+) -> Result<Vec<(String, Vec<u8>, SigningAlgorithm)>, JsError> {
+    let signer_specs: Vec<SignerSpec> = deserialize_json(
+        signers_json,
+        "invalid signers JSON (expected `[{agentId, publicKeyBase64, algorithm}]`)",
+    )?;
+    let mut decoded = Vec::with_capacity(signer_specs.len());
+    for spec in signer_specs {
+        let algo = parse_algorithm(&spec.algorithm)?;
+        let pk = STANDARD
+            .decode(spec.public_key_base64.as_bytes())
+            .map_err(|e| {
+                map_core_err(CoreError::MalformedKey(format!(
+                    "invalid base64 public key for signer '{}': {e}",
+                    spec.agent_id
+                )))
+            })?;
+        decoded.push((spec.agent_id, pk, algo));
+    }
+    Ok(decoded)
 }
 
 fn rotation_material(json: &str) -> Result<AgentMaterial, JsError> {
@@ -136,12 +182,7 @@ fn rotation_material(json: &str) -> Result<AgentMaterial, JsError> {
 /// Convert a JS algorithm string into the canonical enum, returning a
 /// `JsError` with code `UnsupportedAlgorithm` on miss.
 fn parse_algorithm(raw: &str) -> Result<SigningAlgorithm, JsError> {
-    SigningAlgorithm::from_wire_str(raw).ok_or_else(|| {
-        map_core_err(CoreError::UnsupportedAlgorithm(format!(
-            "unknown signing algorithm '{}' (expected one of: ed25519, pq2025, es256)",
-            raw
-        )))
-    })
+    parse_algorithm_core(raw).map_err(map_core_err)
 }
 
 // ---------------------------------------------------------------------------
@@ -165,26 +206,72 @@ pub struct CoreAgentHandle {
     metrics: Arc<Mutex<HandleMetrics>>,
 }
 
+impl CoreAgentHandle {
+    fn from_agent(agent: CoreAgent) -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(agent)),
+            verifier_override: None,
+            metrics: Arc::new(Mutex::new(HandleMetrics::default())),
+        }
+    }
+
+    fn verifier(agent: CoreAgent, public_key: Vec<u8>, algorithm: SigningAlgorithm) -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(agent)),
+            verifier_override: Some((public_key, algorithm)),
+            metrics: Arc::new(Mutex::new(HandleMetrics::default())),
+        }
+    }
+
+    fn lock_agent(&self) -> Result<MutexGuard<'_, CoreAgent>, JsError> {
+        self.inner
+            .lock()
+            .map_err(|_| map_core_err(CoreError::AgreementFailed("agent lock poisoned".into())))
+    }
+
+    fn with_public_key<R>(
+        &self,
+        f: impl FnOnce(&[u8], SigningAlgorithm) -> Result<R, JsError>,
+    ) -> Result<R, JsError> {
+        if let Some((public_key, algorithm)) = &self.verifier_override {
+            return f(public_key, *algorithm);
+        }
+        let agent = self.lock_agent()?;
+        f(agent.public_key(), agent.algorithm())
+    }
+
+    fn record_sign_metric(&self, started_at: f64) -> f64 {
+        let elapsed = now_ms() - started_at;
+        if let Ok(mut metrics) = self.metrics.lock() {
+            metrics.sign_count = metrics.sign_count.saturating_add(1);
+            metrics.last_sign_duration_ms = elapsed;
+        }
+        elapsed
+    }
+
+    fn record_verify_metric(&self, started_at: f64) -> f64 {
+        let elapsed = now_ms() - started_at;
+        if let Ok(mut metrics) = self.metrics.lock() {
+            metrics.verify_count = metrics.verify_count.saturating_add(1);
+            metrics.last_verify_duration_ms = elapsed;
+        }
+        elapsed
+    }
+}
+
 #[wasm_bindgen]
 impl CoreAgentHandle {
     /// Encrypted stage; persist before registration. The active key is unchanged.
     #[wasm_bindgen(js_name = prepareKeyRotation)]
     pub fn prepare_key_rotation(&self, password: String) -> Result<String, JsError> {
         let password = zeroize::Zeroizing::new(password);
-        let agent = self
-            .inner
-            .lock()
-            .map_err(|_| map_core_err(CoreError::Locked))?;
+        let agent = self.lock_agent()?;
         let material = agent
             .prepare_key_rotation(None)
             .map_err(map_core_err)?
             .export_encrypted_material(&password)
             .map_err(map_core_err)?;
-        serde_json::to_string(&material).map_err(|_| {
-            map_core_err(CoreError::MalformedDocument(
-                "material encoding failed".into(),
-            ))
-        })
+        serialize_json(&material, "material encoding failed")
     }
 
     #[wasm_bindgen(js_name = signRotationDocument)]
@@ -197,10 +284,7 @@ impl CoreAgentHandle {
         let password = zeroize::Zeroizing::new(password);
         let material = rotation_material(material_json)?;
         let data = jacs_core::strict_json::parse_strict_json(data_json).map_err(map_core_err)?;
-        let agent = self
-            .inner
-            .lock()
-            .map_err(|_| map_core_err(CoreError::Locked))?;
+        let agent = self.lock_agent()?;
         Ok(agent
             .resume_key_rotation(material, &password)
             .map_err(map_core_err)?
@@ -216,17 +300,13 @@ impl CoreAgentHandle {
         password: String,
     ) -> Result<String, JsError> {
         let password = zeroize::Zeroizing::new(password);
-        let agent = self
-            .inner
-            .lock()
-            .map_err(|_| map_core_err(CoreError::Locked))?;
+        let agent = self.lock_agent()?;
         let recovery = agent
             .resume_key_rotation(rotation_material(material_json)?, &password)
             .map_err(map_core_err)?
             .export_recovery()
             .map_err(map_core_err)?;
-        Ok(serde_json::json!({"code": recovery.code.as_str(), "materialJson": serde_json::to_string(&recovery.material)
-            .map_err(|_| map_core_err(CoreError::MalformedDocument("material encoding failed".into())))?}).to_string())
+        serialize_recovery_export(&recovery)
     }
 
     /// Pins must come from authenticated registry status; this performs no network I/O.
@@ -241,13 +321,11 @@ impl CoreAgentHandle {
         let password = zeroize::Zeroizing::new(password);
         let identity = jacs_core::strict_json::parse_strict_json(accepted_identity_json)
             .map_err(map_core_err)?;
-        let key = base64::engine::general_purpose::STANDARD
+        let key = STANDARD
             .decode(accepted_public_key_base64)
             .map_err(|_| map_core_err(CoreError::MalformedKey("invalid accepted key".into())))?;
         Ok(self
-            .inner
-            .lock()
-            .map_err(|_| map_core_err(CoreError::Locked))?
+            .lock_agent()?
             .commit_encrypted_key_rotation(
                 rotation_material(material_json)?,
                 &password,
@@ -267,9 +345,7 @@ impl CoreAgentHandle {
         body: &[u8],
         audience: &str,
     ) -> Result<String, JsError> {
-        self.inner
-            .lock()
-            .map_err(|_| map_core_err(CoreError::AgreementFailed("agent lock poisoned".into())))?
+        self.lock_agent()?
             .build_request_auth_header(method, url, body, audience)
             .map_err(map_core_err)
     }
@@ -286,48 +362,31 @@ impl CoreAgentHandle {
     pub fn sign_raw_bytes_base64(&self, bytes: &[u8]) -> Result<String, JsError> {
         let started_at = now_ms();
         let signature = self
-            .inner
-            .lock()
-            .map_err(|_| map_core_err(CoreError::AgreementFailed("agent lock poisoned".into())))?
+            .lock_agent()?
             .sign_raw_bytes(bytes)
             .map_err(map_core_err)?;
-        if let Ok(mut metrics) = self.metrics.lock() {
-            metrics.sign_count = metrics.sign_count.saturating_add(1);
-            metrics.last_sign_duration_ms = now_ms() - started_at;
-        }
-        Ok(base64::engine::general_purpose::STANDARD.encode(signature))
+        self.record_sign_metric(started_at);
+        Ok(STANDARD.encode(signature))
     }
 
     /// SHA-256 of the exact public-key bytes, as lowercase hexadecimal.
     #[wasm_bindgen(js_name = getPublicKeyHash)]
     pub fn get_public_key_hash(&self) -> Result<String, JsError> {
-        if let Some((public_key, _)) = &self.verifier_override {
-            return Ok(jacs_core::verify::sha256_hex(public_key));
-        }
-        let agent = self
-            .inner
-            .lock()
-            .map_err(|_| map_core_err(CoreError::AgreementFailed("agent lock poisoned".into())))?;
-        Ok(jacs_core::verify::sha256_hex(agent.public_key()))
+        self.with_public_key(|public_key, _| Ok(jacs_core::verify::sha256_hex(public_key)))
     }
 
     /// Native-compatible public-key PEM for HAI registration.
     #[wasm_bindgen(js_name = getPublicKeyPem)]
     pub fn get_public_key_pem(&self) -> Result<String, JsError> {
-        if let Some((public_key, algorithm)) = &self.verifier_override {
-            return jacs_core::sign::public_key_pem(public_key, *algorithm).map_err(map_core_err);
-        }
-        self.inner
-            .lock()
-            .map_err(|_| map_core_err(CoreError::AgreementFailed("agent lock poisoned".into())))?
-            .public_key_pem()
-            .map_err(map_core_err)
+        self.with_public_key(|public_key, algorithm| {
+            jacs_core::sign::public_key_pem(public_key, algorithm).map_err(map_core_err)
+        })
     }
 
     /// Standard base64 of the public PEM's UTF-8 bytes, as HAI expects.
     #[wasm_bindgen(js_name = getPublicKeyPemBase64)]
     pub fn get_public_key_pem_base64(&self) -> Result<String, JsError> {
-        Ok(base64::engine::general_purpose::STANDARD.encode(self.get_public_key_pem()?.as_bytes()))
+        Ok(STANDARD.encode(self.get_public_key_pem()?.as_bytes()))
     }
 
     /// Update this agent's identity document, bump its version, and sign it
@@ -337,13 +396,10 @@ impl CoreAgentHandle {
         let document = jacs_core::strict_json::parse_strict_json(agent_json)
             .map_err(|e| map_core_err(CoreError::MalformedDocument(e.to_string())))?;
         let updated = self
-            .inner
-            .lock()
-            .map_err(|_| map_core_err(CoreError::AgreementFailed("agent lock poisoned".into())))?
+            .lock_agent()?
             .update_agent(&document)
             .map_err(map_core_err)?;
-        serde_json::to_string(&updated)
-            .map_err(|e| map_core_err(CoreError::MalformedDocument(e.to_string())))
+        serialize_json(&updated, "serialize updated agent")
     }
 
     /// Sign a candidate identity update without changing this handle's current
@@ -353,13 +409,10 @@ impl CoreAgentHandle {
         let updates = jacs_core::strict_json::parse_strict_json(updates_json)
             .map_err(|e| map_core_err(CoreError::MalformedDocument(e.to_string())))?;
         let prepared = self
-            .inner
-            .lock()
-            .map_err(|_| map_core_err(CoreError::AgreementFailed("agent lock poisoned".into())))?
+            .lock_agent()?
             .prepare_agent_update(&updates)
             .map_err(map_core_err)?;
-        serde_json::to_string(&prepared)
-            .map_err(|e| map_core_err(CoreError::MalformedDocument(e.to_string())))
+        serialize_json(&prepared, "serialize prepared agent update")
     }
 
     /// Commit a self-signed candidate after successful registration. Core
@@ -369,13 +422,10 @@ impl CoreAgentHandle {
         let prepared = jacs_core::strict_json::parse_strict_json(prepared_json)
             .map_err(|e| map_core_err(CoreError::MalformedDocument(e.to_string())))?;
         let committed = self
-            .inner
-            .lock()
-            .map_err(|_| map_core_err(CoreError::AgreementFailed("agent lock poisoned".into())))?
+            .lock_agent()?
             .commit_agent_update(&prepared)
             .map_err(map_core_err)?;
-        serde_json::to_string(&committed)
-            .map_err(|e| map_core_err(CoreError::MalformedDocument(e.to_string())))
+        serialize_json(&committed, "serialize committed agent update")
     }
 
     /// Sign a JSON payload, returning the signed document as a JSON string.
@@ -387,32 +437,15 @@ impl CoreAgentHandle {
     pub fn sign_message_json(&self, data_json: &str) -> Result<String, JsError> {
         debug_log("signMessageJson: start");
         let started_at = now_ms();
-        let payload: Value = jacs_core::strict_json::parse_strict_json(data_json).map_err(|e| {
-            map_core_err(CoreError::MalformedDocument(format!(
-                "invalid input JSON: {}",
-                e
-            )))
-        })?;
-        let mut agent = self
-            .inner
-            .lock()
-            .map_err(|_| map_core_err(CoreError::AgreementFailed("agent lock poisoned".into())))?;
+        let payload = parse_json(data_json, "invalid input JSON")?;
+        let mut agent = self.lock_agent()?;
         let signed = agent.sign_message(&payload).map_err(map_core_err)?;
-        let out = serde_json::to_string(&signed).map_err(|e| {
-            map_core_err(CoreError::MalformedDocument(format!(
-                "serialize signed doc: {}",
-                e
-            )))
-        });
+        let out = serialize_json(&signed, "serialize signed doc");
         // Record metrics regardless of serialize outcome — the sign
         // succeeded, that's what the counter measures. Drop the agent
         // lock first so the metrics lock can't deadlock against it.
         drop(agent);
-        let elapsed = now_ms() - started_at;
-        if let Ok(mut m) = self.metrics.lock() {
-            m.sign_count = m.sign_count.saturating_add(1);
-            m.last_sign_duration_ms = elapsed;
-        }
+        let elapsed = self.record_sign_metric(started_at);
         debug_log(&format!("signMessageJson: done in {:.3}ms", elapsed));
         out
     }
@@ -430,30 +463,15 @@ impl CoreAgentHandle {
     pub fn verify_json(&self, signed_json: &str) -> Result<String, JsError> {
         debug_log("verifyJson: start");
         let started_at = now_ms();
-        let signed: Value =
-            jacs_core::strict_json::parse_strict_json(signed_json).map_err(|e| {
-                map_core_err(CoreError::MalformedDocument(format!(
-                    "invalid signed JSON: {}",
-                    e
-                )))
-            })?;
+        let signed = parse_json(signed_json, "invalid signed JSON")?;
         let outcome = match &self.verifier_override {
             Some((pk, algo)) => {
                 CoreAgent::verify_with_key(&signed, pk, *algo).map_err(map_core_err)?
             }
-            None => {
-                let agent = self.inner.lock().map_err(|_| {
-                    map_core_err(CoreError::AgreementFailed("agent lock poisoned".into()))
-                })?;
-                agent.verify(&signed).map_err(map_core_err)?
-            }
+            None => self.lock_agent()?.verify(&signed).map_err(map_core_err)?,
         };
         let out = outcome_to_json(&outcome);
-        let elapsed = now_ms() - started_at;
-        if let Ok(mut m) = self.metrics.lock() {
-            m.verify_count = m.verify_count.saturating_add(1);
-            m.last_verify_duration_ms = elapsed;
-        }
+        let elapsed = self.record_verify_metric(started_at);
         debug_log(&format!("verifyJson: done in {:.3}ms", elapsed));
         out
     }
@@ -470,30 +488,13 @@ impl CoreAgentHandle {
     ) -> Result<String, JsError> {
         debug_log("verifyWithKeyJson: start");
         let started_at = now_ms();
-        let signed: Value =
-            jacs_core::strict_json::parse_strict_json(signed_json).map_err(|e| {
-                map_core_err(CoreError::MalformedDocument(format!(
-                    "invalid signed JSON: {}",
-                    e
-                )))
-            })?;
-        let public_key = base64::engine::general_purpose::STANDARD
-            .decode(public_key_base64)
-            .map_err(|e| {
-                map_core_err(CoreError::MalformedKey(format!(
-                    "invalid base64 public key: {}",
-                    e
-                )))
-            })?;
+        let signed = parse_json(signed_json, "invalid signed JSON")?;
+        let public_key = decode_public_key(public_key_base64)?;
         let algo = parse_algorithm(algorithm)?;
         let outcome =
             CoreAgent::verify_with_key(&signed, &public_key, algo).map_err(map_core_err)?;
         let out = outcome_to_json(&outcome);
-        let elapsed = now_ms() - started_at;
-        if let Ok(mut m) = self.metrics.lock() {
-            m.verify_count = m.verify_count.saturating_add(1);
-            m.last_verify_duration_ms = elapsed;
-        }
+        let elapsed = self.record_verify_metric(started_at);
         debug_log(&format!("verifyWithKeyJson: done in {:.3}ms", elapsed));
         out
     }
@@ -504,26 +505,15 @@ impl CoreAgentHandle {
         if self.verifier_override.is_some() {
             return Err(map_core_err(CoreError::Locked));
         }
-        let agent = self
-            .inner
-            .lock()
-            .map_err(|_| map_core_err(CoreError::AgreementFailed("agent lock poisoned".into())))?;
-        serde_json::to_string(&agent.export_agent()).map_err(|e| {
-            map_core_err(CoreError::MalformedDocument(format!(
-                "serialize agent: {}",
-                e
-            )))
-        })
+        let agent = self.lock_agent()?;
+        serialize_json(&agent.export_agent(), "serialize agent")
     }
 
     /// Complete JACS document with exact JSON content and fresh signed root headers.
     #[wasm_bindgen(js_name = signDocumentJson)]
     pub fn sign_document_json(&self, json: &str) -> Result<String, JsError> {
         let content = jacs_core::strict_json::parse_strict_json(json).map_err(map_core_err)?;
-        let agent = self
-            .inner
-            .lock()
-            .map_err(|_| map_core_err(CoreError::Locked))?;
+        let agent = self.lock_agent()?;
         Ok(agent
             .sign_document(&content)
             .map_err(map_core_err)?
@@ -541,10 +531,7 @@ impl CoreAgentHandle {
                 "invalid prepared document".into(),
             ))
         })?;
-        let agent = self
-            .inner
-            .lock()
-            .map_err(|_| map_core_err(CoreError::Locked))?;
+        let agent = self.lock_agent()?;
         Ok(agent
             .sign_prepared_document(&prepared)
             .map_err(map_core_err)?
@@ -556,17 +543,9 @@ impl CoreAgentHandle {
     /// No local state or backup is replaced. Lock the handle after completing work.
     #[wasm_bindgen(js_name = exportRecovery)]
     pub fn export_recovery(&self) -> Result<String, JsError> {
-        let agent = self
-            .inner
-            .lock()
-            .map_err(|_| map_core_err(CoreError::Locked))?;
+        let agent = self.lock_agent()?;
         let recovery = jacs_core::recovery::export_recovery(&agent).map_err(map_core_err)?;
-        let material_json = serde_json::to_string(&recovery.material)
-            .map_err(|e| map_core_err(CoreError::MalformedDocument(e.to_string())))?;
-        serde_json::to_string(
-            &serde_json::json!({ "code": recovery.code.as_str(), "materialJson": material_json }),
-        )
-        .map_err(|e| map_core_err(CoreError::MalformedDocument(e.to_string())))
+        serialize_recovery_export(&recovery)
     }
 
     /// Export this unlocked agent as a password-encrypted `AgentMaterial`
@@ -583,20 +562,11 @@ impl CoreAgentHandle {
     #[wasm_bindgen(js_name = exportEncryptedAgent)]
     pub fn export_encrypted_agent(&self, password: String) -> Result<String, JsError> {
         let password = zeroize::Zeroizing::new(password);
-        let material = {
-            let agent = self.inner.lock().map_err(|_| {
-                map_core_err(CoreError::AgreementFailed("agent lock poisoned".into()))
-            })?;
-            agent
-                .export_encrypted_material(password.as_str())
-                .map_err(map_core_err)?
-        };
-        serde_json::to_string(&material).map_err(|e| {
-            map_core_err(CoreError::MalformedDocument(format!(
-                "serialize encrypted agent material: {}",
-                e
-            )))
-        })
+        let material = self
+            .lock_agent()?
+            .export_encrypted_material(password.as_str())
+            .map_err(map_core_err)?;
+        serialize_json(&material, "serialize encrypted agent material")
     }
 
     /// Standard base64 encoding of the raw public-key bytes. For verifier
@@ -604,14 +574,7 @@ impl CoreAgentHandle {
     /// caller passed in, not the inner ephemeral agent's key.
     #[wasm_bindgen(js_name = getPublicKeyBase64)]
     pub fn get_public_key_base64(&self) -> Result<String, JsError> {
-        if let Some((pk, _)) = &self.verifier_override {
-            return Ok(base64::engine::general_purpose::STANDARD.encode(pk));
-        }
-        let agent = self
-            .inner
-            .lock()
-            .map_err(|_| map_core_err(CoreError::AgreementFailed("agent lock poisoned".into())))?;
-        Ok(base64::engine::general_purpose::STANDARD.encode(agent.public_key()))
+        self.with_public_key(|public_key, _| Ok(STANDARD.encode(public_key)))
     }
 
     /// The signing algorithm tag: `"ed25519"`, `"pq2025"`, or `"es256"`. For
@@ -619,24 +582,13 @@ impl CoreAgentHandle {
     /// to `createVerifier`.
     #[wasm_bindgen]
     pub fn algorithm(&self) -> Result<String, JsError> {
-        if let Some((_, algo)) = &self.verifier_override {
-            return Ok(algo.as_str().to_string());
-        }
-        let agent = self
-            .inner
-            .lock()
-            .map_err(|_| map_core_err(CoreError::AgreementFailed("agent lock poisoned".into())))?;
-        Ok(agent.algorithm().as_str().to_string())
+        self.with_public_key(|_, algo| Ok(algo.as_str().to_string()))
     }
 
     /// Whether the agent currently holds an unlocked private key.
     #[wasm_bindgen(js_name = isUnlocked)]
     pub fn is_unlocked(&self) -> Result<bool, JsError> {
-        let agent = self
-            .inner
-            .lock()
-            .map_err(|_| map_core_err(CoreError::AgreementFailed("agent lock poisoned".into())))?;
-        Ok(agent.is_unlocked())
+        Ok(self.lock_agent()?.is_unlocked())
     }
 
     /// Drop the unlocked private key. Idempotent. Subsequent
@@ -645,11 +597,7 @@ impl CoreAgentHandle {
     #[wasm_bindgen(js_name = clearSecrets)]
     pub fn clear_secrets(&self) -> Result<(), JsError> {
         debug_log("clearSecrets: zeroing in-memory key");
-        let mut agent = self
-            .inner
-            .lock()
-            .map_err(|_| map_core_err(CoreError::AgreementFailed("agent lock poisoned".into())))?;
-        agent.clear_secrets();
+        self.lock_agent()?.clear_secrets();
         Ok(())
     }
 
@@ -663,12 +611,7 @@ impl CoreAgentHandle {
             Ok(m) => m.clone(),
             Err(poisoned) => poisoned.into_inner().clone(),
         };
-        serde_json::to_string(&snapshot).map_err(|e| {
-            map_core_err(CoreError::MalformedDocument(format!(
-                "serialize metrics: {}",
-                e
-            )))
-        })
+        serialize_json(&snapshot, "serialize metrics")
     }
 
     // =====================================================================
@@ -688,24 +631,10 @@ impl CoreAgentHandle {
     /// been called.
     #[wasm_bindgen(js_name = signAgreementJson)]
     pub fn sign_agreement_json(&self, agreement_json: &str, role: &str) -> Result<String, JsError> {
-        let mut document: Value = jacs_core::strict_json::parse_strict_json(agreement_json)
-            .map_err(|e| {
-                map_core_err(CoreError::MalformedDocument(format!(
-                    "invalid agreement JSON: {}",
-                    e
-                )))
-            })?;
-        let mut agent = self
-            .inner
-            .lock()
-            .map_err(|_| map_core_err(CoreError::AgreementFailed("agent lock poisoned".into())))?;
+        let mut document = parse_json(agreement_json, "invalid agreement JSON")?;
+        let mut agent = self.lock_agent()?;
         agreements::sign(&mut agent, &mut document, role).map_err(map_core_err)?;
-        serde_json::to_string(&document).map_err(|e| {
-            map_core_err(CoreError::MalformedDocument(format!(
-                "serialize agreement: {}",
-                e
-            )))
-        })
+        serialize_json(&document, "serialize agreement")
     }
 
     /// Verify every signature on a multi-party `jacsAgreement` document
@@ -726,53 +655,14 @@ impl CoreAgentHandle {
         agreement_json: &str,
         signers_json: &str,
     ) -> Result<String, JsError> {
-        let document: Value =
-            jacs_core::strict_json::parse_strict_json(agreement_json).map_err(|e| {
-                map_core_err(CoreError::MalformedDocument(format!(
-                    "invalid agreement JSON: {}",
-                    e
-                )))
-            })?;
-        let signer_specs: Vec<SignerSpec> = jacs_core::strict_json::deserialize_strict_json(
-            signers_json,
-        )
-        .map_err(|e| {
-            map_core_err(CoreError::MalformedDocument(format!(
-                "invalid signers JSON (expected `[{{agentId, publicKeyBase64, algorithm}}]`): {}",
-                e
-            )))
-        })?;
-
-        // Decode each spec into `(agent_id, public_key_bytes, algorithm)`
-        // so we can borrow the references shape `agreements::verify`
-        // wants. We keep the decoded bytes alive in `decoded_keys` so
-        // the borrows stay valid for the call.
-        let mut decoded: Vec<(String, Vec<u8>, SigningAlgorithm)> =
-            Vec::with_capacity(signer_specs.len());
-        for spec in signer_specs {
-            let algo = parse_algorithm(&spec.algorithm)?;
-            let pk = base64::engine::general_purpose::STANDARD
-                .decode(spec.public_key_base64.as_bytes())
-                .map_err(|e| {
-                    map_core_err(CoreError::MalformedKey(format!(
-                        "invalid base64 public key for signer '{}': {}",
-                        spec.agent_id, e
-                    )))
-                })?;
-            decoded.push((spec.agent_id, pk, algo));
-        }
+        let document = parse_json(agreement_json, "invalid agreement JSON")?;
+        let decoded = decode_signer_specs(signers_json)?;
         let signers_ref: Vec<(&str, &[u8], SigningAlgorithm)> = decoded
             .iter()
             .map(|(id, pk, algo)| (id.as_str(), pk.as_slice(), *algo))
             .collect();
-
         let outcome = agreements::verify(&document, &signers_ref).map_err(map_core_err)?;
-        serde_json::to_string(&outcome).map_err(|e| {
-            map_core_err(CoreError::MalformedDocument(format!(
-                "serialize quorum outcome: {}",
-                e
-            )))
-        })
+        serialize_json(&outcome, "serialize quorum outcome")
     }
 
     /// Sign one closed, purpose-bound Agreement v3 proof.  The payload must
@@ -782,16 +672,8 @@ impl CoreAgentHandle {
     #[wasm_bindgen(js_name = signAgreementV3ProofJson)]
     pub fn sign_agreement_v3_proof_json(&self, payload_json: &str) -> Result<String, JsError> {
         let payload: agreements::v3::AgreementProofPayloadV3 =
-            jacs_core::strict_json::deserialize_strict_json(payload_json).map_err(|e| {
-                map_core_err(CoreError::MalformedDocument(format!(
-                    "invalid Agreement v3 proof payload: {}",
-                    e
-                )))
-            })?;
-        let agent = self
-            .inner
-            .lock()
-            .map_err(|_| map_core_err(CoreError::AgreementFailed("agent lock poisoned".into())))?;
+            deserialize_json(payload_json, "invalid Agreement v3 proof payload")?;
+        let agent = self.lock_agent()?;
         let proof = agreements::v3::sign_proof(&agent, payload).map_err(map_core_err)?;
         agreements::v3::serialize_canonical(&proof).map_err(map_core_err)
     }
@@ -802,12 +684,7 @@ impl CoreAgentHandle {
     #[wasm_bindgen(js_name = verifyAgreementV3Json)]
     pub fn verify_agreement_v3_json(&self, input_json: &str) -> Result<String, JsError> {
         let input: agreements::v3::AgreementV3VerificationInput =
-            jacs_core::strict_json::deserialize_strict_json(input_json).map_err(|e| {
-                map_core_err(CoreError::MalformedDocument(format!(
-                    "invalid Agreement v3 verification request: {}",
-                    e
-                )))
-            })?;
+            deserialize_json(input_json, "invalid Agreement v3 verification request")?;
         agreements::v3::serialize_canonical(&agreements::v3::verify_input(&input))
             .map_err(map_core_err)
     }
@@ -823,23 +700,10 @@ impl CoreAgentHandle {
     /// Create a standalone agreement v2 document from a CreateAgreementV2 JSON object.
     #[wasm_bindgen(js_name = createAgreementV2Json)]
     pub fn create_agreement_v2_json(&self, input_json: &str) -> Result<String, JsError> {
-        let input: Value = jacs_core::strict_json::parse_strict_json(input_json).map_err(|e| {
-            map_core_err(CoreError::MalformedDocument(format!(
-                "invalid agreement v2 input JSON: {}",
-                e
-            )))
-        })?;
-        let mut agent = self
-            .inner
-            .lock()
-            .map_err(|_| map_core_err(CoreError::AgreementFailed("agent lock poisoned".into())))?;
+        let input = parse_json(input_json, "invalid agreement v2 input JSON")?;
+        let mut agent = self.lock_agent()?;
         let document = agreements::v2::create(&mut agent, &input).map_err(map_core_err)?;
-        serde_json::to_string(&document).map_err(|e| {
-            map_core_err(CoreError::MalformedDocument(format!(
-                "serialize agreement v2: {}",
-                e
-            )))
-        })
+        serialize_json(&document, "serialize agreement v2")
     }
 
     /// Apply an agreement v2 mutation and return the successor document JSON.
@@ -849,31 +713,11 @@ impl CoreAgentHandle {
         agreement_json: &str,
         mutation_json: &str,
     ) -> Result<String, JsError> {
-        let document: Value =
-            jacs_core::strict_json::parse_strict_json(agreement_json).map_err(|e| {
-                map_core_err(CoreError::MalformedDocument(format!(
-                    "invalid agreement v2 JSON: {}",
-                    e
-                )))
-            })?;
-        let mutation: Value =
-            jacs_core::strict_json::parse_strict_json(mutation_json).map_err(|e| {
-                map_core_err(CoreError::MalformedDocument(format!(
-                    "invalid agreement v2 mutation JSON: {}",
-                    e
-                )))
-            })?;
-        let mut agent = self
-            .inner
-            .lock()
-            .map_err(|_| map_core_err(CoreError::AgreementFailed("agent lock poisoned".into())))?;
+        let document = parse_json(agreement_json, "invalid agreement v2 JSON")?;
+        let mutation = parse_json(mutation_json, "invalid agreement v2 mutation JSON")?;
+        let mut agent = self.lock_agent()?;
         let next = agreements::v2::apply(&mut agent, &document, &mutation).map_err(map_core_err)?;
-        serde_json::to_string(&next).map_err(|e| {
-            map_core_err(CoreError::MalformedDocument(format!(
-                "serialize agreement v2 update: {}",
-                e
-            )))
-        })
+        serialize_json(&next, "serialize agreement v2 update")
     }
 
     /// Add this agent's signer, witness, or notary signature to agreement v2.
@@ -883,24 +727,10 @@ impl CoreAgentHandle {
         agreement_json: &str,
         role: &str,
     ) -> Result<String, JsError> {
-        let document: Value =
-            jacs_core::strict_json::parse_strict_json(agreement_json).map_err(|e| {
-                map_core_err(CoreError::MalformedDocument(format!(
-                    "invalid agreement v2 JSON: {}",
-                    e
-                )))
-            })?;
-        let mut agent = self
-            .inner
-            .lock()
-            .map_err(|_| map_core_err(CoreError::AgreementFailed("agent lock poisoned".into())))?;
+        let document = parse_json(agreement_json, "invalid agreement v2 JSON")?;
+        let mut agent = self.lock_agent()?;
         let next = agreements::v2::sign(&mut agent, &document, role).map_err(map_core_err)?;
-        serde_json::to_string(&next).map_err(|e| {
-            map_core_err(CoreError::MalformedDocument(format!(
-                "serialize signed agreement v2: {}",
-                e
-            )))
-        })
+        serialize_json(&next, "serialize signed agreement v2")
     }
 
     /// Inspect exact Agreement v2 bytes and report mathematical coverage.
@@ -912,43 +742,14 @@ impl CoreAgentHandle {
         agreement_json: &str,
         signers_json: &str,
     ) -> Result<String, JsError> {
-        let signer_specs: Vec<SignerSpec> = jacs_core::strict_json::deserialize_strict_json(
-            signers_json,
-        )
-        .map_err(|e| {
-            map_core_err(CoreError::MalformedDocument(format!(
-                "invalid signers JSON (expected `[{{agentId, publicKeyBase64, algorithm}}]`): {}",
-                e
-            )))
-        })?;
-
-        let mut decoded: Vec<(String, Vec<u8>, SigningAlgorithm)> =
-            Vec::with_capacity(signer_specs.len());
-        for spec in signer_specs {
-            let algo = parse_algorithm(&spec.algorithm)?;
-            let pk = base64::engine::general_purpose::STANDARD
-                .decode(spec.public_key_base64.as_bytes())
-                .map_err(|e| {
-                    map_core_err(CoreError::MalformedKey(format!(
-                        "invalid base64 public key for signer '{}': {}",
-                        spec.agent_id, e
-                    )))
-                })?;
-            decoded.push((spec.agent_id, pk, algo));
-        }
+        let decoded = decode_signer_specs(signers_json)?;
         let signers_ref: Vec<(&str, &[u8], SigningAlgorithm)> = decoded
             .iter()
             .map(|(id, pk, algo)| (id.as_str(), pk.as_slice(), *algo))
             .collect();
-
         let report = agreements::v2::inspect_bytes(agreement_json.as_bytes(), &signers_ref)
             .map_err(map_core_err)?;
-        serde_json::to_string(&report).map_err(|e| {
-            map_core_err(CoreError::MalformedDocument(format!(
-                "serialize agreement v2 report: {}",
-                e
-            )))
-        })
+        serialize_json(&report, "serialize agreement v2 report")
     }
 
     /// Analyze whether two agreement v2 branches are transcript-only mergeable.
@@ -959,21 +760,12 @@ impl CoreAgentHandle {
         left_json: &str,
         right_json: &str,
     ) -> Result<String, JsError> {
-        let base: Value = jacs_core::strict_json::parse_strict_json(base_json)
-            .map_err(|e| map_core_err(CoreError::MalformedDocument(format!("base JSON: {}", e))))?;
-        let left: Value = jacs_core::strict_json::parse_strict_json(left_json)
-            .map_err(|e| map_core_err(CoreError::MalformedDocument(format!("left JSON: {}", e))))?;
-        let right: Value = jacs_core::strict_json::parse_strict_json(right_json).map_err(|e| {
-            map_core_err(CoreError::MalformedDocument(format!("right JSON: {}", e)))
-        })?;
+        let base = parse_json(base_json, "base JSON")?;
+        let left = parse_json(left_json, "left JSON")?;
+        let right = parse_json(right_json, "right JSON")?;
         let analysis =
             agreements::v2::detect_branch_conflict(&base, &left, &right).map_err(map_core_err)?;
-        serde_json::to_string(&analysis).map_err(|e| {
-            map_core_err(CoreError::MalformedDocument(format!(
-                "serialize agreement v2 branch analysis: {}",
-                e
-            )))
-        })
+        serialize_json(&analysis, "serialize agreement v2 branch analysis")
     }
 
     /// Auto-merge two transcript-only agreement v2 branches.
@@ -984,25 +776,13 @@ impl CoreAgentHandle {
         left_json: &str,
         right_json: &str,
     ) -> Result<String, JsError> {
-        let base: Value = jacs_core::strict_json::parse_strict_json(base_json)
-            .map_err(|e| map_core_err(CoreError::MalformedDocument(format!("base JSON: {}", e))))?;
-        let left: Value = jacs_core::strict_json::parse_strict_json(left_json)
-            .map_err(|e| map_core_err(CoreError::MalformedDocument(format!("left JSON: {}", e))))?;
-        let right: Value = jacs_core::strict_json::parse_strict_json(right_json).map_err(|e| {
-            map_core_err(CoreError::MalformedDocument(format!("right JSON: {}", e)))
-        })?;
-        let mut agent = self
-            .inner
-            .lock()
-            .map_err(|_| map_core_err(CoreError::AgreementFailed("agent lock poisoned".into())))?;
+        let base = parse_json(base_json, "base JSON")?;
+        let left = parse_json(left_json, "left JSON")?;
+        let right = parse_json(right_json, "right JSON")?;
+        let mut agent = self.lock_agent()?;
         let merged = agreements::v2::merge_transcript_branches(&mut agent, &base, &left, &right)
             .map_err(map_core_err)?;
-        serde_json::to_string(&merged).map_err(|e| {
-            map_core_err(CoreError::MalformedDocument(format!(
-                "serialize merged agreement v2: {}",
-                e
-            )))
-        })
+        serialize_json(&merged, "serialize merged agreement v2")
     }
 
     /// Resolve an agreement v2 branch conflict with an explicit mutation.
@@ -1014,37 +794,15 @@ impl CoreAgentHandle {
         side_json: &str,
         mutation_json: &str,
     ) -> Result<String, JsError> {
-        let base: Value = jacs_core::strict_json::parse_strict_json(base_json)
-            .map_err(|e| map_core_err(CoreError::MalformedDocument(format!("base JSON: {}", e))))?;
-        let previous: Value =
-            jacs_core::strict_json::parse_strict_json(previous_json).map_err(|e| {
-                map_core_err(CoreError::MalformedDocument(format!(
-                    "previous JSON: {}",
-                    e
-                )))
-            })?;
-        let side: Value = jacs_core::strict_json::parse_strict_json(side_json)
-            .map_err(|e| map_core_err(CoreError::MalformedDocument(format!("side JSON: {}", e))))?;
-        let mutation: Value =
-            jacs_core::strict_json::parse_strict_json(mutation_json).map_err(|e| {
-                map_core_err(CoreError::MalformedDocument(format!(
-                    "mutation JSON: {}",
-                    e
-                )))
-            })?;
-        let mut agent = self
-            .inner
-            .lock()
-            .map_err(|_| map_core_err(CoreError::AgreementFailed("agent lock poisoned".into())))?;
+        let base = parse_json(base_json, "base JSON")?;
+        let previous = parse_json(previous_json, "previous JSON")?;
+        let side = parse_json(side_json, "side JSON")?;
+        let mutation = parse_json(mutation_json, "mutation JSON")?;
+        let mut agent = self.lock_agent()?;
         let resolved =
             agreements::v2::resolve_branch_conflict(&mut agent, &base, &previous, &side, &mutation)
                 .map_err(map_core_err)?;
-        serde_json::to_string(&resolved).map_err(|e| {
-            map_core_err(CoreError::MalformedDocument(format!(
-                "serialize resolved agreement v2: {}",
-                e
-            )))
-        })
+        serialize_json(&resolved, "serialize resolved agreement v2")
     }
 }
 
@@ -1074,20 +832,11 @@ pub fn create_agreement_json(
     question: Option<String>,
     context: Option<String>,
 ) -> Result<String, JsError> {
-    let document: Value =
-        jacs_core::strict_json::parse_strict_json(document_json).map_err(|e| {
-            map_core_err(CoreError::MalformedDocument(format!(
-                "invalid document JSON: {}",
-                e
-            )))
-        })?;
-    let agent_ids: Vec<String> = jacs_core::strict_json::deserialize_strict_json(agent_ids_json)
-        .map_err(|e| {
-            map_core_err(CoreError::MalformedDocument(format!(
-                "invalid agent IDs JSON (expected `[\"id1\",\"id2\"]`): {}",
-                e
-            )))
-        })?;
+    let document = parse_json(document_json, "invalid document JSON")?;
+    let agent_ids: Vec<String> = deserialize_json(
+        agent_ids_json,
+        "invalid agent IDs JSON (expected `[\"id1\",\"id2\"]`)",
+    )?;
     let updated = agreements::create(
         &document,
         &agent_ids,
@@ -1095,12 +844,7 @@ pub fn create_agreement_json(
         context.as_deref(),
     )
     .map_err(map_core_err)?;
-    serde_json::to_string(&updated).map_err(|e| {
-        map_core_err(CoreError::MalformedDocument(format!(
-            "serialize agreement skeleton: {}",
-            e
-        )))
-    })
+    serialize_json(&updated, "serialize agreement skeleton")
 }
 
 // ---------------------------------------------------------------------------
@@ -1117,22 +861,16 @@ pub fn create_ephemeral(algorithm: &str) -> Result<CoreAgentHandle, JsError> {
     init_jacs_wasm();
     let algo = parse_algorithm(algorithm)?;
     let agent = CoreAgent::ephemeral(algo).map_err(map_core_err)?;
-    Ok(CoreAgentHandle {
-        inner: Arc::new(Mutex::new(agent)),
-        verifier_override: None,
-        metrics: Arc::new(Mutex::new(HandleMetrics::default())),
-    })
+    Ok(CoreAgentHandle::from_agent(agent))
 }
 
 /// Create a self-signed human identity using ML-DSA-87, without an AI version.
 #[wasm_bindgen(js_name = createHuman)]
 pub fn create_human() -> Result<CoreAgentHandle, JsError> {
     init_jacs_wasm();
-    Ok(CoreAgentHandle {
-        inner: Arc::new(Mutex::new(CoreAgent::create_human().map_err(map_core_err)?)),
-        verifier_override: None,
-        metrics: Arc::new(Mutex::new(HandleMetrics::default())),
-    })
+    Ok(CoreAgentHandle::from_agent(
+        CoreAgent::create_human().map_err(map_core_err)?,
+    ))
 }
 
 /// Import an encrypted agent from a JSON-serialized `AgentMaterial` blob +
@@ -1142,20 +880,10 @@ pub fn import_encrypted_agent(
     password: &str,
 ) -> Result<CoreAgentHandle, JsError> {
     init_jacs_wasm();
-    let material: AgentMaterial = jacs_core::strict_json::deserialize_strict_json(material_json)
-        .map_err(|e| {
-            map_core_err(CoreError::MalformedDocument(format!(
-                "AgentMaterial JSON: {}",
-                e
-            )))
-        })?;
+    let material = parse_material(material_json)?;
     let agent = CoreAgent::from_encrypted_material(material, UnlockSecret::Password(password))
         .map_err(map_core_err)?;
-    Ok(CoreAgentHandle {
-        inner: Arc::new(Mutex::new(agent)),
-        verifier_override: None,
-        metrics: Arc::new(Mutex::new(HandleMetrics::default())),
-    })
+    Ok(CoreAgentHandle::from_agent(agent))
 }
 
 /// JS/WASM boundary wrapper that takes owned `String` so the WASM linear-memory
@@ -1228,11 +956,7 @@ pub fn import_recovery(
         parse_algorithm(expected_algorithm)?,
     )
     .map_err(map_core_err)?;
-    Ok(CoreAgentHandle {
-        inner: Arc::new(Mutex::new(agent)),
-        verifier_override: None,
-        metrics: Arc::new(Mutex::new(HandleMetrics::default())),
-    })
+    Ok(CoreAgentHandle::from_agent(agent))
 }
 
 /// Generate a cryptographically random transfer code on the sending device.
@@ -1269,11 +993,7 @@ pub fn import_encrypted_agent_pinned(
         algorithm,
     )
     .map_err(map_core_err)?;
-    Ok(CoreAgentHandle {
-        inner: Arc::new(Mutex::new(agent)),
-        verifier_override: None,
-        metrics: Arc::new(Mutex::new(HandleMetrics::default())),
-    })
+    Ok(CoreAgentHandle::from_agent(agent))
 }
 
 /// Validate a transferred identity and immediately rewrap it with a distinct
@@ -1303,26 +1023,19 @@ pub fn reencrypt_transferred_agent(
         storage_password.as_str(),
     )
     .map_err(map_core_err)?;
-    serde_json::to_string(&encrypted)
-        .map_err(|e| map_core_err(CoreError::MalformedDocument(e.to_string())))
+    serialize_json(&encrypted, "serialize reencrypted material")
 }
 
 fn parse_material(material_json: &str) -> Result<AgentMaterial, JsError> {
-    jacs_core::strict_json::deserialize_strict_json(material_json).map_err(|e| {
-        map_core_err(CoreError::MalformedDocument(format!(
-            "AgentMaterial JSON: {e}"
-        )))
-    })
+    deserialize_json(material_json, "AgentMaterial JSON")
 }
 
 fn decode_public_key(public_key_base64: &str) -> Result<Vec<u8>, JsError> {
-    base64::engine::general_purpose::STANDARD
-        .decode(public_key_base64)
-        .map_err(|e| {
-            map_core_err(CoreError::MalformedKey(format!(
-                "invalid base64 public key: {e}"
-            )))
-        })
+    STANDARD.decode(public_key_base64).map_err(|e| {
+        map_core_err(CoreError::MalformedKey(format!(
+            "invalid base64 public key: {e}"
+        )))
+    })
 }
 
 /// Import an encrypted agent from four separate file-shaped buffers (Rust-facing
@@ -1336,10 +1049,8 @@ pub fn import_encrypted_agent_files(
     algorithm: &str,
 ) -> Result<CoreAgentHandle, JsError> {
     init_jacs_wasm();
-    let config: Value = jacs_core::strict_json::parse_strict_json(config_text)
-        .map_err(|e| map_core_err(CoreError::MalformedDocument(format!("config text: {}", e))))?;
-    let agent_json: Value = jacs_core::strict_json::parse_strict_json(agent_text)
-        .map_err(|e| map_core_err(CoreError::MalformedDocument(format!("agent text: {}", e))))?;
+    let config = parse_json(config_text, "config text")?;
+    let agent_json = parse_json(agent_text, "agent text")?;
     let algo = parse_algorithm(algorithm)?;
     let material = AgentMaterial {
         config,
@@ -1350,11 +1061,7 @@ pub fn import_encrypted_agent_files(
     };
     let agent = CoreAgent::from_encrypted_material(material, UnlockSecret::Password(password))
         .map_err(map_core_err)?;
-    Ok(CoreAgentHandle {
-        inner: Arc::new(Mutex::new(agent)),
-        verifier_override: None,
-        metrics: Arc::new(Mutex::new(HandleMetrics::default())),
-    })
+    Ok(CoreAgentHandle::from_agent(agent))
 }
 
 /// JS/WASM boundary wrapper that takes owned `String` so the WASM linear-memory
@@ -1388,22 +1095,11 @@ pub fn create_verifier(
 ) -> Result<CoreAgentHandle, JsError> {
     init_jacs_wasm();
     let algo = parse_algorithm(algorithm)?;
-    let public_key = base64::engine::general_purpose::STANDARD
-        .decode(public_key_base64)
-        .map_err(|e| {
-            map_core_err(CoreError::MalformedKey(format!(
-                "invalid base64 public key: {}",
-                e
-            )))
-        })?;
+    let public_key = decode_public_key(public_key_base64)?;
     jacs_core::identity::canonical_key_id(algo.as_str(), &public_key).map_err(map_core_err)?;
     let mut agent = CoreAgent::ephemeral(SigningAlgorithm::Ed25519).map_err(map_core_err)?;
     agent.clear_secrets();
-    Ok(CoreAgentHandle {
-        inner: Arc::new(Mutex::new(agent)),
-        verifier_override: Some((public_key, algo)),
-        metrics: Arc::new(Mutex::new(HandleMetrics::default())),
-    })
+    Ok(CoreAgentHandle::verifier(agent, public_key, algo))
 }
 
 // ---------------------------------------------------------------------------
@@ -1412,12 +1108,7 @@ pub fn create_verifier(
 
 /// Serialize a `VerificationOutcome` to JSON for the JS caller.
 fn outcome_to_json(outcome: &VerificationOutcome) -> Result<String, JsError> {
-    serde_json::to_string(outcome).map_err(|e| {
-        map_core_err(CoreError::MalformedDocument(format!(
-            "serialize verification outcome: {}",
-            e
-        )))
-    })
+    serialize_json(outcome, "serialize verification outcome")
 }
 
 // Suppress the "unused secrecy::SecretBox" import in the path where

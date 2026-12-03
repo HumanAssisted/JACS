@@ -104,14 +104,7 @@ impl std::error::Error for LocalStoreError {}
 /// `{ code, message }` payload. JS callers dispatch on
 /// `JSON.parse(e.message).code`.
 fn err_to_js(err: LocalStoreError) -> JsError {
-    let payload = serde_json::to_string(&err).unwrap_or_else(|_| {
-        format!(
-            "{{\"code\":\"{}\",\"message\":\"{}\"}}",
-            err.code(),
-            err.message()
-        )
-    });
-    JsError::new(&payload)
+    crate::json_error_to_js(&err, err.code(), err.message())
 }
 
 // ---------------------------------------------------------------------------
@@ -270,32 +263,21 @@ fn escape_pointer_segment(segment: &str) -> String {
 
 // ---------------------------------------------------------------------------
 // Encrypted-material shape check — load-bearing for `save_encrypted_agent`
-// (Issue 004 / Task 029). The function looks for an
-// `encrypted_private_key` field and refuses the payload unless the value
-// looks like one of the two on-disk envelopes jacs-core ships:
-//
-// 1. V2 JSON envelope: a JSON object containing
-//    `jacsEncryptedPrivateKeyVersion: 2` + ciphertext/salt/nonce fields.
-// 2. Legacy raw-binary PBKDF2 envelope: a base64 string that decodes to
-//    at least 28 bytes (16-byte salt + 12-byte nonce + ciphertext).
-//
-// Anything else — a raw 32-byte private key base64'd, a hex key, a JSON
-// blob without an envelope shape — is refused as `RefusedPayload`. The
-// goal is to make the "localStorage never receives a raw private key"
-// guarantee in PRD §3.1 enforceable.
+// (Issue 004 / Task 029). Requires an `encrypted_private_key` field carrying a
+// `jacs-core`-validated V2 JSON encrypted private-key envelope (either inline
+// JSON object, base64-encoded UTF-8 JSON, or byte-array UTF-8 JSON). Raw
+// private keys, ASN.1 DER keys, PEM blocks, and unauthenticated binary blobs
+// are refused as `RefusedPayload` to enforce PRD §3.1.
 // ---------------------------------------------------------------------------
 
-/// Minimum length of a PBKDF2 raw-binary envelope after base64 decode:
-/// 16-byte salt + 12-byte nonce + at least 16 bytes of ciphertext / tag.
-/// In practice envelopes are much larger (private key + GCM tag) but
-/// 28 is the lower bound that rejects bare 32-byte raw key uploads.
-const MIN_PBKDF2_ENVELOPE_BYTES: usize = 16 + 12 + 16;
+/// Lower bound in decoded bytes below which an `encrypted_private_key` payload
+/// is immediately rejected before UTF-8/JSON parsing (fast-rejects bare 32-byte
+/// raw private keys).
+const MIN_ENVELOPE_BYTES: usize = 16 + 12 + 16;
 
-/// Maximum length of a payload we will treat as "might be a raw key
-/// dressed up as base64". A 32-byte ed25519 key base64-encodes to 44
-/// chars; a 64-byte signed-message base64-encodes to 88. PBKDF2
-/// envelopes are always longer than 88 chars (salt + nonce + ciphertext
-/// + tag → ~ 80+ chars at minimum, plus the private key bytes).
+/// Maximum base64 length fast-rejected as looking like a bare raw key
+/// (32-byte key = 44 chars; 64-byte key = 88 chars; V2 JSON envelopes are
+/// always substantially longer).
 const MAX_RAW_KEY_BASE64_LEN: usize = 88;
 
 /// Validate that the JSON payload looks like an `AgentMaterial` blob
@@ -328,17 +310,26 @@ pub fn validate_encrypted_material_shape(payload: &str) -> Result<(), LocalStore
     is_recognized_envelope(enc)
 }
 
+fn validate_v2_envelope(bytes: &[u8]) -> Result<(), LocalStoreError> {
+    jacs_core::envelope::validate_encrypted_private_key(bytes).map_err(|e| {
+        LocalStoreError::RefusedPayload(format!(
+            "'encrypted_private_key' failed V2 envelope validation: {}",
+            e
+        ))
+    })
+}
+
 /// Validate that `decoded` is a strict V2 JSON encrypted private-key envelope
 /// accepted by `jacs-core` (enforcing `jacsEncryptedPrivateKeyVersion == 2`,
 /// `AES-256-GCM`, and Argon2id KDF parameter bounds). Raw binary blobs,
 /// raw private keys (including 32B Ed25519, 64B/128B SLH-DSA, 4896B ML-DSA-87),
 /// ASN.1 DER keys, and PEM private keys are rejected outright.
 fn validate_decoded_envelope_bytes(decoded: &[u8]) -> Result<(), LocalStoreError> {
-    if decoded.len() < MIN_PBKDF2_ENVELOPE_BYTES {
+    if decoded.len() < MIN_ENVELOPE_BYTES {
         return Err(LocalStoreError::RefusedPayload(format!(
             "'encrypted_private_key' decoded to {} bytes — below the {}-byte minimum for an encrypted envelope",
             decoded.len(),
-            MIN_PBKDF2_ENVELOPE_BYTES
+            MIN_ENVELOPE_BYTES
         )));
     }
     if looks_like_der_private_key(decoded) {
@@ -357,12 +348,7 @@ fn validate_decoded_envelope_bytes(decoded: &[u8]) -> Result<(), LocalStoreError
             "'encrypted_private_key' decodes to a plaintext PEM private key".into(),
         ));
     }
-    jacs_core::envelope::validate_encrypted_private_key(decoded).map_err(|e| {
-        LocalStoreError::RefusedPayload(format!(
-            "'encrypted_private_key' failed V2 envelope validation: {}",
-            e
-        ))
-    })
+    validate_v2_envelope(decoded)
 }
 
 fn is_recognized_envelope(value: &serde_json::Value) -> Result<(), LocalStoreError> {
@@ -373,12 +359,7 @@ fn is_recognized_envelope(value: &serde_json::Value) -> Result<(), LocalStoreErr
             let bytes = serde_json::to_vec(value).map_err(|e| {
                 LocalStoreError::RefusedPayload(format!("serialize V2 envelope: {}", e))
             })?;
-            jacs_core::envelope::validate_encrypted_private_key(&bytes).map_err(|e| {
-                LocalStoreError::RefusedPayload(format!(
-                    "'encrypted_private_key' failed V2 envelope validation: {}",
-                    e
-                ))
-            })
+            validate_v2_envelope(&bytes)
         }
         serde_json::Value::Array(arr) => {
             let mut decoded = Vec::with_capacity(arr.len());
@@ -453,7 +434,7 @@ fn storage_handle() -> Result<NativeStorage, LocalStoreError> {
 #[cfg(not(target_arch = "wasm32"))]
 mod native_shim {
     use std::collections::BTreeMap;
-    use std::sync::{Mutex, OnceLock};
+    use std::sync::{Mutex, MutexGuard, OnceLock};
 
     /// In-process stand-in for `web_sys::Storage`. Backed by a single
     /// process-wide `BTreeMap`; the entire surface area (`get_item`,
@@ -471,6 +452,12 @@ mod native_shim {
         BACKING.get_or_init(|| Mutex::new(BTreeMap::new()))
     }
 
+    fn lock_backing() -> Result<MutexGuard<'static, BTreeMap<String, String>>, String> {
+        map()
+            .lock()
+            .map_err(|_| "native storage mutex poisoned".to_string())
+    }
+
     impl NativeStorage {
         pub fn shared() -> Self {
             // Initialize the backing map lazily; calling `map()` ensures
@@ -480,43 +467,25 @@ mod native_shim {
         }
 
         pub fn set_item(&self, key: &str, value: &str) -> Result<(), String> {
-            map()
-                .lock()
-                .map_err(|_| "native storage mutex poisoned".to_string())?
-                .insert(key.to_string(), value.to_string());
+            lock_backing()?.insert(key.to_string(), value.to_string());
             Ok(())
         }
 
         pub fn get_item(&self, key: &str) -> Result<Option<String>, String> {
-            Ok(map()
-                .lock()
-                .map_err(|_| "native storage mutex poisoned".to_string())?
-                .get(key)
-                .cloned())
+            Ok(lock_backing()?.get(key).cloned())
         }
 
         pub fn remove_item(&self, key: &str) -> Result<(), String> {
-            map()
-                .lock()
-                .map_err(|_| "native storage mutex poisoned".to_string())?
-                .remove(key);
+            lock_backing()?.remove(key);
             Ok(())
         }
 
         pub fn length(&self) -> Result<u32, String> {
-            Ok(map()
-                .lock()
-                .map_err(|_| "native storage mutex poisoned".to_string())?
-                .len() as u32)
+            Ok(lock_backing()?.len() as u32)
         }
 
         pub fn key(&self, index: u32) -> Result<Option<String>, String> {
-            Ok(map()
-                .lock()
-                .map_err(|_| "native storage mutex poisoned".to_string())?
-                .keys()
-                .nth(index as usize)
-                .cloned())
+            Ok(lock_backing()?.keys().nth(index as usize).cloned())
         }
 
         /// Test helper — wipe the shared map. Not part of the public
@@ -534,6 +503,16 @@ mod native_shim {
 
 #[cfg(not(target_arch = "wasm32"))]
 use native_shim::NativeStorage;
+
+#[cfg(target_arch = "wasm32")]
+type StorageBackend = web_sys::Storage;
+#[cfg(not(target_arch = "wasm32"))]
+type StorageBackend = NativeStorage;
+
+#[cfg(target_arch = "wasm32")]
+fn map_unavailable(js_err: JsValue, fallback: &str) -> LocalStoreError {
+    LocalStoreError::StorageUnavailable(js_error_summary(&js_err, fallback))
+}
 
 // Helper layer so the module body can call the same methods regardless of
 // target. The two shapes use the same method names; this keeps the
@@ -567,9 +546,8 @@ fn storage_get_item(s: &NativeStorage, key: &str) -> Result<Option<String>, Loca
 
 #[cfg(target_arch = "wasm32")]
 fn storage_get_item(s: &web_sys::Storage, key: &str) -> Result<Option<String>, LocalStoreError> {
-    s.get_item(key).map_err(|js_err| {
-        LocalStoreError::StorageUnavailable(js_error_summary(&js_err, "<unknown getItem failure>"))
-    })
+    s.get_item(key)
+        .map_err(|js_err| map_unavailable(js_err, "<unknown getItem failure>"))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -580,12 +558,8 @@ fn storage_remove_item(s: &NativeStorage, key: &str) -> Result<(), LocalStoreErr
 
 #[cfg(target_arch = "wasm32")]
 fn storage_remove_item(s: &web_sys::Storage, key: &str) -> Result<(), LocalStoreError> {
-    s.remove_item(key).map_err(|js_err| {
-        LocalStoreError::StorageUnavailable(js_error_summary(
-            &js_err,
-            "<unknown removeItem failure>",
-        ))
-    })
+    s.remove_item(key)
+        .map_err(|js_err| map_unavailable(js_err, "<unknown removeItem failure>"))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -595,9 +569,8 @@ fn storage_length(s: &NativeStorage) -> Result<u32, LocalStoreError> {
 
 #[cfg(target_arch = "wasm32")]
 fn storage_length(s: &web_sys::Storage) -> Result<u32, LocalStoreError> {
-    s.length().map_err(|js_err| {
-        LocalStoreError::StorageUnavailable(js_error_summary(&js_err, "<unknown length failure>"))
-    })
+    s.length()
+        .map_err(|js_err| map_unavailable(js_err, "<unknown length failure>"))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -607,9 +580,8 @@ fn storage_key_at(s: &NativeStorage, index: u32) -> Result<Option<String>, Local
 
 #[cfg(target_arch = "wasm32")]
 fn storage_key_at(s: &web_sys::Storage, index: u32) -> Result<Option<String>, LocalStoreError> {
-    s.key(index).map_err(|js_err| {
-        LocalStoreError::StorageUnavailable(js_error_summary(&js_err, "<unknown key failure>"))
-    })
+    s.key(index)
+        .map_err(|js_err| map_unavailable(js_err, "<unknown key failure>"))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -711,27 +683,33 @@ pub fn load_document(key: &str) -> Result<Option<String>, LocalStoreError> {
     storage_get_item(&storage, &namespaced(key))
 }
 
+fn collect_jacs_raw_keys(storage: &StorageBackend) -> Result<Vec<String>, LocalStoreError> {
+    let len = storage_length(storage)?;
+    let mut keys = Vec::new();
+    for i in 0..len {
+        if let Some(raw_key) = storage_key_at(storage, i)?
+            && raw_key.starts_with(JACS_LOCAL_STORE_PREFIX)
+        {
+            keys.push(raw_key);
+        }
+    }
+    Ok(keys)
+}
+
 /// List every JS-facing key currently stored under the `jacs:` namespace.
 /// If `prefix` is supplied, the JS-facing prefix is matched against the
 /// returned (post-strip) keys; otherwise every key is returned.
 pub fn list_keys(prefix: Option<&str>) -> Result<Vec<String>, LocalStoreError> {
     let storage = storage_handle()?;
-    let len = storage_length(&storage)?;
-    let mut out = Vec::new();
-    for i in 0..len {
-        if let Some(raw_key) = storage_key_at(&storage, i)?
-            && let Some(js_key) = raw_key.strip_prefix(JACS_LOCAL_STORE_PREFIX)
-        {
-            let matches = match prefix {
-                Some(p) => js_key.starts_with(p),
-                None => true,
-            };
-            if matches {
-                out.push(js_key.to_string());
-            }
-        }
-    }
-    Ok(out)
+    Ok(collect_jacs_raw_keys(&storage)?
+        .into_iter()
+        .filter_map(|raw_key| {
+            let js_key = raw_key.strip_prefix(JACS_LOCAL_STORE_PREFIX)?;
+            prefix
+                .is_none_or(|p| js_key.starts_with(p))
+                .then(|| js_key.to_string())
+        })
+        .collect())
 }
 
 /// Remove the entry stored under `key`. Returns
@@ -757,16 +735,7 @@ pub fn clear_all() -> Result<(), LocalStoreError> {
     let storage = storage_handle()?;
     // Walk twice: first collect the matching raw keys (we cannot remove
     // while iterating because `length` / `key(i)` reshuffle), then delete.
-    let len = storage_length(&storage)?;
-    let mut targets: Vec<String> = Vec::new();
-    for i in 0..len {
-        if let Some(raw_key) = storage_key_at(&storage, i)?
-            && raw_key.starts_with(JACS_LOCAL_STORE_PREFIX)
-        {
-            targets.push(raw_key);
-        }
-    }
-    for raw_key in targets {
+    for raw_key in collect_jacs_raw_keys(&storage)? {
         storage_remove_item(&storage, &raw_key)?;
     }
     Ok(())

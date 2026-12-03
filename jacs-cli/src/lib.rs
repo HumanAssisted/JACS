@@ -220,34 +220,36 @@ pub fn execute(cli: Cli) -> Result<bool, CliError> {
             rewrap(&input.agent, &input.output)?;
         }
         Operation::Import { input, output } => rewrap(&input, &output)?,
-        Operation::Mcp { profile, agent } => {
-            let server = match (profile, agent) {
-                (McpProfile::VerifyOnly, None) => jacs_mcp::JacsMcpServer::verify_only(),
-                (McpProfile::LocalSign, Some(path)) => {
-                    let password = password(PASSWORD_ENV, "Agent password: ", false)?;
-                    // Optional destination password is captured once at startup;
-                    // tool parameters can never supply or read it.
-                    let new_password = optional_env_secret(NEW_PASSWORD_ENV)?;
-                    jacs_mcp::JacsMcpServer::local_sign(path, password, new_password)
-                        .map_err(|_| failure("mcp", "Could not unlock the configured MCP agent"))?
-                }
-                _ => {
-                    return Err(failure(
-                        "usage",
-                        "--agent is required only with --profile local-sign",
-                    ));
-                }
-            };
-            tracing::info!("Starting JACS MCP stdio server");
-            tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .map_err(|_| failure("mcp", "Could not start the MCP runtime"))?
-                .block_on(jacs_mcp::serve_stdio(server))
-                .map_err(|_| failure("mcp", "MCP stdio session failed"))?;
-        }
+        Operation::Mcp { profile, agent } => run_mcp(profile, agent)?,
     }
     Ok(true)
+}
+
+fn run_mcp(profile: McpProfile, agent: Option<PathBuf>) -> Result<(), CliError> {
+    let server = match (profile, agent) {
+        (McpProfile::VerifyOnly, None) => jacs_mcp::JacsMcpServer::verify_only(),
+        (McpProfile::LocalSign, Some(path)) => {
+            let password = password(PASSWORD_ENV, "Agent password: ", false)?;
+            // Optional destination password is captured once at startup;
+            // tool parameters can never supply or read it.
+            let new_password = optional_env_secret(NEW_PASSWORD_ENV)?;
+            jacs_mcp::JacsMcpServer::local_sign(path, password, new_password)
+                .map_err(|_| failure("mcp", "Could not unlock the configured MCP agent"))?
+        }
+        _ => {
+            return Err(failure(
+                "usage",
+                "--agent is required only with --profile local-sign",
+            ));
+        }
+    };
+    tracing::info!("Starting JACS MCP stdio server");
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| failure("mcp", "Could not start the MCP runtime"))?
+        .block_on(jacs_mcp::serve_stdio(server))
+        .map_err(|_| failure("mcp", "MCP stdio session failed"))
 }
 
 fn rewrap(input: &Path, output: &Path) -> Result<(), CliError> {
@@ -275,22 +277,31 @@ fn save_material(path: &Path, material: &AgentMaterial) -> Result<(), CliError> 
     )
 }
 
+fn required_nonempty_str(
+    value: &Value,
+    field: &str,
+    error_message: &str,
+) -> Result<String, CliError> {
+    value[field]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| failure("trust", error_message))
+        .map(str::to_owned)
+}
+
 fn trusted_identity(trust: TrustInput) -> Result<(Vec<u8>, SigningAlgorithm, String), CliError> {
     if let Some(path) = trust.agent {
         let material = vault::read_material(&path).map_err(vault_error)?;
-        let id = material.agent["jacsId"]
-            .as_str()
-            .filter(|id| !id.is_empty())
-            .ok_or_else(|| failure("trust", "Trusted identity has no agent id"))?
-            .to_owned();
+        let id = required_nonempty_str(
+            &material.agent,
+            "jacsId",
+            "Trusted identity has no agent id",
+        )?;
         Ok((material.public_key, material.algorithm, id))
     } else if let Some(path) = trust.public_identity {
         let public = read_json_path(&path)?;
-        let id = public["agent_id"]
-            .as_str()
-            .filter(|id| !id.is_empty())
-            .ok_or_else(|| failure("trust", "Public identity requires an agent_id"))?
-            .to_owned();
+        let id =
+            required_nonempty_str(&public, "agent_id", "Public identity requires an agent_id")?;
         let algorithm = public["algorithm"]
             .as_str()
             .and_then(SigningAlgorithm::from_wire_str)

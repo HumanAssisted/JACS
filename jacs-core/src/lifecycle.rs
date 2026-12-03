@@ -5,6 +5,7 @@
 use crate::CoreError;
 use crate::identity::{self, IdentityAnchor, JacsTime, KeyPurpose, invalid};
 use crate::signing::SigningOperation;
+use crate::strict_json::{MAX_I_JSON_SAFE_INTEGER, required_nullable};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,13 +17,8 @@ pub use status::{
     verify_portable_status_checkpoint,
 };
 
-fn nullable<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    Option::deserialize(deserializer)
-}
+const MAX_SAFE_INTEGER: u64 = MAX_I_JSON_SAFE_INTEGER as u64;
+const STATUS_CHECKPOINT_PROFILE: &str = "jacs-status-checkpoint-v1";
 
 fn present_nullable<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
 where
@@ -72,9 +68,9 @@ pub struct Retirement {
 pub struct Revocation {
     pub reason_category: ReasonCategory,
     pub semantics: RevocationSemantics,
-    #[serde(deserialize_with = "nullable")]
+    #[serde(deserialize_with = "required_nullable")]
     pub cutoff: Option<JacsTime>,
-    #[serde(deserialize_with = "nullable")]
+    #[serde(deserialize_with = "required_nullable")]
     pub cutoff_evidence: Option<String>,
     pub lifecycle_sequence: u64,
 }
@@ -85,7 +81,7 @@ pub struct LegacyBinding {
     pub jacs_version: String,
     pub signer_lookup_id: String,
     pub legacy_hash_profile: String,
-    #[serde(deserialize_with = "nullable")]
+    #[serde(deserialize_with = "required_nullable")]
     pub legacy_public_key_material: Option<String>,
     pub public_key_hash: String,
 }
@@ -100,7 +96,7 @@ pub struct KeyRecord {
     pub legacy_bindings: Vec<LegacyBinding>,
     pub status: KeyStatus,
     pub not_before: JacsTime,
-    #[serde(deserialize_with = "nullable")]
+    #[serde(deserialize_with = "required_nullable")]
     pub not_after: Option<JacsTime>,
     #[serde(
         default,
@@ -120,7 +116,7 @@ pub struct RecoveryAuthority {
     pub public_key: String,
     pub status: KeyStatus,
     pub not_before: JacsTime,
-    #[serde(deserialize_with = "nullable")]
+    #[serde(deserialize_with = "required_nullable")]
     pub not_after: Option<JacsTime>,
     pub threshold_weight: u64,
     #[serde(
@@ -140,9 +136,9 @@ pub struct CurrentBinding {
     pub purpose: KeyPurpose,
     pub signature_profile: String,
     pub canonical_key_id: String,
-    #[serde(deserialize_with = "nullable")]
+    #[serde(deserialize_with = "required_nullable")]
     pub jacs_version: Option<String>,
-    #[serde(deserialize_with = "nullable")]
+    #[serde(deserialize_with = "required_nullable")]
     pub signer_lookup_id: Option<String>,
 }
 
@@ -197,9 +193,9 @@ pub enum RecoveryChange {
         key_id: String,
         reason_category: ReasonCategory,
         semantics: RevocationSemantics,
-        #[serde(deserialize_with = "nullable")]
+        #[serde(deserialize_with = "required_nullable")]
         cutoff: Option<JacsTime>,
-        #[serde(deserialize_with = "nullable")]
+        #[serde(deserialize_with = "required_nullable")]
         cutoff_evidence: Option<String>,
     },
     SetAuthorityWeight {
@@ -208,9 +204,9 @@ pub enum RecoveryChange {
         new_weight: u64,
     },
     SetRecoveryThreshold {
-        #[serde(deserialize_with = "nullable")]
+        #[serde(deserialize_with = "required_nullable")]
         old_threshold: Option<u64>,
-        #[serde(deserialize_with = "nullable")]
+        #[serde(deserialize_with = "required_nullable")]
         new_threshold: Option<u64>,
     },
 }
@@ -227,7 +223,7 @@ pub enum LifecycleEvent {
     AuthorizeOperationalKey {
         key: KeyRecord,
         status_bootstrap_mode: StatusBootstrapMode,
-        #[serde(deserialize_with = "nullable")]
+        #[serde(deserialize_with = "required_nullable")]
         new_current_binding: Option<CurrentBinding>,
     },
     BindLegacyVersion {
@@ -236,7 +232,7 @@ pub enum LifecycleEvent {
         jacs_version: String,
         signer_lookup_id: String,
         legacy_hash_profile: String,
-        #[serde(deserialize_with = "nullable")]
+        #[serde(deserialize_with = "required_nullable")]
         legacy_public_key_material: Option<String>,
         public_key_hash: String,
     },
@@ -311,7 +307,7 @@ pub enum LifecycleEvent {
     ChangeRecoveryAuthorities {
         previous_recovery_set_digest: String,
         new_recovery_authorities: Vec<RecoveryAuthority>,
-        #[serde(deserialize_with = "nullable")]
+        #[serde(deserialize_with = "required_nullable")]
         new_recovery_threshold: Option<u64>,
         changes: Vec<RecoveryChange>,
     },
@@ -330,7 +326,7 @@ pub enum LifecycleEvent {
         revocation_semantics: RevocationSemantics,
         new_root: KeyRecord,
         new_recovery_authorities: Vec<RecoveryAuthority>,
-        #[serde(deserialize_with = "nullable")]
+        #[serde(deserialize_with = "required_nullable")]
         new_recovery_threshold: Option<u64>,
         recovery_changes: Vec<RecoveryChange>,
         binding_replacements: Vec<BindingReplacement>,
@@ -354,11 +350,11 @@ pub struct IdentityManifest {
     pub independent_compromise_recovery: bool,
     pub identity: String,
     pub sequence: u64,
-    #[serde(deserialize_with = "nullable")]
+    #[serde(deserialize_with = "required_nullable")]
     pub previous_manifest: Option<String>,
     pub identity_root: KeyRecord,
     pub recovery_authorities: Vec<RecoveryAuthority>,
-    #[serde(deserialize_with = "nullable")]
+    #[serde(deserialize_with = "required_nullable")]
     pub recovery_threshold: Option<u64>,
     pub keys: Vec<KeyRecord>,
     pub current_bindings: Vec<CurrentBinding>,
@@ -424,6 +420,14 @@ impl KeyRecord {
     }
 }
 
+impl RecoveryAuthority {
+    pub(super) fn eligible_at(&self, at: &JacsTime) -> bool {
+        self.status == KeyStatus::Active
+            && &self.not_before <= at
+            && self.not_after.as_ref().is_none_or(|end| at < end)
+    }
+}
+
 /// Checked history with no trust/enrollment constructor. The acceptance store
 /// must authenticate evaluation times and commit this result before a policy
 /// verifier uses it as authority.
@@ -475,11 +479,7 @@ impl StructuralLifecycleState {
         self.manifest
             .recovery_authorities
             .iter()
-            .filter(|authority| {
-                authority.status == KeyStatus::Active
-                    && &authority.not_before <= at
-                    && authority.not_after.as_ref().is_none_or(|end| at < end)
-            })
+            .filter(|authority| authority.eligible_at(at))
             .try_fold(0_u64, |sum, authority| {
                 sum.checked_add(authority.threshold_weight)
             })
@@ -518,6 +518,19 @@ fn find_key<'a>(manifest: &'a IdentityManifest, id: &str) -> Option<&'a KeyRecor
     } else {
         manifest.keys.iter().find(|key| key.key_id == id)
     }
+}
+
+fn is_status_binding(binding: &CurrentBinding) -> bool {
+    binding.operation == SigningOperation::PublishStatusCheckpoint
+        && binding.signature_profile == STATUS_CHECKPOINT_PROFILE
+}
+
+fn status_key(manifest: &IdentityManifest) -> Option<&str> {
+    manifest
+        .current_bindings
+        .iter()
+        .find(|binding| is_status_binding(binding))
+        .map(|binding| binding.canonical_key_id.as_str())
 }
 
 fn ordered_unique<T: Ord>(items: impl IntoIterator<Item = T>, what: &str) -> Result<(), CoreError> {
@@ -760,7 +773,7 @@ fn configured_recovery(
     match threshold {
         None if active == 0 => Ok(false),
         Some(threshold)
-            if threshold > 0 && threshold <= active && threshold <= 9_007_199_254_740_991 =>
+            if threshold > 0 && threshold <= active && threshold <= MAX_SAFE_INTEGER =>
         {
             Ok(true)
         }
@@ -777,7 +790,7 @@ fn validate_manifest(
 ) -> Result<(), CoreError> {
     if manifest.profile != "jacs-identity-v1"
         || manifest.identity.is_empty()
-        || manifest.sequence > 9_007_199_254_740_991
+        || manifest.sequence > MAX_SAFE_INTEGER
     {
         return Err(invalid(
             "invalid identity manifest profile, identity, or sequence",
@@ -809,6 +822,16 @@ fn validate_manifest(
         return Err(invalid("manifest requires signatures"));
     }
     let mut ids = BTreeSet::new();
+    validate_manifest_keys(manifest, &mut ids)?;
+    validate_manifest_root(manifest, policy)?;
+    validate_recovery_authorities(manifest, &mut ids)?;
+    validate_bindings(manifest, at, policy)
+}
+
+fn validate_manifest_keys(
+    manifest: &IdentityManifest,
+    ids: &mut BTreeSet<String>,
+) -> Result<(), CoreError> {
     for key in std::iter::once(&manifest.identity_root).chain(&manifest.keys) {
         validate_key(key, manifest)?;
         if !ids.insert(key.key_id.clone()) {
@@ -849,6 +872,13 @@ fn validate_manifest(
             return Err(invalid("operational key has a control-plane purpose"));
         }
     }
+    Ok(())
+}
+
+fn validate_manifest_root(
+    manifest: &IdentityManifest,
+    policy: &LifecyclePolicy,
+) -> Result<(), CoreError> {
     let root = &manifest.identity_root;
     if root.algorithm == "es256" {
         return Err(invalid(
@@ -860,64 +890,68 @@ fn validate_manifest(
             "current identity root must be active and carry identity_root",
         ));
     }
-    if policy.profile_mode == IdentityProfileMode::Separated
-        && root.purposes != [KeyPurpose::IdentityRoot]
-    {
-        return Err(invalid("separated profile root has operational purposes"));
+    if policy.profile_mode == IdentityProfileMode::Separated {
+        if root.purposes != [KeyPurpose::IdentityRoot] {
+            return Err(invalid("separated profile root has operational purposes"));
+        }
+        return Ok(());
     }
-    if policy.profile_mode != IdentityProfileMode::Separated
-        && manifest.independent_compromise_recovery
-    {
+    if manifest.independent_compromise_recovery {
         return Err(invalid(
             "local compatibility profile cannot claim independent recovery",
         ));
     }
-    if policy.profile_mode != IdentityProfileMode::Separated {
-        let mut purposes = vec![KeyPurpose::IdentityRoot];
-        purposes.extend(
-            manifest
-                .current_bindings
-                .iter()
-                .filter(|binding| binding.canonical_key_id == root.key_id)
-                .map(|binding| binding.purpose.clone()),
-        );
-        purposes.sort_by_key(|purpose| purpose.to_wire().into_owned());
-        purposes.dedup();
-        if purposes != root.purposes {
-            return Err(invalid(
-                "compatibility root purposes must exactly match its selected operation bindings",
-            ));
-        }
-        if policy.profile_mode == IdentityProfileMode::LocalCompatibilityCombined
-            && ![
-                (
-                    SigningOperation::SignDocument,
-                    "jacs-document-v2",
-                    KeyPurpose::Document,
-                ),
-                (
-                    SigningOperation::LegacyRawSign,
-                    "jacs-legacy-raw-v1",
-                    KeyPurpose::LegacyRaw,
-                ),
-            ]
+    let mut purposes = vec![KeyPurpose::IdentityRoot];
+    purposes.extend(
+        manifest
+            .current_bindings
             .iter()
-            .all(|(operation, profile, purpose)| {
-                manifest.current_bindings.iter().any(|binding| {
-                    &binding.operation == operation
-                        && binding.signature_profile == *profile
-                        && &binding.purpose == purpose
-                        && binding.canonical_key_id == root.key_id
-                        && binding.jacs_version.is_some()
-                        && binding.signer_lookup_id.is_some()
-                })
-            })
-        {
-            return Err(invalid(
-                "combined local profile requires exact document and legacy-raw root bindings",
-            ));
-        }
+            .filter(|binding| binding.canonical_key_id == root.key_id)
+            .map(|binding| binding.purpose.clone()),
+    );
+    purposes.sort_by_key(|purpose| purpose.to_wire().into_owned());
+    purposes.dedup();
+    if purposes != root.purposes {
+        return Err(invalid(
+            "compatibility root purposes must exactly match its selected operation bindings",
+        ));
     }
+    if policy.profile_mode == IdentityProfileMode::LocalCompatibilityCombined
+        && ![
+            (
+                SigningOperation::SignDocument,
+                "jacs-document-v2",
+                KeyPurpose::Document,
+            ),
+            (
+                SigningOperation::LegacyRawSign,
+                "jacs-legacy-raw-v1",
+                KeyPurpose::LegacyRaw,
+            ),
+        ]
+        .iter()
+        .all(|(operation, profile, purpose)| {
+            manifest.current_bindings.iter().any(|binding| {
+                &binding.operation == operation
+                    && binding.signature_profile == *profile
+                    && &binding.purpose == purpose
+                    && binding.canonical_key_id == root.key_id
+                    && binding.jacs_version.is_some()
+                    && binding.signer_lookup_id.is_some()
+            })
+        })
+    {
+        return Err(invalid(
+            "combined local profile requires exact document and legacy-raw root bindings",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_recovery_authorities(
+    manifest: &IdentityManifest,
+    ids: &mut BTreeSet<String>,
+) -> Result<(), CoreError> {
     for authority in &manifest.recovery_authorities {
         if authority.algorithm == "es256" {
             return Err(invalid(
@@ -938,13 +972,12 @@ fn validate_manifest(
             manifest.sequence,
         )?;
         if authority.threshold_weight == 0
-            || authority.threshold_weight > 9_007_199_254_740_991
+            || authority.threshold_weight > MAX_SAFE_INTEGER
             || !ids.insert(authority.key_id.clone())
         {
             return Err(invalid("invalid or duplicate recovery authority"));
         }
     }
-    validate_bindings(manifest, at, policy)?;
     Ok(())
 }
 
@@ -966,9 +999,7 @@ fn validate_bindings(
         {
             return Err(invalid("ambiguous or wrong-purpose current binding"));
         }
-        let status = binding.operation == SigningOperation::PublishStatusCheckpoint
-            && binding.signature_profile == "jacs-status-checkpoint-v1"
-            && binding.purpose == KeyPurpose::Status;
+        let status = is_status_binding(binding) && binding.purpose == KeyPurpose::Status;
         if !status
             && !policy.allowed_bindings.contains(&(
                 binding.operation.clone(),
@@ -1015,7 +1046,7 @@ fn validate_bindings(
     if policy.require_portable_status
         && !selections.contains(&(
             "PublishStatusCheckpoint".into(),
-            "jacs-status-checkpoint-v1".into(),
+            STATUS_CHECKPOINT_PROFILE.into(),
         ))
     {
         return Err(invalid(

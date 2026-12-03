@@ -11,7 +11,7 @@ use crate::{
     CoreError,
     identity::{JacsTime, decode_binary, digest_json, validate_digest},
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 pub const HUMAN_APPROVAL_PROFILE_V1: &str = "jacs-human-approval-webauthn-mapped-v1";
@@ -49,6 +49,19 @@ fn binary(value: &str, minimum: usize, maximum: usize) -> Result<(), CoreError> 
         return Err(invalid("binary field length is outside the profile bounds"));
     }
     Ok(())
+}
+
+fn parse_bounded_strict_json<T: DeserializeOwned>(
+    json: &str,
+    max_bytes: usize,
+    limit_message: &str,
+    shape_message: &str,
+) -> Result<T, CoreError> {
+    if json.len() > max_bytes {
+        return Err(invalid(limit_message));
+    }
+    let parsed = crate::strict_json::parse_strict_json(json)?;
+    serde_json::from_value(parsed).map_err(|_| invalid(shape_message))
 }
 
 /// Bound serialized values without interpreting library-owned state.
@@ -316,7 +329,8 @@ impl HumanApprovalExpectationV1 {
         }
         binary(&self.operation_nonce, 16, 128)?;
         binary(&self.credential_id, 1, 1_024)?;
-        if !(1..=9_007_199_254_740_991).contains(&self.credential_generation) {
+        if !(1..=crate::strict_json::MAX_I_JSON_SAFE_INTEGER).contains(&self.credential_generation)
+        {
             return Err(invalid(
                 "credential generation must be a positive safe integer",
             ));
@@ -353,20 +367,21 @@ impl HumanApprovalEvidenceV1 {
     /// Strict bounded decoding only. This does not inspect WebAuthn state or
     /// authenticate anything. Native verification checks the authority first.
     pub fn parse_json(json: &str) -> Result<Self, CoreError> {
-        if json.len() > MAX_HUMAN_APPROVAL_EVIDENCE_BYTES {
-            return Err(invalid("evidence exceeds the profile limit"));
-        }
-        let parsed = crate::strict_json::parse_strict_json(json)?;
-        let result: Self = serde_json::from_value(parsed)
-            .map_err(|_| invalid("invalid closed evidence object"))?;
-        if result.profile != HUMAN_APPROVAL_PROFILE_V1 {
-            return Err(invalid("unsupported evidence profile"));
-        }
-        bounded_value(
-            &result.authority_binding,
-            MAX_HUMAN_APPROVAL_AUTHORITY_BYTES,
+        let result: Self = parse_bounded_strict_json(
+            json,
+            MAX_HUMAN_APPROVAL_EVIDENCE_BYTES,
+            "evidence exceeds the profile limit",
+            "invalid closed evidence object",
         )?;
+        result.validate_shape("unsupported evidence profile")?;
         Ok(result)
+    }
+
+    fn validate_shape(&self, profile_message: &str) -> Result<(), CoreError> {
+        if self.profile != HUMAN_APPROVAL_PROFILE_V1 {
+            return Err(invalid(profile_message));
+        }
+        bounded_value(&self.authority_binding, MAX_HUMAN_APPROVAL_AUTHORITY_BYTES)
     }
 
     /// Call only after the authority signature has authenticated the binding.
@@ -401,12 +416,12 @@ pub struct HumanApprovedDocumentV1 {
 
 impl HumanApprovedDocumentV1 {
     pub fn parse_json(json: &str) -> Result<Self, CoreError> {
-        if json.len() > MAX_HUMAN_APPROVED_DOCUMENT_BYTES {
-            return Err(invalid("compound document exceeds the profile limit"));
-        }
-        let value = crate::strict_json::parse_strict_json(json)?;
-        let result: Self = serde_json::from_value(value)
-            .map_err(|_| invalid("invalid closed compound document"))?;
+        let result: Self = parse_bounded_strict_json(
+            json,
+            MAX_HUMAN_APPROVED_DOCUMENT_BYTES,
+            "compound document exceeds the profile limit",
+            "invalid closed compound document",
+        )?;
         result.validate_shape()?;
         Ok(result)
     }
@@ -421,10 +436,8 @@ impl HumanApprovedDocumentV1 {
         let evidence = serde_json::to_value(&self.human_approval)
             .map_err(|_| invalid("approval evidence encoding failed"))?;
         bounded_value(&evidence, MAX_HUMAN_APPROVAL_EVIDENCE_BYTES)?;
-        bounded_value(
-            &self.human_approval.authority_binding,
-            MAX_HUMAN_APPROVAL_AUTHORITY_BYTES,
-        )?;
+        self.human_approval
+            .validate_shape("unsupported compound approval profile")?;
         Ok(())
     }
 
