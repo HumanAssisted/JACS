@@ -181,28 +181,33 @@ macro_rules! impl_slh_dsa_signer {
                 self.sign_with_mode(message, false)
             }
 
+            fn parse_public_key_with(
+                public_key: &[u8],
+                wrong_len: impl FnOnce(usize) -> String,
+                decode_err: impl FnOnce(String) -> String,
+            ) -> Result<$module::PublicKey, CoreError> {
+                let pk_arr: [u8; $pk_size] = public_key
+                    .try_into()
+                    .map_err(|_| CoreError::MalformedKey(wrong_len(public_key.len())))?;
+                $module::PublicKey::try_from_bytes(pk_arr)
+                    .map_err(|e| CoreError::MalformedKey(decode_err(e.to_string())))
+            }
+
             pub(crate) fn canonical_public_key(
                 public_key: &[u8],
             ) -> Result<$module::PublicKey, CoreError> {
-                let pk_arr: [u8; $pk_size] = public_key.try_into().map_err(|_| {
-                    CoreError::MalformedKey(format!(
-                        concat!($label, " public key requires {} bytes, got {}"),
-                        $pk_size,
-                        public_key.len()
-                    ))
-                })?;
-                $module::PublicKey::try_from_bytes(pk_arr).map_err(|e| {
-                    CoreError::MalformedKey(format!(concat!("invalid ", $label, " public key: {}"), e))
-                })
+                Self::parse_public_key_with(
+                    public_key,
+                    |_| format!(concat!($label, " requires {} canonical bytes"), $pk_size),
+                    |e| e,
+                )
             }
 
-            /// Verify a FIPS 205 signature against a raw canonical public key.
-            pub fn verify(
-                public_key: &[u8],
+            pub(crate) fn verify_with_key(
+                pk: &$module::PublicKey,
                 message: &[u8],
                 signature: &[u8],
             ) -> Result<(), CoreError> {
-                let pk = Self::canonical_public_key(public_key)?;
                 let sig_arr: &[u8; $sig_size] = signature.try_into().map_err(|_| {
                     CoreError::SignatureInvalid(format!(
                         concat!($label, " signature requires {} bytes, got {}"),
@@ -217,6 +222,25 @@ macro_rules! impl_slh_dsa_signer {
                         concat!($label, " signature verification failed").into(),
                     ))
                 }
+            }
+
+            /// Verify a FIPS 205 signature against a raw canonical public key.
+            pub fn verify(
+                public_key: &[u8],
+                message: &[u8],
+                signature: &[u8],
+            ) -> Result<(), CoreError> {
+                let pk = Self::parse_public_key_with(
+                    public_key,
+                    |len| {
+                        format!(
+                            concat!($label, " public key requires {} bytes, got {}"),
+                            $pk_size, len
+                        )
+                    },
+                    |e| format!(concat!("invalid ", $label, " public key: {}"), e),
+                )?;
+                Self::verify_with_key(&pk, message, signature)
             }
         }
     };

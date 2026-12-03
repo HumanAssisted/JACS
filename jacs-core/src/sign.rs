@@ -255,26 +255,33 @@ impl Pq2025Signer {
         Ok(inner.bytes.to_vec())
     }
 
+    fn parse_public_key_with(
+        public_key: &[u8],
+        wrong_len: impl FnOnce(usize) -> String,
+        decode_err: impl FnOnce(String) -> String,
+    ) -> Result<ml_dsa_87::PublicKey, CoreError> {
+        let pk_arr: [u8; ML_DSA_87_PUBLIC_KEY_SIZE] = public_key
+            .try_into()
+            .map_err(|_| CoreError::MalformedKey(wrong_len(public_key.len())))?;
+        ml_dsa_87::PublicKey::try_from_bytes(pk_arr)
+            .map_err(|e| CoreError::MalformedKey(decode_err(e.to_string())))
+    }
+
     pub(crate) fn canonical_public_key(
         public_key: &[u8],
     ) -> Result<ml_dsa_87::PublicKey, CoreError> {
-        let pk_arr: [u8; ML_DSA_87_PUBLIC_KEY_SIZE] = public_key.try_into().map_err(|_| {
-            CoreError::MalformedKey(format!(
-                "ML-DSA-87 public key: expected {} bytes, got {}",
-                ML_DSA_87_PUBLIC_KEY_SIZE,
-                public_key.len()
-            ))
-        })?;
-        ml_dsa_87::PublicKey::try_from_bytes(pk_arr).map_err(|e| {
-            CoreError::MalformedKey(format!("ML-DSA-87 public key deserialization failed: {e}"))
-        })
+        Self::parse_public_key_with(
+            public_key,
+            |_| format!("ML-DSA-87 requires {ML_DSA_87_PUBLIC_KEY_SIZE} canonical bytes"),
+            |e| e,
+        )
     }
 
-    /// Static verify entry point — does not require holding a signer.
-    pub fn verify(public_key: &[u8], message: &[u8], signature: &[u8]) -> Result<(), CoreError> {
-        // Validate the public key before checking signature length so malformed
-        // keys consistently surface as `MalformedKey`.
-        let pk = Self::canonical_public_key(public_key)?;
+    pub(crate) fn verify_with_key(
+        pk: &ml_dsa_87::PublicKey,
+        message: &[u8],
+        signature: &[u8],
+    ) -> Result<(), CoreError> {
         let sig_arr: &[u8; ML_DSA_87_SIGNATURE_SIZE] = signature.try_into().map_err(|_| {
             CoreError::SignatureInvalid(format!(
                 "ML-DSA-87 signature: expected {} bytes, got {}",
@@ -291,6 +298,35 @@ impl Pq2025Signer {
                 "ML-DSA-87 verification failed".into(),
             ))
         }
+    }
+
+    /// Static verify entry point — does not require holding a signer.
+    pub fn verify(public_key: &[u8], message: &[u8], signature: &[u8]) -> Result<(), CoreError> {
+        if public_key.len() != ML_DSA_87_PUBLIC_KEY_SIZE {
+            return Err(CoreError::MalformedKey(format!(
+                "ML-DSA-87 public key: expected {} bytes, got {}",
+                ML_DSA_87_PUBLIC_KEY_SIZE,
+                public_key.len()
+            )));
+        }
+        if signature.len() != ML_DSA_87_SIGNATURE_SIZE {
+            return Err(CoreError::SignatureInvalid(format!(
+                "ML-DSA-87 signature: expected {} bytes, got {}",
+                ML_DSA_87_SIGNATURE_SIZE,
+                signature.len()
+            )));
+        }
+        let pk = Self::parse_public_key_with(
+            public_key,
+            |len| {
+                format!(
+                    "ML-DSA-87 public key: expected {} bytes, got {}",
+                    ML_DSA_87_PUBLIC_KEY_SIZE, len
+                )
+            },
+            |e| format!("ML-DSA-87 public key deserialization failed: {e}"),
+        )?;
+        Self::verify_with_key(&pk, message, signature)
     }
 }
 

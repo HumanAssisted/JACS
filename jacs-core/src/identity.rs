@@ -148,8 +148,8 @@ pub fn new_profile_signature_input(
 
 /// Strict TP-07 verifier shared by new portable control-plane profiles.
 ///
-/// Each signer verifier parses and validates the canonical public key first,
-/// failing closed with [`CoreError::MalformedKey`] before inspecting the signature.
+/// Parses and validates the canonical public key first, failing closed with
+/// [`CoreError::MalformedKey`] before inspecting the signature.
 pub fn verify_signature(
     algorithm: &str,
     public_key: &[u8],
@@ -158,13 +158,18 @@ pub fn verify_signature(
 ) -> Result<(), CoreError> {
     match canonical_algorithm(algorithm)? {
         "ed25519" => crate::sign::Ed25519DalekSigner::verify(public_key, message, signature),
-        "pq2025" => crate::sign::Pq2025Signer::verify(public_key, message, signature),
+        "pq2025" => {
+            let pk = crate::sign::Pq2025Signer::canonical_public_key(public_key)?;
+            crate::sign::Pq2025Signer::verify_with_key(&pk, message, signature)
+        }
         "es256" => crate::sign::P256Signer::verify(public_key, message, signature),
         "slh-dsa-sha2-128s" => {
-            crate::slh_dsa::SlhDsaSha2_128sSigner::verify(public_key, message, signature)
+            let pk = crate::slh_dsa::SlhDsaSha2_128sSigner::canonical_public_key(public_key)?;
+            crate::slh_dsa::SlhDsaSha2_128sSigner::verify_with_key(&pk, message, signature)
         }
         "slh-dsa-sha2-256s" => {
-            crate::slh_dsa::SlhDsaSha2_256sSigner::verify(public_key, message, signature)
+            let pk = crate::slh_dsa::SlhDsaSha2_256sSigner::canonical_public_key(public_key)?;
+            crate::slh_dsa::SlhDsaSha2_256sSigner::verify_with_key(&pk, message, signature)
         }
         _ => unreachable!(),
     }

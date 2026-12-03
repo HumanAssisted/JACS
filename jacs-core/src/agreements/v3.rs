@@ -854,11 +854,24 @@ fn validate_uuid(field: &str, value: &str) -> Result<(), CoreError> {
 }
 
 fn validate_jacs_time(field: &str, value: &str) -> Result<i64, CoreError> {
-    crate::identity::JacsTime::parse(value)
-        .map(|parsed| parsed.unix_seconds())
-        .map_err(|_| {
-            CoreError::MalformedDocument(format!("{field} must be a valid jacs-time-v1 instant"))
-        })
+    let bytes = value.as_bytes();
+    if bytes.len() != 20
+        || !value.is_ascii()
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || bytes[10] != b'T'
+        || bytes[13] != b':'
+        || bytes[16] != b':'
+        || bytes[19] != b'Z'
+    {
+        return Err(CoreError::MalformedDocument(format!(
+            "{field} must be jacs-time-v1 (YYYY-MM-DDTHH:MM:SSZ)"
+        )));
+    }
+    let parsed = crate::timestamp::parse_rfc3339(value).map_err(|_| {
+        CoreError::MalformedDocument(format!("{field} must be a valid jacs-time-v1 instant"))
+    })?;
+    Ok(parsed.unix_timestamp())
 }
 
 fn decode_base64url(field: &str, value: &str) -> Result<Vec<u8>, CoreError> {
