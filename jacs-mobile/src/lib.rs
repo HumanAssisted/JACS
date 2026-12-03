@@ -1,11 +1,12 @@
 //! Thin mobile FFI facade over `jacs-core`. No HTTP, filesystem or raw private
 //! key API. Material JSON is byte-for-byte compatible with `jacs-wasm`.
 
-use base64::Engine as _;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use jacs_core::{
     AgentMaterial, CoreAgent, CoreError, DetachedSigner, SigningAlgorithm, UnlockSecret,
 };
 use serde_json::Value;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use zeroize::Zeroizing;
 
@@ -89,6 +90,21 @@ pub struct MobilePublicIdentity {
     pub algorithm: MobileAlgorithm,
 }
 
+fn describe_validated_identity(
+    identity: &Value,
+    public_key: &[u8],
+    algorithm: MobileAlgorithm,
+) -> Result<MobilePublicIdentity, MobileError> {
+    CoreAgent::validate_identity(identity, public_key, algorithm.into())?;
+    Ok(MobilePublicIdentity {
+        agent_json: identity.to_string(),
+        public_key_base64: STANDARD.encode(public_key),
+        public_key_hash: jacs_core::verify::sha256_hex(public_key),
+        public_key_pem: jacs_core::sign::public_key_pem(public_key, algorithm.into())?,
+        algorithm,
+    })
+}
+
 #[uniffi::export]
 pub fn describe_public_identity(
     agent_json: String,
@@ -96,14 +112,7 @@ pub fn describe_public_identity(
     algorithm: MobileAlgorithm,
 ) -> Result<MobilePublicIdentity, MobileError> {
     let identity = parse_json(&agent_json)?;
-    CoreAgent::validate_identity(&identity, &public_key, algorithm.into())?;
-    Ok(MobilePublicIdentity {
-        agent_json: identity.to_string(),
-        public_key_base64: base64::engine::general_purpose::STANDARD.encode(&public_key),
-        public_key_hash: jacs_core::verify::sha256_hex(&public_key),
-        public_key_pem: jacs_core::sign::public_key_pem(&public_key, algorithm.into())?,
-        algorithm,
-    })
+    describe_validated_identity(&identity, &public_key, algorithm)
 }
 
 impl TryFrom<EncryptedAgentMaterial> for AgentMaterial {
@@ -136,6 +145,15 @@ impl From<AgentMaterial> for EncryptedAgentMaterial {
 pub struct MobileRecoveryExport {
     pub code: String,
     pub material: EncryptedAgentMaterial,
+}
+
+impl From<jacs_core::recovery::RecoveryExport> for MobileRecoveryExport {
+    fn from(value: jacs_core::recovery::RecoveryExport) -> Self {
+        Self {
+            code: value.code.to_string(),
+            material: value.material.into(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -254,7 +272,7 @@ impl Drop for CallbackSigner {
 #[derive(uniffi::Object)]
 pub struct MobileAgent {
     inner: Mutex<CoreAgent>,
-    clear_pending: std::sync::atomic::AtomicBool,
+    clear_pending: AtomicBool,
 }
 
 struct MobileAgentGuard<'a> {
@@ -278,13 +296,7 @@ impl std::ops::DerefMut for MobileAgentGuard<'_> {
 impl Drop for MobileAgentGuard<'_> {
     fn drop(&mut self) {
         if let Some(mut guard) = self.guard.take() {
-            if self
-                .agent
-                .clear_pending
-                .swap(false, std::sync::atomic::Ordering::SeqCst)
-            {
-                guard.clear_secrets();
-            }
+            self.agent.apply_pending_clear(&mut guard);
             drop(guard);
         }
         // Dekker SeqCst handoff: re-check after releasing `inner` so a concurrent
@@ -297,22 +309,26 @@ impl MobileAgent {
     fn wrap(agent: CoreAgent) -> Arc<Self> {
         Arc::new(Self {
             inner: Mutex::new(agent),
-            clear_pending: std::sync::atomic::AtomicBool::new(false),
+            clear_pending: AtomicBool::new(false),
         })
     }
 
+    fn apply_pending_clear(&self, agent: &mut CoreAgent) {
+        if self.clear_pending.swap(false, Ordering::SeqCst) {
+            agent.clear_secrets();
+        }
+    }
+
     fn drain_pending_clear(&self) {
-        while self.clear_pending.load(std::sync::atomic::Ordering::SeqCst) {
+        while self.clear_pending.load(Ordering::SeqCst) {
             match self.inner.try_lock() {
                 Ok(mut agent) => {
-                    self.clear_pending
-                        .store(false, std::sync::atomic::Ordering::SeqCst);
+                    self.clear_pending.store(false, Ordering::SeqCst);
                     agent.clear_secrets();
                     drop(agent);
                 }
                 Err(std::sync::TryLockError::Poisoned(poisoned)) => {
-                    self.clear_pending
-                        .store(false, std::sync::atomic::Ordering::SeqCst);
+                    self.clear_pending.store(false, Ordering::SeqCst);
                     poisoned.into_inner().clear_secrets();
                     return;
                 }
@@ -330,12 +346,7 @@ impl MobileAgent {
             std::sync::TryLockError::WouldBlock => MobileError::Busy,
             std::sync::TryLockError::Poisoned(_) => MobileError::Unavailable,
         })?;
-        if self
-            .clear_pending
-            .swap(false, std::sync::atomic::Ordering::SeqCst)
-        {
-            guard.clear_secrets();
-        }
+        self.apply_pending_clear(&mut guard);
         Ok(MobileAgentGuard {
             guard: Some(guard),
             agent: self,
@@ -343,7 +354,7 @@ impl MobileAgent {
     }
 
     fn check_pending_clear(&self) -> Result<(), CoreError> {
-        if self.clear_pending.load(std::sync::atomic::Ordering::SeqCst) {
+        if self.clear_pending.load(Ordering::SeqCst) {
             return Err(CoreError::Locked);
         }
         Ok(())
@@ -359,6 +370,19 @@ impl MobileAgent {
         // drained before the in-flight result has been accepted or discarded.
         self.check_pending_clear()?;
         Ok(result)
+    }
+
+    fn with_resumed_rotation<T>(
+        &self,
+        material: EncryptedAgentMaterial,
+        password: String,
+        operation: impl FnOnce(jacs_core::PreparedKeyRotation) -> Result<T, MobileError>,
+    ) -> Result<T, MobileError> {
+        let password = Zeroizing::new(password);
+        self.with_secret_result(|agent| {
+            let prepared = agent.resume_key_rotation(material.try_into()?, &password)?;
+            operation(prepared)
+        })
     }
 }
 
@@ -455,12 +479,9 @@ impl MobileAgent {
 
     /// The owned native vault calls this; never expose MobileAgent through an app bridge.
     pub fn export_recovery(&self) -> Result<MobileRecoveryExport, MobileError> {
-        let recovery =
-            self.with_secret_result(|agent| Ok(jacs_core::recovery::export_recovery(agent)?))?;
-        Ok(MobileRecoveryExport {
-            code: recovery.code.to_string(),
-            material: recovery.material.into(),
-        })
+        Ok(self
+            .with_secret_result(|agent| Ok(jacs_core::recovery::export_recovery(agent)?))?
+            .into())
     }
 
     /// Ciphertext stage only. Persist it before submitting any registration.
@@ -482,12 +503,8 @@ impl MobileAgent {
         material: EncryptedAgentMaterial,
         password: String,
     ) -> Result<String, MobileError> {
-        let password = Zeroizing::new(password);
-        self.with_secret_result(|agent| {
-            Ok(agent
-                .resume_key_rotation(material.try_into()?, &password)?
-                .agent()
-                .to_string())
+        self.with_resumed_rotation(material, password, |prepared| {
+            Ok(prepared.agent().to_string())
         })
     }
 
@@ -498,12 +515,8 @@ impl MobileAgent {
         password: String,
         json: String,
     ) -> Result<String, MobileError> {
-        let password = Zeroizing::new(password);
-        self.with_secret_result(|agent| {
-            Ok(agent
-                .resume_key_rotation(material.try_into()?, &password)?
-                .sign_document(&parse_json(&json)?)?
-                .to_string())
+        self.with_resumed_rotation(material, password, |prepared| {
+            Ok(prepared.sign_document(&parse_json(&json)?)?.to_string())
         })
     }
 
@@ -512,15 +525,8 @@ impl MobileAgent {
         material: EncryptedAgentMaterial,
         password: String,
     ) -> Result<MobileRecoveryExport, MobileError> {
-        let password = Zeroizing::new(password);
-        let recovery = self.with_secret_result(|agent| {
-            Ok(agent
-                .resume_key_rotation(material.try_into()?, &password)?
-                .export_recovery()?)
-        })?;
-        Ok(MobileRecoveryExport {
-            code: recovery.code.to_string(),
-            material: recovery.material.into(),
+        self.with_resumed_rotation(material, password, |prepared| {
+            Ok(prepared.export_recovery()?.into())
         })
     }
 
@@ -551,9 +557,9 @@ impl MobileAgent {
     }
     pub fn describe(&self) -> Result<MobilePublicIdentity, MobileError> {
         let agent = self.lock()?;
-        describe_public_identity(
-            agent.export_agent().to_string(),
-            agent.public_key().to_vec(),
+        describe_validated_identity(
+            &agent.export_agent(),
+            agent.public_key(),
             agent.algorithm().into(),
         )
     }
@@ -561,14 +567,13 @@ impl MobileAgent {
         Ok(self.lock()?.public_key().to_vec())
     }
     pub fn get_public_key_base64(&self) -> Result<String, MobileError> {
-        Ok(base64::engine::general_purpose::STANDARD.encode(self.lock()?.public_key()))
+        Ok(STANDARD.encode(self.lock()?.public_key()))
     }
     pub fn get_public_key_hash(&self) -> Result<String, MobileError> {
         Ok(jacs_core::verify::sha256_hex(self.lock()?.public_key()))
     }
     pub fn get_public_key_pem_base64(&self) -> Result<String, MobileError> {
-        Ok(base64::engine::general_purpose::STANDARD
-            .encode(self.lock()?.public_key_pem()?.as_bytes()))
+        Ok(STANDARD.encode(self.lock()?.public_key_pem()?.as_bytes()))
     }
 
     pub fn is_unlocked(&self) -> Result<bool, MobileError> {
@@ -609,8 +614,7 @@ impl MobileAgent {
     /// Detached signature for authenticated API requests; UTF-8 input, base64 output.
     pub fn sign_string(&self, message: String) -> Result<String, MobileError> {
         self.with_secret_result(|agent| {
-            Ok(base64::engine::general_purpose::STANDARD
-                .encode(agent.sign_raw_bytes(message.as_bytes())?))
+            Ok(STANDARD.encode(agent.sign_raw_bytes(message.as_bytes())?))
         })
     }
 
@@ -663,8 +667,7 @@ impl MobileAgent {
     /// Rejects pending signing and export results, and clears the signer on
     /// release of any in-flight guard.
     pub fn clear_secrets(&self) -> Result<(), MobileError> {
-        self.clear_pending
-            .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.clear_pending.store(true, Ordering::SeqCst);
         self.drain_pending_clear();
         Ok(())
     }
@@ -696,7 +699,7 @@ pub fn verify_with_key_json(
     public_key_base64: String,
     algorithm: MobileAlgorithm,
 ) -> Result<String, MobileError> {
-    let public_key = base64::engine::general_purpose::STANDARD
+    let public_key = STANDARD
         .decode(public_key_base64)
         .map_err(|_| CoreError::MalformedKey("invalid public key base64".into()))?;
     let outcome = CoreAgent::verify_with_key(&parse_json(&json)?, &public_key, algorithm.into())?;

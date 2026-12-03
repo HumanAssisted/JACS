@@ -4,14 +4,23 @@ use rmcp::model::{Tool, ToolAnnotations};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+pub(crate) const TOOL_CREATE_AGENT: &str = "jacs_create_agent";
+pub(crate) const TOOL_SIGN_DOCUMENT: &str = "jacs_sign_document";
+pub(crate) const TOOL_VERIFY_DOCUMENT: &str = "jacs_verify_document";
+pub(crate) const TOOL_ROTATE_KEYS: &str = "jacs_rotate_keys";
+pub(crate) const TOOL_REENCRYPT_KEY: &str = "jacs_reencrypt_key";
+pub(crate) const TOOL_IMPORT_ENCRYPTED_AGENT: &str = "jacs_import_encrypted_agent";
+pub(crate) const TOOL_EXPORT_ENCRYPTED_AGENT: &str = "jacs_export_encrypted_agent";
+pub(crate) const MAX_PUBLIC_KEY_B64_BYTES: usize = 16384;
+
 pub const TOOL_NAMES: &[&str] = &[
-    "jacs_create_agent",
-    "jacs_sign_document",
-    "jacs_verify_document",
-    "jacs_rotate_keys",
-    "jacs_reencrypt_key",
-    "jacs_import_encrypted_agent",
-    "jacs_export_encrypted_agent",
+    TOOL_CREATE_AGENT,
+    TOOL_SIGN_DOCUMENT,
+    TOOL_VERIFY_DOCUMENT,
+    TOOL_ROTATE_KEYS,
+    TOOL_REENCRYPT_KEY,
+    TOOL_IMPORT_ENCRYPTED_AGENT,
+    TOOL_EXPORT_ENCRYPTED_AGENT,
 ];
 
 pub fn tools() -> Vec<Tool> {
@@ -20,49 +29,49 @@ pub fn tools() -> Vec<Tool> {
     let empty = json!({"type":"object", "properties":{}, "additionalProperties":false});
     let specs = [
         (
-            TOOL_NAMES[0],
+            TOOL_CREATE_AGENT,
             "Create a new ML-DSA-87 identity in the configured empty encrypted vault.",
             empty.clone(),
             false,
             false,
         ),
         (
-            TOOL_NAMES[1],
+            TOOL_SIGN_DOCUMENT,
             "Sign a JSON object with the configured identity, preserving its algorithm. The signature records agent-key provenance, not human approval or proof that the content is true.",
             json!({"type":"object", "properties":{"document":document}, "required":["document"], "additionalProperties":false}),
             true,
             false,
         ),
         (
-            TOOL_NAMES[2],
+            TOOL_VERIFY_DOCUMENT,
             "Verify signed JSON integrity against an explicitly supplied public key and algorithm. Identity, trust, authorization, human approval, truth, freshness and revocation are not established.",
-            json!({"type":"object", "properties":{"document":document,"public_key":{"type":"string","maxLength":16384,"description":"Canonical standard-base64 raw public key, independently pinned by the caller"},"algorithm":{"type":"string","enum":["pq2025","ed25519","es256"]}}, "required":["document","public_key","algorithm"], "additionalProperties":false}),
+            json!({"type":"object", "properties":{"document":document,"public_key":{"type":"string","maxLength":MAX_PUBLIC_KEY_B64_BYTES,"description":"Canonical standard-base64 raw public key, independently pinned by the caller"},"algorithm":{"type":"string","enum":["pq2025","ed25519","es256"]}}, "required":["document","public_key","algorithm"], "additionalProperties":false}),
             true,
             false,
         ),
         (
-            TOOL_NAMES[3],
+            TOOL_ROTATE_KEYS,
             "Rotate to a new ML-DSA-87 key with an old-key-authorized transition proof, atomically replacing the configured vault.",
             empty.clone(),
             false,
             true,
         ),
         (
-            TOOL_NAMES[4],
+            TOOL_REENCRYPT_KEY,
             "Re-encrypt the configured vault using the new password supplied by the host at startup. Passwords are never tool arguments.",
             empty.clone(),
             false,
             true,
         ),
         (
-            TOOL_NAMES[5],
+            TOOL_IMPORT_ENCRYPTED_AGENT,
             "Authenticate and import encrypted AgentMaterial into the configured empty vault; plaintext keys and overwrites are rejected.",
             json!({"type":"object", "properties":{"material_json":material}, "required":["material_json"], "additionalProperties":false}),
             false,
             false,
         ),
         (
-            TOOL_NAMES[6],
+            TOOL_EXPORT_ENCRYPTED_AGENT,
             "Export authenticated encrypted AgentMaterial from the configured vault. Never exports plaintext key bytes.",
             empty,
             true,
@@ -91,7 +100,7 @@ pub fn canonical_contract_snapshot() -> Value {
     json!({
         "server": {"name":"jacs-mcp", "version":env!("CARGO_PKG_VERSION"), "transport":"stdio"},
         "default_profile":"verify-only",
-        "profiles": {"verify-only":["jacs_verify_document"], "local-sign":TOOL_NAMES},
+        "profiles": {"verify-only":[TOOL_VERIFY_DOCUMENT], "local-sign":TOOL_NAMES},
         "tools": tools(),
     })
 }

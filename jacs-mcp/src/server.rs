@@ -103,7 +103,7 @@ fn verification_rejected(error: ErrorData, reason: &'static str) -> ErrorData {
     // independent of caller-supplied documents, keys, names and parameters.
     tracing::warn!(
         event = "mcp_verification_failed",
-        tool = "jacs_verify_document",
+        tool = contract::TOOL_VERIFY_DOCUMENT,
         reason,
         "MCP document verification rejected"
     );
@@ -154,13 +154,9 @@ impl JacsMcpServer {
         password: Zeroizing<String>,
         new_password: Option<Zeroizing<String>>,
     ) -> vault::Result<Self> {
-        if password.is_empty()
-            || password.len() > vault::MAX_PASSWORD_BYTES
-            || new_password
-                .as_ref()
-                .is_some_and(|p| p.is_empty() || p.len() > vault::MAX_PASSWORD_BYTES)
-        {
-            return Err(vault::VaultError::InvalidPassword);
+        vault::password_policy(&password)?;
+        if let Some(next) = new_password.as_deref() {
+            vault::password_policy(next)?;
         }
         let path = vault::checked_path(&path)?;
         let material = match std::fs::symlink_metadata(&path) {
@@ -194,7 +190,7 @@ impl JacsMcpServer {
     pub fn active_tools(&self) -> Vec<Tool> {
         contract::tools()
             .into_iter()
-            .filter(|tool| self.local.is_some() || tool.name == "jacs_verify_document")
+            .filter(|tool| self.local.is_some() || tool.name == contract::TOOL_VERIFY_DOCUMENT)
             .collect()
     }
 
@@ -242,68 +238,8 @@ impl JacsMcpServer {
     }
 
     fn execute_blocking(&self, name: &str, args: Value) -> Result<Value, ErrorData> {
-        if name == "jacs_verify_document" {
-            let args: VerifyArgs = arguments(args)
-                .map_err(|error| verification_rejected(error, "invalid_parameters"))?;
-            let signed = document(&args.document)
-                .map_err(|error| verification_rejected(error, "invalid_document"))?;
-            if args.public_key.len() > 16384 {
-                return Err(verification_rejected(
-                    ErrorData::invalid_params("public key exceeds the limit", None),
-                    "invalid_public_key",
-                ));
-            }
-            let key = STANDARD.decode(&args.public_key).map_err(|_| {
-                verification_rejected(
-                    ErrorData::invalid_params("invalid base64 public key", None),
-                    "invalid_public_key",
-                )
-            })?;
-            let algorithm = SigningAlgorithm::from_wire_str(&args.algorithm).ok_or_else(|| {
-                verification_rejected(
-                    ErrorData::invalid_params("unsupported algorithm", None),
-                    "invalid_algorithm",
-                )
-            })?;
-            let mut outcome =
-                CoreAgent::verify_with_key(&signed, &key, algorithm).map_err(|_| {
-                    verification_rejected(
-                        ErrorData::invalid_params("document verification failed", None),
-                        "verification_rejected",
-                    )
-                })?;
-            if outcome.valid {
-                let declared_hash = signed
-                    .get("jacsSignature")
-                    .and_then(|s| s.get("publicKeyHash"))
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|h| !h.is_empty());
-                match declared_hash {
-                    Some(declared_hash) => {
-                        let matches_raw = jacs_core::verify::sha256_hex(&key) == declared_hash;
-                        let matches_legacy =
-                            jacs_core::verify::legacy_public_key_hash(&key) == declared_hash;
-                        if !matches_raw && !matches_legacy {
-                            outcome.valid = false;
-                        }
-                    }
-                    None => {
-                        outcome.valid = false;
-                    }
-                }
-            }
-            if !outcome.valid {
-                tracing::warn!(
-                    event = "mcp_verification_failed",
-                    tool = "jacs_verify_document",
-                    reason = "integrity_check_failed",
-                    "MCP document verification failed"
-                );
-            }
-            return Ok(
-                json!({"valid":outcome.valid, "signer_id":outcome.signer_id, "algorithm":algorithm}),
-            );
+        if name == contract::TOOL_VERIFY_DOCUMENT {
+            return verify_document(args);
         }
         let local = self
             .local
@@ -312,87 +248,153 @@ impl JacsMcpServer {
         let mut local = local
             .lock()
             .map_err(|_| ErrorData::internal_error("local signer unavailable", None))?;
-        match name {
-            "jacs_create_agent" => {
-                let _: Empty = arguments(args)?;
-                if local.material.is_some() {
-                    return Err(failure(vault::VaultError::AlreadyExists));
+        execute_local_tool(&mut local, name, args)
+    }
+}
+
+fn verify_document(args: Value) -> Result<Value, ErrorData> {
+    let args: VerifyArgs =
+        arguments(args).map_err(|error| verification_rejected(error, "invalid_parameters"))?;
+    let signed = document(&args.document)
+        .map_err(|error| verification_rejected(error, "invalid_document"))?;
+    if args.public_key.len() > contract::MAX_PUBLIC_KEY_B64_BYTES {
+        return Err(verification_rejected(
+            ErrorData::invalid_params("public key exceeds the limit", None),
+            "invalid_public_key",
+        ));
+    }
+    let key = STANDARD.decode(&args.public_key).map_err(|_| {
+        verification_rejected(
+            ErrorData::invalid_params("invalid base64 public key", None),
+            "invalid_public_key",
+        )
+    })?;
+    let algorithm = SigningAlgorithm::from_wire_str(&args.algorithm).ok_or_else(|| {
+        verification_rejected(
+            ErrorData::invalid_params("unsupported algorithm", None),
+            "invalid_algorithm",
+        )
+    })?;
+    let mut outcome = CoreAgent::verify_with_key(&signed, &key, algorithm).map_err(|_| {
+        verification_rejected(
+            ErrorData::invalid_params("document verification failed", None),
+            "verification_rejected",
+        )
+    })?;
+    if outcome.valid {
+        let declared_hash = signed
+            .get("jacsSignature")
+            .and_then(|s| s.get("publicKeyHash"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|h| !h.is_empty());
+        match declared_hash {
+            Some(declared_hash) => {
+                let matches_raw = jacs_core::verify::sha256_hex(&key) == declared_hash;
+                let matches_legacy =
+                    jacs_core::verify::legacy_public_key_hash(&key) == declared_hash;
+                if !matches_raw && !matches_legacy {
+                    outcome.valid = false;
                 }
-                let material = vault::create_material(SigningAlgorithm::Pq2025, &local.password)
-                    .map_err(failure)?;
-                let persisted = vault::write_material(&local.path, &material);
-                if committed(&persisted) {
-                    local.material = Some(material.clone());
-                }
-                persisted.map_err(failure)?;
-                Ok(public_result(&material))
             }
-            "jacs_import_encrypted_agent" => {
-                let args: ImportArgs = arguments(args)?;
-                if local.material.is_some() {
-                    return Err(failure(vault::VaultError::AlreadyExists));
-                }
-                let material =
-                    vault::parse_material(args.material_json.as_bytes()).map_err(failure)?;
-                let agent = vault::unlock(&material, &local.password).map_err(failure)?;
-                let material = agent
-                    .export_encrypted_material(&local.password)
-                    .map_err(|_| failure(vault::VaultError::Crypto))?;
-                let persisted = vault::write_material(&local.path, &material);
-                if committed(&persisted) {
-                    local.material = Some(material.clone());
-                }
-                persisted.map_err(failure)?;
-                Ok(public_result(&material))
+            None => {
+                outcome.valid = false;
             }
-            "jacs_sign_document" => {
-                let args: SignArgs = arguments(args)?;
-                let data = document(&args.document)?;
-                let material = read_authorized(&local).map_err(failure)?;
-                let signed = vault::unlock(&material, &local.password)
-                    .map_err(failure)?
-                    .sign_message(&data)
-                    .map_err(|_| failure(vault::VaultError::Crypto))?;
-                Ok(json!({"document":signed, "algorithm":material.algorithm}))
-            }
-            "jacs_export_encrypted_agent" => {
-                let _: Empty = arguments(args)?;
-                let material = read_authorized(&local).map_err(failure)?;
-                // A password change or replaced key revokes this process's export authority.
-                vault::unlock(&material, &local.password).map_err(failure)?;
-                Ok(json!({"material":material}))
-            }
-            "jacs_rotate_keys" | "jacs_reencrypt_key" => {
-                let _: Empty = arguments(args)?;
-                let current = read_authorized(&local).map_err(failure)?;
-                let next_password = match &local.new_password {
-                    Some(password) => &**password,
-                    None if name == "jacs_rotate_keys" => &local.password,
-                    None => {
-                        return Err(ErrorData::invalid_params(
-                            "host must supply a new password at startup",
-                            None,
-                        ));
-                    }
-                };
-                let replacement = if name == "jacs_rotate_keys" {
-                    vault::rotate(&current, &local.password, next_password, None)
-                } else {
-                    vault::reencrypt(&current, &local.password, next_password)
-                }
-                .map_err(failure)?;
-                let persisted = vault::replace_material(&local.path, &current, &replacement);
-                if committed(&persisted) {
-                    local.material = Some(replacement.clone());
-                    if let Some(password) = local.new_password.take() {
-                        local.password = password;
-                    }
-                }
-                persisted.map_err(failure)?;
-                Ok(public_result(&replacement))
-            }
-            _ => Err(ErrorData::invalid_params("unknown tool", None)),
         }
+    }
+    if !outcome.valid {
+        tracing::warn!(
+            event = "mcp_verification_failed",
+            tool = contract::TOOL_VERIFY_DOCUMENT,
+            reason = "integrity_check_failed",
+            "MCP document verification failed"
+        );
+    }
+    Ok(json!({"valid":outcome.valid, "signer_id":outcome.signer_id, "algorithm":algorithm}))
+}
+
+fn persist_new_material(
+    local: &mut LocalScope,
+    material: jacs_core::material::AgentMaterial,
+) -> Result<Value, ErrorData> {
+    let persisted = vault::write_material(&local.path, &material);
+    if committed(&persisted) {
+        local.material = Some(material.clone());
+    }
+    persisted.map_err(failure)?;
+    Ok(public_result(&material))
+}
+
+fn execute_local_tool(local: &mut LocalScope, name: &str, args: Value) -> Result<Value, ErrorData> {
+    match name {
+        contract::TOOL_CREATE_AGENT => {
+            let _: Empty = arguments(args)?;
+            if local.material.is_some() {
+                return Err(failure(vault::VaultError::AlreadyExists));
+            }
+            let material = vault::create_material(SigningAlgorithm::Pq2025, &local.password)
+                .map_err(failure)?;
+            persist_new_material(local, material)
+        }
+        contract::TOOL_IMPORT_ENCRYPTED_AGENT => {
+            let args: ImportArgs = arguments(args)?;
+            if local.material.is_some() {
+                return Err(failure(vault::VaultError::AlreadyExists));
+            }
+            let material = vault::parse_material(args.material_json.as_bytes()).map_err(failure)?;
+            let agent = vault::unlock(&material, &local.password).map_err(failure)?;
+            let material = agent
+                .export_encrypted_material(&local.password)
+                .map_err(|_| failure(vault::VaultError::Crypto))?;
+            persist_new_material(local, material)
+        }
+        contract::TOOL_SIGN_DOCUMENT => {
+            let args: SignArgs = arguments(args)?;
+            let data = document(&args.document)?;
+            let material = read_authorized(local).map_err(failure)?;
+            let signed = vault::unlock(&material, &local.password)
+                .map_err(failure)?
+                .sign_message(&data)
+                .map_err(|_| failure(vault::VaultError::Crypto))?;
+            Ok(json!({"document":signed, "algorithm":material.algorithm}))
+        }
+        contract::TOOL_EXPORT_ENCRYPTED_AGENT => {
+            let _: Empty = arguments(args)?;
+            let material = read_authorized(local).map_err(failure)?;
+            // A password change or replaced key revokes this process's export authority.
+            vault::unlock(&material, &local.password).map_err(failure)?;
+            Ok(json!({"material":material}))
+        }
+        contract::TOOL_ROTATE_KEYS | contract::TOOL_REENCRYPT_KEY => {
+            let _: Empty = arguments(args)?;
+            let current = read_authorized(local).map_err(failure)?;
+            let next_password = match &local.new_password {
+                Some(password) => &**password,
+                None if name == contract::TOOL_ROTATE_KEYS => &local.password,
+                None => {
+                    return Err(ErrorData::invalid_params(
+                        "host must supply a new password at startup",
+                        None,
+                    ));
+                }
+            };
+            let replacement = if name == contract::TOOL_ROTATE_KEYS {
+                vault::rotate(&current, &local.password, next_password, None)
+            } else {
+                vault::reencrypt(&current, &local.password, next_password)
+            }
+            .map_err(failure)?;
+            let persisted = vault::replace_material(&local.path, &current, &replacement);
+            if committed(&persisted) {
+                local.material = Some(replacement.clone());
+                if let Some(password) = local.new_password.take() {
+                    local.password = password;
+                }
+            }
+            persisted.map_err(failure)?;
+            Ok(public_result(&replacement))
+        }
+        _ => Err(ErrorData::invalid_params("unknown tool", None)),
     }
 }
 
