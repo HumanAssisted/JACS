@@ -263,12 +263,19 @@ impl FileLoader for Agent {
                 hash, absolute_public_key_path, e
             )
         })?;
-        String::from_utf8(bytes).map_err(|e| {
+        let enc_type = String::from_utf8(bytes).map_err(|e| {
             format!(
                 "fs_load_public_key_type failed: Encryption type file for hash '{}' contains invalid UTF-8: {}",
                 hash, e
-            ).into()
-        })
+            )
+        })?;
+        if crate::crypt::is_rsa_algorithm(&enc_type) {
+            return Err(JacsError::CryptoError(format!(
+                "RSA cached public key algorithm '{}' has been removed and is not supported by JACS.",
+                enc_type.trim()
+            )));
+        }
+        Ok(enc_type)
     }
 
     /// in JACS the public keys need to be added manually
@@ -278,6 +285,14 @@ impl FileLoader for Agent {
         public_key: &[u8],
         public_key_enc_type: &[u8],
     ) -> Result<(), JacsError> {
+        if let Ok(enc_type) = std::str::from_utf8(public_key_enc_type)
+            && crate::crypt::is_rsa_algorithm(enc_type)
+        {
+            return Err(JacsError::CryptoError(format!(
+                "RSA public key algorithm '{}' has been removed and cannot be stored in the JACS key cache.",
+                enc_type.trim()
+            )));
+        }
         let public_key_path = format!("public_keys/{}.pem", agent_id_and_version);
         let enc_type_path = format!("public_keys/{}.enc_type", agent_id_and_version);
         let absolute_public_key_path = self.make_data_directory_path(&public_key_path)?;

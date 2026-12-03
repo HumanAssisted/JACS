@@ -284,3 +284,43 @@ fn checked_in_contract_matches_the_only_registered_surface() {
         );
     }
 }
+
+#[tokio::test]
+async fn mcp_rejects_all_rsa_algorithms_for_verify_document() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let server = JacsMcpServer::verify_only();
+    let mut agent = jacs_core::CoreAgent::ephemeral(SigningAlgorithm::Pq2025).unwrap();
+    let signed = agent.sign_message(&json!({"msg": "test"})).unwrap();
+    let key_b64 = STANDARD.encode(agent.public_key());
+
+    for alg in [
+        "rsa",
+        "RSA",
+        "rsa-pss",
+        "RSA-PSS",
+        "rsa-pss-sha256",
+        "RS256",
+        "RS384",
+        "RS512",
+        "PS256",
+        "PS384",
+        "PS512",
+    ] {
+        let err = server
+            .execute(
+                "jacs_verify_document",
+                json!({
+                    "document": signed.to_string(),
+                    "public_key": key_b64,
+                    "algorithm": alg
+                }),
+            )
+            .await
+            .expect_err("MCP jacs_verify_document must reject RSA algorithms");
+        assert!(
+            err.message.contains("unsupported algorithm"),
+            "expected unsupported algorithm for '{alg}', got: {}",
+            err.message
+        );
+    }
+}

@@ -18,11 +18,48 @@ use jacs_core::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use webauthn_rs::prelude::{
-    COSEKey, Passkey, PasskeyAuthentication, PublicKeyCredential, Url, Webauthn, WebauthnBuilder,
+    COSEAlgorithm, COSEKey, COSEKeyType, Passkey, PasskeyAuthentication, PublicKeyCredential, Url,
+    Webauthn, WebauthnBuilder,
 };
 
 fn invalid(message: &str) -> CoreError {
     CoreError::MalformedDocument(format!("human approval: {message}"))
+}
+
+/// Reject RSA WebAuthn credentials and any unsupported COSE key family.
+///
+/// JACS prohibits RSA across all first-party and mapped-approval signing
+/// surfaces. Only non-RSA elliptic-curve/Edwards passkey families (`ES256`,
+/// `ES384`, `ES521` with `EC_EC2`, or `EDDSA` with `EC_OKP`) are accepted.
+fn ensure_non_rsa_webauthn_key(public_key: &COSEKey) -> Result<(), CoreError> {
+    if matches!(public_key.key, COSEKeyType::RSA(_))
+        || matches!(
+            public_key.type_,
+            COSEAlgorithm::RS256
+                | COSEAlgorithm::RS384
+                | COSEAlgorithm::RS512
+                | COSEAlgorithm::PS256
+                | COSEAlgorithm::PS384
+                | COSEAlgorithm::PS512
+                | COSEAlgorithm::INSECURE_RS1
+        )
+    {
+        return Err(CoreError::UnsupportedAlgorithm(format!(
+            "RSA WebAuthn credential ({:?}) has been removed and is not supported by JACS",
+            public_key.type_
+        )));
+    }
+    match (&public_key.type_, &public_key.key) {
+        (
+            COSEAlgorithm::ES256 | COSEAlgorithm::ES384 | COSEAlgorithm::ES521,
+            COSEKeyType::EC_EC2(_),
+        )
+        | (COSEAlgorithm::EDDSA, COSEKeyType::EC_OKP(_)) => Ok(()),
+        _ => Err(CoreError::UnsupportedAlgorithm(format!(
+            "unsupported WebAuthn credential algorithm ({:?})",
+            public_key.type_
+        ))),
+    }
 }
 
 /// An independently pinned API/enrollment authority, NOT a key selected from
@@ -93,6 +130,7 @@ pub fn start_selected_human_approval_v1(
     webauthn: &Webauthn,
     selected: &Passkey,
 ) -> Result<SelectedHumanApprovalCeremonyV1, CoreError> {
+    ensure_non_rsa_webauthn_key(selected.get_public_key())?;
     let (options, state) = webauthn
         .start_passkey_authentication(std::slice::from_ref(selected))
         .map_err(|_| invalid("selected credential cannot start a WebAuthn ceremony"))?;
@@ -246,6 +284,7 @@ fn verify_inner(
     // and caller's independent enrollment expectation have both been checked.
     let mut selected: Passkey = serde_json::from_value(json!({"cred": credentials[0]}))
         .map_err(|_| invalid("selected enrolled credential is not a supported Passkey"))?;
+    ensure_non_rsa_webauthn_key(selected.get_public_key())?;
     let selected_id: &[u8] = selected.cred_id().as_ref();
     if encode_binary(selected_id) != expected.credential_id
         || credential_key_digest_v1(selected.get_public_key())? != expected.credential_key_digest
@@ -667,5 +706,178 @@ mod tests {
             before,
             document_signature_input_digest_v1(&unsigned).unwrap()
         );
+    }
+
+    fn rsa_passkey_json(algorithm: &str) -> Value {
+        json!({
+            "cred_id": encode_binary(&[0x42; 32]),
+            "cred": {
+                "type_": algorithm,
+                "key": {
+                    "RSA": {
+                        "n": vec![0xab_u8; 256],
+                        "e": vec![0x01_u8, 0x00, 0x01]
+                    }
+                }
+            },
+            "counter": 0,
+            "transports": null,
+            "user_verified": true,
+            "backup_eligible": false,
+            "backup_state": false,
+            "registration_policy": "required",
+            "extensions": {},
+            "attestation": {"data": "None", "metadata": "None"},
+            "attestation_format": "None"
+        })
+    }
+
+    #[test]
+    fn start_selected_human_approval_rejects_rsa_passkeys() {
+        let origin = Url::parse("https://app.example.test").unwrap();
+        let webauthn = WebauthnBuilder::new("example.test", &origin)
+            .unwrap()
+            .build()
+            .unwrap();
+
+        for alg in [
+            "RS256",
+            "RS384",
+            "RS512",
+            "PS256",
+            "PS384",
+            "PS512",
+            "INSECURE_RS1",
+            "ES256",
+        ] {
+            let passkey: Passkey =
+                serde_json::from_value(json!({ "cred": rsa_passkey_json(alg) })).unwrap();
+            let err = start_selected_human_approval_v1(&webauthn, &passkey)
+                .expect_err("RSA WebAuthn credential must be rejected on ceremony start");
+            assert!(
+                matches!(err, CoreError::UnsupportedAlgorithm(ref msg) if msg.contains("RSA")),
+                "expected UnsupportedAlgorithm mentioning RSA for {alg}, got {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn verify_human_approval_rejects_rsa_passkeys_for_both_state_profiles() {
+        for state_profile in [
+            HUMAN_APPROVAL_STATE_PROFILE_V1,
+            HUMAN_APPROVAL_STATE_PROFILE_0_6_2_V1,
+        ] {
+            for alg in ["RS256", "PS256", "RS512"] {
+                let cred_json = rsa_passkey_json(alg);
+                let passkey: Passkey =
+                    serde_json::from_value(json!({ "cred": cred_json })).unwrap();
+                let challenge = encode_binary(&[0x55; 32]);
+                let authentication_state = json!({
+                    "ast": {
+                        "credentials": [cred_json],
+                        "policy": "required",
+                        "challenge": challenge,
+                        "appid": null,
+                        "allow_backup_eligible_upgrade": true
+                    }
+                });
+                let credential_id = encode_binary(passkey.cred_id().as_ref());
+                let credential_key_digest =
+                    credential_key_digest_v1(passkey.get_public_key()).unwrap();
+                let authentication_state_digest =
+                    authentication_state_digest_v1(&authentication_state).unwrap();
+
+                let mut provenance_agent =
+                    jacs_core::CoreAgent::ephemeral(SigningAlgorithm::Ed25519).unwrap();
+                let document = provenance_agent
+                    .sign_message(&json!({"action":"reviewed exact action"}))
+                    .unwrap();
+                let provenance = authority(&provenance_agent, &document);
+
+                let binding = HumanApprovalBindingV1 {
+                    profile: HUMAN_APPROVAL_BINDING_PROFILE_V1.into(),
+                    state_profile: state_profile.into(),
+                    human_id: "enrolled-human".into(),
+                    prepared_intent_digest: digest_json(
+                        "TEST-REVIEWED-INTENT",
+                        &json!({"action":"reviewed exact action"}),
+                    )
+                    .unwrap(),
+                    subject: subject_for_document_v1(
+                        &document,
+                        &provenance.public_key_raw,
+                        "approver",
+                    )
+                    .unwrap(),
+                    purpose: "document.approve.v1".into(),
+                    audience: "https://app.example.test".into(),
+                    operation_nonce: encode_binary(&[6; 32]),
+                    credential_id: credential_id.clone(),
+                    credential_key_digest,
+                    credential_binding_digest: digest_json(
+                        "TEST-INDEPENDENT-ENROLLMENT",
+                        &json!({"human":"enrolled-human"}),
+                    )
+                    .unwrap(),
+                    credential_generation: 1,
+                    rp_id: "example.test".into(),
+                    rp_origin: "https://app.example.test".into(),
+                    challenge: challenge.clone(),
+                    authentication_state_digest,
+                    issued_at: JacsTime::parse("2026-09-04T10:00:00Z").unwrap(),
+                    expires_at: JacsTime::parse("2026-09-04T10:02:00Z").unwrap(),
+                };
+                let expected = binding.expectation();
+                let mut issuer =
+                    jacs_core::CoreAgent::ephemeral(SigningAlgorithm::Ed25519).unwrap();
+                let authority_binding = issuer
+                    .sign_message(&serde_json::to_value(binding).unwrap())
+                    .unwrap();
+                let issuer_pin = authority(&issuer, &authority_binding);
+                let assertion = json!({
+                    "id": credential_id,
+                    "rawId": credential_id,
+                    "type": "public-key",
+                    "extensions": {},
+                    "response": {
+                        "authenticatorData": encode_binary(&[0x01; 37]),
+                        "clientDataJSON": encode_binary(b"{}"),
+                        "signature": encode_binary(&[0x02; 256]),
+                        "userHandle": null
+                    }
+                });
+                let evidence = HumanApprovalEvidenceV1 {
+                    profile: HUMAN_APPROVAL_PROFILE_V1.into(),
+                    authority_binding,
+                    authentication_state,
+                    assertion,
+                };
+                let evidence_json = serde_json::to_string(&evidence).unwrap();
+                let err = verify_human_approval_v1(&evidence_json, &expected, &issuer_pin)
+                    .expect_err("RSA WebAuthn credential must be rejected during verification");
+                assert!(
+                    matches!(err, CoreError::UnsupportedAlgorithm(ref msg) if msg.contains("RSA")),
+                    "expected UnsupportedAlgorithm mentioning RSA for {state_profile}/{alg}, got {err:?}"
+                );
+
+                let bundle = HumanApprovedDocumentV1 {
+                    profile: HUMAN_APPROVED_DOCUMENT_PROFILE_V1.into(),
+                    jacs_document: document,
+                    human_approval: evidence,
+                };
+                let bundle_json = String::from_utf8(bundle.canonical_bytes().unwrap()).unwrap();
+                let compound_err = verify_human_approved_document_v1(
+                    &bundle_json,
+                    &expected,
+                    &issuer_pin,
+                    &provenance,
+                )
+                .expect_err("RSA WebAuthn credential must be rejected in compound verification");
+                assert!(
+                    matches!(compound_err, CoreError::UnsupportedAlgorithm(ref msg) if msg.contains("RSA")),
+                    "expected UnsupportedAlgorithm mentioning RSA in compound verify for {state_profile}/{alg}, got {compound_err:?}"
+                );
+            }
+        }
     }
 }

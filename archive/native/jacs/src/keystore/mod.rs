@@ -570,6 +570,12 @@ impl KeyStore for FsEncryptedStore {
             "FsEncryptedStore::rotate called"
         );
         crate::crypt::ensure_private_key_operation_allowed(&spec.algorithm, "key rotation")?;
+        if !matches!(spec.algorithm.as_str(), "ring-Ed25519" | "pq2025") {
+            return Err(JacsError::CryptoError(format!(
+                "Unsupported key rotation algorithm: '{}'. Supported algorithms are: 'ring-Ed25519', 'pq2025'.",
+                spec.algorithm
+            )));
+        }
 
         Self::validate_archive_version_component(old_version)?;
         let priv_path = self.paths.private_key_enc_path();

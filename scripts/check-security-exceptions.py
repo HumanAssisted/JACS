@@ -495,6 +495,24 @@ def main() -> int:
             "bincode",
         ):
             require_exact_parents(ROOT / "Cargo.lock", standalone_only, set())
+        # Enforce strict RSA dependency containment across every remaining lock:
+        # - Portable core, mobile bindgen, observability, wasmtimer, and object_store
+        #   must contain zero `rsa` crates.
+        # - `archive/native/Cargo.lock` may contain `rsa` ONLY through `crypto-glue`
+        #   (unconditional upstream dependency of `webauthn-rs 0.6.2`, deprecated for
+        #   upstream removal; JACS rejects RSA WebAuthn credentials at runtime).
+        require_exact_parents(ROOT / "tools/jacs-mobile-bindgen/Cargo.lock", "rsa", set())
+        require_exact_parents(
+            archive / "jacs/examples/observability/Cargo.lock", "rsa", set()
+        )
+        require_exact_parents(
+            archive / "jacs-surrealdb/vendor/wasmtimer/Cargo.lock", "rsa", set()
+        )
+        require_exact_parents(archive / "Cargo.lock", "rsa", {"crypto-glue"})
+        with (archive / "Cargo.lock").open("rb") as handle:
+            native_lock = tomllib.load(handle)
+        if {p["version"] for p in native_lock["package"] if p["name"] == "rsa"} != {"0.10.0"}:
+            raise ValueError("Native lock RSA dependency version drift (expected only 0.10.0 via crypto-glue)")
         require_exact_parents(
             archive / "jacs-surrealdb/Cargo.lock", "rsa", {"jsonwebtoken"}
         )

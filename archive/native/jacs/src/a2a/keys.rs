@@ -22,20 +22,59 @@ pub struct Jwk {
     #[serde(rename = "use")]
     pub use_: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub n: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub e: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub x: Option<String>, // ECDSA x coordinate
+    pub x: Option<String>, // ECDSA / Ed25519 x coordinate
     #[serde(skip_serializing_if = "Option::is_none")]
     pub y: Option<String>, // ECDSA y coordinate
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub crv: Option<String>, // ECDSA curve
+    pub crv: Option<String>, // ECDSA / Ed25519 curve
     #[serde(rename = "pub", skip_serializing_if = "Option::is_none")]
     pub pub_: Option<String>,
-    // Preserve restrictions/private members until algorithm-specific validation.
+    // Preserve restrictions/private/RSA members until algorithm-specific validation.
     #[serde(flatten)]
     pub additional: serde_json::Map<String, Value>,
+}
+
+/// Reject RSA key types/algorithms and any RSA or private JWK members.
+pub(crate) fn reject_rsa_or_private_jwk_members(jwk: &Jwk) -> Result<(), JacsError> {
+    if jwk.kty.trim().eq_ignore_ascii_case("RSA") || crate::crypt::is_rsa_algorithm(&jwk.alg) {
+        return Err(JacsError::CryptoError(format!(
+            "RSA JWKs (kty='{}', alg='{}') have been removed and are not supported by JACS",
+            jwk.kty, jwk.alg
+        )));
+    }
+    for forbidden in [
+        "n", "e", "d", "p", "q", "dp", "dq", "qi", "oth", "priv", "k",
+    ] {
+        if jwk.additional.contains_key(forbidden) {
+            return Err(JacsError::CryptoError(format!(
+                "JWK contains forbidden RSA or private key member '{forbidden}'"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Ensure any extra flattened JWK fields are limited to public signature
+/// verification metadata (`key_ops: ["verify"]`).
+pub(crate) fn validate_public_jwk_additional_members(jwk: &Jwk) -> Result<(), JacsError> {
+    reject_rsa_or_private_jwk_members(jwk)?;
+    for (name, value) in &jwk.additional {
+        if name == "key_ops" {
+            if value
+                .as_array()
+                .is_none_or(|ops| ops.as_slice() != [json!("verify")])
+            {
+                return Err(JacsError::CryptoError(
+                    "JWK 'key_ops' must authorize verification only ([\"verify\"])".into(),
+                ));
+            }
+        } else {
+            return Err(JacsError::CryptoError(format!(
+                "JWK contains unsupported member '{name}'"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Dual key pair for JACS and A2A
@@ -84,6 +123,8 @@ pub fn create_jwk_keys(
     };
 
     // Generate keys directly in memory without file persistence
+    crate::crypt::ensure_private_key_operation_allowed(jacs_alg, "A2A dual key generation")?;
+    crate::crypt::ensure_private_key_operation_allowed(a2a_alg, "A2A dual key generation")?;
     let (jacs_private, jacs_public) = match jacs_alg {
         "pq2025" => crate::crypt::pq2025::generate_keys()?,
         "ring-Ed25519" => crate::crypt::ringwrapper::generate_keys()?,
@@ -134,8 +175,6 @@ pub fn export_ed25519_as_jwk(public_key: &[u8], key_id: &str) -> Result<Jwk, Jac
         kid: key_id.to_string(),
         alg: "EdDSA".to_string(),
         use_: "sig".to_string(),
-        n: None,
-        e: None,
         x: Some(general_purpose::URL_SAFE_NO_PAD.encode(key_bytes)),
         y: None,
         crv: Some("Ed25519".to_string()),
@@ -154,8 +193,6 @@ pub fn export_es256_as_jwk(public_key: &[u8], key_id: &str) -> Result<Jwk, JacsE
         kid: key_id.to_string(),
         alg: "ES256".to_string(),
         use_: "sig".to_string(),
-        n: None,
-        e: None,
         x: Some(x),
         y: Some(y),
         crv: Some("P-256".to_string()),
@@ -166,6 +203,11 @@ pub fn export_es256_as_jwk(public_key: &[u8], key_id: &str) -> Result<Jwk, JacsE
 
 /// Export a public key as JWK based on algorithm
 pub fn export_as_jwk(public_key: &[u8], algorithm: &str, key_id: &str) -> Result<Jwk, JacsError> {
+    if crate::crypt::is_rsa_algorithm(algorithm) {
+        return Err(JacsError::CryptoError(format!(
+            "RSA JWK export ('{algorithm}') has been removed and is not supported by JACS"
+        )));
+    }
     match algorithm {
         "pq2025" | "ML-DSA-87" => {
             let mut jwk = jacs_core::jose::mldsa87_public_jwk(public_key)?;
@@ -201,6 +243,12 @@ pub fn mldsa87_jwk_public_key(jwk: &Jwk) -> Result<Vec<u8>, JacsError> {
 /// validates the same JWK against the native-root-signed compatibility
 /// binding.
 pub fn es256_jwk_public_pem(jwk: &Jwk) -> Result<String, JacsError> {
+    validate_public_jwk_additional_members(jwk)?;
+    if jwk.pub_.is_some() {
+        return Err(JacsError::CryptoError(
+            "ES256 A2A JWK must not contain 'pub' member".into(),
+        ));
+    }
     if jwk.kty != "EC"
         || jwk.crv.as_deref() != Some("P-256")
         || jwk.alg != "ES256"
@@ -339,6 +387,11 @@ pub fn sign_jws(
 ///
 /// `Ok(payload_bytes)` if the signature is valid, or an error if verification fails.
 pub fn verify_jws(jws: &str, public_key: &[u8], algorithm: &str) -> Result<Vec<u8>, JacsError> {
+    if crate::crypt::is_rsa_algorithm(algorithm) {
+        return Err(JacsError::CryptoError(format!(
+            "RSA JWS verification ('{algorithm}') has been removed and is not supported by JACS"
+        )));
+    }
     if matches!(algorithm, "pq2025" | "ML-DSA-87") {
         return Ok(jacs_core::jose::verify_mldsa87_jws(jws, public_key, None)?);
     }
@@ -463,8 +516,6 @@ mod tests {
             kid: "test-key".to_string(),
             alg: "EdDSA".to_string(),
             use_: "sig".to_string(),
-            n: None,
-            e: None,
             x: Some("test_x".to_string()),
             y: None,
             crv: Some("Ed25519".to_string()),
@@ -476,6 +527,53 @@ mod tests {
         assert!(jwk_set["keys"].is_array());
         assert_eq!(jwk_set["keys"][0]["use"], "sig");
         assert!(jwk_set["keys"][0].get("use_").is_none());
+        assert!(jwk_set["keys"][0].get("n").is_none());
+        assert!(jwk_set["keys"][0].get("e").is_none());
+    }
+
+    #[test]
+    fn rsa_jwk_and_jws_operations_are_rejected() {
+        for alg in [
+            "rsa", "RSA-PSS", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512",
+        ] {
+            assert!(create_jwk_keys(Some(alg), None).is_err());
+            assert!(create_jwk_keys(None, Some(alg)).is_err());
+            assert!(export_as_jwk(&[0u8; 32], alg, "kid").is_err());
+            assert!(sign_jws(b"hello", &[0u8; 32], alg, "kid").is_err());
+            assert!(verify_jws("a.b.c", &[0u8; 32], alg).is_err());
+        }
+
+        let rsa_jwk: Jwk = serde_json::from_value(json!({
+            "kty": "RSA",
+            "kid": "rsa-key",
+            "alg": "RS256",
+            "use": "sig",
+            "n": "AQAB",
+            "e": "AQAB"
+        }))
+        .unwrap();
+        assert!(es256_jwk_public_pem(&rsa_jwk).is_err());
+        assert!(mldsa87_jwk_public_key(&rsa_jwk).is_err());
+
+        let keys =
+            create_jwk_keys(Some("ring-Ed25519"), Some("ES256")).expect("generate ES256 key");
+        let kid =
+            crate::crypt::es256::rfc7638_thumbprint_p256(&keys.a2a_public_key).expect("thumbprint");
+        let valid_jwk = export_as_jwk(&keys.a2a_public_key, "ES256", &kid).expect("export JWK");
+        for (field, value) in [
+            ("n", json!("modulus")),
+            ("e", json!("AQAB")),
+            ("d", json!("private")),
+            ("p", json!("prime1")),
+            ("q", json!("prime2")),
+        ] {
+            let mut mixed = valid_jwk.clone();
+            mixed.additional.insert(field.to_string(), value);
+            assert!(
+                es256_jwk_public_pem(&mixed).is_err(),
+                "ES256 JWK with RSA/private field '{field}' must be rejected"
+            );
+        }
     }
 
     #[test]

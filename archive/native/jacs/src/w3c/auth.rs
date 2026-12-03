@@ -410,13 +410,17 @@ fn public_key_for_method(
             return Ok((jacs_core::jose::mldsa87_public_key(jwk)?, algorithm.into()));
         }
         if jwk.get("d").is_some()
+            || ["n", "e", "p", "q", "dp", "dq", "qi", "oth"]
+                .iter()
+                .any(|field| jwk.get(*field).is_some())
             || jwk.get("use").is_some_and(|value| value != "sig")
             || jwk
                 .get("key_ops")
                 .is_some_and(|value| value != &json!(["verify"]))
         {
             return Err(JacsError::CryptoError(
-                "DID Ed25519 JWK must authorize public signature verification".into(),
+                "DID Ed25519 JWK must authorize public signature verification without RSA or private members"
+                    .into(),
             ));
         }
         let x = jwk["x"]
@@ -924,5 +928,62 @@ mod tests {
             Some("https://service.example/other"),
         );
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn request_proof_rejects_rsa_did_methods_and_mixed_rsa_members() {
+        let mut agent = test_agent();
+        let mut did_document = export_did_document(
+            &agent,
+            W3cDidOptions {
+                origin: Some("https://example.com".to_string()),
+            },
+        )
+        .expect("did doc");
+        let proof = build_request_proof(
+            &mut agent,
+            W3cRequestProofParams {
+                method: "GET".to_string(),
+                url: "https://service.example/tasks".to_string(),
+                body: None,
+                nonce: Some(format!("nonce-{}", uuid::Uuid::new_v4())),
+                created: Some(now_rfc3339()),
+                origin: Some("https://example.com".to_string()),
+            },
+        )
+        .expect("proof");
+
+        for rsa_alg in ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512"] {
+            let mut rsa_did = did_document.clone();
+            rsa_did["verificationMethod"][0]["publicKeyJwk"] = json!({
+                "kty": "RSA",
+                "alg": rsa_alg,
+                "use": "sig",
+                "n": "AQAB",
+                "e": "AQAB"
+            });
+            assert!(
+                verify_request_proof_value(&agent, &proof, &rsa_did, None, 300).is_err(),
+                "RSA DID JWK ({rsa_alg}) must be rejected"
+            );
+        }
+
+        for rsa_field in ["n", "e", "p", "q"] {
+            let mut mixed = did_document.clone();
+            mixed["verificationMethod"][0]["publicKeyJwk"][rsa_field] = json!("AQAB");
+            assert!(
+                verify_request_proof_value(&agent, &proof, &mixed, None, 300).is_err(),
+                "OKP DID JWK carrying RSA field '{rsa_field}' must be rejected"
+            );
+        }
+
+        did_document["verificationMethod"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("publicKeyJwk");
+        did_document["verificationMethod"][0]["jacsSigningAlgorithm"] = json!("RSA-PSS");
+        did_document["verificationMethod"][0]["publicKeyBase64"] =
+            json!(general_purpose::STANDARD.encode([0u8; 32]));
+        assert!(verify_request_proof_value(&agent, &proof, &did_document, None, 300).is_err());
     }
 }

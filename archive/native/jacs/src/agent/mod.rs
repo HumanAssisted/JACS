@@ -2534,6 +2534,7 @@ impl Agent {
         public_key: Vec<u8>,
         key_algorithm: &str,
     ) -> Result<(), JacsError> {
+        crate::crypt::ensure_private_key_operation_allowed(key_algorithm, "key loading")?;
         let resolved_pw = crate::crypt::aes_encrypt::resolve_private_key_password(
             self.password(),
             self.id.as_deref(),

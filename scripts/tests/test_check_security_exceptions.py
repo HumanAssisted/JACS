@@ -474,6 +474,34 @@ dependencies = ["vulnerable"]
                 today=dt.date(2026, 1, 2),
             )
 
+    def test_rsa_crate_is_contained_to_reviewed_external_parents_only(self) -> None:
+        self.assertEqual(
+            security_exceptions.lock_parents(security_exceptions.ROOT / "Cargo.lock", "rsa"),
+            set(),
+        )
+        self.assertEqual(
+            security_exceptions.lock_parents(
+                security_exceptions.ROOT / "tools/jacs-mobile-bindgen/Cargo.lock", "rsa"
+            ),
+            set(),
+        )
+        self.assertEqual(
+            security_exceptions.lock_parents(ROOT / "Cargo.lock", "rsa"),
+            {"crypto-glue"},
+        )
+        self.assertEqual(
+            security_exceptions.lock_parents(
+                ROOT / "jacs/examples/observability/Cargo.lock", "rsa"
+            ),
+            set(),
+        )
+        self.assertEqual(
+            security_exceptions.lock_parents(
+                ROOT / "jacs-surrealdb/vendor/wasmtimer/Cargo.lock", "rsa"
+            ),
+            set(),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

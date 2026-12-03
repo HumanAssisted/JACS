@@ -351,7 +351,7 @@ class CratesReleaseGateTests(unittest.TestCase):
                   if line.strip().startswith("cargo audit --file target/crate-release/source/Cargo.lock")]
         self.assertEqual(len(audits), 1)
         waiver = "--ignore RUSTSEC-2023-0071"
-        # The RSA path exists only in SurrealDB's lock; a held crate's lock is not in the candidate.
+        # The waived rsa 0.9.10 path exists only in SurrealDB's lock; a held crate's lock is not in the candidate.
         self.assertEqual(waiver in audits[0], "jacs-surrealdb" in RELEASE_CRATES)
         self.assertNotIn("--ignore", audits[0].replace(waiver, ""))
 
