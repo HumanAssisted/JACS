@@ -12,7 +12,7 @@ use std::{fs, path::Path};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let fixtures = Path::new("tests/fixtures/keys");
     for (name, password) in [
-        ("agent-one.private.pem.enc", "secretpassord"),
+        ("agent-ed25519.private.pem.enc", "secretpassord"),
         ("jacs.private.pq.pem.enc", "testpassword"),
         ("test-ring-Ed25519-private.pem.enc", "testpassword"),
     ] {

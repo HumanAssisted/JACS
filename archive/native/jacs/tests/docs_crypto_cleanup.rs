@@ -6,10 +6,14 @@ const FORBIDDEN_DOC_PATTERNS: &[&str] = &["RSA-PSS", "rsa-pss", "RS256"];
 #[test]
 fn jacsbook_docs_do_not_advertise_rsa() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let roots = [
+    let mut roots = vec![
         manifest_dir.join("docs/jacsbook/src"),
         manifest_dir.join("docs/jacsbook/book"),
     ];
+    let repo_book_src = manifest_dir.join("../../../docs/book/src");
+    if repo_book_src.exists() {
+        roots.push(repo_book_src);
+    }
 
     let mut failures = Vec::new();
     for root in roots {

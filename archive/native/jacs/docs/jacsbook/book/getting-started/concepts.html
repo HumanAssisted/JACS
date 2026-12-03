@@ -226,7 +226,11 @@
   "jacsAgreementHash": "hash-of-agreement-content"
 }
 </code></pre>
-<p>An agreement is complete when the required signatures and quorum rules are satisfied.</p>
+<p>This legacy sidecar permits signature inspection only: its participant list,
+roles, question, context and quorum are unauthenticated. A claimed completion
+status is not consent-policy acceptance. New portable consent uses Agreement
+v3; native Agreement v2 inspection likewise keeps <code>policyAccepted=false</code>.
+See the <a href="multi-agent-agreement.html">agreement guide</a> for the version boundaries.</p>
 <h2 id="verification"><a class="header" href="#verification">Verification</a></h2>
 <p>When consuming signed documents, verify in one of two ways:</p>
 <ul>

@@ -186,7 +186,7 @@
 </ul>
 <p>Capabilities for A2A interoperability live in A2A Agent Cards. The JACS agent document stays focused on identity and signing metadata.</p>
 <h2 id="creating-your-first-agent"><a class="header" href="#creating-your-first-agent">Creating Your First Agent</a></h2>
-<pre><code class="language-bash">jacs init
+<pre><code class="language-bash">jacs-compat init
 </code></pre>
 <p>This creates:</p>
 <ul>
@@ -195,8 +195,8 @@
 <li>Initial agent document</li>
 </ul>
 <h2 id="manual-creation"><a class="header" href="#manual-creation">Manual Creation</a></h2>
-<pre><code class="language-bash">jacs config create
-jacs agent create --create-keys true
+<pre><code class="language-bash">jacs-compat config create
+jacs-compat agent create --create-keys true
 </code></pre>
 <h2 id="custom-agent-definition"><a class="header" href="#custom-agent-definition">Custom Agent Definition</a></h2>
 <p>Create an agent definition file:</p>
@@ -209,7 +209,7 @@ jacs agent create --create-keys true
 }
 </code></pre>
 <p>Then create the agent:</p>
-<pre><code class="language-bash">jacs agent create --create-keys true -f my-agent.json
+<pre><code class="language-bash">jacs-compat agent create --create-keys true -f my-agent.json
 </code></pre>
 <h2 id="agent-types"><a class="header" href="#agent-types">Agent Types</a></h2>
 <div class="table-wrapper"><table><thead><tr><th>Type</th><th>Description</th></tr></thead><tbody>
@@ -237,10 +237,10 @@ let info = agent.ecosystem_key_info()?; // typed KeyNotFound when absent</code><
 ES256 private key uses the same AES-256-GCM + Argon2id envelope and 0600
 permissions as the native root.</p>
 <h2 id="verifying-agents"><a class="header" href="#verifying-agents">Verifying Agents</a></h2>
-<pre><code class="language-bash">jacs agent verify
-jacs agent verify -a ./path/to/agent.json
-jacs agent verify --require-dns
-jacs agent verify --require-strict-dns
+<pre><code class="language-bash">jacs-compat agent verify
+jacs-compat agent verify -a ./path/to/agent.json
+jacs-compat agent verify --require-dns
+jacs-compat agent verify --require-strict-dns
 </code></pre>
 <h2 id="http-protocol-helpers"><a class="header" href="#http-protocol-helpers">HTTP protocol helpers</a></h2>
 <p><code>SimpleAgent</code> signs request context and complete response envelopes without

@@ -195,7 +195,7 @@ async function main() {
     console.log('8. Generating .well-known documents...');
     
     // Mock JWS signature and public key
-    const mockJwsSignature = 'eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJhZ2VudENhcmQiOiJ0cnVlIn0.signature';
+    const mockJwsSignature = 'eyJhbGciOiJNTC1EU0EtODciLCJ0eXAiOiJKT1NFIn0.eyJhZ2VudENhcmQiOiJ0cnVlIn0.signature';
     const mockPublicKeyB64 = Buffer.from('mock-public-key').toString('base64');
     
     // Mock hashPublicKey

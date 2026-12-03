@@ -177,20 +177,20 @@
                         <h1 id="cli-command-reference"><a class="header" href="#cli-command-reference">CLI Command Reference</a></h1>
 <p>This page provides a comprehensive reference for all JACS command-line interface commands. For a workflow-oriented tutorial, see <a href="../rust/cli.html">CLI Tutorial</a>. For practical scripting examples, see <a href="../examples/cli.html">CLI Examples</a>.</p>
 <h2 id="global-commands"><a class="header" href="#global-commands">Global Commands</a></h2>
-<h3 id="jacs-version"><a class="header" href="#jacs-version"><code>jacs version</code></a></h3>
+<h3 id="jacs-compat---version"><a class="header" href="#jacs-compat---version"><code>jacs-compat --version</code></a></h3>
 <p>Prints version and build information for the JACS installation.</p>
-<pre><code class="language-bash">jacs version
+<pre><code class="language-bash">jacs-compat --version
 </code></pre>
-<h3 id="jacs-quickstart"><a class="header" href="#jacs-quickstart"><code>jacs quickstart</code></a></h3>
+<h3 id="jacs-compat-quickstart"><a class="header" href="#jacs-compat-quickstart"><code>jacs-compat quickstart</code></a></h3>
 <p>Create a persistent agent with keys on disk and optionally sign data -- no manual setup needed. If <code>./jacs.config.json</code> already exists, loads it; otherwise creates a new agent. Agent, keys, and config are saved to <code>./jacs_data</code>, <code>./jacs_keys</code>, and <code>./jacs.config.json</code>. Password is required: set <code>JACS_PRIVATE_KEY_PASSWORD</code> (recommended) or <code>JACS_PASSWORD_FILE</code> (CLI file bootstrap). Set exactly one explicit source; if both are set, CLI exits with an error. This is the fastest way to start using JACS.</p>
 <pre><code class="language-bash"># Print agent info (ID, algorithm)
-jacs quickstart --name my-agent --domain my-agent.example.com
+jacs-compat quickstart --name my-agent --domain my-agent.example.com
 
 # Sign JSON from stdin
-echo '{"action":"approve"}' | jacs quickstart --name my-agent --domain my-agent.example.com --sign
+echo '{"action":"approve"}' | jacs-compat quickstart --name my-agent --domain my-agent.example.com --sign
 
 # Sign a file
-jacs quickstart --name my-agent --domain my-agent.example.com --sign --file mydata.json
+jacs-compat quickstart --name my-agent --domain my-agent.example.com --sign --file mydata.json
 </code></pre>
 <p><strong>Options:</strong></p>
 <ul>
@@ -200,19 +200,19 @@ jacs quickstart --name my-agent --domain my-agent.example.com --sign --file myda
 <li><code>--sign</code> - Sign input (from stdin or <code>--file</code>) instead of printing info</li>
 <li><code>--file &lt;path&gt;</code> - Read JSON input from file instead of stdin (requires <code>--sign</code>)</li>
 </ul>
-<h3 id="jacs-verify"><a class="header" href="#jacs-verify"><code>jacs verify</code></a></h3>
+<h3 id="jacs-compat-verify"><a class="header" href="#jacs-compat-verify"><code>jacs-compat verify</code></a></h3>
 <p>Verify a signed JACS document. No agent or config file required -- the CLI creates an ephemeral verifier if needed.</p>
 <pre><code class="language-bash"># Verify a local file
-jacs verify signed-document.json
+jacs-compat verify signed-document.json
 
 # JSON output (for scripting)
-jacs verify signed-document.json --json
+jacs-compat verify signed-document.json --json
 
 # Verify a remote document
-jacs verify --remote https://example.com/signed-doc.json
+jacs-compat verify --remote https://example.com/signed-doc.json
 
 # Specify a directory of public keys
-jacs verify signed-document.json --key-dir ./trusted-keys/
+jacs-compat verify signed-document.json --key-dir ./trusted-keys/
 </code></pre>
 <p><strong>Options:</strong></p>
 <ul>
@@ -236,97 +236,93 @@ Signed at: 2026-02-10T12:00:00Z
 </code></pre>
 <p>If <code>./jacs.config.json</code> and agent keys exist in the current directory, the CLI uses them automatically. Otherwise it creates a temporary ephemeral verifier internally.</p>
 <p>See the <a href="../getting-started/verification.html">Verification Guide</a> for Python, Node.js, and DNS verification workflows.</p>
-<h3 id="jacs-keychain"><a class="header" href="#jacs-keychain"><code>jacs keychain</code></a></h3>
+<h3 id="jacs-compat-keychain"><a class="header" href="#jacs-compat-keychain"><code>jacs-compat keychain</code></a></h3>
 <p>Manage private key passwords in the OS keychain (macOS Keychain or Linux Secret Service via D-Bus). This allows JACS to retrieve your private key password without environment variables or password files.</p>
 <blockquote>
-<p>Requires the <code>keychain</code> feature (enabled by default in <code>jacs-cli</code>).
+<p>Requires the <code>keychain</code> feature (enabled by default in <code>jacs-cli-compat</code>).
 Set <code>JACS_KEYCHAIN_BACKEND=disabled</code> to skip keychain lookups in CI/headless environments.</p>
 </blockquote>
 <p>Every keychain command requires <code>--agent-id</code> so that each agent's password is stored separately. This prevents collisions when multiple agents coexist on the same machine.</p>
 <pre><code class="language-bash"># Store a password interactively (prompts for input)
-jacs keychain set --agent-id &lt;AGENT_UUID&gt;
-
-# Store a password non-interactively (for scripting)
-jacs keychain set --agent-id &lt;AGENT_UUID&gt; --password "YourStr0ng!Pass#Here"
+jacs-compat keychain set --agent-id &lt;AGENT_UUID&gt;
 
 # Retrieve the stored password (prints to stdout, for piping)
-export JACS_PRIVATE_KEY_PASSWORD=$(jacs keychain get --agent-id &lt;AGENT_UUID&gt;)
+export JACS_PRIVATE_KEY_PASSWORD=$(jacs-compat keychain get --agent-id &lt;AGENT_UUID&gt;)
 
 # Remove the stored password
-jacs keychain delete --agent-id &lt;AGENT_UUID&gt;
+jacs-compat keychain delete --agent-id &lt;AGENT_UUID&gt;
 
 # Check keychain availability and whether a password is stored
-jacs keychain status --agent-id &lt;AGENT_UUID&gt;
+jacs-compat keychain status --agent-id &lt;AGENT_UUID&gt;
 </code></pre>
 <div class="table-wrapper"><table><thead><tr><th>Subcommand</th><th>Description</th></tr></thead><tbody>
-<tr><td><code>jacs keychain set --agent-id &lt;ID&gt;</code></td><td>Store a password for an agent (prompts interactively)</td></tr>
-<tr><td><code>jacs keychain set --agent-id &lt;ID&gt; --password &lt;pw&gt;</code></td><td>Store a specific password (for scripting)</td></tr>
-<tr><td><code>jacs keychain get --agent-id &lt;ID&gt;</code></td><td>Print stored password to stdout</td></tr>
-<tr><td><code>jacs keychain delete --agent-id &lt;ID&gt;</code></td><td>Remove stored password from OS keychain</td></tr>
-<tr><td><code>jacs keychain status --agent-id &lt;ID&gt;</code></td><td>Check keychain availability and storage state</td></tr>
+<tr><td><code>jacs-compat keychain set --agent-id &lt;ID&gt;</code></td><td>Store a password for an agent (prompts interactively)</td></tr>
+<tr><td><code>jacs-compat keychain get --agent-id &lt;ID&gt;</code></td><td>Print stored password to stdout</td></tr>
+<tr><td><code>jacs-compat keychain delete --agent-id &lt;ID&gt;</code></td><td>Remove stored password from OS keychain</td></tr>
+<tr><td><code>jacs-compat keychain status --agent-id &lt;ID&gt;</code></td><td>Check keychain availability and storage state</td></tr>
 </tbody></table>
 </div>
-<p><strong>Output conventions:</strong> Human-friendly messages go to stderr; machine-friendly data goes to stdout. This means <code>jacs keychain get</code> output can be safely piped or captured in a variable.</p>
+<p><strong>Output conventions:</strong> Human-friendly messages go to stderr; machine-friendly data goes to stdout. This means <code>jacs-compat keychain get</code> output can be safely piped or captured in a variable.</p>
 <p><strong>Password resolution order:</strong> When JACS needs the private key password, it checks sources in this order:</p>
 <ol>
 <li><code>JACS_PRIVATE_KEY_PASSWORD</code> environment variable (highest priority)</li>
 <li><code>JACS_PASSWORD_FILE</code> / legacy <code>.jacs_password</code> file</li>
 <li>OS keychain keyed by agent ID (if <code>keychain</code> feature is enabled and not disabled)</li>
 </ol>
-<h3 id="jacs-init"><a class="header" href="#jacs-init"><code>jacs init</code></a></h3>
+<h3 id="jacs-compat-init"><a class="header" href="#jacs-compat-init"><code>jacs-compat init</code></a></h3>
 <p>Initialize JACS by creating both configuration and agent (with cryptographic keys). Use this for persistent agent setup. New agents get the selected native root (<code>pq2025</code> by default) plus an ES256 ecosystem compatibility key; pass <code>--no-compat-key</code> to skip the compatibility key (minimal/air-gapped agents).</p>
-<pre><code class="language-bash">jacs init
-jacs init --no-compat-key
+<pre><code class="language-bash">jacs-compat init
+jacs-compat init --no-compat-key
 </code></pre>
-<h3 id="jacs-help"><a class="header" href="#jacs-help"><code>jacs help</code></a></h3>
+<h3 id="jacs-compat---help"><a class="header" href="#jacs-compat---help"><code>jacs-compat --help</code></a></h3>
 <p>Print help information for JACS commands.</p>
-<pre><code class="language-bash">jacs help [COMMAND]
+<pre><code class="language-bash">jacs-compat [COMMAND] --help
 </code></pre>
 <h2 id="configuration-commands"><a class="header" href="#configuration-commands">Configuration Commands</a></h2>
-<h3 id="jacs-config"><a class="header" href="#jacs-config"><code>jacs config</code></a></h3>
+<h3 id="jacs-compat-config"><a class="header" href="#jacs-compat-config"><code>jacs-compat config</code></a></h3>
 <p>Work with JACS configuration settings.</p>
-<pre><code class="language-bash">jacs config [SUBCOMMAND]
+<pre><code class="language-bash">jacs-compat config [SUBCOMMAND]
 </code></pre>
 <p><em>Note: Specific subcommands for config are not detailed in the current help output.</em></p>
 <h2 id="agent-commands"><a class="header" href="#agent-commands">Agent Commands</a></h2>
-<h3 id="jacs-agent"><a class="header" href="#jacs-agent"><code>jacs agent</code></a></h3>
+<h3 id="jacs-compat-agent"><a class="header" href="#jacs-compat-agent"><code>jacs-compat agent</code></a></h3>
 <p>Work with JACS agents - the cryptographic identities that sign and verify documents.</p>
-<pre><code class="language-bash">jacs agent [SUBCOMMAND]
+<pre><code class="language-bash">jacs-compat agent [SUBCOMMAND]
 </code></pre>
-<h3 id="jacs-agent-add-compat-key"><a class="header" href="#jacs-agent-add-compat-key"><code>jacs agent add-compat-key</code></a></h3>
+<h3 id="jacs-compat-agent-add-compat-key"><a class="header" href="#jacs-compat-agent-add-compat-key"><code>jacs-compat agent add-compat-key</code></a></h3>
 <p>Add the ES256 <code>ecosystem_signing</code> compatibility key to an existing agent (explicit migration — loading never creates key material). New agents mint this key at creation unless <code>--no-compat-key</code> was used. Errors if the key already exists.</p>
-<pre><code class="language-bash">jacs agent add-compat-key [--config ./jacs.config.json]
+<pre><code class="language-bash">jacs-compat agent add-compat-key [--config ./jacs.config.json]
 </code></pre>
-<h3 id="jacs-agent-issue-compat-binding"><a class="header" href="#jacs-agent-issue-compat-binding"><code>jacs agent issue-compat-binding</code></a></h3>
+<h3 id="jacs-compat-agent-issue-compat-binding"><a class="header" href="#jacs-compat-agent-issue-compat-binding"><code>jacs-compat agent issue-compat-binding</code></a></h3>
 <p>Issue (or re-issue) the native-root-signed compatibility key binding. Content scopes (<code>ap2-mandate</code>, <code>agreement-vc</code>) are never auto-issued — grant them here explicitly. This is also the re-issue path after <code>agent rotate-keys</code> (a binding signed by a previous root no longer authorizes exports). The same grant is available from language bindings as <code>issue_compat_binding_json(scopes_json, expires_at)</code> (scopes as a JSON array, e.g. <code>["jwks","did","ap2-mandate"]</code>), so Python/Node/Go callers can enable content exports without shelling out to the CLI.</p>
 <pre><code class="language-bash"># default: identity scopes only (jwks,did,a2a-agent-card,w3c-agent-identity)
-jacs agent issue-compat-binding
+jacs-compat agent issue-compat-binding
 
 # grant a content scope explicitly
-jacs agent issue-compat-binding --scopes jwks,did,a2a-agent-card,w3c-agent-identity,ap2-mandate
+jacs-compat agent issue-compat-binding --scopes jwks,did,a2a-agent-card,w3c-agent-identity,ap2-mandate
 
 # optional expiry (RFC 3339)
-jacs agent issue-compat-binding --expires-at 2027-01-01T00:00:00Z
+jacs-compat agent issue-compat-binding --expires-at 2027-01-01T00:00:00Z
 </code></pre>
 <h2 id="agreement-vc-export"><a class="header" href="#agreement-vc-export">Agreement VC Export</a></h2>
-<h3 id="jacs-agreement-v2-export-vc"><a class="header" href="#jacs-agreement-v2-export-vc"><code>jacs agreement-v2 export-vc</code></a></h3>
+<h3 id="jacs-compat-agreement-v2-export-vc"><a class="header" href="#jacs-compat-agreement-v2-export-vc"><code>jacs-compat agreement-v2 export-vc</code></a></h3>
 <p>Export an Agreement-v2 document as a W3C Verifiable Credential with an <code>ecdsa-jcs-2019</code> Data Integrity proof (W3C vc-di-ecdsa, Multikey verification method). Requires the <code>agreement-vc</code> binding scope. The native agreement is unchanged; incoming VC verification is out of scope.</p>
-<pre><code class="language-bash">jacs agreement-v2 export-vc --agreement agreement.json   # file path
-cat agreement.json | jacs agreement-v2 export-vc --agreement -  # stdin
+<pre><code class="language-bash">jacs-compat agreement-v2 export-vc --agreement agreement.json   # file path
+cat agreement.json | jacs-compat agreement-v2 export-vc --agreement -  # stdin
 </code></pre>
 <h2 id="ap2-commands"><a class="header" href="#ap2-commands">AP2 Commands</a></h2>
-<h3 id="jacs-ap2-export-mandate"><a class="header" href="#jacs-ap2-export-mandate"><code>jacs ap2 export-mandate</code></a></h3>
+<h3 id="jacs-compat-ap2-export-mandate"><a class="header" href="#jacs-compat-ap2-export-mandate"><code>jacs-compat ap2 export-mandate</code></a></h3>
 <p>Export the AP2 merchant-authorization mandate for a UCP checkout as a detached ES256 JWS (UCP AP2-Mandates extension, rev 2026-01-23). Requires the <code>ap2-mandate</code> binding scope. Input is validated against the named ap2-mandate schema; user-side AP2 Checkout Mandates (SD-JWT-VC) are out of scope. See <a href="../integrations/ap2.html">AP2 Mandate Export</a>.</p>
-<pre><code class="language-bash">jacs ap2 export-mandate --input checkout.json          # file path
-jacs ap2 export-mandate --input '{"id":"c1", ... }'    # inline JSON
-cat checkout.json | jacs ap2 export-mandate --input -  # stdin
+<pre><code class="language-bash">jacs-compat ap2 export-mandate --input checkout.json          # file path
+jacs-compat ap2 export-mandate --input '{"id":"c1", ... }'    # inline JSON
+cat checkout.json | jacs-compat ap2 export-mandate --input -  # stdin
 </code></pre>
 <h2 id="document-commands"><a class="header" href="#document-commands">Document Commands</a></h2>
-<p>The <code>jacs document</code> command provides comprehensive document management capabilities.</p>
-<h3 id="jacs-document-create"><a class="header" href="#jacs-document-create"><code>jacs document create</code></a></h3>
+<p>The <code>jacs-compat document</code> command provides comprehensive document management capabilities.</p>
+<h3 id="jacs-compat-document-create"><a class="header" href="#jacs-compat-document-create"><code>jacs-compat document create</code></a></h3>
 <p>Create a new JACS document, either by embedding or parsing a document with optional file attachments.</p>
 <p><strong>Usage:</strong></p>
-<pre><code class="language-bash">jacs document create [OPTIONS]
+<pre><code class="language-bash">jacs-compat document create [OPTIONS]
 </code></pre>
 <p><strong>Options:</strong></p>
 <ul>
@@ -344,28 +340,28 @@ cat checkout.json | jacs ap2 export-mandate --input -  # stdin
 </ul>
 <p><strong>Examples:</strong></p>
 <pre><code class="language-bash"># Create document from JSON file
-jacs document create -f my-document.json
+jacs-compat document create -f my-document.json
 # Prints: Saved signed document: &lt;actual path&gt;
 
 # Create document with embedded attachment
-jacs document create -f document.json --attach ./image.jpg --embed true
+jacs-compat document create -f document.json --attach ./image.jpg --embed true
 
 # Create document with referenced attachment
-jacs document create -f document.json --attach ./data.csv --embed false
+jacs-compat document create -f document.json --attach ./data.csv --embed false
 
 # Create from directory of JSON files
-jacs document create -d ./documents/
+jacs-compat document create -d ./documents/
 
 # Create with custom schema validation
-jacs document create -f document.json -s custom-schema.json
+jacs-compat document create -f document.json -s custom-schema.json
 
 # Print to stdout instead of saving
-jacs document create -f document.json --no-save
+jacs-compat document create -f document.json --no-save
 </code></pre>
-<h3 id="jacs-document-update"><a class="header" href="#jacs-document-update"><code>jacs document update</code></a></h3>
+<h3 id="jacs-compat-document-update"><a class="header" href="#jacs-compat-document-update"><code>jacs-compat document update</code></a></h3>
 <p>Create a new version of an existing document. Requires both the original JACS file and the modified JACS metadata.</p>
 <p><strong>Usage:</strong></p>
-<pre><code class="language-bash">jacs document update [OPTIONS]
+<pre><code class="language-bash">jacs-compat document update [OPTIONS]
 </code></pre>
 <p><strong>Options:</strong></p>
 <ul>
@@ -382,15 +378,15 @@ jacs document create -f document.json --no-save
 </ul>
 <p><strong>Example:</strong></p>
 <pre><code class="language-bash"># Update document with new version
-jacs document update -f original.json -n modified.json -o updated.json
+jacs-compat document update -f original.json -n modified.json -o updated.json
 
 # Update and add new attachments
-jacs document update -f original.json -n modified.json --attach ./new-file.pdf --embed false
+jacs-compat document update -f original.json -n modified.json --attach ./new-file.pdf --embed false
 </code></pre>
-<h3 id="jacs-document-verify"><a class="header" href="#jacs-document-verify"><code>jacs document verify</code></a></h3>
+<h3 id="jacs-compat-document-verify"><a class="header" href="#jacs-compat-document-verify"><code>jacs-compat document verify</code></a></h3>
 <p>Verify a document's hash, signatures, and schema compliance.</p>
 <p><strong>Usage:</strong></p>
-<pre><code class="language-bash">jacs document verify [OPTIONS]
+<pre><code class="language-bash">jacs-compat document verify [OPTIONS]
 </code></pre>
 <p><strong>Options:</strong></p>
 <ul>
@@ -403,13 +399,13 @@ jacs document update -f original.json -n modified.json --attach ./new-file.pdf -
 </ul>
 <p><strong>Examples:</strong></p>
 <pre><code class="language-bash"># Verify single document
-jacs document verify -f signed-document.json
+jacs-compat document verify -f signed-document.json
 
 # Verify all documents in directory
-jacs document verify -d ./documents/
+jacs-compat document verify -d ./documents/
 
 # Verify with custom schema
-jacs document verify -f document.json -s custom-schema.json
+jacs-compat document verify -f document.json -s custom-schema.json
 </code></pre>
 <p><strong>Verification Process:</strong></p>
 <ol>
@@ -418,10 +414,10 @@ jacs document verify -f document.json -s custom-schema.json
 <li><strong>Schema validation</strong> - Ensures document structure compliance</li>
 <li><strong>File integrity</strong> - Checks SHA256 checksums of attached files</li>
 </ol>
-<h3 id="jacs-document-extract"><a class="header" href="#jacs-document-extract"><code>jacs document extract</code></a></h3>
+<h3 id="jacs-compat-document-extract"><a class="header" href="#jacs-compat-document-extract"><code>jacs-compat document extract</code></a></h3>
 <p>Extract embedded file contents from documents back to the filesystem.</p>
 <p><strong>Usage:</strong></p>
-<pre><code class="language-bash">jacs document extract [OPTIONS]
+<pre><code class="language-bash">jacs-compat document extract [OPTIONS]
 </code></pre>
 <p><strong>Options:</strong></p>
 <ul>
@@ -433,10 +429,10 @@ jacs document verify -f document.json -s custom-schema.json
 </ul>
 <p><strong>Examples:</strong></p>
 <pre><code class="language-bash"># Extract embedded files from single document
-jacs document extract -f document-with-embedded-files.json
+jacs-compat document extract -f document-with-embedded-files.json
 
-# Extract from all documents in directory  
-jacs document extract -d ./documents/
+# Extract from all documents in directory
+jacs-compat document extract -d ./documents/
 </code></pre>
 <p><strong>Extract Process:</strong></p>
 <ol>
@@ -446,53 +442,58 @@ jacs document extract -d ./documents/
 <li>Creates backup of existing files (with timestamp)</li>
 </ol>
 <h3 id="agreement-commands"><a class="header" href="#agreement-commands">Agreement Commands</a></h3>
-<p>JACS provides specialized commands for managing multi-agent agreements. Prefer <code>jacs agreement-v2</code> for new standalone consent workflows. The <code>jacs document *-agreement</code> commands below are legacy sidecar commands for simple approval of an existing signed document.</p>
-<h4 id="jacs-document-check-agreement"><a class="header" href="#jacs-document-check-agreement"><code>jacs document check-agreement</code></a></h4>
+<p>The <code>jacs-compat agreement-v2</code> commands inspect native compatibility agreement
+documents; mathematical validity is separate from application policy acceptance.
+The <code>jacs-compat document *-agreement</code> commands below inspect legacy sidecar
+signatures without authenticating their participant or quorum policy. New
+portable consent uses
+<a href="https://docs.rs/jacs-core/latest/jacs_core/agreements/v3/index.html">Agreement v3</a>.</p>
+<h4 id="jacs-compat-document-check-agreement"><a class="header" href="#jacs-compat-document-check-agreement"><code>jacs-compat document check-agreement</code></a></h4>
 <p>Given a document, provide a list of agents that should sign the document.</p>
 <p><strong>Usage:</strong></p>
-<pre><code class="language-bash">jacs document check-agreement [OPTIONS]
+<pre><code class="language-bash">jacs-compat document check-agreement [OPTIONS]
 </code></pre>
-<h4 id="jacs-document-create-agreement"><a class="header" href="#jacs-document-create-agreement"><code>jacs document create-agreement</code></a></h4>
+<h4 id="jacs-compat-document-create-agreement"><a class="header" href="#jacs-compat-document-create-agreement"><code>jacs-compat document create-agreement</code></a></h4>
 <p>Create an agreement structure for a document that requires multiple agent signatures.</p>
 <p><strong>Usage:</strong></p>
-<pre><code class="language-bash">jacs document create-agreement [OPTIONS]
+<pre><code class="language-bash">jacs-compat document create-agreement [OPTIONS]
 </code></pre>
-<h4 id="jacs-document-sign-agreement"><a class="header" href="#jacs-document-sign-agreement"><code>jacs document sign-agreement</code></a></h4>
+<h4 id="jacs-compat-document-sign-agreement"><a class="header" href="#jacs-compat-document-sign-agreement"><code>jacs-compat document sign-agreement</code></a></h4>
 <p>Sign the agreement section of a document with the current agent's cryptographic signature.</p>
 <p><strong>Usage:</strong></p>
-<pre><code class="language-bash">jacs document sign-agreement [OPTIONS]
+<pre><code class="language-bash">jacs-compat document sign-agreement [OPTIONS]
 </code></pre>
-<h3 id="jacs-agreement-v2"><a class="header" href="#jacs-agreement-v2"><code>jacs agreement-v2</code></a></h3>
-<p>Standalone agreement v2 documents are the recommended consent workflow. Each is a self-contained, cryptographically signed <code>jacsType: "agreement"</code> artifact — terms, parties, signature policy (quorum, required roles), an optional transcript, links, controllers, and owners — with its own content hash and version chain. Running <code>jacs agreement-v2</code> with no subcommand prints help and exits non-zero.</p>
+<h3 id="jacs-compat-agreement-v2"><a class="header" href="#jacs-compat-agreement-v2"><code>jacs-compat agreement-v2</code></a></h3>
+<p>Standalone Agreement v2 documents provide compatibility inspection, not consent-policy acceptance. Each is a self-contained, cryptographically signed <code>jacsType: "agreement"</code> artifact — terms, parties, signature policy (quorum, required roles), an optional transcript, links, controllers, and owners — with its own content hash and version chain. Running <code>jacs-compat agreement-v2</code> with no subcommand prints help and exits non-zero.</p>
 <p>Typical order: <strong>create → sign → verify</strong>. Use <code>apply</code> to evolve an agreement via a typed mutation; use the branch commands when two agents diverge from the same prior version.</p>
-<h4 id="jacs-agreement-v2-create"><a class="header" href="#jacs-agreement-v2-create"><code>jacs agreement-v2 create</code></a></h4>
+<h4 id="jacs-compat-agreement-v2-create"><a class="header" href="#jacs-compat-agreement-v2-create"><code>jacs-compat agreement-v2 create</code></a></h4>
 <p>Create a standalone agreement v2 document from a <code>CreateAgreementV2</code> JSON input.</p>
-<pre><code class="language-bash">jacs agreement-v2 create --input &lt;CreateAgreementV2 JSON | path | -&gt;
+<pre><code class="language-bash">jacs-compat agreement-v2 create --input &lt;CreateAgreementV2 JSON | path | -&gt;
 </code></pre>
-<h4 id="jacs-agreement-v2-sign"><a class="header" href="#jacs-agreement-v2-sign"><code>jacs agreement-v2 sign</code></a></h4>
+<h4 id="jacs-compat-agreement-v2-sign"><a class="header" href="#jacs-compat-agreement-v2-sign"><code>jacs-compat agreement-v2 sign</code></a></h4>
 <p>Add this agent's signature as a <code>signer</code>, <code>witness</code>, or <code>notary</code>.</p>
-<pre><code class="language-bash">jacs agreement-v2 sign --agreement &lt;JSON | path | -&gt; [--role signer|witness|notary]
+<pre><code class="language-bash">jacs-compat agreement-v2 sign --agreement &lt;JSON | path | -&gt; [--role signer|witness|notary]
 </code></pre>
 <p><code>--role</code> defaults to <code>signer</code>.</p>
-<h4 id="jacs-agreement-v2-verify"><a class="header" href="#jacs-agreement-v2-verify"><code>jacs agreement-v2 verify</code></a></h4>
+<h4 id="jacs-compat-agreement-v2-verify"><a class="header" href="#jacs-compat-agreement-v2-verify"><code>jacs-compat agreement-v2 verify</code></a></h4>
 <p>Recompute the agreement and transcript hashes and re-check quorum, roles, status, and every signature. Exits non-zero when the agreement is invalid.</p>
-<pre><code class="language-bash">jacs agreement-v2 verify --agreement &lt;JSON | path | -&gt;
+<pre><code class="language-bash">jacs-compat agreement-v2 verify --agreement &lt;JSON | path | -&gt;
 </code></pre>
-<h4 id="jacs-agreement-v2-apply"><a class="header" href="#jacs-agreement-v2-apply"><code>jacs agreement-v2 apply</code></a></h4>
+<h4 id="jacs-compat-agreement-v2-apply"><a class="header" href="#jacs-compat-agreement-v2-apply"><code>jacs-compat agreement-v2 apply</code></a></h4>
 <p>Apply a typed mutation (<code>appendTranscript</code>, <code>updateTerms</code>, <code>setStatus</code>, <code>addLink</code>, <code>setParties</code>, <code>setPolicy</code>, <code>setOwners</code>) and emit a successor version. Mutation fields are camelCase.</p>
-<pre><code class="language-bash">jacs agreement-v2 apply --agreement &lt;JSON | path | -&gt; --mutation &lt;mutation JSON | path&gt;
+<pre><code class="language-bash">jacs-compat agreement-v2 apply --agreement &lt;JSON | path | -&gt; --mutation &lt;mutation JSON | path&gt;
 </code></pre>
-<h4 id="jacs-agreement-v2-detect-conflict"><a class="header" href="#jacs-agreement-v2-detect-conflict"><code>jacs agreement-v2 detect-conflict</code></a></h4>
+<h4 id="jacs-compat-agreement-v2-detect-conflict"><a class="header" href="#jacs-compat-agreement-v2-detect-conflict"><code>jacs-compat agreement-v2 detect-conflict</code></a></h4>
 <p>Report whether two successor versions of <code>--base</code> are transcript-only (auto-mergeable) or conflict on consent-scope fields.</p>
-<pre><code class="language-bash">jacs agreement-v2 detect-conflict --base &lt;common ancestor&gt; --left &lt;branch&gt; --right &lt;branch&gt;
+<pre><code class="language-bash">jacs-compat agreement-v2 detect-conflict --base &lt;common ancestor&gt; --left &lt;branch&gt; --right &lt;branch&gt;
 </code></pre>
-<h4 id="jacs-agreement-v2-merge-transcript"><a class="header" href="#jacs-agreement-v2-merge-transcript"><code>jacs agreement-v2 merge-transcript</code></a></h4>
+<h4 id="jacs-compat-agreement-v2-merge-transcript"><a class="header" href="#jacs-compat-agreement-v2-merge-transcript"><code>jacs-compat agreement-v2 merge-transcript</code></a></h4>
 <p>Auto-merge two transcript-only branches of <code>--base</code> into one successor version.</p>
-<pre><code class="language-bash">jacs agreement-v2 merge-transcript --base &lt;common ancestor&gt; --left &lt;branch&gt; --right &lt;branch&gt;
+<pre><code class="language-bash">jacs-compat agreement-v2 merge-transcript --base &lt;common ancestor&gt; --left &lt;branch&gt; --right &lt;branch&gt;
 </code></pre>
-<h4 id="jacs-agreement-v2-resolve-conflict"><a class="header" href="#jacs-agreement-v2-resolve-conflict"><code>jacs agreement-v2 resolve-conflict</code></a></h4>
+<h4 id="jacs-compat-agreement-v2-resolve-conflict"><a class="header" href="#jacs-compat-agreement-v2-resolve-conflict"><code>jacs-compat agreement-v2 resolve-conflict</code></a></h4>
 <p>Resolve a consent-scope conflict by rebasing an explicit mutation onto <code>--previous</code>; the divergent <code>--side-branch</code> is recorded as a link on the result.</p>
-<pre><code class="language-bash">jacs agreement-v2 resolve-conflict \
+<pre><code class="language-bash">jacs-compat agreement-v2 resolve-conflict \
   --base &lt;common ancestor&gt; \
   --previous &lt;branch you keep&gt; \
   --side-branch &lt;divergent branch&gt; \
@@ -501,26 +502,26 @@ jacs document extract -d ./documents/
 <p><code>--side-branch</code> replaces the older <code>--side</code> flag; <code>--side</code> still works as a hidden alias for backward compatibility.</p>
 <h2 id="provenance-commands"><a class="header" href="#provenance-commands">Provenance Commands</a></h2>
 <p>The provenance commands sign and verify content <strong>in place</strong> — text files keep a YAML-bodied signature block at the end of the file, images carry the signature in a metadata chunk. See the <a href="../guides/inline-text-signing.html">Inline Text Signatures</a> and <a href="../guides/media-signing.html">Image and Media Signatures</a> guides for the full feature set.</p>
-<h3 id="jacs-sign-text"><a class="header" href="#jacs-sign-text"><code>jacs sign-text</code></a></h3>
+<h3 id="jacs-compat-sign-text"><a class="header" href="#jacs-compat-sign-text"><code>jacs-compat sign-text</code></a></h3>
 <p>Append a YAML-bodied JACS signature block to the end of a markdown or text file. The file content (everything before the first signature block) is preserved byte-for-byte.</p>
 <p><strong>Usage:</strong></p>
-<pre><code class="language-bash">jacs sign-text &lt;file&gt;
+<pre><code class="language-bash">jacs-compat sign-text &lt;file&gt;
 </code></pre>
 <p>The command refuses (hard error) to sign input that contains a column-zero <code>-----BEGIN JACS SIGNATURE-----</code> line outside a valid block — see the inline-text-signing guide for documented workarounds.</p>
-<h3 id="jacs-verify-text"><a class="header" href="#jacs-verify-text"><code>jacs verify-text</code></a></h3>
+<h3 id="jacs-compat-verify-text"><a class="header" href="#jacs-compat-verify-text"><code>jacs-compat verify-text</code></a></h3>
 <p>Verify all signature blocks in a text file. Permissive by default — missing signatures are exit code <code>2</code>, not a thrown error. Per-signer status is printed to stdout.</p>
 <p><strong>Usage:</strong></p>
-<pre><code class="language-bash">jacs verify-text &lt;file&gt; [--strict] [--key-dir &lt;dir&gt;]
+<pre><code class="language-bash">jacs-compat verify-text &lt;file&gt; [--strict] [--key-dir &lt;dir&gt;]
 </code></pre>
 <p>Options:</p>
 <ul>
 <li><code>--strict</code> — treat missing signature as exit <code>1</code> (instead of <code>2</code>); stderr: <code>no JACS signature found</code>.</li>
 <li><code>--key-dir &lt;dir&gt;</code> — directory of <code>&lt;signer_id&gt;.public.pem</code> files used in addition to the local trust store.</li>
 </ul>
-<h3 id="jacs-sign-image"><a class="header" href="#jacs-sign-image"><code>jacs sign-image</code></a></h3>
+<h3 id="jacs-compat-sign-image"><a class="header" href="#jacs-compat-sign-image"><code>jacs-compat sign-image</code></a></h3>
 <p>Embed a JACS signature inside a PNG, JPEG, or WebP image. The signature lives in a metadata chunk (PNG iTXt / JPEG APP11 / WebP XMP).</p>
 <p><strong>Usage:</strong></p>
-<pre><code class="language-bash">jacs sign-image &lt;input&gt; --out &lt;output&gt; [--robust] [--refuse-overwrite]
+<pre><code class="language-bash">jacs-compat sign-image &lt;input&gt; --out &lt;output&gt; [--robust] [--refuse-overwrite]
 </code></pre>
 <p>Options:</p>
 <ul>
@@ -528,15 +529,15 @@ jacs document extract -d ./documents/
 <li><code>--robust</code> — opt-in LSB embedding fallback for PNG/JPEG (off by default; WebP deferred).</li>
 <li><code>--refuse-overwrite</code> — exit non-zero if the input already carries a JACS signature (default is overwrite).</li>
 </ul>
-<h3 id="jacs-verify-image"><a class="header" href="#jacs-verify-image"><code>jacs verify-image</code></a></h3>
+<h3 id="jacs-compat-verify-image"><a class="header" href="#jacs-compat-verify-image"><code>jacs-compat verify-image</code></a></h3>
 <p>Verify the embedded signature on an image. Same permissive / strict model as <code>verify-text</code>.</p>
 <p><strong>Usage:</strong></p>
-<pre><code class="language-bash">jacs verify-image &lt;file&gt; [--strict] [--key-dir &lt;dir&gt;]
+<pre><code class="language-bash">jacs-compat verify-image &lt;file&gt; [--strict] [--key-dir &lt;dir&gt;]
 </code></pre>
-<h3 id="jacs-extract-media-signature"><a class="header" href="#jacs-extract-media-signature"><code>jacs extract-media-signature</code></a></h3>
+<h3 id="jacs-compat-extract-media-signature"><a class="header" href="#jacs-compat-extract-media-signature"><code>jacs-compat extract-media-signature</code></a></h3>
 <p>Extract the embedded signature payload without verifying it.</p>
 <p><strong>Usage:</strong></p>
-<pre><code class="language-bash">jacs extract-media-signature &lt;file&gt; [--raw-payload]
+<pre><code class="language-bash">jacs-compat extract-media-signature &lt;file&gt; [--raw-payload]
 </code></pre>
 <p>Options:</p>
 <ul>
@@ -545,56 +546,51 @@ jacs document extract -d ./documents/
 <h2 id="common-patterns"><a class="header" href="#common-patterns">Common Patterns</a></h2>
 <h3 id="basic-document-lifecycle"><a class="header" href="#basic-document-lifecycle">Basic Document Lifecycle</a></h3>
 <pre><code class="language-bash"># 1. Initialize JACS
-jacs init
+jacs-compat init
 
 # 2. Create document with attachments
-jacs document create -f document.json --attach ./files/ --embed true
+jacs-compat document create -f document.json --attach ./files/ --embed true
 
 # 3. Verify document integrity
-jacs document verify -f created-document.json
+jacs-compat document verify -f created-document.json
 
 # 4. Update document if needed
-jacs document update -f original.json -n modified.json
+jacs-compat document update -f original.json -n modified.json
 
 # 5. Extract embedded files when needed
-jacs document extract -f document.json
+jacs-compat document extract -f document.json
 </code></pre>
 <h3 id="working-with-attachments"><a class="header" href="#working-with-attachments">Working with Attachments</a></h3>
 <pre><code class="language-bash"># Embed small files for portability
-jacs document create -f doc.json --attach ./small-image.png --embed true
+jacs-compat document create -f doc.json --attach ./small-image.png --embed true
 
 # Reference large files to save space
-jacs document create -f doc.json --attach ./large-video.mp4 --embed false
+jacs-compat document create -f doc.json --attach ./large-video.mp4 --embed false
 
 # Attach multiple files from directory
-jacs document create -f doc.json --attach ./attachments/ --embed false
+jacs-compat document create -f doc.json --attach ./attachments/ --embed false
 </code></pre>
 <h3 id="schema-validation-workflow"><a class="header" href="#schema-validation-workflow">Schema Validation Workflow</a></h3>
 <pre><code class="language-bash"># Create with schema validation
-jacs document create -f document.json -s schema.json
+jacs-compat document create -f document.json -s schema.json
 
 # Verify against specific schema
-jacs document verify -f document.json -s schema.json
+jacs-compat document verify -f document.json -s schema.json
 </code></pre>
 <h2 id="global-options"><a class="header" href="#global-options">Global Options</a></h2>
 <p>Most commands support these common options:</p>
 <ul>
 <li><code>-h, --help</code> - Show help information</li>
 <li><code>-v, --verbose</code> - Enable verbose output for debugging</li>
-<li><code>-a &lt;agent-file&gt;</code> - Specify custom agent file (overrides config default)</li>
 </ul>
 <h2 id="exit-codes"><a class="header" href="#exit-codes">Exit Codes</a></h2>
-<ul>
-<li><code>0</code> - Success</li>
-<li><code>1</code> - General error (invalid arguments, file not found, etc.)</li>
-<li><code>2</code> - Missing signature OR verification failure — exact meaning per-command in its section. For <code>verify-text</code> / <code>verify-image</code> (v0.10.0): <code>2</code> = permissive missing-signature; <code>--strict</code> collapses it into <code>1</code>. For other verify surfaces: <code>2</code> = verification failure (hash mismatch, invalid signature).</li>
-<li><code>3</code> - Schema validation failure</li>
-</ul>
+<p>See <a href="errors.html#cli-exit-codes">CLI exit codes</a>. Inspect the command's result
+fields as well as process status; Agreement v2 inspection never grants policy
+acceptance.</p>
 <h2 id="environment-variables"><a class="header" href="#environment-variables">Environment Variables</a></h2>
 <ul>
-<li><code>JACS_CONFIG_PATH</code> - Override default configuration file location</li>
-<li><code>JACS_DATA_DIR</code> - Override default data directory location</li>
-<li><code>JACS_AGENT_FILE</code> - Default agent file to use (if not specified with <code>-a</code>)</li>
+<li><code>JACS_CONFIG</code> - Override default configuration file location</li>
+<li><code>JACS_DATA_DIRECTORY</code> - Override default data directory location</li>
 </ul>
 <h2 id="file-formats"><a class="header" href="#file-formats">File Formats</a></h2>
 <h3 id="input-files"><a class="header" href="#input-files">Input Files</a></h3>

@@ -176,282 +176,79 @@
                     <main>
                         <h1 id="nodejs-installation"><a class="header" href="#nodejs-installation">Node.js Installation</a></h1>
 <blockquote>
-<p><strong>Registry status (observed 2026-07-11):</strong> npm serves
-<code>@hai.ai/jacs@0.10.1</code>, while these pages describe source <code>0.11.4</code>. The
-registry package does not expose every method shown here. Pin the version and
-inspect its exports; use a source build only when that is an explicit
-deployment choice.</p>
+<p><strong>Source and published packages:</strong> Version 0.16.1 has a recorded
+<a href="https://github.com/HumanAssisted/JACS/blob/main/docs/release-status.md">release inventory</a>.
+Version 0.16.0 is the first release whose source includes the native PQ DID/JWK and Agent
+Card behavior. See the
+<a href="https://github.com/HumanAssisted/JACS/blob/main/docs/identity-standards.md">identity integration guide</a>.</p>
 </blockquote>
-<p>The JACS Node.js package (<code>@hai.ai/jacs</code>) provides JavaScript/TypeScript
-bindings to the JACS Rust library for servers and other Node.js projects. It is
-a native <code>.node</code> package and does not run in a browser; see the source-built
-WASM package for browser applications.</p>
+<p><code>@hai.ai/jacs</code> is a native Node.js package. Browser applications use
+<a href="../wasm/building.html"><code>@hai.ai/jacs-wasm</code></a>.</p>
 <h2 id="requirements"><a class="header" href="#requirements">Requirements</a></h2>
 <ul>
-<li><strong>Node.js</strong>: Version 20.0 or higher</li>
-<li><strong>npm</strong> or <strong>yarn</strong>: For package management</li>
-<li><strong>Operating System</strong>: macOS, Linux, or Windows with WSL</li>
+<li>Node.js 20 or newer.</li>
+<li>Published addons: macOS x64/arm64, Linux x64/arm64 for glibc and Linux x64
+for musl.
+No native Windows addon is published; WSL needs a matching Linux build.</li>
+<li>Source builds with NAPI-RS CLI 3: Node <code>^20.17.0</code>, <code>^22.13.0</code> or <code>&gt;=23.5.0</code>,
+plus Rust 1.97 and a platform C toolchain.</li>
 </ul>
 <h2 id="installation"><a class="header" href="#installation">Installation</a></h2>
-<h3 id="using-npm"><a class="header" href="#using-npm">Using npm</a></h3>
-<pre><code class="language-bash">npm install @hai.ai/jacs
+<pre><code class="language-bash">npm install --save-exact @hai.ai/jacs@0.16.1
 </code></pre>
-<h3 id="using-yarn"><a class="header" href="#using-yarn">Using yarn</a></h3>
-<pre><code class="language-bash">yarn add @hai.ai/jacs
-</code></pre>
-<h3 id="using-pnpm"><a class="header" href="#using-pnpm">Using pnpm</a></h3>
-<pre><code class="language-bash">pnpm add @hai.ai/jacs
-</code></pre>
+<p>The package includes prebuilt bindings. Its optional install script downloads a
+checksummed portable CLI; <code>npm install --ignore-scripts</code> skips that download.
+The library remains usable without the CLI. See the
+<a href="https://github.com/HumanAssisted/JACS/blob/main/archive/native/jacsnpm/README.md#install-time-cli-download">package README</a>
+for details.</p>
 <h2 id="verify-installation"><a class="header" href="#verify-installation">Verify Installation</a></h2>
-<p>Create a simple test to verify everything is working:</p>
-<pre><code class="language-javascript">// test.js
-import { JacsAgent } from '@hai.ai/jacs';
+<p>Save as <code>test.mjs</code> and run <code>node test.mjs</code>:</p>
+<pre><code class="language-javascript">import * as jacs from '@hai.ai/jacs/simple';
 
-console.log('JACS Node.js bindings loaded successfully!');
-
-// Test basic functionality (async API)
-try {
-  const agent = new JacsAgent();
-  await agent.load('./jacs.config.json');
-  console.log('Agent loaded successfully!');
-} catch (error) {
-  console.error('Error loading agent:', error);
-}
+await jacs.quickstart({ name: 'my-agent', domain: 'my-agent.example.com' });
+const signed = await jacs.signMessage({ hello: 'world' });
+const result = await jacs.verify(signed.raw);
+if (!result.valid) throw new Error('signature verification failed');
+console.log('Verified signer:', result.signerId);
 </code></pre>
-<p>Run the test:</p>
-<pre><code class="language-bash">node test.js
-</code></pre>
+<p><code>quickstart(name, domain, ...)</code> creates a persistent agent with keys on disk (default algorithm: <code>pq2025</code>). If <code>./jacs.config.json</code> already exists, it loads it; otherwise it creates a new agent. Returned <code>AgentInfo</code> includes config/key paths (<code>config_path</code>/<code>public_key_path</code>/<code>private_key_path</code> in Python, <code>configPath</code>/<code>publicKeyPath</code>/<code>privateKeyPath</code> in Node) plus key directory metadata so you can locate key material immediately. Rust/CLI quickstart requires an explicit password source (<code>JACS_PRIVATE_KEY_PASSWORD</code>, or <code>JACS_PASSWORD_FILE</code> in CLI). Python/Node can auto-generate a password if needed; set <code>JACS_SAVE_PASSWORD_FILE=true</code> if you want that generated password persisted to <code>./jacs_keys/.jacs_password</code>.</p>
+<p>New identities default to <code>pq2025</code> (ML-DSA-87), without classical fallback.
+Ed25519 is an explicit compatibility choice.</p>
 <h2 id="package-structure"><a class="header" href="#package-structure">Package Structure</a></h2>
-<p>The <code>@hai.ai/jacs</code> package exposes these entry points:</p>
-<h3 id="core-and-simple-api"><a class="header" href="#core-and-simple-api">Core and simple API</a></h3>
-<pre><code class="language-javascript">import { JacsAgent, hashString, createConfig } from '@hai.ai/jacs';
-import * as jacs from '@hai.ai/jacs/simple';  // quickstart, load, signMessage, verify, etc.
-</code></pre>
-<h3 id="instance-based-client-recommended-for-new-code"><a class="header" href="#instance-based-client-recommended-for-new-code">Instance-based client (recommended for new code)</a></h3>
-<pre><code class="language-javascript">import { JacsClient } from '@hai.ai/jacs/client';
-</code></pre>
-<h3 id="mcp-haiaijacsmcp"><a class="header" href="#mcp-haiaijacsmcp">MCP (<code>@hai.ai/jacs/mcp</code>)</a></h3>
-<pre><code class="language-javascript">import { createJACSTransportProxy, createJACSTransportProxyAsync, registerJacsTools } from '@hai.ai/jacs/mcp';
-</code></pre>
-<h3 id="http--framework-adapters"><a class="header" href="#http--framework-adapters">HTTP / framework adapters</a></h3>
-<pre><code class="language-javascript">import { jacsMiddleware } from '@hai.ai/jacs/express';
-import { jacsKoaMiddleware } from '@hai.ai/jacs/koa';
-import { JACSExpressMiddleware, JACSKoaMiddleware } from '@hai.ai/jacs/http';  // legacy
-</code></pre>
-<h2 id="typescript-support"><a class="header" href="#typescript-support">TypeScript Support</a></h2>
-<p>The package includes full TypeScript definitions:</p>
-<pre><code class="language-typescript">import { JacsAgent, createConfig, hashString } from '@hai.ai/jacs';
-
-// Create an agent instance
-const agent: JacsAgent = new JacsAgent();
-
-// Load configuration from file (async)
-await agent.load('./jacs.config.json');
-
-// Use utility functions
-const hash: string = hashString('some data');
-
-// Create a configuration string
-const configJson: string = createConfig(
-  undefined,           // jacs_use_security
-  './jacs_data',       // jacs_data_directory
-  './jacs_keys',       // jacs_key_directory
-  undefined,           // jacs_agent_private_key_filename
-  undefined,           // jacs_agent_public_key_filename
-  'ring-Ed25519',      // jacs_agent_key_algorithm
-  undefined,           // jacs_private_key_password
-  undefined,           // jacs_agent_id_and_version
-  'fs'                 // jacs_default_storage
-);
-</code></pre>
-<h2 id="configuration"><a class="header" href="#configuration">Configuration</a></h2>
-<h3 id="basic-configuration"><a class="header" href="#basic-configuration">Basic Configuration</a></h3>
-<pre><code class="language-javascript">const config = {
-  // Required fields
-  jacs_data_directory: "./jacs_data",      // Where documents are stored
-  jacs_key_directory: "./jacs_keys",       // Where keys are stored
-  jacs_default_storage: "fs",              // Storage backend
-  jacs_agent_key_algorithm: "ring-Ed25519",     // Signing algorithm
-  
-  // Optional fields
-  jacs_agent_id_and_version: null,         // Existing agent to load
-  jacs_agent_private_key_filename: "private.pem",
-  jacs_agent_public_key_filename: "public.pem"
-};
-</code></pre>
-<h3 id="configuration-file"><a class="header" href="#configuration-file">Configuration File</a></h3>
-<p>Create a <code>jacs.config.json</code> file:</p>
-<pre><code class="language-json">{
-  "$schema": "https://hai.ai/schemas/jacs.config.schema.json",
-  "jacs_data_directory": "./jacs_data",
-  "jacs_key_directory": "./jacs_keys",
-  "jacs_default_storage": "fs",
-  "jacs_agent_key_algorithm": "ring-Ed25519"
-}
-</code></pre>
-<p>Load the configuration:</p>
-<pre><code class="language-javascript">import { JacsAgent } from '@hai.ai/jacs';
-
-const agent = new JacsAgent();
-agent.load('./jacs.config.json');
-</code></pre>
-<h3 id="environment-variables"><a class="header" href="#environment-variables">Environment Variables</a></h3>
-<p>JACS reads environment variables that override configuration file settings:</p>
-<pre><code class="language-bash">export JACS_DATA_DIRECTORY="./production_data"
-export JACS_KEY_DIRECTORY="./production_keys"
-export JACS_AGENT_KEY_ALGORITHM="ring-Ed25519"
-export JACS_DEFAULT_STORAGE="fs"
-</code></pre>
-<h2 id="storage-backends"><a class="header" href="#storage-backends">Storage Backends</a></h2>
-<p>Configure storage in <code>jacs.config.json</code>:</p>
-<h3 id="file-system-default"><a class="header" href="#file-system-default">File System (Default)</a></h3>
-<pre><code class="language-json">{
-  "jacs_default_storage": "fs",
-  "jacs_data_directory": "./jacs_data",
-  "jacs_key_directory": "./jacs_keys"
-}
-</code></pre>
-<h3 id="local-indexed-sqlite"><a class="header" href="#local-indexed-sqlite">Local Indexed SQLite</a></h3>
-<pre><code class="language-json">{
-  "jacs_default_storage": "rusqlite"
-}
-</code></pre>
-<p>Use <code>rusqlite</code> when you want local full-text search and the upgraded <code>DocumentService</code> behavior in bindings and MCP.</p>
-<h3 id="aws-storage"><a class="header" href="#aws-storage">AWS Storage</a></h3>
-<pre><code class="language-json">{
-  "jacs_default_storage": "aws"
-}
-</code></pre>
-<p>AWS credentials are read from standard AWS environment variables.</p>
-<h3 id="memory-storage-testing"><a class="header" href="#memory-storage-testing">Memory Storage (Testing)</a></h3>
-<pre><code class="language-json">{
-  "jacs_default_storage": "memory"
-}
-</code></pre>
-<h2 id="cryptographic-algorithms"><a class="header" href="#cryptographic-algorithms">Cryptographic Algorithms</a></h2>
-<h3 id="ring-ed25519-recommended"><a class="header" href="#ring-ed25519-recommended">ring-Ed25519 (Recommended)</a></h3>
-<pre><code class="language-json">{
-  "jacs_agent_key_algorithm": "ring-Ed25519"
-}
-</code></pre>
-<p><strong>Pros</strong>: Fast, secure, small signatures
-<strong>Cons</strong>: Requires elliptic curve support</p>
-<h3 id="pq2025-post-quantum"><a class="header" href="#pq2025-post-quantum">pq2025 (Post-Quantum)</a></h3>
-<pre><code class="language-json">{
-  "jacs_agent_key_algorithm": "pq2025"
-}
-</code></pre>
-<p><strong>Pros</strong>: FIPS-204 ML-DSA-87 post-quantum signatures
-<strong>Cons</strong>: Larger signatures than Ed25519</p>
-<h2 id="development-setup"><a class="header" href="#development-setup">Development Setup</a></h2>
-<h3 id="project-structure"><a class="header" href="#project-structure">Project Structure</a></h3>
-<pre><code>my-jacs-project/
-├── package.json
-├── jacs.config.json
-├── src/
-│   ├── agent.js
-│   ├── tasks.js
-│   └── agreements.js
-├── jacs_data/
-│   ├── agents/
-│   ├── tasks/
-│   └── documents/
-└── jacs_keys/
-    ├── private.pem
-    └── public.pem
-</code></pre>
-<h3 id="packagejson-setup"><a class="header" href="#packagejson-setup">Package.json Setup</a></h3>
-<pre><code class="language-json">{
-  "name": "my-jacs-app",
-  "version": "1.0.0",
-  "type": "module",
-  "dependencies": {
-    "@hai.ai/jacs": "^0.6.0",
-    "express": "^4.18.0"
-  },
-  "scripts": {
-    "start": "node src/app.js",
-    "test": "node test/test.js",
-    "dev": "nodemon src/app.js"
-  }
-}
-</code></pre>
-<h3 id="basic-application"><a class="header" href="#basic-application">Basic Application</a></h3>
-<pre><code class="language-javascript">// src/app.js
-import { JacsAgent } from '@hai.ai/jacs';
-
-async function main() {
-  const agent = new JacsAgent();
-  await agent.load('./jacs.config.json');
-
-  const documentJson = JSON.stringify({
-    title: "My First Document",
-    content: "Hello from Node.js!"
-  });
-
-  const signedDoc = await agent.createDocument(documentJson);
-  console.log('Document created:', signedDoc);
-
-  const isValid = await agent.verifyDocument(signedDoc);
-  console.log('Document valid:', isValid);
-  console.log('JACS agent ready!');
-}
-main().catch(console.error);
-</code></pre>
-<h2 id="common-issues"><a class="header" href="#common-issues">Common Issues</a></h2>
-<h3 id="module-not-found"><a class="header" href="#module-not-found">Module Not Found</a></h3>
-<p>If you get <code>Module not found</code> errors:</p>
-<pre><code class="language-bash"># Check Node.js version
-node --version  # Should be 20+
-
-# Clear node_modules and reinstall
-rm -rf node_modules package-lock.json
-npm install
-</code></pre>
-<h3 id="permission-errors"><a class="header" href="#permission-errors">Permission Errors</a></h3>
-<p>If you get permission errors accessing files:</p>
-<pre><code class="language-bash"># Check directory permissions
-ls -la jacs_data/ jacs_keys/
-
-# Fix permissions
-chmod 755 jacs_data/ jacs_keys/
-chmod 600 jacs_keys/*.pem
-</code></pre>
-<h3 id="binary-compatibility"><a class="header" href="#binary-compatibility">Binary Compatibility</a></h3>
-<p>If you get binary compatibility errors:</p>
-<pre><code class="language-bash"># Rebuild native modules
-npm rebuild
-
-# Or reinstall
-npm uninstall @hai.ai/jacs
-npm install @hai.ai/jacs
-</code></pre>
-<h3 id="typescript-issues"><a class="header" href="#typescript-issues">TypeScript Issues</a></h3>
-<p>If TypeScript can't find definitions:</p>
-<pre><code class="language-json">// tsconfig.json
-{
-  "compilerOptions": {
-    "moduleResolution": "node",
-    "esModuleInterop": true,
-    "allowSyntheticDefaultImports": true
-  }
-}
-</code></pre>
-<h2 id="next-steps"><a class="header" href="#next-steps">Next Steps</a></h2>
-<p>Now that you have JACS installed:</p>
-<ol>
-<li><strong><a href="basic-usage.html">Basic Usage</a></strong> - Learn core JACS operations</li>
-<li><strong><a href="mcp.html">MCP Integration</a></strong> - Add Model Context Protocol support</li>
-<li><strong><a href="http.html">HTTP Server</a></strong> - Create JACS HTTP APIs</li>
-<li><strong><a href="express.html">Express Middleware</a></strong> - Integrate with Express.js</li>
-<li><strong><a href="api.html">API Reference</a></strong> - Complete API documentation</li>
-</ol>
-<h2 id="examples"><a class="header" href="#examples">Examples</a></h2>
-<p>Check out the complete examples in the <a href="../examples/nodejs.html">examples directory</a>:</p>
+<p>TypeScript declarations are included. Choose the API for your application:</p>
+<div class="table-wrapper"><table><thead><tr><th>Import</th><th>Use</th></tr></thead><tbody>
+<tr><td><code>@hai.ai/jacs/simple</code></td><td>One process-wide signing session</td></tr>
+<tr><td><code>@hai.ai/jacs/client</code></td><td>Independent <code>JacsClient</code> instances</td></tr>
+<tr><td><code>@hai.ai/jacs</code></td><td>Lower-level <code>JacsAgent</code> and <code>JacsSimpleAgent</code> APIs</td></tr>
+<tr><td><code>@hai.ai/jacs/mcp</code></td><td>Signed MCP transports and tool registration</td></tr>
+<tr><td><code>@hai.ai/jacs/express</code>, <code>@hai.ai/jacs/koa</code></td><td>HTTP framework middleware</td></tr>
+</tbody></table>
+</div>
+<p>See the <a href="simple-api.html">simple API</a>, <a href="basic-usage.html">instance usage</a> and
+<a href="api.html">API reference</a> for method signatures and async/sync variants.</p>
+<h2 id="configuration-and-storage"><a class="header" href="#configuration-and-storage">Configuration and storage</a></h2>
+<p>Use <code>quickstart()</code> to create a persistent identity, or <code>load(configPath)</code> for
+an existing one. See <a href="../reference/configuration.html">configuration</a> for paths,
+password sources and environment settings, and <a href="../advanced/storage.html">storage</a>
+for backends. Selecting a backend in config does not add a missing build feature;
+AWS/S3 requires a custom source build with the Rust <code>s3</code> feature enabled.</p>
+<h2 id="troubleshooting"><a class="header" href="#troubleshooting">Troubleshooting</a></h2>
 <ul>
-<li>Basic agent creation and task management</li>
-<li>Express.js middleware integration</li>
-<li>MCP server implementation</li>
+<li>Check <code>node --version</code> and match the addon's OS, architecture and libc.
+<code>npm rebuild</code> cannot supply an unpublished target. For a custom build, use
+<code>make build-jacsnpm</code> from the repository root; see the
+<a href="https://github.com/HumanAssisted/JACS/blob/main/archive/native/DEVELOPMENT.md">native development guide</a>.</li>
+<li>Keep config and key directories private and writable by the signing user.
+For decryption errors, check the password source before replacing keys.</li>
+<li>Use <code>.mjs</code> or <code>"type": "module"</code> for examples with <code>import</code> and top-level
+<code>await</code>. Type declarations ship with the package; use a module-resolution
+mode compatible with your Node/TypeScript toolchain.</li>
+</ul>
+<h2 id="next-steps"><a class="header" href="#next-steps">Next Steps</a></h2>
+<ul>
+<li><a href="mcp.html">MCP integration</a></li>
+<li><a href="express.html">Express</a>, <a href="koa.html">Koa</a>, <a href="langchain.html">LangChain.js</a> and <a href="vercel-ai.html">Vercel AI SDK</a></li>
+<li><a href="../examples/nodejs.html">Examples</a></li>
 </ul>
 
                     </main>

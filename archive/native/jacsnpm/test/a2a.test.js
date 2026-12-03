@@ -484,9 +484,9 @@ describe('A2A v0.4.0 Data Classes', () => {
   });
 
   it('should create A2AAgentCardSignature instance', () => {
-    const sig = new A2AAgentCardSignature('eyJhbGciOiJSUzI1NiJ9.payload.signature', 'key-123');
+    const sig = new A2AAgentCardSignature('eyJhbGciOiJNTC1EU0EtODcifQ.payload.signature', 'key-123');
 
-    expect(sig.jws).to.equal('eyJhbGciOiJSUzI1NiJ9.payload.signature');
+    expect(sig.jws).to.equal('eyJhbGciOiJNTC1EU0EtODcifQ.payload.signature');
     expect(sig.keyId).to.equal('key-123');
   });
 

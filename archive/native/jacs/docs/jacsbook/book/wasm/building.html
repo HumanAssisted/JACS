@@ -175,20 +175,22 @@
                 <div id="content" class="content">
                     <main>
                         <h1 id="browser-wasm-package"><a class="header" href="#browser-wasm-package">Browser WASM Package</a></h1>
-<p><code>@jacs/wasm</code> is the browser WebAssembly package for JACS. Use it when a
+<p><code>@hai.ai/jacs-wasm</code> is the browser WebAssembly package for JACS. Use it when a
 web page needs to create a browser-local JACS agent, sign JSON, verify
 signed JACS documents, or collect multi-party agreement signatures
 without calling a backend service.</p>
 <blockquote>
-<p><strong>Distribution status (observed 2026-07-11):</strong> <code>@jacs/wasm</code> is not published
-on npm. The API on this page is available from a source build; the registry
-install command becomes valid only after a release is published and
-smoke-tested.</p>
+<p><strong>Published 0.16.1:</strong> See the <a href="https://github.com/HumanAssisted/JACS/blob/main/docs/release-status.md">release inventory</a>
+for provenance and installed-browser checks. Later source APIs require a
+separate release record; use a local build for current checkout behavior.</p>
 </blockquote>
 <p>For Node.js server applications, use the native <code>@hai.ai/jacs</code> package
-instead. <code>@jacs/wasm</code> is browser-only: no filesystem access, no DNS
+instead. <code>@hai.ai/jacs-wasm</code> is browser-only: no filesystem access, no DNS
 trust lookup, no MCP server, and no CLI process.</p>
-<h2 id="build-and-install-today"><a class="header" href="#build-and-install-today">Build and install today</a></h2>
+<h2 id="install"><a class="header" href="#install">Install</a></h2>
+<pre><code class="language-sh">npm install --save-exact @hai.ai/jacs-wasm@0.16.1
+</code></pre>
+<p>To build this checkout instead:</p>
 <pre><code class="language-sh">git clone https://github.com/HumanAssisted/JACS.git
 cd JACS
 make build-wasm
@@ -197,14 +199,13 @@ npm install /absolute/path/to/JACS/jacs-wasm/pkg
 </code></pre>
 <p>Bundlers must be able to load an ES module plus the generated
 <code>jacs_wasm_bg.wasm</code> asset. The source package is smoke-tested with Vite and
-Chromium. After the first registry publication, the consumer command becomes
-<code>npm install @jacs/wasm</code>.</p>
+Chromium.</p>
 <h2 id="quick-start"><a class="header" href="#quick-start">Quick Start</a></h2>
-<pre><code class="language-ts">import { createEphemeral, initJacsWasm } from "@jacs/wasm";
+<pre><code class="language-ts">import { createEphemeral, initJacsWasm } from "@hai.ai/jacs-wasm";
 
 await initJacsWasm();
 
-const agent = await createEphemeral("ed25519");
+const agent = await createEphemeral(); // pq2025; no classical fallback
 const signed = agent.signMessageJson(JSON.stringify({ hello: "world" }));
 const result = JSON.parse(agent.verifyJson(signed));
 
@@ -216,10 +217,10 @@ the module, so applications can call <code>createEphemeral</code>,
 directly.</p>
 <h2 id="public-api"><a class="header" href="#public-api">Public API</a></h2>
 <p>Constructors:</p>
-<pre><code class="language-ts">createEphemeral(algorithm: "ed25519" | "pq2025"): Promise&lt;CoreAgentHandle&gt;
+<pre><code class="language-ts">createEphemeral(algorithm?: "ed25519" | "pq2025" | "es256"): Promise&lt;CoreAgentHandle&gt;
 importEncryptedAgent(materialJson: string, password: string): Promise&lt;CoreAgentHandle&gt;
 importEncryptedAgentFiles(files: EncryptedAgentFiles, password: string): Promise&lt;CoreAgentHandle&gt;
-createVerifier(publicKeyBase64: string, algorithm: "ed25519" | "pq2025"): Promise&lt;CoreAgentHandle&gt;
+createVerifier(publicKeyBase64: string, algorithm: "ed25519" | "pq2025" | "es256"): Promise&lt;CoreAgentHandle&gt;
 </code></pre>
 <p><code>importEncryptedAgentFiles</code> is shaped for browser file pickers:</p>
 <pre><code class="language-ts">type EncryptedAgentFiles = {
@@ -230,55 +231,63 @@ createVerifier(publicKeyBase64: string, algorithm: "ed25519" | "pq2025"): Promis
 };
 </code></pre>
 <p>The wrapper infers the algorithm from the raw public key length: 32 bytes
-for <code>ed25519</code> and 2592 bytes for <code>pq2025</code>.</p>
+for <code>ed25519</code>, 2592 bytes for <code>pq2025</code>, and 65-byte uncompressed SEC1 for
+explicit ES256 compatibility. New identities default to <code>pq2025</code>.</p>
 <p>Core handle methods:</p>
 <pre><code class="language-ts">agent.signMessageJson(dataJson: string): string
 agent.verifyJson(signedJson: string): string
 agent.verifyWithKeyJson(
   signedJson: string,
   publicKeyBase64: string,
-  algorithm: "ed25519" | "pq2025",
+  algorithm: "ed25519" | "pq2025" | "es256",
 ): string
 agent.exportAgent(): string
 agent.getPublicKeyBase64(): string
-agent.algorithm(): "ed25519" | "pq2025"
+agent.algorithm(): "ed25519" | "pq2025" | "es256"
 agent.isUnlocked(): boolean
 agent.clearSecrets(): void
 agent.metrics(): string
 </code></pre>
 <p><code>clearSecrets()</code> zeroes the in-memory private key. Signing then fails
 with a <code>Locked</code> error, while verification continues to work.</p>
-<h2 id="multi-party-agreements"><a class="header" href="#multi-party-agreements">Multi-Party Agreements</a></h2>
-<p>Browser callers can build, sign, and verify agreement documents:</p>
-<pre><code class="language-ts">import { createAgreementJson } from "@jacs/wasm";
+<h2 id="agreement-signature-inspection"><a class="header" href="#agreement-signature-inspection">Agreement signature inspection</a></h2>
+<p>Browser callers can collect and inspect v1 sidecar signatures. This local
+example constructs both handles and pins their actual IDs and keys before
+receiving an agreement. In an application, obtain the signer-key mapping
+through independently trusted enrollment, never from the submitted document.</p>
+<pre><code class="language-ts">import { createEphemeral, createVerifier, createAgreementJson } from "@hai.ai/jacs-wasm";
 
-const documentJson = JSON.stringify({ action: "deploy", version: "1.2.3" });
-const agentIdsJson = JSON.stringify(["alice", "bob"]);
+const alice = await createEphemeral();
+const bob = await createEphemeral();
+const aliceId = JSON.parse(alice.exportAgent()).jacsId;
+const bobId = JSON.parse(bob.exportAgent()).jacsId;
+const trustedSigners = [
+  { agentId: aliceId, publicKeyBase64: alice.getPublicKeyBase64(), algorithm: alice.algorithm() },
+  { agentId: bobId, publicKeyBase64: bob.getPublicKeyBase64(), algorithm: bob.algorithm() },
+];
+const verifier = await createVerifier(alice.getPublicKeyBase64(), alice.algorithm());
 const agreement = createAgreementJson(
-  documentJson,
-  agentIdsJson,
-  "Ship this release?",
-  "Production release vote",
+  JSON.stringify({ action: "review", version: "1.2.3" }),
+  JSON.stringify([aliceId, bobId]),
+  "Have you reviewed this release?",
+  "Signature inspection example",
 );
-
-const signedByAlice = alice.signAgreementJson(agreement, "approver");
+const signedByAlice = alice.signAgreementJson(agreement, "reviewer");
+const signedByBoth = bob.signAgreementJson(signedByAlice, "reviewer");
 const outcome = JSON.parse(
-  verifier.verifyAgreementJson(
-    signedByAlice,
-    JSON.stringify([
-      {
-        agentId: "alice",
-        publicKeyBase64: alice.getPublicKeyBase64(),
-        algorithm: alice.algorithm(),
-      },
-    ]),
-  ),
+  verifier.verifyAgreementJson(signedByBoth, JSON.stringify(trustedSigners)),
 );
+console.log(outcome);
 </code></pre>
+<p>The v1 signature does not authenticate participant, role or quorum policy;
+<code>role</code> can be edited without invalidating its signature. The report's
+mathematical outcomes are not consent, policy acceptance or permission to
+execute. Missing signer keys are reported per signer. Keep application
+acceptance policy separate from these inspection results.</p>
 <h2 id="browser-persistence"><a class="header" href="#browser-persistence">Browser Persistence</a></h2>
 <p><code>localStore</code> wraps <code>window.localStorage</code> and stores values under the
 <code>jacs:</code> namespace.</p>
-<pre><code class="language-ts">import { localStore } from "@jacs/wasm";
+<pre><code class="language-ts">import { localStore } from "@hai.ai/jacs-wasm";
 
 localStore.saveEncryptedAgent("alice", encryptedMaterialJson);
 localStore.saveDocument("doc-1", signed);
@@ -298,18 +307,14 @@ documents only.</p>
 subpath moves key generation and signing to a Web Worker:</p>
 <pre><code class="language-ts">import {
   createEphemeralInWorker,
-  signMessageInWorker,
-} from "@jacs/wasm/worker";
+} from "@hai.ai/jacs-wasm/worker";
 
 const workerAgent = await createEphemeralInWorker("pq2025");
-const signed = await signMessageInWorker(
-  workerAgent,
-  JSON.stringify({ hello: "world" }),
-);
+const signed = await workerAgent.signMessage(JSON.stringify({ hello: "world" }));
 </code></pre>
 <h2 id="observability"><a class="header" href="#observability">Observability</a></h2>
 <p>Browsers do not expose stdout or a Prometheus endpoint for package code.
-<code>@jacs/wasm</code> exposes per-handle counters instead:</p>
+<code>@hai.ai/jacs-wasm</code> exposes per-handle counters instead:</p>
 <pre><code class="language-ts">const snapshot = JSON.parse(agent.metrics());
 // { signCount, verifyCount, lastSignDurationMs, lastVerifyDurationMs }
 </code></pre>
@@ -320,7 +325,7 @@ sign, verify, or <code>clearSecrets</code> call. Debug logging is off by default
 That means any XSS, compromised dependency, malicious browser extension,
 or third-party script on the origin can potentially inspect key material
 while an agent is unlocked.</p>
-<p>Use <code>@jacs/wasm</code> for browser-local signing when that risk is acceptable.
+<p>Use <code>@hai.ai/jacs-wasm</code> for browser-local signing when that risk is acceptable.
 For hardware-backed or high-assurance signing, use a hardware key,
 secure-enclave-backed WebCrypto flow, or server-side signer. Call
 <code>clearSecrets()</code> as soon as the user is done signing.</p>
@@ -330,8 +335,7 @@ secure-enclave-backed WebCrypto flow, or server-side signer. Call
 cargo install wasm-pack
 </code></pre>
 <p>Build the package and run the browser smoke fixture:</p>
-<pre><code class="language-sh">wasm-pack build jacs-wasm --target web --out-dir pkg
-jacs-wasm/scripts/finalize-pkg.sh
+<pre><code class="language-sh">make build-wasm
 
 cd jacs-wasm/examples/vite-smoke
 npm install
@@ -339,7 +343,7 @@ npx playwright install chromium
 npx playwright test --project=chromium
 </code></pre>
 <p>The Chromium smoke test builds the Vite app, serves the static output,
-loads it in Chromium, creates an ephemeral <code>@jacs/wasm</code> agent, signs a
+loads it in Chromium, creates an ephemeral <code>@hai.ai/jacs-wasm</code> agent, signs a
 JSON payload, verifies it, and waits for <code>SMOKE OK</code> in the page output.</p>
 <p>CI runs the same browser path in the WASM PR and release workflows.</p>
 

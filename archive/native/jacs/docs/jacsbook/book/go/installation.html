@@ -176,25 +176,25 @@
                     <main>
                         <h1 id="go-jacsgo-installation-and-quick-start"><a class="header" href="#go-jacsgo-installation-and-quick-start">Go (<code>jacsgo</code>) Installation and Quick Start</a></h1>
 <p><code>jacsgo</code> provides Go bindings for signing and verifying JACS documents in services, APIs, and agent runtimes.</p>
-<blockquote>
-<p>Note: Go bindings are community-maintained. Python and Node.js currently have broader framework adapter coverage. For the full MCP surface, install <code>jacs-cli</code> and run <code>jacs mcp</code>; the Go MCP examples in the repo are demo code.</p>
-</blockquote>
+<p>Go bindings are supported native packages; Python and Node.js have broader
+framework adapter coverage. For the primary verify-only MCP server, install
+<code>jacs-cli</code> and run <code>jacs mcp</code>. The extended native server is <code>jacs-compat mcp</code>
+from <code>jacs-cli-compat</code>; Go MCP examples are demos.</p>
 <h2 id="install"><a class="header" href="#install">Install</a></h2>
-<p>At the 2026-07-09 distribution baseline, the Go module had only a
-pseudo-version and no matching native library. <code>go get</code> alone therefore cannot
-produce a linkable consumer. Build the full repository today:</p>
-<pre><code class="language-bash">git clone https://github.com/HumanAssisted/JACS.git
-cd JACS
-# For reproducible use, pin a reviewed source commit before building.
-make -C jacsgo build-rust
-cd jacsgo
-go test ./...
+<p>Version 0.16.1 publishes the Go module and matching macOS/Linux native
+libraries. <code>go get</code> alone does not provide the CGo library. In a module that
+imports <code>github.com/HumanAssisted/JACS/jacsgo</code>:</p>
+<pre><code class="language-bash">go get github.com/HumanAssisted/JACS/jacsgo@v0.16.1
+go mod vendor
+go run github.com/HumanAssisted/JACS/jacsgo/cmd/jacsgo-install@v0.16.1 -version v0.16.1
 </code></pre>
-<p>After a semantic <code>jacsgo/vX.Y.Z</code> release and its checksum manifest actually
-exist, use the version-matched installer documented in the
-<a href="https://github.com/HumanAssisted/JACS/tree/main/jacsgo">jacsgo README</a>.</p>
+<p>The installer writes a checksum-verified library into the vendored package's
+<code>build/</code> directory. See the <a href="https://github.com/HumanAssisted/JACS/blob/main/archive/native/jacsgo/README.md">Go package guide</a>
+for platform coverage, provenance and source builds. From the full repository,
+<code>make build-jacsgo</code> builds the current native library. Published artifacts do
+not imply that later source APIs have been released.</p>
 <h2 id="minimal-sign--verify"><a class="header" href="#minimal-sign--verify">Minimal Sign + Verify</a></h2>
-<p>Create an agent first (CLI: <code>jacs quickstart --name my-agent --domain my-agent.example.com</code>, or programmatically with <code>jacs.Create()</code> and
+<p>Create an agent first (CLI: <code>jacs-compat quickstart --name my-agent --domain my-agent.example.com</code>, or programmatically with <code>jacs.Create(name, opts)</code> and
 <code>JACS_PRIVATE_KEY_PASSWORD</code>). Then:</p>
 <pre><code class="language-go">package main
 
@@ -208,7 +208,7 @@ import (
 func main() {
 	// Load agent: nil = default ./jacs.config.json
 	if err := jacs.Load(nil); err != nil {
-            log.Fatal("create an agent first: jacs quickstart --name my-agent --domain my-agent.example.com")
+            log.Fatal("create an agent first: jacs-compat quickstart --name my-agent --domain my-agent.example.com")
 	}
 
 	signed, err := jacs.SignMessage(map[string]interface{}{
@@ -230,18 +230,21 @@ func main() {
 <h2 id="programmatic-agent-creation"><a class="header" href="#programmatic-agent-creation">Programmatic agent creation</a></h2>
 <p>Use <code>jacs.Create(name, &amp;jacs.CreateAgentOptions{...})</code>. Password must be set in options or via <code>JACS_PRIVATE_KEY_PASSWORD</code>. See the <a href="https://github.com/HumanAssisted/JACS/tree/main/jacsgo">jacsgo README</a> for the full API table and options.</p>
 <h2 id="concurrent-use"><a class="header" href="#concurrent-use">Concurrent use</a></h2>
-<p>For multiple agents in one process, use <code>NewJacsAgent()</code>, then <code>agent.Load(path)</code> and agent methods; call <code>agent.Close()</code> when done. Attestation, A2A (agent cards, trust policy), and protocol helpers are available on <code>JacsAgent</code> and as package-level wrappers (see godoc or the jacsgo README).</p>
+<p>For multiple agents in one process, use <code>NewJacsAgent()</code>, then <code>agent.Load(path)</code>
+and agent methods; call <code>agent.Close()</code> when done. Attestation and A2A helpers
+also have package-level wrappers. Request authentication and signed-event
+helpers require an agent instance; use <code>JacsSimpleAgent</code> for the shared simple
+binding contract.</p>
 <h2 id="request-authentication-and-signed-events"><a class="header" href="#request-authentication-and-signed-events">Request authentication and signed events</a></h2>
 <p>For the cross-language simple contract, use <code>JacsSimpleAgent</code>:</p>
-<pre><code class="language-go">algorithm := "ed25519"
-agent, _, err := jacs.EphemeralSimpleAgent(&amp;algorithm)
+<pre><code class="language-go">agent, _, err := jacs.EphemeralSimpleAgent(nil) // default pq2025
 if err != nil {
 	log.Fatal(err)
 }
 defer agent.Close()
 
 body := []byte(`{"action":"approve"}`)
-authorization, err := agent.BuildAuthHeader(
+authorization, err := agent.BuildRequestAuthHeader(
 	"POST",
 	"https://api.example.com/v1/jobs?mode=strict",
 	body,
@@ -256,7 +259,7 @@ if err != nil {
 	log.Fatal(err)
 }
 </code></pre>
-<p><code>BuildAuthHeader</code> binds method, absolute URL including query, exact body bytes,
+<p><code>BuildRequestAuthHeader</code> binds method, absolute URL including query, exact body bytes,
 audience, signer/key, issue time, and nonce. <code>SignResponse</code> creates a fully
 bound <code>2.0.0</code> response envelope. Verify an incoming envelope with
 <code>UnwrapSignedEvent(eventJSON, serverKeysJSON)</code>, where <code>serverKeysJSON</code> is a JSON
@@ -264,10 +267,10 @@ map from signer ID to a pinned base64 key or PEM string. Plain events, unknown
 signers, legacy payload-only envelopes, and mutations return errors without
 releasing data.</p>
 <p>The key map is a configured trust decision. A valid signature proves key
-possession, not a real-world identity by itself. For legacy <code>JacsAgent</code>, migrate
-from the denied-by-default no-argument <code>BuildAuthHeader</code> to
-<code>BuildRequestAuthHeader</code>; <code>JacsSimpleAgent.BuildAuthHeader</code> already requires the
-full request context and emits v2. See the
+possession, not a real-world identity by itself. Both <code>JacsAgent.BuildAuthHeader()</code>
+and <code>JacsSimpleAgent.BuildAuthHeader()</code> retain the legacy no-argument form and
+emit a warning. Use <code>BuildRequestAuthHeader</code> for v2; deployments can reject the
+legacy form with <code>JACS_REJECT_UNBOUND_AUTH_HEADER=true</code>. See the
 <a href="../advanced/security.html#request-bound-http-authorization">security guide</a>.</p>
 <h2 id="common-go-use-cases"><a class="header" href="#common-go-use-cases">Common Go Use Cases</a></h2>
 <ul>
@@ -279,8 +282,8 @@ full request context and emits v2. See the
 <h2 id="mcp-and-http-patterns"><a class="header" href="#mcp-and-http-patterns">MCP and HTTP Patterns</a></h2>
 <p>The Go repository includes runnable examples for transport-level signing:</p>
 <ul>
-<li><code>jacsgo/examples/mcp/main.go</code> for MCP-style request/response signing</li>
-<li><code>jacsgo/examples/http/</code> for signed HTTP client/server traffic</li>
+<li><code>archive/native/jacsgo/examples/mcp/main.go</code> for MCP-style request/response signing</li>
+<li><code>archive/native/jacsgo/examples/http/</code> for signed HTTP client/server traffic</li>
 </ul>
 <h2 id="identity-and-trust-notes"><a class="header" href="#identity-and-trust-notes">Identity and Trust Notes</a></h2>
 <ul>

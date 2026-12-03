@@ -658,3 +658,56 @@ fn core_l1_request_auth_pinned_algorithm_rejects_mismatch() {
     );
     assert!(matches!(err, Err(CoreError::AlgorithmMismatch { .. })));
 }
+
+#[test]
+fn core_rsa_algorithms_and_jwks_are_rejected() {
+    let mut agent = CoreAgent::ephemeral(SigningAlgorithm::Pq2025).unwrap();
+    let mut signed = agent.sign_message(&json!({"msg": "no-rsa"})).unwrap();
+
+    for alg in [
+        "rsa",
+        "RSA",
+        "rsa-pss",
+        "RSA-PSS",
+        "rsa-pss-sha256",
+        "rsa2048",
+        "rsa4096",
+        "RS256",
+        "RS384",
+        "RS512",
+        "PS256",
+        "PS384",
+        "PS512",
+        "rs256",
+        "ps256",
+    ] {
+        assert!(
+            SigningAlgorithm::from_wire_str(alg).is_none(),
+            "SigningAlgorithm::from_wire_str must reject RSA label '{alg}'"
+        );
+        signed["jacsSignature"]["signingAlgorithm"] = json!(alg);
+        let err = CoreAgent::verify_with_key(&signed, agent.public_key(), SigningAlgorithm::Pq2025)
+            .expect_err("verify_with_key must reject document claiming RSA signingAlgorithm");
+        assert!(
+            matches!(
+                err,
+                CoreError::UnsupportedAlgorithm(_) | CoreError::AlgorithmMismatch { .. }
+            ),
+            "expected algorithm rejection for '{alg}', got {err:?}"
+        );
+    }
+
+    for rsa_alg in ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512"] {
+        let rsa_jwk = json!({
+            "kty": "RSA",
+            "alg": rsa_alg,
+            "use": "sig",
+            "n": "AQAB",
+            "e": "AQAB"
+        });
+        assert!(
+            jacs_core::jose::mldsa87_public_key(&rsa_jwk).is_err(),
+            "JOSE AKP parser must reject RSA JWK ({rsa_alg})"
+        );
+    }
+}

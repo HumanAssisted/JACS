@@ -210,12 +210,12 @@ payloads.</p>
 <p>The <code>ap2-mandate</code> binding scope is a <strong>content scope</strong>: it is never
 auto-issued. Grant it explicitly first (this requires the native root's
 signature):</p>
-<pre><code class="language-bash">jacs agent issue-compat-binding \
+<pre><code class="language-bash">jacs-compat agent issue-compat-binding \
   --scopes jwks,did,a2a-agent-card,w3c-agent-identity,ap2-mandate
 
 # inline JSON, a file path, or '-' for stdin all work:
-jacs ap2 export-mandate --input checkout.json &gt; export.json
-cat checkout.json | jacs ap2 export-mandate --input - &gt; export.json
+jacs-compat ap2 export-mandate --input checkout.json &gt; export.json
+cat checkout.json | jacs-compat ap2 export-mandate --input - &gt; export.json
 </code></pre>
 <p>The export carries the detached JWS, the checkout with
 <code>ap2.merchant_authorization</code> filled in, and the binding reference as a
@@ -223,7 +223,7 @@ content hash.</p>
 <h2 id="verification"><a class="header" href="#verification">Verification</a></h2>
 <p>Any stock JOSE verifier can check the ES256 signature against the
 agent's JWKS — see the committed reference verifier:</p>
-<pre><code class="language-bash">jacs agent export-jwks &gt; jwks.json
+<pre><code class="language-bash">jacs-compat agent export-jwks &gt; jwks.json
 npm install jose canonicalize
 node scripts/smoke/verify_ap2_jws.mjs export.json jwks.json
 </code></pre>
@@ -231,7 +231,7 @@ node scripts/smoke/verify_ap2_jws.mjs export.json jwks.json
 possession of the compatibility key only. To trace the mandate to the
 agent's native root, a JACS-aware relying party additionally verifies the
 native-root-signed compatibility key binding
-(<code>jacs agent export-compat-binding</code>) whose content hash the export
+(<code>jacs-compat agent export-compat-binding</code>) whose content hash the export
 references. Native JACS documents are never touched by this export —
 signing a mandate does not create or modify any <code>jacsSignature</code>.</p>
 

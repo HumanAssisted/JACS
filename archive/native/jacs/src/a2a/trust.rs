@@ -452,12 +452,22 @@ fn select_jwk<'a>(card: &AgentCard, jwks: &'a [Jwk]) -> Result<&'a Jwk, String> 
 
 #[cfg(not(target_arch = "wasm32"))]
 fn jwk_to_verifier(jwk: &Jwk) -> Result<(Vec<u8>, &'static str), String> {
+    crate::a2a::keys::reject_rsa_or_private_jwk_members(jwk).map_err(|e| e.to_string())?;
     match jwk.kty.as_str() {
         "AKP" => {
             let key = crate::a2a::keys::mldsa87_jwk_public_key(jwk).map_err(|e| e.to_string())?;
             Ok((key, "pq2025"))
         }
         "OKP" if jwk.crv.as_deref() == Some("Ed25519") => {
+            crate::a2a::keys::validate_public_jwk_additional_members(jwk)
+                .map_err(|e| e.to_string())?;
+            if jwk.alg != "EdDSA" || jwk.use_ != "sig" || jwk.y.is_some() || jwk.pub_.is_some() {
+                return Err(format!(
+                    "Ed25519 A2A JWK must declare alg=EdDSA, use=sig without conflicting members \
+                     (got alg={}, use={})",
+                    jwk.alg, jwk.use_
+                ));
+            }
             let x = jwk
                 .x
                 .as_deref()
@@ -1768,6 +1778,40 @@ mod tests {
             invalid[field] = value;
             let parsed: Jwk = serde_json::from_value(invalid).expect("preserve JWK members");
             assert!(jwk_to_verifier(&parsed).is_err(), "must reject {field}");
+        }
+    }
+
+    #[test]
+    fn jwks_verifier_rejects_rsa_and_mixed_family_members() {
+        for rsa_alg in ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512"] {
+            let rsa_jwk: Jwk = serde_json::from_value(json!({
+                "kty": "RSA",
+                "kid": "rsa-kid",
+                "alg": rsa_alg,
+                "use": "sig",
+                "n": "AQAB",
+                "e": "AQAB"
+            }))
+            .expect("parse RSA JWK");
+            let err = jwk_to_verifier(&rsa_jwk).expect_err("RSA JWK must be rejected");
+            assert!(err.contains("RSA"), "expected RSA rejection, got: {err}");
+        }
+
+        let ed_jwk = crate::a2a::keys::export_ed25519_as_jwk(&[7u8; 32], "ed-kid").unwrap();
+        assert!(jwk_to_verifier(&ed_jwk).is_ok());
+        for (field, value) in [
+            ("n", json!("modulus")),
+            ("e", json!("AQAB")),
+            ("d", json!("private")),
+            ("p", json!("prime")),
+            ("q", json!("prime")),
+        ] {
+            let mut mixed = ed_jwk.clone();
+            mixed.additional.insert(field.to_string(), value);
+            assert!(
+                jwk_to_verifier(&mixed).is_err(),
+                "OKP JWK carrying '{field}' must be rejected"
+            );
         }
     }
 

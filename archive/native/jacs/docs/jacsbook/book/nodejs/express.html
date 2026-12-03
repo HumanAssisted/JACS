@@ -176,14 +176,14 @@
                     <main>
                         <h1 id="express-middleware"><a class="header" href="#express-middleware">Express Middleware</a></h1>
 <blockquote>
-<p><strong>Registry status (observed 2026-07-11):</strong> npm serves
-<code>@hai.ai/jacs@0.10.1</code>, while these pages describe source <code>0.11.4</code>. The
-registry package does not expose every method shown here. Pin the version and
-inspect its exports; use a source build only when that is an explicit
-deployment choice.</p>
+<p><strong>Source and published packages:</strong> Version 0.16.1 has a recorded
+<a href="https://github.com/HumanAssisted/JACS/blob/main/docs/release-status.md">release inventory</a>.
+Version 0.16.0 is the first release whose source includes the native PQ DID/JWK and Agent
+Card behavior. See the
+<a href="https://github.com/HumanAssisted/JACS/blob/main/docs/identity-standards.md">identity integration guide</a>.</p>
 </blockquote>
 <p><strong>Sign it. Prove it.</strong> -- in your Express app.</p>
-<p>JACS provides <code>jacsMiddleware</code> for Express v4/v5 that verifies incoming signed request bodies and optionally auto-signs JSON responses. No body-parser gymnastics, no monkey-patching.</p>
+<p>JACS provides <code>jacsMiddleware</code> for Express v4/v5 that verifies incoming signed request bodies and optionally auto-signs JSON responses. Response signing intercepts <code>res.json()</code> when enabled.</p>
 <h2 id="5-minute-quickstart"><a class="header" href="#5-minute-quickstart">5-Minute Quickstart</a></h2>
 <h3 id="1-install"><a class="header" href="#1-install">1. Install</a></h3>
 <pre><code class="language-bash">npm install @hai.ai/jacs express
@@ -234,24 +234,24 @@ app.post('/api/data', (req, res) =&gt; {
 app.listen(3000);
 </code></pre>
 <h2 id="options"><a class="header" href="#options">Options</a></h2>
-<pre><code class="language-typescript">jacsMiddleware({
+<pre><code class="language-typescript">interface JacsMiddlewareOptions {
   client?: JacsClient;      // Pre-initialized client (preferred)
   configPath?: string;       // Path to jacs.config.json (if no client)
   sign?: boolean;            // Auto-sign res.json() responses (default: false)
   verify?: boolean;          // Verify incoming POST/PUT/PATCH bodies (default: true)
-  optional?: boolean;        // Allow unsigned requests through (default: false)
-  authReplay?: boolean | {   // Replay protection for auth-style endpoints (default: false)
+  optional?: boolean;        // Allow unsigned/invalid bodies through (default: false)
+  authReplay?: boolean | {   // Signed-body freshness/deduplication (default: false)
     enabled?: boolean;
     maxAgeSeconds?: number;    // default: 30
     clockSkewSeconds?: number; // default: 5
     cacheTtlSeconds?: number;  // default: maxAge + skew
   };
-})
+}
 </code></pre>
 <p>If neither <code>client</code> nor <code>configPath</code> is provided, the middleware initializes a client with <code>JacsClient.quickstart({ name: 'jacs-express', domain: 'localhost' })</code> on first request.</p>
 <h2 id="what-the-middleware-does"><a class="header" href="#what-the-middleware-does">What the Middleware Does</a></h2>
 <p><strong>Every request</strong> gets <code>req.jacsClient</code> -- a <code>JacsClient</code> instance you can use for manual signing/verification in route handlers.</p>
-<p><strong>POST/PUT/PATCH with <code>verify: true</code></strong> (default): The string body is verified as a JACS document. On success, <code>req.jacsPayload</code> contains the extracted payload. On failure, a 401 is returned (unless <code>optional: true</code>).</p>
+<p><strong>POST/PUT/PATCH with <code>verify: true</code></strong> (default): A supplied body is verified as a JACS document. On success, <code>req.jacsPayload</code> contains the extracted payload. On failure, a 401 is returned (unless <code>optional: true</code>).</p>
 <p><strong>With <code>sign: true</code></strong>: <code>res.json()</code> is intercepted to auto-sign the response body before sending.</p>
 <h2 id="verify-incoming-requests"><a class="header" href="#verify-incoming-requests">Verify Incoming Requests</a></h2>
 <pre><code class="language-typescript">app.use(express.text({ type: 'application/json' }));
@@ -279,8 +279,8 @@ app.post('/api/mixed', (req, res) =&gt; {
   }
 });
 </code></pre>
-<h2 id="auth-replay-protection-auth-endpoints"><a class="header" href="#auth-replay-protection-auth-endpoints">Auth Replay Protection (Auth Endpoints)</a></h2>
-<p>Enable replay protection when signed JACS bodies are used as authentication artifacts:</p>
+<h2 id="signed-body-replay-checks"><a class="header" href="#signed-body-replay-checks">Signed-body replay checks</a></h2>
+<p>This option adds freshness and deduplication to signed bodies. It does not authorize a route or bind the HTTP method, URL, body bytes, and audience. Use <a href="http.html">request-bound authorization</a> and a configured signer policy for that boundary:</p>
 <pre><code class="language-typescript">app.use(
   jacsMiddleware({
     client,
@@ -299,6 +299,10 @@ app.post('/api/mixed', (req, res) =&gt; {
 <li>Keep this mode scoped to auth-style endpoints.</li>
 <li>Cache is in-memory per process; use a shared cache for multi-instance deployments.</li>
 </ul>
+<p>Response signing fails closed by default: errors withhold the unsigned body.
+The explicit <code>allowUnsignedOutput: true</code> compatibility option relaxes this;
+<code>strict: true</code> overrides that option. Routes requiring a signed body should
+also reject a missing payload, since body verification is not route authorization.</p>
 <h2 id="auto-sign-responses"><a class="header" href="#auto-sign-responses">Auto-Sign Responses</a></h2>
 <p>Enable <code>sign: true</code> to intercept <code>res.json()</code> calls:</p>
 <pre><code class="language-typescript">app.use(jacsMiddleware({ client, sign: true }));
@@ -328,7 +332,7 @@ const jacs = jacsMiddleware({ client });
 // Public routes -- no JACS
 app.get('/health', (req, res) =&gt; res.json({ status: 'ok' }));
 
-// Protected routes
+// Routes requiring signed document bodies
 app.use('/api', express.text({ type: 'application/json' }), jacs);
 
 app.post('/api/secure', (req, res) =&gt; {
@@ -336,16 +340,18 @@ app.post('/api/secure', (req, res) =&gt; {
 });
 </code></pre>
 <h2 id="multiple-agents"><a class="header" href="#multiple-agents">Multiple Agents</a></h2>
-<p>Use different <code>JacsClient</code> instances per route group:</p>
+<p>Use different <code>JacsClient</code> instances and separate config directories per route group. Quickstart loads an existing config before creating an identity; changing <code>name</code> alone does not create another agent:</p>
 <pre><code class="language-typescript">const adminClient = await JacsClient.quickstart({
   name: 'admin-agent',
   domain: 'admin.example.com',
+  configPath: './admin/jacs.config.json',
   algorithm: 'pq2025',
 });
 const userClient = await JacsClient.quickstart({
   name: 'user-agent',
   domain: 'user.example.com',
-  algorithm: 'ring-Ed25519',
+  configPath: './user/jacs.config.json',
+  algorithm: 'pq2025',
 });
 
 app.use('/admin', express.text({ type: 'application/json' }));
@@ -355,7 +361,7 @@ app.use('/user', express.text({ type: 'application/json' }));
 app.use('/user', jacsMiddleware({ client: userClient }));
 </code></pre>
 <h2 id="migration-from-jacsexpressmiddleware"><a class="header" href="#migration-from-jacsexpressmiddleware">Migration from JACSExpressMiddleware</a></h2>
-<p>The legacy <code>JACSExpressMiddleware</code> from <code>@hai.ai/jacs/http</code> still works but is deprecated. To migrate:</p>
+<p>The legacy <code>@hai.ai/jacs/http</code> adapter calls removed root-module helpers. Migrate to the maintained adapter:</p>
 <div class="table-wrapper"><table><thead><tr><th>Old</th><th>New</th></tr></thead><tbody>
 <tr><td><code>import { JACSExpressMiddleware } from '@hai.ai/jacs/http'</code></td><td><code>import { jacsMiddleware } from '@hai.ai/jacs/express'</code></td></tr>
 <tr><td><code>JACSExpressMiddleware({ configPath: '...' })</code></td><td><code>jacsMiddleware({ configPath: '...' })</code></td></tr>

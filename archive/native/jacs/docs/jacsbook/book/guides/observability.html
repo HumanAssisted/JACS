@@ -204,10 +204,10 @@
 <h2 id="enabling-otel-export"><a class="header" href="#enabling-otel-export">Enabling OTEL Export</a></h2>
 <p>JACS ships with three optional feature flags for OpenTelemetry backends. By default, only stderr and file logging are available.</p>
 <pre><code class="language-bash"># Enable all three OTEL pipelines
-cargo build --features otlp-logs,otlp-metrics,otlp-tracing
+cargo build --manifest-path archive/native/Cargo.toml -p jacs --features otlp-logs,otlp-metrics,otlp-tracing
 
 # Or enable just tracing
-cargo build --features otlp-tracing
+cargo build --manifest-path archive/native/Cargo.toml -p jacs --features otlp-tracing
 </code></pre>
 <div class="table-wrapper"><table><thead><tr><th>Feature</th><th>What it adds</th></tr></thead><tbody>
 <tr><td><code>otlp-logs</code></td><td>OTLP log export (opentelemetry, opentelemetry-otlp, opentelemetry-appender-tracing, tokio)</td></tr>
@@ -217,7 +217,7 @@ cargo build --features otlp-tracing
 </div>
 <p>Convenience helpers for automatic counter/gauge recording for sign and verify operations are always available without any feature flag.</p>
 <h2 id="otel-collector-configuration"><a class="header" href="#otel-collector-configuration">OTEL Collector Configuration</a></h2>
-<p>Route JACS events through an OpenTelemetry Collector. This configuration receives OTLP over HTTP, batches events, and exports to common backends.</p>
+<p>This illustrative OpenTelemetry Collector configuration receives OTLP over HTTP, batches events and exports to selected backends. Pin a collector distribution/version with the configured exporters and validate its schema; exporter availability and configuration vary by distribution.</p>
 <pre><code class="language-yaml"># otel-collector-config.yaml
 receivers:
   otlp:
@@ -308,7 +308,7 @@ service:
   }
 }
 </code></pre>
-<p>Or via environment variables (useful in containers):</p>
+<p>For a host configured to read standard OpenTelemetry environment variables, the corresponding deployment settings are below. They do not enable JACS exporters by themselves; the host must initialize the observability pipelines and select the endpoint.</p>
 <pre><code class="language-bash">export OTEL_EXPORTER_OTLP_ENDPOINT="http://collector:4318"
 export OTEL_SERVICE_NAME="jacs-production"
 export OTEL_RESOURCE_ATTRIBUTES="deployment.environment=production"

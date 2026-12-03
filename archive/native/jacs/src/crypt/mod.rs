@@ -119,6 +119,11 @@ pub fn verify_string_with_algorithm(
     signature_base64: &str,
     algorithm: &str,
 ) -> Result<(), JacsError> {
+    if is_rsa_algorithm(algorithm) {
+        return Err(JacsError::CryptoError(format!(
+            "RSA signature verification ('{algorithm}') has been removed and is not supported by JACS."
+        )));
+    }
     if matches!(algorithm, "es256" | "ES256") {
         use base64::Engine as _;
         let signature = base64::engine::general_purpose::STANDARD
@@ -138,11 +143,32 @@ pub fn verify_string_with_algorithm(
     }
 }
 
-fn rsa_private_key_operations_disabled(algorithm: &str) -> bool {
+/// Returns true when `algorithm` names any removed RSA or RSA-PSS variant.
+pub fn is_rsa_algorithm(algorithm: &str) -> bool {
+    let normalized = algorithm.trim().to_ascii_lowercase();
     matches!(
-        algorithm.trim().to_ascii_lowercase().as_str(),
-        "rsa" | "rsa-pss"
-    )
+        normalized.as_str(),
+        "rsa"
+            | "rsa-pss"
+            | "rsa-pss-sha256"
+            | "rsa-pss-sha384"
+            | "rsa-pss-sha512"
+            | "rsa2048"
+            | "rsa3072"
+            | "rsa4096"
+            | "rs1"
+            | "rs256"
+            | "rs384"
+            | "rs512"
+            | "ps256"
+            | "ps384"
+            | "ps512"
+            | "rsassa-pss"
+            | "rsassa-pkcs1-v1_5"
+            | "rsa-pkcs1"
+            | "pkcs1"
+    ) || normalized.starts_with("rsa-")
+        || normalized.starts_with("rsa_")
 }
 
 /// Reject RSA private-key operations.
@@ -150,10 +176,10 @@ pub fn ensure_private_key_operation_allowed(
     algorithm: &str,
     operation: &str,
 ) -> Result<(), JacsError> {
-    if rsa_private_key_operations_disabled(algorithm) {
+    if is_rsa_algorithm(algorithm) {
         let allowed = supported_private_key_algorithms().join(", ");
         return Err(JacsError::CryptoError(format!(
-            "RSA private-key {} is not supported by this JACS build. Use one of [{}].",
+            "RSA private-key {} has been removed and is not supported by JACS. Use one of [{}].",
             operation, allowed
         )));
     }
@@ -172,6 +198,12 @@ pub fn ensure_private_key_operation_allowed(
 /// apply the identical policy; re-exported as
 /// `jacs::simple::core::resolve_new_agent_algorithm` for binding layers.
 pub fn resolve_new_agent_algorithm(requested: &str) -> Result<String, JacsError> {
+    if is_rsa_algorithm(requested) {
+        return Err(JacsError::ConfigError(format!(
+            "RSA algorithm '{}' has been removed and is not supported for agent creation. Use pq2025 (default) or ed25519.",
+            requested
+        )));
+    }
     match requested {
         "" | "pq2025" => Ok("pq2025".to_string()),
         "ed25519" | "ring-Ed25519" => Ok("ring-Ed25519".to_string()),
@@ -200,6 +232,12 @@ pub fn resolve_rotation_algorithm(
         }
     }
 
+    if is_rsa_algorithm(current) {
+        return Err(JacsError::ConfigError(format!(
+            "Cannot rotate an agent with removed RSA algorithm '{}'. Create a new pq2025 identity.",
+            current
+        )));
+    }
     let current = canonical(current).ok_or_else(|| {
         JacsError::ConfigError(format!(
             "Cannot rotate an agent with unsupported current algorithm '{}'.",
@@ -208,6 +246,12 @@ pub fn resolve_rotation_algorithm(
     })?;
     let target = match requested {
         None | Some("") => current,
+        Some(label) if is_rsa_algorithm(label) => {
+            return Err(JacsError::ConfigError(format!(
+                "RSA algorithm '{}' has been removed and is not supported for key rotation. Use ed25519 or pq2025.",
+                label
+            )));
+        }
         Some(label) => canonical(label).ok_or_else(|| {
             JacsError::ConfigError(format!(
                 "Unsupported key rotation algorithm '{}'. Use ed25519 or pq2025.",
@@ -406,7 +450,7 @@ impl Agent {
         };
         let (private_key, public_key) = ks.generate(&spec)?;
         if self.is_ephemeral() {
-            self.set_keys_raw(private_key, public_key, &key_algorithm);
+            self.set_keys_raw(private_key, public_key, &key_algorithm)?;
         } else {
             self.set_keys(private_key, public_key, &key_algorithm)?;
         }
@@ -721,8 +765,9 @@ impl KeyManager for Agent {
 #[cfg(test)]
 mod tests {
     use super::{
-        CryptoSigningAlgorithm, detect_algorithm_from_public_key, normalize_public_key_pem,
-        resolve_rotation_algorithm,
+        CryptoSigningAlgorithm, detect_algorithm_from_public_key,
+        ensure_private_key_operation_allowed, is_rsa_algorithm, normalize_public_key_pem,
+        resolve_new_agent_algorithm, resolve_rotation_algorithm, verify_string_with_algorithm,
     };
 
     #[test]
@@ -789,5 +834,61 @@ mod tests {
             pem,
             "-----BEGIN PUBLIC KEY-----\nQUJD\n-----END PUBLIC KEY-----\n"
         );
+    }
+
+    #[test]
+    fn rejects_all_rsa_algorithm_aliases_across_private_and_verify_paths() {
+        for alg in [
+            "rsa",
+            "RSA",
+            "rsa-pss",
+            "RSA-PSS",
+            "rsa-pss-sha256",
+            "rsa-pss-sha384",
+            "rsa-pss-sha512",
+            "rsa2048",
+            "rsa3072",
+            "rsa4096",
+            "rsa-2048",
+            "rsa-4096",
+            "RS1",
+            "RS256",
+            "RS384",
+            "RS512",
+            "PS256",
+            "PS384",
+            "PS512",
+            "rsassa-pss",
+            "rsassa-pkcs1-v1_5",
+            "pkcs1",
+        ] {
+            assert!(is_rsa_algorithm(alg), "must recognize RSA alias '{alg}'");
+            let op_err = ensure_private_key_operation_allowed(alg, "signing")
+                .expect_err("RSA private-key op must be rejected");
+            assert!(op_err.to_string().contains("RSA"), "{op_err}");
+            let create_err =
+                resolve_new_agent_algorithm(alg).expect_err("RSA agent creation must be rejected");
+            assert!(create_err.to_string().contains("RSA"), "{create_err}");
+            let rotate_err = resolve_rotation_algorithm("pq2025", Some(alg))
+                .expect_err("RSA rotation target must be rejected");
+            assert!(rotate_err.to_string().contains("RSA"), "{rotate_err}");
+            let rotate_current_err = resolve_rotation_algorithm(alg, Some("pq2025"))
+                .expect_err("RSA rotation source must be rejected");
+            assert!(
+                rotate_current_err.to_string().contains("RSA"),
+                "{rotate_current_err}"
+            );
+            let verify_err = verify_string_with_algorithm(vec![0u8; 32], "payload", "AA==", alg)
+                .expect_err("RSA verification must be rejected");
+            assert!(verify_err.to_string().contains("RSA"), "{verify_err}");
+        }
+
+        for allowed in ["pq2025", "ring-Ed25519", "ed25519", "es256", "ES256"] {
+            assert!(
+                !is_rsa_algorithm(allowed),
+                "must not flag '{allowed}' as RSA"
+            );
+            assert!(ensure_private_key_operation_allowed(allowed, "signing").is_ok());
+        }
     }
 }

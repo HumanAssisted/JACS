@@ -175,8 +175,12 @@
                 <div id="content" class="content">
                     <main>
                         <h1 id="creating-and-using-agreements"><a class="header" href="#creating-and-using-agreements">Creating and Using Agreements</a></h1>
-<p>Agreement v2 is the preferred JACS agreement model. It is a standalone <code>jacsType: "agreement"</code> document that captures terms, parties, transcript references, signature policy, consent signatures, and version lineage.</p>
-<p>Use Agreement v2 when the product question is: "did these agents consent to these terms, under this policy, with this process record?"</p>
+<p>Agreement v2 is the native compatibility agreement model. It is a standalone <code>jacsType: "agreement"</code> document that captures terms, parties, transcript references, signature policy, consent signatures, and version lineage.</p>
+<p>Use Agreement v2 to inspect existing native agreement signatures and claimed
+status. The report always keeps <code>valid=false</code> and <code>policyAccepted=false</code>: party
+proofs do not authenticate the complete role, quorum, lineage or finalization
+policy. New portable consent uses
+<a href="https://docs.rs/jacs-core/latest/jacs_core/agreements/v3/index.html">Agreement v3</a>.</p>
 <h2 id="agreement-v2-model"><a class="header" href="#agreement-v2-model">Agreement v2 Model</a></h2>
 <p>The JACS header still owns document identity, versioning, authorship signatures, hashes, registration, files, and visibility. The agreement body owns consent:</p>
 <ul>
@@ -240,18 +244,20 @@ let agreement = create(&amp;agent, input)?;
 let signed = sign(&amp;agent, &amp;agreement.raw, AgreementV2Role::Signer)?;
 let report = verify(&amp;agent, &amp;signed.raw)?;
 
-assert!(report.valid);
+assert!(report.mathematical_checks_valid);
+assert!(!report.valid);
+assert!(!report.policy_accepted);
 <span class="boring">}</span></code></pre></pre>
 <p>Use mutations for successor versions instead of editing JSON by hand. The helpers maintain <code>jacsAgreementHash</code>, <code>jacsPreviousVersion</code>, <code>allPreviousVersions</code>, status, and signature invalidation.</p>
 <h2 id="cli"><a class="header" href="#cli">CLI</a></h2>
-<pre><code class="language-bash">jacs agreement-v2 create --input agreement-input.json &gt; agreement.json
-jacs agreement-v2 sign --agreement agreement.json --role signer &gt; signed.json
-jacs agreement-v2 verify --agreement signed.json
+<pre><code class="language-bash">jacs-compat agreement-v2 create --input agreement-input.json &gt; agreement.json
+jacs-compat agreement-v2 sign --agreement agreement.json --role signer &gt; signed.json
+jacs-compat agreement-v2 verify --agreement signed.json
 </code></pre>
 <p>Branch handling is also in core and exposed through the CLI:</p>
-<pre><code class="language-bash">jacs agreement-v2 detect-conflict --base base.json --left left.json --right right.json
-jacs agreement-v2 merge-transcript --base base.json --left left.json --right right.json
-jacs agreement-v2 resolve-conflict --base base.json --previous left.json --side right.json --mutation resolution.json
+<pre><code class="language-bash">jacs-compat agreement-v2 detect-conflict --base base.json --left left.json --right right.json
+jacs-compat agreement-v2 merge-transcript --base base.json --left left.json --right right.json
+jacs-compat agreement-v2 resolve-conflict --base base.json --previous left.json --side-branch right.json --mutation resolution.json
 </code></pre>
 <p>Transcript-only branches can auto-merge. Terms conflicts require an explicit successor mutation.</p>
 <h2 id="legacy-sidecar-agreements"><a class="header" href="#legacy-sidecar-agreements">Legacy Sidecar Agreements</a></h2>
@@ -259,11 +265,11 @@ jacs agreement-v2 resolve-conflict --base base.json --previous left.json --side 
 <p>Legacy v1; new work should use Agreement v2. See <a href="../guides/agreement-v2.html#migrating-from-v1-agreements">Migrating from v1 agreements</a>.</p>
 </blockquote>
 <p>The older <code>jacsAgreement</code> field on arbitrary signed documents remains available for simple countersignature workflows:</p>
-<pre><code class="language-bash">jacs document create-agreement -f ./document.json -i agent1-uuid,agent2-uuid
-jacs document sign-agreement -f ./document-with-agreement.json
-jacs document check-agreement -f ./document-with-agreement.json
+<pre><code class="language-bash">jacs-compat document create-agreement -f ./document.json -i agent1-uuid,agent2-uuid
+jacs-compat document sign-agreement -f ./document-with-agreement.json
+jacs-compat document check-agreement -f ./document-with-agreement.json
 </code></pre>
-<p>Use the legacy sidecar only when you need "these agents approved this existing payload." Use Agreement v2 when you need standalone terms, lifecycle, transcript evidence, notary signatures, branch handling, or portable SDK parity.</p>
+<p>Use the legacy sidecar only when you need "these keys signed this existing payload (without authenticated consent policy)." Use Agreement v2 when you need standalone terms, lifecycle, transcript evidence, notary signatures, branch handling, or portable SDK parity.</p>
 <h2 id="exporting-as-a-verifiable-credential"><a class="header" href="#exporting-as-a-verifiable-credential">Exporting as a Verifiable Credential</a></h2>
 <p>With the <code>agreements</code> feature, <code>SimpleAgent::export_agreement_v2_as_vc(agreement_json)</code>
 projects an Agreement-v2 document into a VC 2.0 credential with an
@@ -274,7 +280,7 @@ scopes are never auto-issued — and never mutates the native agreement. See the
 <h2 id="see-also"><a class="header" href="#see-also">See Also</a></h2>
 <ul>
 <li><a href="../guides/agreement-v2.html">Agreement v2 Developer Guide</a></li>
-<li><a href="../cli/agreements.html">CLI Agreements</a></li>
+<li><a href="cli.html">CLI Agreements</a></li>
 <li><a href="documents.html">Working with Documents</a></li>
 </ul>
 

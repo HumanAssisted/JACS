@@ -175,8 +175,18 @@
                 <div id="content" class="content">
                     <main>
                         <h1 id="a2a-interoperability"><a class="header" href="#a2a-interoperability">A2A Interoperability</a></h1>
-<p>The current exporter uses the legacy A2A v0.4.0 card shape. Interoperability
-with current released A2A peers remains unproven.</p>
+<p>The default discovery adapters retain the legacy A2A <code>0.4.0</code> card shape.
+The separate typed <code>jacs::a2a::v1</code> API uses the A2A 1.0 shape for a bounded
+JSON-RPC profile; see the
+<a href="https://github.com/HumanAssisted/JACS/blob/main/A2A_QUICKSTART.md">current source quickstart</a>
+and the <a href="#opt-in-a2a-10-peer-example">v1 example</a> below.</p>
+<blockquote>
+<p><strong>Source and published packages:</strong> Version 0.16.1 has a recorded
+<a href="https://github.com/HumanAssisted/JACS/blob/main/docs/release-status.md">release inventory</a>.
+Version 0.16.0 is the first release whose source includes the native PQ DID/JWK and Agent
+Card behavior. See the
+<a href="https://github.com/HumanAssisted/JACS/blob/main/docs/identity-standards.md">identity integration guide</a>.</p>
+</blockquote>
 <p>Use A2A when your agent needs to be discoverable and verifiable by another service, team, or organization. This is the cross-boundary story; MCP is the inside-the-app story.</p>
 <h2 id="what-jacs-adds-to-a2a"><a class="header" href="#what-jacs-adds-to-a2a">What JACS Adds To A2A</a></h2>
 <ul>
@@ -186,7 +196,8 @@ with current released A2A peers remains unproven.</p>
 <li><strong>Chain of custody</strong> via parent signatures</li>
 </ul>
 <h2 id="the-core-flow"><a class="header" href="#the-core-flow">The Core Flow</a></h2>
-<h3 id="1-export-an-agent-card"><a class="header" href="#1-export-an-agent-card">1. Export An Agent Card</a></h3>
+<h3 id="1-create-an-unsigned-card-model"><a class="header" href="#1-create-an-unsigned-card-model">1. Create An Unsigned Card Model</a></h3>
+<p>These convenience methods return unsigned models. For signed discovery use the serving APIs below or the <a href="https://humanassisted.github.io/JACS/a2a.html">A2A how-to</a>.</p>
 <p>Python:</p>
 <pre><code class="language-python">from jacs.client import JacsClient
 
@@ -277,7 +288,7 @@ from injecting, dropping, reordering, or changing chain-of-custody evidence.</p>
 <div class="table-wrapper"><table><thead><tr><th>Policy</th><th>Behavior</th></tr></thead><tbody>
 <tr><td><code>open</code></td><td>Accept all agents without verification</td></tr>
 <tr><td><code>verified</code></td><td>Require a valid Agent Card JWS against the same-origin JWKS and a durable <code>jacsId:jacsVersion</code> key pin (<strong>default</strong>). This is origin/key continuity, not proof of the claimed native JACS identity.</td></tr>
-<tr><td><code>strict</code></td><td>Require an explicitly trusted native JACS root. ES256 cards must also carry the fixed-path compatibility binding, whose native signature, identity/version, binding hash, compatibility JWK/kid, scope, expiry, and signed issuance time all verify. Bindings are accepted for at most seven days after <code>issuedAt</code> (with five minutes of future clock skew), and the verifier durably pins the latest observed hash, kid, and <code>issuedAt</code>; a newer root-signed binding advances the pin and older replays fail closed.</td></tr>
+<tr><td><code>strict</code></td><td>Require an explicitly trusted native JACS root. Direct ML-DSA-87 cards must use that exact key. ES256 cards must also carry the fixed-path compatibility binding, whose native signature, identity/version, binding hash, compatibility JWK/kid, scope, expiry, and signed issuance time all verify. Bindings are accepted for at most seven days after <code>issuedAt</code> (with five minutes of future clock skew), and the verifier durably pins the latest observed hash, kid, and <code>issuedAt</code>; a newer root-signed binding advances the pin and older replays fail closed.</td></tr>
 </tbody></table>
 </div>
 <blockquote>
@@ -291,7 +302,14 @@ distribute the refreshed binding promptly after rotation or compromise.</p>
 </blockquote>
 <p><code>verified</code> means the card signature and a durable same-origin key pin verified.
 It proves origin/key continuity, not that the self-asserted <code>jacsId</code> is a
-real-world or explicitly trusted identity. <code>strict</code> is the identity-bound mode.</p>
+real-world or explicitly trusted identity. <code>strict</code> is the identity-bound mode.
+Direct-PQ verification checks the version/root-key metadata before TOFU pinning
+and now uses raw-key SHA-256 fingerprints. Pins from an earlier unpublished
+direct-PQ build may use a lossy fingerprint; they fail closed and are not
+automatically reset. Independently verify the identity and exact root before
+deliberately replacing such a pin. ES256 pins and explicit trusted-root checks
+are unchanged. Native artifact-envelope <a href="https://github.com/HumanAssisted/JACS/blob/main/docs/key-discovery.md">key discovery</a>
+is a separate verification path, not an automatic A2A policy upgrade.</p>
 <h3 id="python"><a class="header" href="#python">Python</a></h3>
 <pre><code class="language-python">a2a = client.get_a2a()
 assessment = a2a.assess_remote_agent(remote_card_json, policy="strict")
@@ -315,7 +333,14 @@ if (assessment.allowed) {
 <li>Add the remote agent with <code>trust_agent_with_key()</code> / <code>trustAgentWithKey()</code></li>
 </ul>
 <p>This is the cleanest path into <code>strict</code> policy.</p>
-<h2 id="es256-signed-agent-cards-p2"><a class="header" href="#es256-signed-agent-cards-p2">ES256-Signed Agent Cards (P2)</a></h2>
+<h2 id="native-post-quantum-discovery"><a class="header" href="#native-post-quantum-discovery">Native post-quantum discovery</a></h2>
+<p>Current source defaults to the persisted native ML-DSA-87 root for
+<code>generate_well_known_documents</code>. It publishes that root's RFC 9964 AKP JWK and
+five discovery documents, with no delegated-key binding. The card's JWS signs
+canonical card bytes and its <code>metadata.jacsRootKid</code> identifies the root's JWK
+thumbprint. Loading or exporting does not create another signing key. The
+legacy card wire shape remains unchanged.</p>
+<h2 id="explicit-es256-compatibility"><a class="header" href="#explicit-es256-compatibility">Explicit ES256 compatibility</a></h2>
 <p>Agent cards can also be exported with an ES256 signature from the agent's
 compatibility key (<code>export_a2a_agent_card</code> in the Rust core and bindings,
 feature <code>a2a</code>). This is a card-typed exporter, not a generic JWS API:</p>
@@ -328,11 +353,12 @@ compatibility key binding (an identity scope, granted by default).</li>
 <code>jacsCompatBindingPath</code> (<code>/.well-known/jacs-compat-binding.json</code>).</li>
 </ul>
 <p>A stock JOSE verifier can check the ES256 signature against the agent's
-JWKS (<code>jacs agent export-jwks</code>), but that proves possession of the
+compatibility JWKS (<code>jacs-compat agent export-jwks</code>), but that proves possession of the
 compatibility key only. Tracing the card to the agent's native root requires
 verifying the native-root-signed compatibility key binding
-(<code>jacs agent export-compat-binding</code>). Native <code>generate_well_known_documents</code>
-publishes the binding at the fixed path and reuses the same persisted ES256 key
+(<code>jacs-compat agent export-compat-binding</code>). Calling native
+<code>generate_well_known_documents</code> with explicit <code>ES256</code> publishes the binding at
+the fixed path and reuses the same persisted ES256 key
 across calls and restarts. An obsolete explicit <code>ring-Ed25519</code> discovery-key
 choice is rejected rather than silently ignored — see the
 <a href="../advanced/security.html#compatibility-key-binding-p2">Security Model</a>.</p>
@@ -345,39 +371,59 @@ six days while preserving its scopes and explicit expiry. A self-advertised
 JWKS key by itself can never establish the claimed JACS identity.</p>
 <h2 id="current-runtime-differences"><a class="header" href="#current-runtime-differences">Current Runtime Differences</a></h2>
 <ul>
-<li><strong>Python and Node.js</strong>: the FastAPI and Express routers serve the six native
-discovery documents, including the signed card, JWKS and compatibility
-binding. They are discovery-only; <code>serve()</code> and <code>listen()</code> are convenience
+<li><strong>Python and Node.js</strong>: the FastAPI and Express routers serve five native
+discovery documents by default, including the signed card and JWKS. Explicit
+ES256 adds a compatibility binding. They are discovery-only; <code>serve()</code> and <code>listen()</code> are convenience
 hosts, not complete A2A task/message services.</li>
 <li>The mounted routers refresh their complete snapshots lazily at six days from
-binding issuance. HTTP freshness ends at renewal or earlier explicit expiry;
+local generation (direct root) or signed binding issuance (ES256). HTTP freshness ends at renewal or earlier explicit expiry;
 separate fetches can still straddle replacement. Verify the related documents
 together and refetch on a mismatch. See <a href="../guides/a2a-serve.html">Serve Your Agent Card</a>.</li>
 </ul>
 <h2 id="example-paths-in-this-repo"><a class="header" href="#example-paths-in-this-repo">Example Paths In This Repo</a></h2>
 <ul>
-<li><code>jacspy/tests/test_a2a_server.py</code></li>
-<li><code>jacsnpm/src/a2a-server.js</code></li>
-<li><code>jacsnpm/examples/a2a-agent-example.js</code></li>
-<li><code>jacs/tests/a2a_cross_language_tests.rs</code></li>
+<li><code>archive/native/jacspy/tests/test_a2a_server.py</code></li>
+<li><code>archive/native/jacsnpm/src/a2a-server.js</code></li>
+<li><code>archive/native/jacsnpm/examples/a2a-agent-example.js</code></li>
+<li><code>archive/native/jacs/tests/a2a_cross_language_tests.rs</code></li>
 </ul>
 <h2 id="opt-in-a2a-10-peer-example"><a class="header" href="#opt-in-a2a-10-peer-example">Opt-in A2A 1.0 peer example</a></h2>
-<p>The existing exporters and discovery adapters retain the legacy JACS-labeled
-<code>0.4.0</code> card format. The separate native <code>jacs::a2a::v1</code> projection and
-<code>examples/a2a_v1_peer.py</code> exercise a finite A2A 1.0 JSON-RPC report exchange
-against official <code>a2aproject/a2a-python</code> <strong>1.1.4</strong>, pinned to commit
-<code>2d4d3048b245d2af854bad804f0e722ea9febc08</code>. This example does not enable a new
-production binding, alter the existing language facade APIs, or host a remote
-signer. The SDK version and protocol version are different numbers.</p>
-<p>From the repository root, with Python 3.14 and uv installed:</p>
-<pre><code class="language-sh">uv venv --python python3.14 /tmp/jacs-a2a-peer-env
-uv pip sync --python /tmp/jacs-a2a-peer-env/bin/python examples/a2a_v1_peer_requirements.txt
-cargo build -p jacs --no-default-features --features a2a --example a2a_v1_peer
-/tmp/jacs-a2a-peer-env/bin/python examples/a2a_v1_peer.py --native-bin target/debug/examples/a2a_v1_peer
+<p>Current source's typed <code>jacs::a2a::v1::export_agent_card</code> signs directly with the
+loaded ML-DSA-87 root. It uses the A2A 1.0 <code>supportedInterfaces</code> model and
+standard detached <code>signatures[].protected</code> / <code>signature</code> fields, with typed
+protobuf presence handling and RFC 8785 canonicalization. Its
+<code>verify_root_card</code> verifies the signature, exact trusted root and expected
+identity/version for the supported profile. Multiple signatures are accepted:
+the helper selects the expected root <code>kid</code> regardless of order, rejects
+duplicate kids or invalid entry/header shapes, and grants no authority to the
+other signatures. It does not cryptographically verify those other entries or
+fetch keys over the network. See the
+<a href="https://github.com/HumanAssisted/JACS/blob/main/docs/identity-standards.md#library-entry-points">source library guide</a>.</p>
+<p><code>export_agent_card_es256</code> is the explicit compatibility alternative. The
+retained native-fixture/Python vector harness selects ES256. The current
+JavaScript SDK smoke instead tests direct ML-DSA-87; the current Python SDK
+smoke uses explicit ES256 plus a separately verified native-root binding. <code>verify_card_binding</code> remains the
+compatibility binding check, and its caller must additionally verify the JWS.</p>
+<p>Public Node and Python discovery APIs accept explicit A2A 1.0 options with
+caller-provided skills, input/output modes and a messaging URL. Without those
+options, language discovery remains the legacy <code>0.4.0</code> format. See the
+<a href="https://github.com/HumanAssisted/JACS/blob/main/A2A_QUICKSTART.md#a2a-10-from-nodejs-or-python">current public API examples</a>.</p>
+<p>The <a href="https://github.com/HumanAssisted/JACS/blob/main/archive/native/examples/a2a_v1_sdk/README.md">current official SDK smokes</a>
+exercise those public APIs with stock JavaScript SDK <strong>1.3.0</strong> (direct ML-DSA-87,
+Node 24.7+) and stock Python SDK <strong>1.3.0</strong> (explicit ES256 compatibility,
+Python 3.11+). Each uses actual SDK discovery, signature verification and a
+finite JSON-RPC report exchange. SDK version and wire version are different
+numbers. The Python backend does not provide ML-DSA verification.</p>
+<p>The broader retained native-fixture/Python vector harness also uses the exact
+<code>a2a-sdk==1.3.0</code> registry package and hashed transitive dependencies. From the
+repository root, with Python 3.11+ and uv installed:</p>
+<pre><code class="language-sh">uv venv --python python3 /tmp/jacs-a2a-peer-env
+uv pip sync --python /tmp/jacs-a2a-peer-env/bin/python archive/native/examples/a2a_v1_peer_requirements.txt
+cargo build --locked --manifest-path archive/native/Cargo.toml -p jacs \
+  --no-default-features --features a2a --example a2a_v1_peer --target-dir target/a2a-v1-example
+/tmp/jacs-a2a-peer-env/bin/python archive/native/examples/a2a_v1_peer.py \
+  --native-bin target/a2a-v1-example/debug/examples/a2a_v1_peer
 </code></pre>
-<p>The test-only lock uses the exact official source commit: PyPI had no 1.1.4
-artifact when checked on September 14, 2026. It pins transitive dependencies
-with distribution hashes. No global package environment is needed.</p>
 <p>A disposable native helper creates an encrypted signing identity, a card,
 its native-root-signed compatibility binding, and a pre-signed synthetic report.
 It removes its private workspace before a separate recipient starts. A finite
@@ -395,7 +441,7 @@ arrays must be nonempty. It rejects caller-supplied binding parameters,
 duplicate extension URIs, unsupported capability claims, non-object extension
 parameter roots, and empty/null or unsafe numeric extension values instead of silently changing them. Production
 interface URLs require HTTPS; explicit loopback HTTP is permitted for this
-example. The caller must actually implement the declared finite report skill.</p>
+example. The caller must implement every declared skill; the example implements one report skill.</p>
 <p>This deliberately bounded profile records a pinned-peer limitation: its
 canonicalizer removes explicit optional empty strings, although the protocol's
 presence rules preserve them. The peer is not patched. Unsupported values are
@@ -405,8 +451,9 @@ native document and root-binding verification still use JACS. The existing
 legacy Strict discovery parser is not a v1 parser, and this stateless bridge
 does not establish rollback history. Key attribution, human approval, current
 contact authority and Agreement-policy acceptance remain separate decisions.</p>
-<p>Verification on September 15, 2026 used macOS arm64, Rust 1.98.1, Python
-3.14.7, the pinned SDK, and the reviewed Rustls 0.23.45 lock. The native profile
+<p>Historical verification on September 15, 2026 used macOS arm64, Rust 1.98.1, Python
+3.14.7, SDK 1.1.4 at commit <code>2d4d3048b245d2af854bad804f0e722ea9febc08</code>,
+and the reviewed Rustls 0.23.45 lock. The native profile
 regression and existing legacy discovery/restart regression passed. The actual
 peer verified three card vectors and received all 1,201 report bytes unchanged;
 14 peer/native refusals and seven typed-profile refusals passed, along with

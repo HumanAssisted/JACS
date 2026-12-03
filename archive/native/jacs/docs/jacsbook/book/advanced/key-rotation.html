@@ -192,22 +192,20 @@
 <li>Algorithm upgrades without breaking existing signatures</li>
 </ul>
 <h3 id="migrating-ed25519-agents-to-pq2025"><a class="header" href="#migrating-ed25519-agents-to-pq2025">Migrating Ed25519 Agents to pq2025</a></h3>
-<p><strong>Rotation always resolves to <code>pq2025</code></strong> — it is the designated migration path
-for Ed25519 agents:</p>
-<pre><code class="language-bash">jacs agent rotate-keys
+<p>Native rotation without <code>--algorithm</code> preserves the current algorithm. Upgrade
+an Ed25519 identity explicitly:</p>
+<pre><code class="language-bash">jacs-compat agent rotate-keys --algorithm pq2025
 </code></pre>
 <ul>
-<li>An Ed25519 agent that rotates (with or without an <code>--algorithm</code>
-argument) gets a <code>pq2025</code> root; the config is stamped <code>pq2025</code>; the
-transition proof is signed by the old Ed25519 key, so the migration is
-cryptographically authorized by the previous root.</li>
-<li>Rotating <strong>to</strong> Ed25519 (or any non-PQ algorithm) is a typed error.</li>
+<li>An Ed25519 identity can replace its key with Ed25519 or explicitly upgrade
+to <code>pq2025</code>; the transition proof is signed by its previous key.</li>
+<li>A <code>pq2025</code> identity cannot downgrade to Ed25519.</li>
 <li>Until it rotates, an Ed25519 agent keeps signing normally with Ed25519.</li>
 <li>Documents signed by the old Ed25519 key remain verifiable after migration
 (see Cross-Algorithm Verification in the Algorithm Selection Guide).</li>
 <li>Rotation supersedes the ES256 <strong>compatibility key binding</strong>: the binding
 is signed by the native root, so after rotation ecosystem exports fail
-with a "re-issue" error until <code>jacs agent issue-compat-binding</code> runs
+with a "re-issue" error until <code>jacs-compat agent issue-compat-binding</code> runs
 under the new native root.</li>
 <li>Rotation applies to the <strong>native root</strong> only — rotating the ES256
 compatibility key itself is out of scope in P2.</li>
@@ -282,14 +280,11 @@ fn verify_signature(doc: &amp;Document) -&gt; Result&lt;()&gt; {
 }
 <span class="boring">}</span></code></pre></pre>
 <h3 id="key-lookup-priority"><a class="header" href="#key-lookup-priority">Key Lookup Priority</a></h3>
-<p>The verification system tries multiple sources:</p>
-<ol>
-<li><strong>Local cache by hash</strong> - Fastest, key already stored locally</li>
-<li><strong>Trust store by version</strong> - Most accurate for known agents</li>
-<li><strong>Trust store by hash</strong> - Fallback for legacy entries</li>
-<li><strong>DNS lookup</strong> - External verification, authoritative</li>
-<li><strong>Fail</strong> - Key not found, verification impossible</li>
-</ol>
+<p>Native external-document verification uses the configured <code>JACS_KEY_RESOLUTION</code>
+sources (default <code>local,registry</code>). An opted-in <code>dns</code> source fetches the exact
+signed version's key over HTTPS and pins it to the raw-key DNS fingerprint, so
+old documents verify through DNS only while their fingerprint and exact-version
+key endpoint stay published.</p>
 <h2 id="key-rotation-process"><a class="header" href="#key-rotation-process">Key Rotation Process</a></h2>
 <h3 id="step-by-step-rotation"><a class="header" href="#step-by-step-rotation">Step-by-Step Rotation</a></h3>
 <ol>
@@ -299,33 +294,21 @@ fn verify_signature(doc: &amp;Document) -&gt; Result&lt;()&gt; {
 <li><strong>Update DNS records</strong> to include new key fingerprint</li>
 <li><strong>Store old public key</strong> for future verifications</li>
 </ol>
-<h3 id="transition-signature"><a class="header" href="#transition-signature">Transition Signature</a></h3>
-<p>The transition signature proves the key rotation was authorized by the holder of the old key:</p>
-<pre><code>JACS_KEY_ROTATION:{agent_id}:{old_key_hash}:{new_key_hash}:{timestamp}
-</code></pre>
-<p>This signed message:</p>
-<ul>
-<li>Proves continuity of ownership</li>
-<li>Provides an audit trail</li>
-<li>Binds old and new keys together cryptographically</li>
-</ul>
 <h3 id="cli-commands"><a class="header" href="#cli-commands">CLI Commands</a></h3>
 <pre><code class="language-bash"># Rotate keys with default algorithm
-jacs agent rotate-keys
+jacs-compat agent rotate-keys
 
 # Rotate to post-quantum algorithm
-jacs agent rotate-keys --algorithm pq2025
+jacs-compat agent rotate-keys --algorithm pq2025
 
 # List key history (active and archived keys)
-jacs agent keys-list
+jacs-compat agent keys-list
 
 # Repair config after a crash during rotation
-jacs agent repair
+jacs-compat agent repair
 
-# Revoke a compromised key (Coming Soon)
-jacs agent keys revoke &lt;key-hash&gt;
 </code></pre>
-<h3 id="transition-signature-1"><a class="header" href="#transition-signature-1">Transition Signature</a></h3>
+<h3 id="transition-signature"><a class="header" href="#transition-signature">Transition Signature</a></h3>
 <p>During key rotation, JACS produces a cryptographic transition proof that binds the old key to the new key. This proof is embedded in the agent document as <code>jacsKeyRotationProof</code>:</p>
 <pre><code class="language-json">{
   "jacsKeyRotationProof": {
@@ -358,12 +341,12 @@ and exact candidate new key, preventing proof transplantation.</p>
 <li><code>config_signed</code> - Config re-signed with new key (journal deleted on success)</li>
 </ol>
 <p>If the process crashes mid-rotation, the next agent load detects the journal and automatically repairs the config by re-signing it with the current key. No manual intervention is required for the common case.</p>
-<p>For manual recovery: <code>jacs agent repair</code></p>
+<p>For manual recovery: <code>jacs-compat agent repair</code></p>
 <h3 id="cross-algorithm-rotation"><a class="header" href="#cross-algorithm-rotation">Cross-Algorithm Rotation</a></h3>
-<p>Rotation is a one-way migration to <code>pq2025</code>, not an arbitrary algorithm
-selector. An Ed25519 root can migrate to post-quantum signing:</p>
+<p>An Ed25519 root can explicitly upgrade to <code>pq2025</code>. Rotation without an
+override preserves the current algorithm; PQ-to-Ed25519 downgrade is rejected:</p>
 <pre><code class="language-bash"># Rotate from Ed25519 to post-quantum
-jacs agent rotate-keys --algorithm pq2025
+jacs-compat agent rotate-keys --algorithm pq2025
 </code></pre>
 <pre><pre class="playground"><code class="language-rust"><span class="boring">#![allow(unused)]
 </span><span class="boring">fn main() {
@@ -377,125 +360,41 @@ result = client.rotate_keys(algorithm="pq2025")
 const result = await client.rotateKeys({ algorithm: 'pq2025' });
 </code></pre>
 <p>After cross-algorithm rotation, the config file's <code>jacs_agent_key_algorithm</code> field is updated atomically. Documents signed before the rotation remain verifiable using the archived old key.</p>
-<h3 id="example-rotation-flow"><a class="header" href="#example-rotation-flow">Example Rotation Flow</a></h3>
-<pre><code>Time T0: Agent created
-  - jacsId: "abc-123"
-  - jacsVersion: "v1-uuid"
-  - jacsCurrentKeyHash: "hash-A"
-
-Time T1: Agent signs document D1
-  - D1.jacsSignature.agentVersion: "v1-uuid"
-  - D1.jacsSignature.publicKeyHash: "hash-A"
-
-Time T2: Key rotation
-  - New keys generated with hash-B
-  - jacsVersion: "v2-uuid"
-  - jacsKeyHistory: [{ hash: "hash-A", status: "rotated" }]
-  - jacsCurrentKeyHash: "hash-B"
-
-Time T3: Verify D1
-  - Extract agentVersion "v1-uuid" and hash "hash-A"
-  - Look up key: find "hash-A" with status "rotated"
-  - Verification succeeds (old key still valid for old docs)
-
-Time T4: Agent signs document D2
-  - D2.jacsSignature.agentVersion: "v2-uuid"
-  - D2.jacsSignature.publicKeyHash: "hash-B"
-</code></pre>
+<h3 id="version-transition"><a class="header" href="#version-transition">Version transition</a></h3>
+<p>Rotation retains <code>jacsId</code>, assigns a new <code>jacsVersion</code> and <code>jacsVersionDate</code>,
+links <code>jacsPreviousVersion</code>, and embeds <code>jacsKeyRotationProof</code>. A document signed
+before rotation still identifies its original agent version and key hash.
+Retain that independently trusted public key to verify the older document;
+there is no on-document <code>jacsKeyHistory</code> revocation registry.</p>
 <h2 id="trust-store-with-version-history"><a class="header" href="#trust-store-with-version-history">Trust Store with Version History</a></h2>
-<p>The trust store maintains a history of all public keys for each trusted agent.</p>
-<h3 id="trustedagent-structure"><a class="header" href="#trustedagent-structure">TrustedAgent Structure</a></h3>
-<pre><code class="language-json">{
-  "agent_id": "550e8400-e29b-41d4-a716-446655440000",
-  "name": "Example Agent",
-  "trusted_at": "2024-01-15T10:00:00Z",
-  "current_key_hash": "abc123...",
-  "domain": "agent.example.com",
-  "key_history": [
-    {
-      "public_key_hash": "xyz789...",
-      "public_key_pem": "-----BEGIN PUBLIC KEY-----\n...",
-      "signing_algorithm": "ring-Ed25519",
-      "trusted_at": "2024-01-01T00:00:00Z",
-      "first_version": "11111111-1111-1111-1111-111111111111",
-      "last_version": "22222222-2222-2222-2222-222222222222",
-      "status": "rotated"
-    },
-    {
-      "public_key_hash": "abc123...",
-      "public_key_pem": "-----BEGIN PUBLIC KEY-----\n...",
-      "signing_algorithm": "ring-Ed25519",
-      "trusted_at": "2024-01-15T10:00:00Z",
-      "first_version": "33333333-3333-3333-3333-333333333333",
-      "last_version": null,
-      "status": "active"
-    }
-  ]
-}
+<p>Retain independently trusted public keys for each exact <code>agent_id:version</code>.
+UUID versions are identifiers, not ordered ranges; do not infer key validity
+from UUID comparison.</p>
+<h2 id="dns-and-key-versions"><a class="header" href="#dns-and-key-versions">DNS and key versions</a></h2>
+<p>Agent-specific native lookup accepts overlapping fingerprints for one agent
+and records for multiple agents. Each record uses the actual format:</p>
+<pre><code class="language-text">v=jacs; jacs_agent_id=&lt;agent-uuid&gt;; alg=SHA-256; enc=hex; jac_public_key_hash=&lt;raw-key-sha256&gt;; uri=https://keys.example.com/jacs/v1/agents/&lt;agent-uuid&gt;/keys/&lt;version-uuid&gt;
 </code></pre>
-<h3 id="key-status-values"><a class="header" href="#key-status-values">Key Status Values</a></h3>
-<div class="table-wrapper"><table><thead><tr><th>Status</th><th>Description</th></tr></thead><tbody>
-<tr><td><code>active</code></td><td>Currently in use for signing</td></tr>
-<tr><td><code>rotated</code></td><td>Superseded by newer key, still valid for old signatures</td></tr>
-<tr><td><code>revoked</code></td><td>Compromised, signatures should not be trusted</td></tr>
-<tr><td><code>expired</code></td><td>Past validity period</td></tr>
-</tbody></table>
-</div>
-<h3 id="looking-up-keys"><a class="header" href="#looking-up-keys">Looking Up Keys</a></h3>
-<pre><pre class="playground"><code class="language-rust"><span class="boring">#![allow(unused)]
-</span><span class="boring">fn main() {
-</span>impl TrustedAgent {
-    /// Get the public key that was active for a specific agent version
-    fn get_key_for_version(&amp;self, version: &amp;str) -&gt; Option&lt;&amp;KeyEntry&gt; {
-        self.key_history.iter().find(|entry| {
-            match (&amp;entry.first_version, &amp;entry.last_version) {
-                (Some(first), Some(last)) =&gt; {
-                    version &gt;= first &amp;&amp; version &lt;= last
-                }
-                (Some(first), None) =&gt; {
-                    version &gt;= first  // Current key
-                }
-                _ =&gt; false
-            }
-        })
-    }
-
-    /// Get the public key by its hash
-    fn get_key_by_hash(&amp;self, hash: &amp;str) -&gt; Option&lt;&amp;KeyEntry&gt; {
-        self.key_history.iter().find(|e| e.public_key_hash == hash)
-    }
-}
-<span class="boring">}</span></code></pre></pre>
-<h2 id="dns-support-for-key-versions"><a class="header" href="#dns-support-for-key-versions">DNS Support for Key Versions</a></h2>
-<p>DNS records can advertise multiple key versions for an agent.</p>
-<h3 id="multi-version-dns-records"><a class="header" href="#multi-version-dns-records">Multi-Version DNS Records</a></h3>
-<p>Each key version gets its own TXT record:</p>
-<pre><code>; Current key
-_v1.agent.jacs.example.com. 3600 IN TXT "v=hai.ai; jacs_agent_id={id}; ver=current; alg=SHA-256; hash={hash1}"
-
-; Previous key (still valid for old signatures)
-_v1.agent.jacs.example.com. 3600 IN TXT "v=hai.ai; jacs_agent_id={id}; ver=rotated; valid_until=2025-01-15; hash={hash2}"
-</code></pre>
-<h3 id="dns-record-generation"><a class="header" href="#dns-record-generation">DNS Record Generation</a></h3>
-<pre><code class="language-bash"># Generate DNS records for all active keys
-jacs agent dns --all-keys
-</code></pre>
+<p>A cross-origin URI requires an explicitly configured <code>JACS_KEYS_BASE_URL</code>.
+Publish distinct raw-key fingerprints and exact-version endpoints during an
+overlap. Conflicting URIs for the same agent and fingerprint are rejected.
+<code>jacs-compat agent dns</code> generates the configured identity's record; it does not
+publish changes or provide an <code>--all-keys</code> export. The DNS record does not
+implement <code>ver</code>, <code>valid_until</code> or revocation semantics. Keep historical keys
+available and enforce revocation in application policy. There is no universal
+rotation interval of twice the TTL: account for caches and retained documents.
+See <a href="dns-trust.html">DNS trust anchoring</a> and the
+<a href="https://github.com/HumanAssisted/JACS/blob/main/docs/key-discovery.md">key discovery guide</a>
+for signed-reference compatibility and verifier boundaries.</p>
 <h2 id="security-considerations"><a class="header" href="#security-considerations">Security Considerations</a></h2>
 <h3 id="key-revocation"><a class="header" href="#key-revocation">Key Revocation</a></h3>
 <p>When a key is compromised:</p>
 <ol>
-<li><strong>Mark as revoked</strong> in the agent's key history</li>
-<li><strong>Update DNS</strong> to include revocation status</li>
-<li><strong>Signatures fail verification</strong> when made with revoked keys</li>
+<li><strong>Revoke the key in the relying application's trust policy</strong></li>
+<li><strong>Update DNS</strong> to remove discovery records for the compromised key; DNS has no revocation-status field</li>
+<li><strong>Reject revoked keys in verification policy</strong>; cryptographic signature validity alone does not enforce revocation</li>
 <li><strong>Notify trusted peers</strong> if possible</li>
 </ol>
-<h3 id="overlap-period"><a class="header" href="#overlap-period">Overlap Period</a></h3>
-<p>During rotation, both old and new keys may be valid:</p>
-<ul>
-<li>New documents should be signed with the new key</li>
-<li>Old documents remain verifiable with the old key</li>
-<li>DNS may advertise both keys during transition</li>
-</ul>
 <h3 id="secure-deletion"><a class="header" href="#secure-deletion">Secure Deletion</a></h3>
 <p>After rotation:</p>
 <ul>
@@ -534,7 +433,7 @@ Securely delete old private key</li>
 <li><input disabled="" type="checkbox"/>
 Test signing with new key</li>
 <li><input disabled="" type="checkbox"/>
-Re-issue the compatibility key binding (<code>jacs agent issue-compat-binding</code>) if the agent has an ES256 compatibility key — ecosystem exports fail until the new native root signs a fresh binding</li>
+Re-issue the compatibility key binding (<code>jacs-compat agent issue-compat-binding</code>) if the agent has an ES256 compatibility key — ecosystem exports fail until the new native root signs a fresh binding</li>
 </ul>
 <h2 id="see-also"><a class="header" href="#see-also">See Also</a></h2>
 <ul>

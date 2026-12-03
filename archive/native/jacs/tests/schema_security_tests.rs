@@ -163,7 +163,17 @@ fn native_signature_schema_accepts_only_canonical_verification_algorithms() {
         "ring-ES256",
         "ES256",
         "ES384",
+        "rsa",
+        "RSA",
+        "rsa-pss",
+        "RSA-PSS",
         "rsa-pss-sha256",
+        "RS256",
+        "RS384",
+        "RS512",
+        "PS256",
+        "PS384",
+        "PS512",
         "es256 ",
         "unknown",
         "",
@@ -174,6 +184,50 @@ fn native_signature_schema_accepts_only_canonical_verification_algorithms() {
         assert!(
             error.to_string().contains("signingAlgorithm"),
             "'{bad}' must fail the algorithm enum: {error}"
+        );
+    }
+}
+
+#[test]
+fn agent_rotation_proof_schema_rejects_rsa_algorithms() {
+    let schema = jacs::schema::Schema::new("v1", "v1", "v1").expect("schema init");
+    let make_agent = |rotation_alg: &str| {
+        serde_json::json!({
+            "$schema": "https://hai.ai/schemas/agent/v1/agent.schema.json",
+            "jacsId": "550e8400-e29b-41d4-a716-446655440000",
+            "jacsVersion": "550e8400-e29b-41d4-a716-446655440001",
+            "jacsType": "agent",
+            "jacsLevel": "raw",
+            "jacsVersionDate": "2026-01-01T00:00:00Z",
+            "jacsOriginalVersion": "550e8400-e29b-41d4-a716-446655440000",
+            "jacsOriginalDate": "2026-01-01T00:00:00Z",
+            "jacsAgentType": "ai",
+            "jacsKeyRotationProof": {
+                "transitionMessage": "JACS_KEY_ROTATION:test",
+                "signature": "AAAA",
+                "signingAlgorithm": rotation_alg,
+                "oldPublicKeyHash": "deadbeef",
+                "newPublicKeyHash": "cafebabe",
+                "timestamp": "2026-01-01T00:00:00Z"
+            }
+        })
+        .to_string()
+    };
+
+    for canonical in ["ring-Ed25519", "ed25519", "pq2025", "es256"] {
+        schema
+            .validate_agent(&make_agent(canonical))
+            .unwrap_or_else(|e| {
+                panic!("canonical rotation algorithm '{canonical}' must validate: {e}")
+            });
+    }
+    for rsa in ["rsa", "RSA-PSS", "rsa-pss-sha256", "RS256", "PS256"] {
+        let error = schema
+            .validate_agent(&make_agent(rsa))
+            .expect_err("agent schema must reject RSA rotation proof signingAlgorithm");
+        assert!(
+            error.to_string().contains("signingAlgorithm"),
+            "'{rsa}' must fail the signingAlgorithm enum: {error}"
         );
     }
 }

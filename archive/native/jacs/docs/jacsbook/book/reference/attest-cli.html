@@ -174,14 +174,14 @@
 
                 <div id="content" class="content">
                     <main>
-                        <h1 id="cli-reference-jacs-attest"><a class="header" href="#cli-reference-jacs-attest">CLI Reference: jacs attest</a></h1>
-<p>The <code>jacs attest</code> command creates and verifies attestation documents from
+                        <h1 id="cli-reference-jacs-compat-attest"><a class="header" href="#cli-reference-jacs-compat-attest">CLI Reference: jacs-compat attest</a></h1>
+<p>The <code>jacs-compat attest</code> command creates and verifies attestation documents from
 the command line. Attestation extends basic signing with structured claims,
 evidence references, and derivation chains.</p>
-<h2 id="jacs-attest-create"><a class="header" href="#jacs-attest-create">jacs attest create</a></h2>
+<h2 id="jacs-compat-attest-create"><a class="header" href="#jacs-compat-attest-create">jacs-compat attest create</a></h2>
 <p>Create a signed attestation document.</p>
 <h3 id="synopsis"><a class="header" href="#synopsis">Synopsis</a></h3>
-<pre><code class="language-bash">jacs attest create --claims '&lt;JSON&gt;' [options]
+<pre><code class="language-bash">jacs-compat attest create --claims '&lt;JSON&gt;' [options]
 </code></pre>
 <h3 id="options"><a class="header" href="#options">Options</a></h3>
 <div class="table-wrapper"><table><thead><tr><th>Flag</th><th>Required</th><th>Description</th></tr></thead><tbody>
@@ -196,14 +196,14 @@ evidence references, and derivation chains.</p>
 </div>
 <h3 id="examples"><a class="header" href="#examples">Examples</a></h3>
 <p><strong>Create a basic attestation:</strong></p>
-<pre><code class="language-bash">jacs attest create \
+<pre><code class="language-bash">jacs-compat attest create \
   --subject-type artifact \
   --subject-id "doc-001" \
   --subject-digest "abc123def456..." \
   --claims '[{"name": "reviewed_by", "value": "human", "confidence": 0.95}]'
 </code></pre>
 <p><strong>Attestation with multiple claims:</strong></p>
-<pre><code class="language-bash">jacs attest create \
+<pre><code class="language-bash">jacs-compat attest create \
   --subject-type agent \
   --subject-id "agent-abc" \
   --subject-digest "sha256hash..." \
@@ -213,12 +213,12 @@ evidence references, and derivation chains.</p>
   ]'
 </code></pre>
 <p><strong>Lift an existing signed document to attestation:</strong></p>
-<pre><code class="language-bash">jacs attest create \
+<pre><code class="language-bash">jacs-compat attest create \
   --from-document mydata.signed.json \
   --claims '[{"name": "approved", "value": true}]'
 </code></pre>
 <p><strong>With evidence references:</strong></p>
-<pre><code class="language-bash">jacs attest create \
+<pre><code class="language-bash">jacs-compat attest create \
   --subject-type artifact \
   --subject-id "report-456" \
   --subject-digest "def789..." \
@@ -232,17 +232,17 @@ evidence references, and derivation chains.</p>
   }]'
 </code></pre>
 <p><strong>Write to file:</strong></p>
-<pre><code class="language-bash">jacs attest create \
+<pre><code class="language-bash">jacs-compat attest create \
   --subject-type artifact \
   --subject-id "doc-001" \
   --subject-digest "abc123..." \
   --claims '[{"name": "ok", "value": true}]' \
   -o attestation.json
 </code></pre>
-<h2 id="jacs-attest-verify"><a class="header" href="#jacs-attest-verify">jacs attest verify</a></h2>
+<h2 id="jacs-compat-attest-verify"><a class="header" href="#jacs-compat-attest-verify">jacs-compat attest verify</a></h2>
 <p>Verify an attestation document.</p>
 <h3 id="synopsis-1"><a class="header" href="#synopsis-1">Synopsis</a></h3>
-<pre><code class="language-bash">jacs attest verify &lt;FILE&gt; [options]
+<pre><code class="language-bash">jacs-compat attest verify &lt;FILE&gt; [options]
 </code></pre>
 <h3 id="arguments"><a class="header" href="#arguments">Arguments</a></h3>
 <div class="table-wrapper"><table><thead><tr><th>Argument</th><th>Required</th><th>Description</th></tr></thead><tbody>
@@ -259,7 +259,7 @@ evidence references, and derivation chains.</p>
 </div>
 <h3 id="examples-1"><a class="header" href="#examples-1">Examples</a></h3>
 <p><strong>Basic verification (local tier):</strong></p>
-<pre><code class="language-bash">jacs attest verify attestation.json
+<pre><code class="language-bash">jacs-compat attest verify attestation.json
 </code></pre>
 <p>Output:</p>
 <pre><code>Attestation verification: VALID
@@ -269,7 +269,7 @@ evidence references, and derivation chains.</p>
   Algorithm: ring-Ed25519
 </code></pre>
 <p><strong>Full verification:</strong></p>
-<pre><code class="language-bash">jacs attest verify attestation.json --full
+<pre><code class="language-bash">jacs-compat attest verify attestation.json --full
 </code></pre>
 <p>Output:</p>
 <pre><code>Attestation verification: VALID
@@ -282,7 +282,7 @@ evidence references, and derivation chains.</p>
   Chain: not present
 </code></pre>
 <p><strong>JSON output (for scripting):</strong></p>
-<pre><code class="language-bash">jacs attest verify attestation.json --json
+<pre><code class="language-bash">jacs-compat attest verify attestation.json --json
 </code></pre>
 <p>Output:</p>
 <pre><code class="language-json">{
@@ -299,26 +299,26 @@ evidence references, and derivation chains.</p>
 }
 </code></pre>
 <p><strong>Verify with external keys:</strong></p>
-<pre><code class="language-bash">jacs attest verify attestation.json --key-dir ./trusted_keys/
+<pre><code class="language-bash">jacs-compat attest verify attestation.json --key-dir ./trusted_keys/
 </code></pre>
 <p><strong>Pipe through jq:</strong></p>
-<pre><code class="language-bash">jacs attest verify attestation.json --json | jq '.crypto'
+<pre><code class="language-bash">jacs-compat attest verify attestation.json --json | jq '.crypto'
 </code></pre>
 <h2 id="piping-and-scripting-patterns"><a class="header" href="#piping-and-scripting-patterns">Piping and Scripting Patterns</a></h2>
 <h3 id="create-and-verify-in-one-pipeline"><a class="header" href="#create-and-verify-in-one-pipeline">Create and verify in one pipeline</a></h3>
-<pre><code class="language-bash">jacs attest create \
+<pre><code class="language-bash">jacs-compat attest create \
   --subject-type artifact \
   --subject-id "doc-001" \
   --subject-digest "abc..." \
   --claims '[{"name": "ok", "value": true}]' \
   -o att.json &amp;&amp; \
-jacs attest verify att.json --json | jq '.valid'
+jacs-compat attest verify att.json --json | jq '.valid'
 </code></pre>
 <h3 id="check-validity-in-a-script"><a class="header" href="#check-validity-in-a-script">Check validity in a script</a></h3>
 <pre><code class="language-bash">#!/bin/bash
 set -e
 
-RESULT=$(jacs attest verify "$1" --json 2&gt;/dev/null)
+RESULT=$(jacs-compat attest verify "$1" --json 2&gt;/dev/null)
 VALID=$(echo "$RESULT" | jq -r '.valid')
 
 if [ "$VALID" = "true" ]; then
@@ -333,7 +333,7 @@ fi
 <h3 id="batch-verify-multiple-attestations"><a class="header" href="#batch-verify-multiple-attestations">Batch verify multiple attestations</a></h3>
 <pre><code class="language-bash">for file in attestations/*.json; do
     echo -n "$file: "
-    jacs attest verify "$file" --json | jq -r '.valid'
+    jacs-compat attest verify "$file" --json | jq -r '.valid'
 done
 </code></pre>
 <h2 id="exit-codes"><a class="header" href="#exit-codes">Exit Codes</a></h2>

@@ -175,14 +175,15 @@
                 <div id="content" class="content">
                     <main>
                         <h1 id="serve-your-agent-card"><a class="header" href="#serve-your-agent-card">Serve Your Agent Card</a></h1>
-<p>The current exporter uses the legacy A2A v0.4.0 card shape. Interoperability
-with current released A2A peers remains unproven.</p>
+<p>By default, these discovery helpers export the legacy A2A <code>0.4.0</code> card shape. For the
+explicit A2A 1.0 options and their limits, see the
+<a href="https://github.com/HumanAssisted/JACS/blob/main/A2A_QUICKSTART.md">current quickstart</a>.</p>
 <blockquote>
-<p><strong>Registry status (observed 2026-07-11):</strong> npm serves
-<code>@hai.ai/jacs@0.10.1</code>, while these pages describe source <code>0.11.4</code>. The
-registry package does not expose every method shown here. Pin the version and
-inspect its exports; use a source build only when that is an explicit
-deployment choice.</p>
+<p><strong>Source and published packages:</strong> Version 0.16.1 has a recorded
+<a href="https://github.com/HumanAssisted/JACS/blob/main/docs/release-status.md">release inventory</a>.
+Version 0.16.0 is the first release whose source includes the native PQ DID/JWK and Agent
+Card behavior. See the
+<a href="https://github.com/HumanAssisted/JACS/blob/main/docs/identity-standards.md">identity integration guide</a>.</p>
 </blockquote>
 <p>Make your JACS agent discoverable by other A2A agents.</p>
 <p>These helpers serve discovery documents only. They do not implement message/task
@@ -191,7 +192,7 @@ the extension descriptor. Configure the signed public interface for a service
 your host actually implements; a local discovery listener does not create that
 service or grant remote signing access.</p>
 <blockquote>
-<p><strong>Prerequisites:</strong> <code>pip install jacs[a2a-server]</code> (Python) or <code>npm install @hai.ai/jacs express</code> (Node.js).</p>
+<p><strong>Prerequisites:</strong> The current-source PQ examples require <a href="https://humanassisted.github.io/JACS/a2a.html#build-this-checkout">source-built bindings</a>, plus Python's <code>a2a-server</code> extra or Express for Node.js. Registry installation alone does not establish that these newer exports are available. Node.js snippets below run inside an async function.</p>
 </blockquote>
 <div class="tabs">
 <div class="tab">
@@ -237,35 +238,42 @@ app.listen(8080);
 </div>
 </div>
 <h2 id="what-gets-served"><a class="header" href="#what-gets-served">What Gets Served</a></h2>
-<p>The native generator serves six <code>.well-known</code> endpoints automatically:</p>
+<p>The native generator returns five public discovery documents by default.
+Explicit ES256 compatibility adds the sixth, a delegated-key binding:</p>
 <div class="table-wrapper"><table><thead><tr><th>Endpoint</th><th>Purpose</th></tr></thead><tbody>
 <tr><td><code>/.well-known/agent-card.json</code></td><td>A2A Agent Card with JWS signature</td></tr>
-<tr><td><code>/.well-known/jwks.json</code></td><td>Stable ES256 compatibility JWK used by the Agent Card</td></tr>
-<tr><td><code>/.well-known/jacs-compat-binding.json</code></td><td>Native-root-signed binding from the ES256 key to the claimed JACS identity</td></tr>
+<tr><td><code>/.well-known/jwks.json</code></td><td>Stable ML-DSA-87 root JWK; ES256 only when explicitly selected</td></tr>
+<tr><td><code>/.well-known/jacs-compat-binding.json</code></td><td>Only for explicit ES256 compatibility: native-root-signed binding to the claimed JACS identity</td></tr>
 <tr><td><code>/.well-known/jacs-agent.json</code></td><td>JACS agent descriptor</td></tr>
 <tr><td><code>/.well-known/jacs-pubkey.json</code></td><td>JACS public key</td></tr>
 <tr><td><code>/.well-known/jacs-extension.json</code></td><td>JACS provenance extension descriptor</td></tr>
 </tbody></table>
 </div>
 <p>The Agent Card includes the <code>urn:jacs:provenance-v1</code> extension in <code>capabilities.extensions</code>, signaling to other JACS agents that your agent supports cryptographic provenance.</p>
-<p>The card and JWKS reuse the persisted ES256 compatibility key across calls and
-restarts. The card references
-<code>/.well-known/jacs-compat-binding.json</code> by both fixed path and content hash;
-strict verification checks that native-root-signed artifact before treating the
-card as the explicitly trusted JACS identity. Existing pre-compatibility agents
-must run <code>jacs agent add-compat-key</code> once before serving. Local loopback trust
-tests additionally require <code>JACS_ALLOW_PRIVATE_JWKS=true</code>; private-address JWKS
-fetching is otherwise denied.</p>
-<p>Strict verifiers accept a compatibility binding for at most seven days after
-its signed <code>issuedAt</code>, with five minutes of future clock skew. Generating the
-well-known set refreshes an authentic binding after six days under the shared
-issuance lock, preserving its scopes and any explicit <code>expiresAt</code>.
-The FastAPI and Express mounts call the generator lazily at that six-day
-boundary. HTTP freshness ends by renewal or earlier expiry; failed renewal can
-serve a still-valid snapshot with <code>no-store</code>, while hard expiry returns 503.
-Finite expiry requires renewed authorization and remounting. Separate resource
-fetches can straddle replacement; verify the card/JWKS/binding together and
-refetch if their references differ.</p>
+<p>Current source signs the card with the persisted ML-DSA-87 root and publishes
+its AKP JWK. The key remains stable across calls and restarts; randomized
+signatures can differ. This path needs no compatibility key or binding.
+For a peer requiring ES256, select <code>a2a_algorithm="ES256"</code> in the Python
+<code>jacs_a2a_routes</code> / <code>create_a2a_app</code> options or <code>a2aAlgorithm: "ES256"</code> in
+Node's <code>jacsA2AMiddleware</code> options. The existing compatibility path uses a
+persisted ES256 key and a native-root-signed binding. Provision that key with
+<code>jacs-compat agent add-compat-key</code> when needed; loading alone never creates it.</p>
+<p>Strict verification of a direct root card requires the exact explicitly trusted
+native key. For ES256 it additionally verifies the scoped compatibility binding
+referenced by fixed path and content hash. Local loopback trust tests require
+<code>JACS_ALLOW_PRIVATE_JWKS=true</code>; private-address JWKS fetching is otherwise denied.</p>
+<p>Mounted routers refresh complete snapshots lazily after six days: measured from
+local generation for direct root cards, or signed <code>issuedAt</code> for ES256 bindings.
+The seven-day snapshot serving limit for a direct root card is a local cache
+policy, not a signed expiry or revocation signal. For ES256, strict verifiers
+accept a binding for at most seven days after <code>issuedAt</code>, with five minutes of
+future skew. Generation refreshes an authentic binding after six days while
+preserving its scopes and explicit <code>expiresAt</code>.</p>
+<p>HTTP freshness ends by renewal or earlier expiry; failed renewal can serve a
+still-valid snapshot with <code>no-store</code>, while hard expiry returns 503. An explicit
+binding expiry requires renewed authorization and remounting. Separate resource
+fetches can straddle replacement; verify related documents together and refetch
+if their references differ.</p>
 <h2 id="next-steps"><a class="header" href="#next-steps">Next Steps</a></h2>
 <ul>
 <li><strong><a href="a2a-discover.html">Discover &amp; Trust Remote Agents</a></strong> -- Find other agents and assess their trustworthiness</li>

@@ -174,485 +174,116 @@
 
                 <div id="content" class="content">
                     <main>
-                        <h1 id="api-reference"><a class="header" href="#api-reference">API Reference</a></h1>
-<p>Complete API documentation for the <code>jacs</code> Python package.</p>
-<p>For most use cases, the <strong><a href="simple-api.html">Simplified API</a></strong> (<code>jacs.simple</code>) and <strong><a href="simple-api.html">JacsClient</a></strong> (instance-based, multiple agents) are recommended. This page documents the lower-level <code>JacsAgent</code> class and module-level functions.</p>
-<h2 id="installation"><a class="header" href="#installation">Installation</a></h2>
-<pre><code class="language-bash">pip install jacs
-</code></pre>
-<h2 id="core-module"><a class="header" href="#core-module">Core Module</a></h2>
-<pre><code class="language-python">import jacs
-from jacs import JacsAgent
-</code></pre>
-<hr />
-<h2 id="jacsagent-class"><a class="header" href="#jacsagent-class">JacsAgent Class</a></h2>
-<p>The <code>JacsAgent</code> class is the primary interface for JACS operations. Each instance maintains its own state and can be used independently, allowing multiple agents in the same process.</p>
-<h3 id="constructor"><a class="header" href="#constructor">Constructor</a></h3>
-<pre><code class="language-python">JacsAgent()
-</code></pre>
-<p>Creates a new empty JacsAgent instance. Call <code>load()</code> to initialize with a configuration.</p>
-<p><strong>Example:</strong></p>
-<pre><code class="language-python">agent = jacs.JacsAgent()
-agent.load('./jacs.config.json')
-</code></pre>
-<hr />
-<h3 id="agentloadconfig_path"><a class="header" href="#agentloadconfig_path">agent.load(config_path)</a></h3>
-<p>Load and initialize the agent from a configuration file.</p>
-<p><strong>Parameters:</strong></p>
-<ul>
-<li><code>config_path</code> (str): Path to the JACS configuration file</li>
-</ul>
-<p><strong>Returns:</strong> str - The loaded agent's JSON</p>
-<p><strong>Example:</strong></p>
-<pre><code class="language-python">agent = jacs.JacsAgent()
-agent_json = agent.load('./jacs.config.json')
-print('Agent loaded:', json.loads(agent_json)['jacsId'])
-</code></pre>
-<hr />
-<h3 id="agentcreate_documentdocument_string-custom_schemanone-output_filenamenone-no_savefalse-attachmentsnone-embedfalse"><a class="header" href="#agentcreate_documentdocument_string-custom_schemanone-output_filenamenone-no_savefalse-attachmentsnone-embedfalse">agent.create_document(document_string, custom_schema=None, output_filename=None, no_save=False, attachments=None, embed=False)</a></h3>
-<p>Create and sign a new JACS document.</p>
-<p><strong>Parameters:</strong></p>
-<ul>
-<li><code>document_string</code> (str): JSON string of the document content</li>
-<li><code>custom_schema</code> (str, optional): Path to a custom JSON Schema for validation</li>
-<li><code>output_filename</code> (str, optional): Filename to save the document</li>
-<li><code>no_save</code> (bool, optional): If True, don't save to storage (default: False)</li>
-<li><code>attachments</code> (str, optional): Path to file attachments</li>
-<li><code>embed</code> (bool, optional): If True, embed attachments in the document</li>
-</ul>
-<p><strong>Returns:</strong> str - The signed document as a JSON string</p>
-<p><strong>Example:</strong></p>
-<pre><code class="language-python"># Basic document creation
-doc = agent.create_document(json.dumps({
-    'title': 'My Document',
-    'content': 'Hello, World!'
-}))
-
-# With custom schema
-validated_doc = agent.create_document(
-    json.dumps({'title': 'Validated', 'amount': 100}),
-    custom_schema='./schemas/invoice.schema.json'
-)
-
-# Without saving
-temp_doc = agent.create_document(
-    json.dumps({'data': 'temporary'}),
-    no_save=True
-)
-
-# With attachments
-doc_with_file = agent.create_document(
-    json.dumps({'report': 'Monthly Report'}),
-    attachments='./report.pdf',
-    embed=True
-)
-</code></pre>
-<hr />
-<h3 id="agentverify_documentdocument_string"><a class="header" href="#agentverify_documentdocument_string">agent.verify_document(document_string)</a></h3>
-<p>Verify a document's signature and hash integrity.</p>
-<p><strong>Parameters:</strong></p>
-<ul>
-<li><code>document_string</code> (str): The signed document JSON string</li>
-</ul>
-<p><strong>Returns:</strong> bool - True if the document is valid</p>
-<p><strong>Example:</strong></p>
-<pre><code class="language-python">is_valid = agent.verify_document(signed_document_json)
-if is_valid:
-    print('Document signature verified')
-else:
-    print('Document verification failed')
-</code></pre>
-<hr />
-<h3 id="agentverify_signaturedocument_string-signature_fieldnone"><a class="header" href="#agentverify_signaturedocument_string-signature_fieldnone">agent.verify_signature(document_string, signature_field=None)</a></h3>
-<p>Verify a document's signature with an optional custom signature field.</p>
-<p><strong>Parameters:</strong></p>
-<ul>
-<li><code>document_string</code> (str): The signed document JSON string</li>
-<li><code>signature_field</code> (str, optional): Name of the signature field (default: 'jacsSignature')</li>
-</ul>
-<p><strong>Returns:</strong> bool - True if the signature is valid</p>
-<p><strong>Example:</strong></p>
-<pre><code class="language-python"># Verify default signature field
-is_valid = agent.verify_signature(doc_json)
-
-# Verify custom signature field
-is_valid_custom = agent.verify_signature(doc_json, 'customSignature')
-</code></pre>
-<hr />
-<h3 id="agentupdate_documentdocument_key-new_document_string-attachmentsnone-embedfalse"><a class="header" href="#agentupdate_documentdocument_key-new_document_string-attachmentsnone-embedfalse">agent.update_document(document_key, new_document_string, attachments=None, embed=False)</a></h3>
-<p>Update an existing document, creating a new version.</p>
-<p><strong>Parameters:</strong></p>
-<ul>
-<li><code>document_key</code> (str): The document key in format <code>"id:version"</code></li>
-<li><code>new_document_string</code> (str): The modified document as JSON string</li>
-<li><code>attachments</code> (list, optional): List of attachment file paths</li>
-<li><code>embed</code> (bool, optional): If True, embed attachments</li>
-</ul>
-<p><strong>Returns:</strong> str - The updated document as a JSON string</p>
-<p><strong>Example:</strong></p>
-<pre><code class="language-python"># Parse existing document to get key
-doc = json.loads(signed_doc)
-document_key = f"{doc['jacsId']}:{doc['jacsVersion']}"
-
-# Update the document
-updated_doc = agent.update_document(
-    document_key,
-    json.dumps({
-        **doc,
-        'title': 'Updated Title',
-        'content': 'Modified content'
-    })
-)
-</code></pre>
-<hr />
-<h3 id="agentcreate_agreementdocument_string-agent_ids-questionnone-contextnone-agreement_field_namenone"><a class="header" href="#agentcreate_agreementdocument_string-agent_ids-questionnone-contextnone-agreement_field_namenone">agent.create_agreement(document_string, agent_ids, question=None, context=None, agreement_field_name=None)</a></h3>
-<p>Legacy sidecar API. Use Agreement v2 for new standalone consent workflows.</p>
-<p>Add an agreement requiring multiple agent signatures to a document.</p>
-<p><strong>Parameters:</strong></p>
-<ul>
-<li><code>document_string</code> (str): The document JSON string</li>
-<li><code>agent_ids</code> (list): List of agent IDs required to sign</li>
-<li><code>question</code> (str, optional): The agreement question</li>
-<li><code>context</code> (str, optional): Additional context for the agreement</li>
-<li><code>agreement_field_name</code> (str, optional): Field name for the agreement (default: 'jacsAgreement')</li>
-</ul>
-<p><strong>Returns:</strong> str - The document with agreement as a JSON string</p>
-<p><strong>Example:</strong></p>
-<pre><code class="language-python">doc_with_agreement = agent.create_agreement(
-    signed_document_json,
-    ['agent-1-uuid', 'agent-2-uuid', 'agent-3-uuid'],
-    question='Do you agree to these terms?',
-    context='Q1 2024 Service Agreement',
-    agreement_field_name='jacsAgreement'
-)
-</code></pre>
-<hr />
-<h3 id="agentsign_agreementdocument_string-agreement_field_namenone"><a class="header" href="#agentsign_agreementdocument_string-agreement_field_namenone">agent.sign_agreement(document_string, agreement_field_name=None)</a></h3>
-<p>Sign an agreement as the current agent.</p>
-<p><strong>Parameters:</strong></p>
-<ul>
-<li><code>document_string</code> (str): The document with agreement JSON string</li>
-<li><code>agreement_field_name</code> (str, optional): Field name of the agreement (default: 'jacsAgreement')</li>
-</ul>
-<p><strong>Returns:</strong> str - The document with this agent's signature added</p>
-<p><strong>Example:</strong></p>
-<pre><code class="language-python">signed_agreement = agent.sign_agreement(
-    doc_with_agreement_json,
-    'jacsAgreement'
-)
-</code></pre>
-<hr />
-<h3 id="agentcheck_agreementdocument_string-agreement_field_namenone"><a class="header" href="#agentcheck_agreementdocument_string-agreement_field_namenone">agent.check_agreement(document_string, agreement_field_name=None)</a></h3>
-<p>Check the status of an agreement (which agents have signed).</p>
-<p><strong>Parameters:</strong></p>
-<ul>
-<li><code>document_string</code> (str): The document with agreement JSON string</li>
-<li><code>agreement_field_name</code> (str, optional): Field name of the agreement (default: 'jacsAgreement')</li>
-</ul>
-<p><strong>Returns:</strong> str - JSON string with agreement status</p>
-<p><strong>Example:</strong></p>
-<pre><code class="language-python">status_json = agent.check_agreement(signed_agreement_json)
-status = json.loads(status_json)
-
-print('Required signers:', status['required'])
-print('Signatures received:', status['signed'])
-print('Complete:', status['complete'])
-</code></pre>
-<hr />
-<h3 id="agentsign_artifactartifact_json-artifact_type-parent_signatures_jsonnone"><a class="header" href="#agentsign_artifactartifact_json-artifact_type-parent_signatures_jsonnone">agent.sign_artifact(artifact_json, artifact_type, parent_signatures_json=None)</a></h3>
-<p>Sign an A2A artifact with JACS provenance. This is the canonical method name.</p>
-<p><strong>Parameters:</strong></p>
-<ul>
-<li><code>artifact_json</code> (str): JSON string of the artifact to sign</li>
-<li><code>artifact_type</code> (str): Type of artifact (e.g., <code>"artifact"</code>, <code>"result"</code>)</li>
-<li><code>parent_signatures_json</code> (str, optional): JSON string of parent signatures for chain of custody</li>
-</ul>
-<p><strong>Returns:</strong> str - The signed, wrapped artifact as a JSON string</p>
-<p><strong>Example:</strong></p>
-<pre><code class="language-python">signed = agent.sign_artifact(
-    json.dumps({"action": "classify", "input": "hello"}),
-    "artifact"
-)
-</code></pre>
-<hr />
-<h3 id="agentwrap_a2a_artifactartifact_json-artifact_type-parent_signatures_jsonnone"><a class="header" href="#agentwrap_a2a_artifactartifact_json-artifact_type-parent_signatures_jsonnone">agent.wrap_a2a_artifact(artifact_json, artifact_type, parent_signatures_json=None)</a></h3>
-<blockquote>
-<p><strong>Deprecated since 0.9.0.</strong> Use <code>sign_artifact()</code> instead. This method will be removed in 1.0.0.</p>
-<p>Set <code>JACS_SHOW_DEPRECATIONS=1</code> to see runtime warnings when deprecated methods are called.</p>
-</blockquote>
-<p>Wraps an A2A artifact with JACS provenance signature. Identical behavior to <code>sign_artifact()</code>.</p>
-<p><strong>Parameters:</strong> Same as <code>sign_artifact()</code>.</p>
-<hr />
-<h3 id="agentsign_stringdata"><a class="header" href="#agentsign_stringdata">agent.sign_string(data)</a></h3>
-<p>Sign arbitrary string data with the agent's private key.</p>
-<p><strong>Parameters:</strong></p>
-<ul>
-<li><code>data</code> (str): The data to sign</li>
-</ul>
-<p><strong>Returns:</strong> str - Base64-encoded signature</p>
-<p><strong>Example:</strong></p>
-<pre><code class="language-python">signature = agent.sign_string('Important message')
-print('Signature:', signature)
-</code></pre>
-<hr />
-<h3 id="agentverify_stringdata-signature_base64-public_key-public_key_enc_type"><a class="header" href="#agentverify_stringdata-signature_base64-public_key-public_key_enc_type">agent.verify_string(data, signature_base64, public_key, public_key_enc_type)</a></h3>
-<p>Verify a signature on arbitrary string data.</p>
-<p><strong>Parameters:</strong></p>
-<ul>
-<li><code>data</code> (str): The original data</li>
-<li><code>signature_base64</code> (str): The base64-encoded signature</li>
-<li><code>public_key</code> (bytes): The public key as bytes</li>
-<li><code>public_key_enc_type</code> (str): The key algorithm (e.g., 'ring-Ed25519')</li>
-</ul>
-<p><strong>Returns:</strong> bool - True if the signature is valid</p>
-<p><strong>Example:</strong></p>
-<pre><code class="language-python">is_valid = agent.verify_string(
-    'Important message',
-    signature_base64,
-    public_key_bytes,
-    'ring-Ed25519'
-)
-</code></pre>
-<hr />
-<h3 id="agentsign_requestparams"><a class="header" href="#agentsign_requestparams">agent.sign_request(params)</a></h3>
-<p>Sign a request payload, wrapping it in a JACS document.</p>
-<p>This is a generic document wrapper, not an HTTP authorization credential: it
-does not bind the actual method, absolute URL, query, body bytes, or audience.
-Use <code>SimpleAgent.build_request_auth_header(method, url, body, audience)</code> for HTTP.</p>
-<p><strong>Parameters:</strong></p>
-<ul>
-<li><code>params</code> (any): The request payload (will be JSON serialized)</li>
-</ul>
-<p><strong>Returns:</strong> str - JACS-signed request as a JSON string</p>
-<p><strong>Example:</strong></p>
-<pre><code class="language-python">signed_request = agent.sign_request({
-    'method': 'GET',
-    'path': '/api/data',
-    'timestamp': datetime.now().isoformat(),
-    'body': {'query': 'value'}
-})
-</code></pre>
-<hr />
-<h3 id="agentverify_responsedocument_string"><a class="header" href="#agentverify_responsedocument_string">agent.verify_response(document_string)</a></h3>
-<p>Verify a JACS-signed response and extract the payload.</p>
-<p>This verifies the legacy generic document shape. It is not the strict
-<code>jacs-response-v2</code> event contract. New event consumers use
-<code>SimpleAgent.unwrap_signed_event(event_json, server_keys_json)</code>, which rejects
-plain events, unknown signers, legacy envelopes, and mutations without
-releasing data.</p>
-<p><strong>Parameters:</strong></p>
-<ul>
-<li><code>document_string</code> (str): The JACS-signed response</li>
-</ul>
-<p><strong>Returns:</strong> dict - Dictionary containing the verified payload</p>
-<p><strong>Example:</strong></p>
-<pre><code class="language-python">result = agent.verify_response(jacs_response_string)
-payload = result.get('payload')
-print('Verified payload:', payload)
-</code></pre>
-<hr />
-<h3 id="agentverify_response_with_agent_iddocument_string"><a class="header" href="#agentverify_response_with_agent_iddocument_string">agent.verify_response_with_agent_id(document_string)</a></h3>
-<p>Verify a response and return both the payload and signer's agent ID.</p>
-<p><strong>Parameters:</strong></p>
-<ul>
-<li><code>document_string</code> (str): The JACS-signed response</li>
-</ul>
-<p><strong>Returns:</strong> dict - Dictionary with payload and agent ID</p>
-<p><strong>Example:</strong></p>
-<pre><code class="language-python">result = agent.verify_response_with_agent_id(jacs_response_string)
-print('Payload:', result['payload'])
-print('Signed by agent:', result['agentId'])
-</code></pre>
-<hr />
-<h3 id="agentverify_agentagent_filenone"><a class="header" href="#agentverify_agentagent_filenone">agent.verify_agent(agent_file=None)</a></h3>
-<p>Verify the agent's own signature and hash, or verify another agent file.</p>
-<p><strong>Parameters:</strong></p>
-<ul>
-<li><code>agent_file</code> (str, optional): Path to an agent file to verify</li>
-</ul>
-<p><strong>Returns:</strong> bool - True if the agent is valid</p>
-<p><strong>Example:</strong></p>
-<pre><code class="language-python"># Verify the loaded agent
-is_valid = agent.verify_agent()
-
-# Verify another agent file
-is_other_valid = agent.verify_agent('./other-agent.json')
-</code></pre>
-<hr />
-<h3 id="agentupdate_agentnew_agent_string"><a class="header" href="#agentupdate_agentnew_agent_string">agent.update_agent(new_agent_string)</a></h3>
-<p>Update the agent document with new data.</p>
-<p><strong>Parameters:</strong></p>
-<ul>
-<li><code>new_agent_string</code> (str): The modified agent document as JSON string</li>
-</ul>
-<p><strong>Returns:</strong> str - The updated agent document</p>
-<p><strong>Example:</strong></p>
-<pre><code class="language-python">current_agent = json.loads(agent.load('./jacs.config.json'))
-updated_agent = agent.update_agent(json.dumps({
-    **current_agent,
-    'description': 'Updated description'
-}))
-</code></pre>
-<hr />
-<h3 id="agentsign_agentagent_string-public_key-public_key_enc_type"><a class="header" href="#agentsign_agentagent_string-public_key-public_key_enc_type">agent.sign_agent(agent_string, public_key, public_key_enc_type)</a></h3>
-<p>Sign another agent's document with a registration signature.</p>
-<p><strong>Parameters:</strong></p>
-<ul>
-<li><code>agent_string</code> (str): The agent document to sign</li>
-<li><code>public_key</code> (bytes): The public key as bytes</li>
-<li><code>public_key_enc_type</code> (str): The key algorithm</li>
-</ul>
-<p><strong>Returns:</strong> str - The signed agent document</p>
-<p><strong>Example:</strong></p>
-<pre><code class="language-python">signed_agent = agent.sign_agent(
-    external_agent_json,
-    public_key_bytes,
-    'ring-Ed25519'
-)
-</code></pre>
-<hr />
-<h2 id="module-level-functions"><a class="header" href="#module-level-functions">Module-Level Functions</a></h2>
-<p>These functions operate on a global agent singleton and are maintained for backwards compatibility. <strong>New code should use the <code>JacsAgent</code> class instead.</strong></p>
-<h3 id="jacsloadconfig_path"><a class="header" href="#jacsloadconfig_path">jacs.load(config_path)</a></h3>
-<p>Load the global agent from a configuration file.</p>
-<pre><code class="language-python">import jacs
-jacs.load('./jacs.config.json')
-</code></pre>
-<h3 id="jacssign_requestdata"><a class="header" href="#jacssign_requestdata">jacs.sign_request(data)</a></h3>
-<p>Sign a request using the global agent.</p>
-<p>This deprecated helper signs request-like data only; it does not authenticate
-HTTP context. Use instance-based <code>SimpleAgent.build_auth_header(...)</code> for a
-request-bound v2 credential.</p>
-<pre><code class="language-python">signed = jacs.sign_request({'method': 'tools/call', 'params': {...}})
-</code></pre>
-<h3 id="jacsverify_requestdata"><a class="header" href="#jacsverify_requestdata">jacs.verify_request(data)</a></h3>
-<p>Verify an incoming request using the global agent.</p>
-<pre><code class="language-python">payload = jacs.verify_request(incoming_request_string)
-</code></pre>
-<h3 id="jacssign_responsedata"><a class="header" href="#jacssign_responsedata">jacs.sign_response(data)</a></h3>
-<p>Sign a response using the global agent.</p>
-<p>This deprecated global helper is not the fully bound response-envelope API.
-Use <code>SimpleAgent.sign_response(payload_json)</code> for <code>jacs-response-v2</code>.</p>
-<pre><code class="language-python">signed = jacs.sign_response({'result': 'success'})
-</code></pre>
-<h3 id="jacsverify_responsedata"><a class="header" href="#jacsverify_responsedata">jacs.verify_response(data)</a></h3>
-<p>Verify an incoming response using the global agent.</p>
-<p>This deprecated global helper is not strict signed-event unwrapping. Use
-<code>SimpleAgent.unwrap_signed_event(event_json, server_keys_json)</code> and treat every
-error as untrusted input.</p>
-<pre><code class="language-python">result = jacs.verify_response(response_string)
-payload = result.get('payload')
-</code></pre>
-<hr />
-<h2 id="mcp-module"><a class="header" href="#mcp-module">MCP Module</a></h2>
-<pre><code class="language-python">from jacs.mcp import JACSMCPServer, JACSMCPClient, create_jacs_mcp_server, jacs_call
-</code></pre>
-<p>Canonical MCP documentation lives at <a href="mcp.html">Python MCP Integration</a>. This API section lists the MCP entry points only:</p>
-<ul>
-<li><code>JACSMCPServer(..., allowed_peer_agent_ids=[...])</code> - Wrap a FastMCP HTTP server with allowlisted JACS request verification and response signing.</li>
-<li><code>JACSMCPClient(..., expected_peer_agent_id="...")</code> - Create a FastMCP SSE client pinned to the expected server signer.</li>
-<li><code>create_jacs_mcp_server(..., allowed_peer_agent_ids=[...])</code> - One-line authenticated HTTP server factory.</li>
-<li><code>jacs_call(..., expected_peer_agent_id="...")</code> - One-shot authenticated local MCP call.</li>
-</ul>
-<p>The wrappers reject <code>stdio</code>, require portable-v2 signed carriers for every
-POST, randomize request IDs per session, and cap buffered JSON messages. See
-the canonical MCP page for the dangerous compatibility flags and key-hash pin.</p>
-<p>For examples, strict-mode behavior, and security guidance, see <a href="mcp.html">Python MCP Integration</a>.</p>
-<hr />
-<h2 id="configuration"><a class="header" href="#configuration">Configuration</a></h2>
-<h3 id="configuration-file-format"><a class="header" href="#configuration-file-format">Configuration File Format</a></h3>
-<p>Create a <code>jacs.config.json</code> file:</p>
-<pre><code class="language-json">{
-  "$schema": "https://hai.ai/schemas/jacs.config.schema.json",
-  "jacs_agent_id_and_version": "your-agent-id:version",
-  "jacs_agent_key_algorithm": "ring-Ed25519",
-  "jacs_agent_private_key_filename": "private.pem",
-  "jacs_agent_public_key_filename": "public.pem",
-  "jacs_data_directory": "./jacs_data",
-  "jacs_default_storage": "fs",
-  "jacs_key_directory": "./jacs_keys"
-}
-</code></pre>
-<h3 id="configuration-options"><a class="header" href="#configuration-options">Configuration Options</a></h3>
-<div class="table-wrapper"><table><thead><tr><th>Field</th><th>Type</th><th>Description</th></tr></thead><tbody>
-<tr><td><code>jacs_agent_id_and_version</code></td><td>string</td><td>Agent ID and version in format <code>"id:version"</code></td></tr>
-<tr><td><code>jacs_agent_key_algorithm</code></td><td>string</td><td>Signing algorithm: <code>"ring-Ed25519"</code> or <code>"pq2025"</code>.</td></tr>
-<tr><td><code>jacs_agent_private_key_filename</code></td><td>string</td><td>Private key filename</td></tr>
-<tr><td><code>jacs_agent_public_key_filename</code></td><td>string</td><td>Public key filename</td></tr>
-<tr><td><code>jacs_data_directory</code></td><td>string</td><td>Directory for data storage</td></tr>
-<tr><td><code>jacs_key_directory</code></td><td>string</td><td>Directory for key storage</td></tr>
-<tr><td><code>jacs_default_storage</code></td><td>string</td><td>Storage backend: <code>"fs"</code>, <code>"s3"</code>, <code>"memory"</code></td></tr>
+                        <h1 id="python-api-reference"><a class="header" href="#python-api-reference">Python API Reference</a></h1>
+<div class="table-wrapper"><table><thead><tr><th>API</th><th>Use</th></tr></thead><tbody>
+<tr><td><code>jacs.client.JacsClient</code></td><td>Independent clients with Python result types</td></tr>
+<tr><td><code>jacs.simple</code></td><td>One process-wide session</td></tr>
+<tr><td><code>jacs.JacsAgent</code> / <code>jacs.SimpleAgent</code></td><td>Distinct direct native APIs</td></tr>
 </tbody></table>
 </div>
-<hr />
-<h2 id="error-handling"><a class="header" href="#error-handling">Error Handling</a></h2>
-<p>All methods may raise exceptions. Use try/except for error handling:</p>
-<pre><code class="language-python">try:
-    agent = jacs.JacsAgent()
-    agent.load('./jacs.config.json')
-    doc = agent.create_document(json.dumps({'data': 'test'}))
-except FileNotFoundError as e:
-    print(f'Configuration file not found: {e}')
-except ValueError as e:
-    print(f'Invalid configuration: {e}')
-except Exception as e:
-    print(f'JACS error: {e}')
+<p>Start with <a href="basic-usage.html">Basic Usage</a>. Native arguments accepting <code>None</code>
+are not necessarily optional at the call site.</p>
+<h2 id="jacsclient"><a class="header" href="#jacsclient">JacsClient</a></h2>
+<pre><code class="language-python">from jacs.client import JacsClient
+
+client = JacsClient.quickstart(name="my-agent", domain="my-agent.example.com")
+signed = client.sign_message({"message": "hello"})
+assert client.verify(signed.raw).valid
 </code></pre>
-<h3 id="common-exceptions"><a class="header" href="#common-exceptions">Common Exceptions</a></h3>
-<div class="table-wrapper"><table><thead><tr><th>Exception</th><th>Description</th></tr></thead><tbody>
-<tr><td><code>FileNotFoundError</code></td><td>Configuration file or key file not found</td></tr>
-<tr><td><code>ValueError</code></td><td>Invalid configuration or document format</td></tr>
-<tr><td><code>RuntimeError</code></td><td>Agent not loaded or cryptographic operation failed</td></tr>
+<div class="table-wrapper"><table><thead><tr><th>Method</th><th>Result</th></tr></thead><tbody>
+<tr><td><code>JacsClient(config_path=None, algorithm=None, strict=None)</code></td><td>Client; loads only when a path is supplied</td></tr>
+<tr><td><code>JacsClient.quickstart(name, domain, description=None, algorithm=None, config_path=None, strict=None)</code></td><td>Persistent client</td></tr>
+<tr><td><code>JacsClient.ephemeral(algorithm=None, strict=None)</code></td><td>In-memory client</td></tr>
+<tr><td><code>sign_message(data)</code></td><td><code>SignedDocument</code></td></tr>
+<tr><td><code>sign_file(path, embed=False)</code></td><td><code>SignedDocument</code></td></tr>
+<tr><td><code>verify(document)</code> / <code>verify_self()</code></td><td><code>VerificationResult</code></td></tr>
+<tr><td><code>verify_by_id(doc_id)</code></td><td>Verification of stored <code>uuid:version</code></td></tr>
+<tr><td><code>export_agent()</code> / <code>get_public_key()</code></td><td>Agent JSON / public PEM string</td></tr>
+<tr><td><code>update_agent(data)</code></td><td>Updated JSON; supply the complete agent document</td></tr>
+<tr><td><code>update_document(doc_id, data, attachments=None, embed=False)</code></td><td>Updated document; supply its full <code>id:version</code> key and complete replacement</td></tr>
+<tr><td><code>reset()</code></td><td>Clear the client session</td></tr>
 </tbody></table>
 </div>
-<hr />
-<h2 id="type-hints"><a class="header" href="#type-hints">Type Hints</a></h2>
-<p>The package supports type hints for better IDE integration:</p>
-<pre><code class="language-python">from jacs import JacsAgent
-import json
-
-def process_document(agent: JacsAgent, data: dict) -&gt; str:
-    """Create and return a signed document."""
-    doc_string = json.dumps(data)
-    return agent.create_document(doc_string)
-
-def verify_and_extract(agent: JacsAgent, doc: str) -&gt; dict:
-    """Verify document and extract content."""
-    if agent.verify_document(doc):
-        return json.loads(doc)
-    raise ValueError("Document verification failed")
-</code></pre>
-<hr />
-<h2 id="thread-safety"><a class="header" href="#thread-safety">Thread Safety</a></h2>
-<p><code>JacsAgent</code> instances use internal locking and are thread-safe. You can safely use the same agent instance across multiple threads:</p>
-<pre><code class="language-python">import threading
+<p>The constructor's <code>algorithm</code> argument does not create an agent; select an
+algorithm through a factory. New agents default to <code>pq2025</code>.
+<code>verify()</code> accepts JSON, a dict or <code>SignedDocument</code>; strict mode raises on
+verification failures, otherwise inspect <code>valid</code> and <code>errors</code>.</p>
+<p>See the <a href="https://github.com/HumanAssisted/JACS/blob/main/archive/native/jacspy/python/jacs/client.py">client source</a>
+for trust-store, attestation, media and A2A helpers.</p>
+<h2 id="result-types"><a class="header" href="#result-types">Result types</a></h2>
+<div class="table-wrapper"><table><thead><tr><th>Type</th><th>Common attributes</th></tr></thead><tbody>
+<tr><td><code>AgentInfo</code></td><td><code>agent_id</code>, <code>version</code>, <code>algorithm</code>, <code>config_path</code>, key paths</td></tr>
+<tr><td><code>SignedDocument</code></td><td><code>document_id</code>, <code>version</code>, <code>signer_id</code>, <code>payload</code>, <code>raw_json</code></td></tr>
+<tr><td><code>VerificationResult</code></td><td><code>valid</code>, <code>signer_id</code>, <code>timestamp</code>, <code>errors</code></td></tr>
+</tbody></table>
+</div>
+<p><code>raw</code> aliases <code>raw_json</code>, <code>agent_id</code> aliases <code>signer_id</code>, and
+<code>timestamp</code> aliases <code>signed_at</code> on <code>SignedDocument</code>.
+Signer timestamps are claims; verification does not grant permission to act.</p>
+<h2 id="low-level-jacsagent"><a class="header" href="#low-level-jacsagent">Low-level JacsAgent</a></h2>
+<p>Every argument below without a default must be supplied, even when its value is
+<code>None</code>. Native operation errors normally raise <code>RuntimeError</code>; Python
+argument conversion can raise <code>TypeError</code>.</p>
+<pre><code class="language-python">import json
 from jacs import JacsAgent
 
 agent = JacsAgent()
-agent.load('./jacs.config.json')
-
-def worker(data):
-    # Safe to call from multiple threads
-    doc = agent.create_document(json.dumps(data))
-    return doc
-
-threads = [
-    threading.Thread(target=worker, args=({'id': i},))
-    for i in range(10)
-]
-for t in threads:
-    t.start()
-for t in threads:
-    t.join()
+agent.load("./jacs.config.json")
+document = agent.create_document(
+    json.dumps({"jacsDocument": {"type": "message", "content": {"answer": 42}}}),
+    None,   # custom_schema
+    None,   # outputfilename
+    True,   # no_save
+    None,   # attachments
+    None,   # embed
+)
+assert agent.verify_document(document)
+assert agent.verify_agent(None)
 </code></pre>
-<hr />
-<h2 id="see-also"><a class="header" href="#see-also">See Also</a></h2>
-<ul>
-<li><a href="installation.html">Installation</a> - Getting started</li>
-<li><a href="basic-usage.html">Basic Usage</a> - Common usage patterns</li>
-<li><a href="mcp.html">MCP Integration</a> - Model Context Protocol</li>
-<li><a href="../examples/python.html">Examples</a> - More complex examples</li>
-</ul>
+<div class="table-wrapper"><table><thead><tr><th>Native method</th><th>Return</th></tr></thead><tbody>
+<tr><td><code>load(config_path)</code></td><td>JSON string</td></tr>
+<tr><td><code>create_document(document_string, custom_schema, outputfilename, no_save, attachments, embed)</code></td><td>Signed JSON string</td></tr>
+<tr><td><code>verify_document(document_string)</code></td><td>Boolean</td></tr>
+<tr><td><code>verify_signature(document_string, signature_field)</code></td><td>Boolean; <code>None</code> selects default field</td></tr>
+<tr><td><code>verify_agent(agentfile)</code></td><td>Boolean; <code>None</code> selects loaded agent</td></tr>
+<tr><td><code>update_document(document_key, new_document_string, attachments, embed)</code></td><td>Updated JSON string</td></tr>
+<tr><td><code>update_agent(new_agent_string)</code></td><td>Updated agent JSON string</td></tr>
+<tr><td><code>export_agent()</code> / <code>get_public_key_pem()</code></td><td>Agent JSON / public PEM string</td></tr>
+<tr><td><code>create_agreement(document_string, agentids, question, context, agreement_fieldname)</code></td><td>Agreement JSON</td></tr>
+<tr><td><code>sign_agreement(document_string, agreement_fieldname)</code></td><td>Countersigned JSON</td></tr>
+<tr><td><code>check_agreement(document_string, agreement_fieldname)</code></td><td>Inspection report JSON</td></tr>
+</tbody></table>
+</div>
+<p><code>create_document.attachments</code> accepts an optional string through the native
+attachment parser; <code>update_document.attachments</code> accepts an optional list of
+paths. Use <code>sign_file()</code> for the common single-file workflow.</p>
+<p>Document updates require the original to be available in the agent's document
+store. Parse the complete document, derive <code>jacsId:jacsVersion</code>, modify its
+application fields, and submit the complete replacement. <code>no_save</code> controls
+file export; it does not mean the document is absent from the in-memory store.</p>
+<p>Legacy agreement parameters are exactly <code>agentids</code> and
+<code>agreement_fieldname</code> on <code>JacsAgent</code>. <code>JacsClient.create_agreement()</code> uses
+<code>agent_ids</code> and <code>field_name</code> instead. Inspection reports include
+<code>verified_signature_count</code>, <code>pending</code>, and <code>mathematical_checks_valid</code>;
+<code>complete</code> and <code>policy_accepted</code> remain false. Never infer consent from them.</p>
+<h3 id="configuration-helper"><a class="header" href="#configuration-helper">Configuration helper</a></h3>
+<p><code>jacs.create_config()</code> returns configuration JSON and does not create keys.
+All nine arguments are required, though each accepts <code>None</code>:</p>
+<pre><code class="language-text">create_config(jacs_use_security, jacs_data_directory, jacs_key_directory,
+              jacs_agent_private_key_filename, jacs_agent_public_key_filename,
+              jacs_agent_key_algorithm, jacs_private_key_password,
+              jacs_agent_id_and_version, jacs_default_storage)
+</code></pre>
+<p>Prefer <code>JacsClient.quickstart()</code> for setup. Keep passwords in host secret
+handling rather than examples, logs or persisted config.</p>
+<h2 id="native-simpleagent"><a class="header" href="#native-simpleagent">Native SimpleAgent</a></h2>
+<p><code>SimpleAgent</code> provides instance-based Agreement v2, request authentication,
+signed events and public human-approval verification. See the
+<a href="simple-api.html">simplified API guide</a> and
+<a href="https://github.com/HumanAssisted/JACS/blob/main/archive/native/jacspy/src/lib.rs">native binding source</a>.
+Do not assume methods on one native class exist on the other.</p>
+<p>See <a href="mcp.html">MCP</a>, <a href="adapters.html">Framework Adapters</a>, and
+<a href="../examples/python.html">Python examples</a>.</p>
 
                     </main>
 

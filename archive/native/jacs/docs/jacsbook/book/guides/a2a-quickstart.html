@@ -175,102 +175,33 @@
                 <div id="content" class="content">
                     <main>
                         <h1 id="a2a-quickstart"><a class="header" href="#a2a-quickstart">A2A Quickstart</a></h1>
-<p>Three focused mini-guides to get your JACS agent working with A2A.</p>
-<div class="table-wrapper"><table><thead><tr><th>Guide</th><th>What You'll Do</th><th>Time</th></tr></thead><tbody>
-<tr><td><strong><a href="a2a-serve.html">1. Serve</a></strong></td><td>Publish your Agent Card so other agents can find you</td><td>2 min</td></tr>
-<tr><td><strong><a href="a2a-discover.html">2. Discover &amp; Trust</a></strong></td><td>Find remote agents and assess their trustworthiness</td><td>2 min</td></tr>
-<tr><td><strong><a href="a2a-exchange.html">3. Exchange</a></strong></td><td>Sign and verify A2A artifacts with chain of custody</td><td>3 min</td></tr>
+<p>Start with the <a href="https://humanassisted.github.io/JACS/a2a.html">A2A how-to</a> for source installation, local discovery, A2A 1.0 export and a real official-SDK message exchange. Direct PQ A2A signing first shipped in the published 0.16.0 packages; see the <a href="https://github.com/HumanAssisted/JACS/blob/main/docs/release-status.md">release inventory</a>.</p>
+<div class="table-wrapper"><table><thead><tr><th>Guide</th><th>Task</th></tr></thead><tbody>
+<tr><td><a href="a2a-serve.html">Serve</a></td><td>Publish signed Agent Cards and public discovery documents</td></tr>
+<tr><td><a href="a2a-discover.html">Discover and trust</a></td><td>Assess a remote legacy card against an explicit policy</td></tr>
+<tr><td><a href="a2a-exchange.html">Exchange</a></td><td>Sign artifacts and verify their linked parent signatures</td></tr>
 </tbody></table>
 </div>
-<blockquote>
-<p><strong>Single-page version:</strong> See the <a href="../../../../A2A_QUICKSTART.html">A2A Quick Start</a> at the repo root for a 10-line journey.</p>
-</blockquote>
-<hr />
-<h2 id="jacs-for-a2a-developers"><a class="header" href="#jacs-for-a2a-developers">JACS for A2A Developers</a></h2>
-<p>Already using the A2A protocol? Here's what JACS adds -- and what stays the same.</p>
-<h3 id="what-stays-the-same"><a class="header" href="#what-stays-the-same">What Stays the Same</a></h3>
-<ul>
-<li><strong>Agent Cards</strong> currently export the legacy v0.4.0 shape, preserving fields such as <code>name</code>, <code>description</code>, <code>skills</code> and <code>url</code>. Interoperability with current released A2A peers remains unproven; this guide does not claim current wire compatibility.</li>
-<li><strong>Discovery</strong> publishes the native six-document well-known set, including
-<code>/.well-known/agent-card.json</code>. The bundled routers do not implement
-message/task or remote-signing endpoints; callable services require separate
-host implementation and authorization.</li>
-<li><strong>JSON-RPC</strong> transport is untouched. JACS works alongside A2A, not instead of it.</li>
-</ul>
-<h3 id="what-jacs-adds"><a class="header" href="#what-jacs-adds">What JACS Adds</a></h3>
-<div class="table-wrapper"><table><thead><tr><th>A2A Alone</th><th>With JACS</th></tr></thead><tbody>
-<tr><td>Agent Card has no signature</td><td>Agent Card is JWS-signed + JWKS published</td></tr>
-<tr><td>Artifacts are unsigned payloads</td><td>Artifacts carry <code>jacsSignature</code> with signer ID, algorithm, and timestamp</td></tr>
-<tr><td>Trust is transport-level (TLS)</td><td>Trust is data-level -- signatures persist offline</td></tr>
-<tr><td>No chain of custody</td><td><code>parent_signatures</code> link artifacts into a verifiable chain</td></tr>
-<tr><td>No standard trust policy</td><td><code>open</code> / <code>verified</code> / <code>strict</code> policies built in</td></tr>
-</tbody></table>
-</div>
-<h3 id="minimal-integration-add-jacs-to-existing-a2a-code"><a class="header" href="#minimal-integration-add-jacs-to-existing-a2a-code">Minimal Integration (Add JACS to Existing A2A Code)</a></h3>
-<p>If you already serve an Agent Card, adding JACS provenance takes two steps:</p>
-<p><strong>Step 1:</strong> Add the JACS extension to your Agent Card's <code>capabilities</code>:</p>
-<pre><code class="language-json">{
-  "capabilities": {
-    "extensions": [{
-      "uri": "urn:jacs:provenance-v1",
-      "description": "JACS cryptographic document signing",
-      "required": false
-    }]
-  }
-}
-</code></pre>
-<p><strong>Step 2:</strong> Sign artifacts before sending them:</p>
+<h2 id="cards-keys-and-handlers"><a class="header" href="#cards-keys-and-handlers">Cards, keys and handlers</a></h2>
+<p>Default native discovery exports the legacy <code>0.4.0</code> card format. Explicit A2A <code>1.0</code> options produce typed cards with detached signatures; the <a href="../integrations/a2a.html">interoperability reference</a> describes the supported profile and official SDK tests. SDK version numbers and wire protocol versions are separate.</p>
+<p>The persisted ML-DSA-87 root signs discovery by default: five public documents, with no compatibility binding required. Explicit ES256 uses a persisted compatibility key and adds a sixth, root-signed binding document. Agent creation may generate that optional key; loading or exporting does not mint an unrelated signer.</p>
+<p>The discovery servers do not implement message/task handlers. The host must implement and authorize the advertised service. A2A already defines card signatures; JACS adds native-root attribution, signed artifact envelopes and explicit verification policies.</p>
+<h2 id="sign-an-artifact"><a class="header" href="#sign-an-artifact">Sign an artifact</a></h2>
 <pre><code class="language-python">from jacs.client import JacsClient
 
 client = JacsClient.quickstart(name="my-agent", domain="my-agent.example.com")
-# Wrap your existing artifact payload
-signed = client.sign_artifact(your_existing_artifact, "artifact")
-# Send `signed` instead of the raw artifact
+signed = client.sign_artifact({"result": "ready"}, "result")
 </code></pre>
-<p>Receiving agents that don't understand JACS will ignore the extra fields. Receiving agents that do understand JACS can verify the signature and assess trust.</p>
-<h3 id="dual-key-architecture"><a class="header" href="#dual-key-architecture">Dual Key Architecture</a></h3>
-<p>JACS generates two key pairs per agent:</p>
+<p>The wire payload is <code>signed["a2aArtifact"]</code>; <code>jacsType</code> is <code>a2a-result</code> here. Extracting the payload discards its signed envelope, so a recipient must verify before relying on provenance.</p>
+<h2 id="troubleshooting"><a class="header" href="#troubleshooting">Troubleshooting</a></h2>
 <ul>
-<li>A <strong>native JACS root</strong> (<code>pq2025</code> by default, or <code>ring-Ed25519</code>) for JACS
-documents and compatibility-key authorization.</li>
-<li>A persisted <strong>P-256 / ES256 compatibility key</strong> for RFC 8785-canonicalized
-Agent Card JWS signatures.</li>
+<li><strong>Valid signature, rejected policy:</strong> independently enroll the full native agent document and public key before using <code>strict</code>. A self-advertised card cannot enroll itself.</li>
+<li><strong>No agent loaded:</strong> create/load a client before signing or discovery assessment. Different local agents need different <code>config_path</code>/<code>configPath</code> values.</li>
+<li><strong>Missing skills:</strong> provide skills before generating signed discovery. Post-signing overrides are rejected.</li>
+<li><strong>Missing signer key:</strong> native key resolution defaults to <code>local,registry</code>; set <code>JACS_KEY_RESOLUTION=local</code> for offline lookup. Opt-in DNS discovery fetches the key over HTTPS and accepts it only if it matches the DNS fingerprint (<a href="https://github.com/HumanAssisted/JACS/blob/main/docs/key-discovery.md">key discovery</a>). Obtaining a key is separate from trusting it.</li>
+<li><strong>Python installation:</strong> published 0.16.1 wheels and current source require Python 3.11–3.14. The <code>a2a-server</code> extra adds FastAPI and uvicorn.</li>
 </ul>
-<p>The native root signs the published compatibility binding, so strict verifiers
-can connect the ES256 card key to an explicitly trusted JACS identity.</p>
-<hr />
-<h2 id="troubleshooting-faq"><a class="header" href="#troubleshooting-faq">Troubleshooting FAQ</a></h2>
-<p><strong>Q: <code>pip install jacs[a2a-server]</code> fails.</strong>
-A: The <code>a2a-server</code> extra requires Python 3.10+ and adds FastAPI + uvicorn. If you only need signing (not serving), use <code>pip install jacs</code> with no extras.</p>
-<p><strong>Q: <code>discover_and_assess</code> returns <code>jacs_registered: false</code>.</strong>
-A: The remote agent's Agent Card does not include the <code>urn:jacs:provenance-v1</code> extension. This is normal for non-JACS A2A agents. With the <code>open</code> trust policy, they are still allowed; with <code>verified</code>, they are rejected.</p>
-<p><strong>Q: Verification returns <code>valid: true</code> but <code>trust.allowed: false</code>.</strong>
-A: The card signature may be correct while identity policy still rejects it.
-For <code>strict</code>, import the full native self-signed agent document and explicit
-native public key through an authenticated out-of-band channel with
-<code>a2a.trust_a2a_agent(agent_document_json, public_key_pem)</code>. Passing the
-self-advertised Agent Card is rejected.</p>
-<p><strong>Q: <code>sign_artifact</code> raises "no agent loaded".</strong>
-A: Call <code>JacsClient.quickstart(name="my-agent", domain="my-agent.example.com")</code> or <code>JacsClient(config_path=...)</code> before signing. The client must have a loaded agent with keys.</p>
-<p><strong>Q: Agent Card export returns empty skills.</strong>
-A: Skills are part of the signed Agent Card. Configure them on the agent before
-generating or mounting discovery documents; servers reject post-signing skill
-overrides.</p>
-<p><strong>Q: My existing A2A client doesn't understand the JACS fields.</strong>
-A: This is expected. JACS fields (<code>jacsId</code>, <code>jacsSignature</code>, <code>jacsSha256</code>) are additive. Non-JACS clients should ignore unknown fields per JSON convention. If a client rejects them, strip JACS fields before sending by extracting <code>signed["payload"]</code>.</p>
-<p><strong>Q: How do I verify artifacts from agents I've never seen before?</strong>
-A: Use <code>JACS_KEY_RESOLUTION</code> to configure key lookup. Set <code>JACS_KEY_RESOLUTION=local,hai</code> to check your local cache first, then the HAI key service. For offline-only verification, set <code>JACS_KEY_RESOLUTION=local</code>.</p>
-<hr />
-<h2 id="next-steps"><a class="header" href="#next-steps">Next Steps</a></h2>
-<ul>
-<li><strong><a href="../integrations/a2a.html">A2A Interoperability Reference</a></strong> -- Full API reference, well-known documents, MCP integration</li>
-<li><strong><a href="../advanced/trust-store.html">Trust Store</a></strong> -- Managing trusted agents</li>
-<li><strong><a href="../nodejs/express.html">Express Middleware</a></strong> -- Add A2A to existing Express apps</li>
-<li><strong><a href="../python/adapters.html">Framework Adapters</a></strong> -- Auto-sign with LangChain, FastAPI, Anthropic</li>
-<li><strong><a href="observability.html">Observability &amp; Monitoring Guide</a></strong> -- Monitor signing and verification events</li>
-<li><strong><a href="https://github.com/HumanAssisted/JACS/blob/main/examples/a2a_trust_demo.py">Hero Demo (Python)</a></strong> -- 3-agent trust verification example</li>
-<li><strong><a href="https://github.com/HumanAssisted/JACS/blob/main/examples/a2a_trust_demo.ts">Hero Demo (Node.js)</a></strong> -- Same demo in TypeScript</li>
-</ul>
+<p>Continue with <a href="../advanced/trust-store.html">trust-store enrollment</a> and <a href="../integrations/a2a.html">the A2A reference</a>.</p>
 
                     </main>
 

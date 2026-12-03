@@ -187,8 +187,8 @@
 <li>If an update payload changes an already-signed JACS document without re-signing it, the write fails.</li>
 <li>Visibility changes create a new signed version instead of mutating metadata in place.</li>
 </ul>
-<h2 id="built-in-core-backends"><a class="header" href="#built-in-core-backends">Built-in Core Backends</a></h2>
-<div class="table-wrapper"><table><thead><tr><th>Backend</th><th>Config Value</th><th>Core Surface</th><th>Notes</th></tr></thead><tbody>
+<h2 id="native-backends"><a class="header" href="#native-backends">Native Backends</a></h2>
+<div class="table-wrapper"><table><thead><tr><th>Backend</th><th>Config Value</th><th>Native Surface</th><th>Notes</th></tr></thead><tbody>
 <tr><td>Filesystem</td><td><code>fs</code></td><td><code>MultiStorage</code> + <code>DocumentService</code></td><td>Default. Signed JSON files on disk.</td></tr>
 <tr><td>Local indexed SQLite</td><td><code>rusqlite</code></td><td><code>DocumentService</code> + <code>SearchProvider</code></td><td>Stores signed documents in a local SQLite DB with FTS search.</td></tr>
 <tr><td>AWS object storage</td><td><code>aws</code></td><td><code>MultiStorage</code></td><td>Object-store backend.</td></tr>
@@ -196,7 +196,7 @@
 <tr><td>Browser local storage</td><td><code>local</code></td><td><code>MultiStorage</code></td><td>WASM-only.</td></tr>
 </tbody></table>
 </div>
-<p>For local indexed document search in JACS core, use <code>rusqlite</code>.</p>
+<p>For local indexed document search in native JACS, use <code>rusqlite</code>.</p>
 <h2 id="filesystem-fs"><a class="header" href="#filesystem-fs">Filesystem (<code>fs</code>)</a></h2>
 <p>Filesystem is the default signed-document backend.</p>
 <pre><code class="language-json">{
@@ -215,7 +215,7 @@
 </code></pre>
 <p>Use filesystem when you want the simplest possible deployment, inspectable files, and no local database dependency.</p>
 <h2 id="local-indexed-sqlite-rusqlite"><a class="header" href="#local-indexed-sqlite-rusqlite">Local Indexed SQLite (<code>rusqlite</code>)</a></h2>
-<p><code>rusqlite</code> is the built-in indexed document backend used by the upgraded bindings and MCP search path.</p>
+<p><code>rusqlite</code> is the indexed document backend used by the bindings and MCP search path when built with the <code>sqlite</code> feature (enabled by the native crate's defaults).</p>
 <pre><code class="language-json">{
   "jacs_default_storage": "rusqlite",
   "jacs_data_directory": "./jacs_data",
@@ -231,7 +231,7 @@
 </ul>
 <p>Use <code>rusqlite</code> when you want local full-text search, filtered document queries, and a single-machine deployment.</p>
 <h2 id="aws-aws"><a class="header" href="#aws-aws">AWS (<code>aws</code>)</a></h2>
-<p>AWS support is an object-store backend for lower-level storage operations.</p>
+<p>AWS is an object-store backend for lower-level storage operations and requires a source build with the native <code>jacs</code> crate's <code>s3</code> feature. Selecting <code>aws</code> in config alone cannot add this support to a prebuilt package.</p>
 <pre><code class="language-json">{
   "jacs_default_storage": "aws"
 }
@@ -256,7 +256,7 @@ export AWS_REGION="us-west-2"
 <li><code>jacs-postgresql</code></li>
 <li><code>jacs-duckdb</code></li>
 <li><code>jacs-redb</code></li>
-<li><code>jacs-surrealdb</code></li>
+<li><code>jacs-surrealdb</code> (<strong>Held / DEPRECATED</strong> — held from publication due to upstream transitive <code>jsonwebtoken 10.4.0 → rsa 0.9.10</code> WASM dependency; prefer <code>rusqlite</code>, <code>jacs-postgresql</code>, <code>jacs-duckdb</code>, or <code>jacs-redb</code>)</li>
 </ul>
 <p>These crates implement the same storage/search traits in their own packages. They are not built-in <code>jacs_default_storage</code> values for the core crate.</p>
 <h2 id="choosing-a-backend"><a class="header" href="#choosing-a-backend">Choosing a Backend</a></h2>

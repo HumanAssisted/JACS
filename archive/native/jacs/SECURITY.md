@@ -2,6 +2,7 @@
 
 ## Security model
 
+- **No RSA keys:** RSA is prohibited across all JACS signing, verification, key loading/caching, key rotation, A2A JWK/JWS, W3C `did:wba`, and WebAuthn human-approval ceremonies. External compatibility boundaries that still negotiate or package RSA transitively (HTTPS/TLS Web PKI clients, public DNSSEC root anchors, upstream `webauthn-rs`/`crypto-glue` crate linkage, and the held `jacs-surrealdb` adapter) are documented and marked for deprecation in `docs/PQ_CRYPTO_MIGRATION.md`.
 - **Passwords**: The private key password must be set only via the `JACS_PRIVATE_KEY_PASSWORD` environment variable. It is never stored in config files.
 - **Keys**: Private keys are encrypted at rest (AES-256-GCM with PBKDF2). Public keys and config may be stored on disk.
 - **Paths**: Paths built from untrusted input (e.g. `publicKeyHash` from documents) are validated to prevent traversal (`require_relative_path_safe`); key and data directory path builders enforce this. Validation rejects empty segments, `.`, `..`, null bytes, and Windows drive-prefixed paths (`C:\...`, `D:/...`).

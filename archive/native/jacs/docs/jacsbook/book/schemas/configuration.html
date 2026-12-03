@@ -180,13 +180,21 @@
 <pre><code>https://hai.ai/schemas/jacs.config.schema.json
 </code></pre>
 <h2 id="minimal-configuration"><a class="header" href="#minimal-configuration">Minimal Configuration</a></h2>
+<p>Use <code>quickstart()</code> to create and sign a persistent config. A creation template
+must include the schema's six required settings:</p>
 <pre><code class="language-json">{
   "$schema": "https://hai.ai/schemas/jacs.config.schema.json",
-  "jacs_agent_id_and_version": "YOUR_AGENT_ID:YOUR_VERSION",
-  "jacs_agent_key_algorithm": "ring-Ed25519"
+  "jacs_data_directory": "./jacs_data",
+  "jacs_key_directory": "./jacs_keys",
+  "jacs_agent_private_key_filename": "jacs.private.pem.enc",
+  "jacs_agent_public_key_filename": "jacs.public.pem",
+  "jacs_agent_key_algorithm": "pq2025",
+  "jacs_default_storage": "fs"
 }
 </code></pre>
-<p>All other settings use sensible defaults (<code>./jacs_data</code>, <code>./jacs_keys</code>, <code>fs</code> storage). Override only what you need.</p>
+<p>This unsigned template does not load an existing identity. Existing-agent
+configs also need the generated identity/version and valid config signature;
+do not reconstruct them by editing this template.</p>
 <h2 id="fields"><a class="header" href="#fields">Fields</a></h2>
 <div class="table-wrapper"><table><thead><tr><th>Field</th><th>Type</th><th>Description</th></tr></thead><tbody>
 <tr><td><code>jacs_data_directory</code></td><td>string</td><td>Path to store documents and agents</td></tr>
@@ -203,12 +211,12 @@
 <h4 id="jacs_agent_key_algorithm"><a class="header" href="#jacs_agent_key_algorithm">jacs_agent_key_algorithm</a></h4>
 <p>Specifies the cryptographic algorithm for signing:</p>
 <div class="table-wrapper"><table><thead><tr><th>Value</th><th>Description</th></tr></thead><tbody>
-<tr><td><code>ring-Ed25519</code></td><td>Ed25519 signatures (recommended)</td></tr>
+<tr><td><code>ring-Ed25519</code></td><td>Ed25519 signatures (explicit compatibility)</td></tr>
 <tr><td><code>pq2025</code></td><td>FIPS-204 ML-DSA-87 post-quantum signatures</td></tr>
 </tbody></table>
 </div>
 <pre><code class="language-json">{
-  "jacs_agent_key_algorithm": "ring-Ed25519"
+  "jacs_agent_key_algorithm": "pq2025"
 }
 </code></pre>
 <h4 id="jacs_agent_private_key_filename"><a class="header" href="#jacs_agent_private_key_filename">jacs_agent_private_key_filename</a></h4>
@@ -217,7 +225,7 @@
   "jacs_agent_private_key_filename": "private.pem"
 }
 </code></pre>
-<p>If the key is encrypted, it will have <code>.enc</code> appended automatically when loading.</p>
+<p>Use the filename produced by agent creation; do not rename encrypted key files independently of their config.</p>
 <h4 id="jacs_agent_public_key_filename"><a class="header" href="#jacs_agent_public_key_filename">jacs_agent_public_key_filename</a></h4>
 <p>Name of the public key file:</p>
 <pre><code class="language-json">{
@@ -225,19 +233,16 @@
 }
 </code></pre>
 <h4 id="jacs_private_key_password"><a class="header" href="#jacs_private_key_password">jacs_private_key_password</a></h4>
-<p>Password for encrypted private keys:</p>
-<pre><code class="language-json">{
-  "jacs_private_key_password": "your-password"
-}
-</code></pre>
-<p><strong>Warning</strong>: Do not store passwords in config files for production. Use the <code>JACS_PRIVATE_KEY_PASSWORD</code> environment variable or <code>jacs keychain set</code> (OS keychain) instead. See <a href="../reference/configuration.html#os-keychain-configuration">OS Keychain Configuration</a>.</p>
+<p>Supply the password through the host's <code>JACS_PRIVATE_KEY_PASSWORD</code>, a protected password file or the OS keychain. Do not persist plaintext passwords in JSON config. See <a href="../reference/configuration.html#os-keychain-configuration">password sources</a>.</p>
 <h3 id="storage-configuration"><a class="header" href="#storage-configuration">Storage Configuration</a></h3>
 <h4 id="jacs_default_storage"><a class="header" href="#jacs_default_storage">jacs_default_storage</a></h4>
 <p>Specifies where documents are stored:</p>
 <div class="table-wrapper"><table><thead><tr><th>Value</th><th>Description</th></tr></thead><tbody>
 <tr><td><code>fs</code></td><td>Local filesystem</td></tr>
-<tr><td><code>aws</code></td><td>AWS S3 storage</td></tr>
-<tr><td><code>hai</code></td><td>HAI cloud storage</td></tr>
+<tr><td><code>memory</code></td><td>In-memory storage</td></tr>
+<tr><td><code>aws</code></td><td>AWS S3; requires a build with the <code>s3</code> feature</td></tr>
+<tr><td><code>rusqlite</code></td><td>Indexed SQLite; requires the <code>sqlite</code> feature</td></tr>
+<tr><td><code>sqlite</code></td><td>Same indexed SQLite backend as <code>rusqlite</code>; requires the <code>sqlite</code> feature</td></tr>
 </tbody></table>
 </div>
 <pre><code class="language-json">{
@@ -266,31 +271,15 @@
 }
 </code></pre>
 <h3 id="dns-configuration"><a class="header" href="#dns-configuration">DNS Configuration</a></h3>
-<p>For DNSSEC-based agent verification:</p>
+<p>DNS compares a published fingerprint with the selected native key; strict mode also validates DNSSEC. A domain does not independently authorize an agent.</p>
 <h4 id="jacs_agent_domain"><a class="header" href="#jacs_agent_domain">jacs_agent_domain</a></h4>
-<p>Domain for DNS-based public key verification:</p>
-<pre><code class="language-json">{
-  "jacs_agent_domain": "example.com"
-}
-</code></pre>
+<p>The domain used for DNS fingerprint checks. Configure it during agent creation, then publish the <a href="../rust/dns.html">required TXT record</a>.</p>
 <h4 id="jacs_dns_validate"><a class="header" href="#jacs_dns_validate">jacs_dns_validate</a></h4>
-<p>Enable DNS TXT fingerprint validation:</p>
-<pre><code class="language-json">{
-  "jacs_dns_validate": true
-}
-</code></pre>
+<p>Controls whether native verification attempts DNS, with the domain and explicit CLI options determining the effective behavior. See the <a href="../rust/cli.html#verify-agent">CLI DNS options</a>.</p>
 <h4 id="jacs_dns_strict"><a class="header" href="#jacs_dns_strict">jacs_dns_strict</a></h4>
-<p>Require DNSSEC validation (no fallback):</p>
-<pre><code class="language-json">{
-  "jacs_dns_strict": true
-}
-</code></pre>
+<p>When <code>true</code>, shared native key discovery (the <code>dns</code> key source) requires a <code>Secure</code> DNSSEC proof, as does <code>Agent::set_dns_strict(true)</code>. Agent verification does not read this field: use <code>jacs-compat agent verify --require-strict-dns</code> or <code>AgentBuilder::dns_strict(true)</code> to require strict validation there. A verified DNS claim also forces strict validation.</p>
 <h4 id="jacs_dns_required"><a class="header" href="#jacs_dns_required">jacs_dns_required</a></h4>
-<p>Require domain and DNS validation:</p>
-<pre><code class="language-json">{
-  "jacs_dns_required": true
-}
-</code></pre>
+<p>Controls whether a domain and successful DNS validation are required. Select CLI flags or builder settings explicitly when this is part of the application's policy.</p>
 <h3 id="security"><a class="header" href="#security">Security</a></h3>
 <h4 id="jacs_keychain_backend"><a class="header" href="#jacs_keychain_backend">jacs_keychain_backend</a></h4>
 <p>OS keychain backend for password storage. Controls whether JACS looks up the private key password from the OS credential store.</p>
@@ -319,7 +308,7 @@
 <h2 id="environment-variables"><a class="header" href="#environment-variables">Environment Variables</a></h2>
 <p>Configuration can be overridden with environment variables:</p>
 <div class="table-wrapper"><table><thead><tr><th>Variable</th><th>Config Field</th></tr></thead><tbody>
-<tr><td><code>JACS_PRIVATE_KEY_PASSWORD</code></td><td><code>jacs_private_key_password</code></td></tr>
+<tr><td><code>JACS_PRIVATE_KEY_PASSWORD</code></td><td>Host password source; do not write it into config</td></tr>
 <tr><td><code>JACS_DATA_DIRECTORY</code></td><td><code>jacs_data_directory</code></td></tr>
 <tr><td><code>JACS_KEY_DIRECTORY</code></td><td><code>jacs_key_directory</code></td></tr>
 <tr><td><code>JACS_KEYCHAIN_BACKEND</code></td><td><code>jacs_keychain_backend</code></td></tr>

@@ -175,66 +175,47 @@
                 <div id="content" class="content">
                     <main>
                         <h1 id="dns-trust-anchoring"><a class="header" href="#dns-trust-anchoring">DNS Trust Anchoring</a></h1>
-<p>JACS uses DNS TXT records to anchor agent identity to domain names, providing a decentralized trust layer that does not require a central certificate authority. This page explains the trust model, configuration levels, and known limitations.</p>
-<h2 id="how-it-works"><a class="header" href="#how-it-works">How It Works</a></h2>
-<p>When an agent has <code>jacsAgentDomain</code> set, JACS publishes a TXT record at <code>_v1.agent.jacs.&lt;domain&gt;</code> containing a fingerprint of the agent's public key. During verification, JACS resolves this record and compares the fingerprint against the agent's actual key material.</p>
-<p>The TXT record format:</p>
-<pre><code>v=hai.ai; id=&lt;agent-uuid&gt;; alg=sha256; enc=base64; fp=&lt;digest&gt;
+<p>DNS can associate a public-key fingerprint with a domain. It does not by itself
+prove the identity of a person or organization, authorize an action, or enroll
+an agent in your trust store. The current native resolver's
+<a href="https://github.com/HumanAssisted/JACS/blob/main/docs/key-discovery.md">configuration and verifier coverage</a>
+are distinct from portable CLI/MCP explicit-key verification and A2A card policy.</p>
+<h2 id="fingerprints-and-routing"><a class="header" href="#fingerprints-and-routing">Fingerprints and routing</a></h2>
+<p>Records at <code>_v1.agent.jacs.&lt;domain&gt;</code> use:</p>
+<pre><code class="language-text">v=jacs; jacs_agent_id=&lt;agent-uuid&gt;; alg=SHA-256; enc=base64; jac_public_key_hash=&lt;raw-key-digest&gt;
 </code></pre>
-<p>If the digest matches the local public key hash, the agent's identity is confirmed through DNS.</p>
-<h2 id="four-configuration-levels"><a class="header" href="#four-configuration-levels">Four Configuration Levels</a></h2>
-<div class="table-wrapper"><table><thead><tr><th><code>dns_validate</code></th><th><code>dns_required</code></th><th><code>dns_strict</code></th><th>CLI Flag</th><th>Behavior</th></tr></thead><tbody>
-<tr><td>false</td><td>false</td><td>false</td><td><code>--ignore-dns</code></td><td>No DNS checks at all. Verification relies only on embedded fingerprints.</td></tr>
-<tr><td>true</td><td>false</td><td>false</td><td><code>--no-dns</code></td><td>Attempt DNS lookup; fall back to embedded fingerprint on failure.</td></tr>
-<tr><td>true</td><td>true</td><td>false</td><td><code>--require-dns</code></td><td>DNS TXT record must exist and match. No fallback to embedded fingerprint.</td></tr>
-<tr><td>true</td><td>true</td><td>true</td><td><code>--require-strict-dns</code></td><td>DNS TXT record must exist, match, and be DNSSEC-authenticated.</td></tr>
-</tbody></table>
-</div>
-<p><strong>Default behavior</strong>: When no flags are set, <code>dns_validate</code> and <code>dns_required</code> are derived from whether <code>jacsAgentDomain</code> is present in the agent document. If a domain is set, validation and requirement default to <code>true</code>. <code>dns_strict</code> always defaults to <code>false</code>.</p>
-<p><strong>Verified claims override</strong>: Agents with <code>jacsVerificationClaim</code> set to a verified level automatically use <code>validate=true, strict=true, required=true</code> regardless of flags.</p>
-<h2 id="security-model-assumptions"><a class="header" href="#security-model-assumptions">Security Model Assumptions</a></h2>
-<ol>
-<li><strong>Domain ownership implies identity</strong>: The entity controlling DNS for a domain is authorized to speak for agents on that domain.</li>
-<li><strong>TXT records are tamper-evident with DNSSEC</strong>: When <code>--require-strict-dns</code> is used, the full DNSSEC chain of trust (root -&gt; TLD -&gt; domain -&gt; record) provides cryptographic integrity.</li>
-<li><strong>Embedded fingerprints are a weaker fallback</strong>: Without DNS, JACS falls back to the signature fingerprint (<code>jacsSignature.publicKeyHash</code>) in the signed artifact/agent material. This proves key consistency but not domain ownership.</li>
-</ol>
-<h2 id="known-attack-vectors"><a class="header" href="#known-attack-vectors">Known Attack Vectors</a></h2>
-<div class="table-wrapper"><table><thead><tr><th>Attack</th><th>Risk Level</th><th>Mitigated By</th></tr></thead><tbody>
-<tr><td><strong>DNS cache poisoning</strong></td><td>Medium</td><td>DNSSEC (<code>--require-strict-dns</code>), short TTLs</td></tr>
-<tr><td><strong>TXT record manipulation</strong> (compromised DNS credentials)</td><td>High</td><td>DNSSEC, monitoring, key rotation</td></tr>
-<tr><td><strong>DNS spoofing</strong> (man-in-the-middle)</td><td>Medium</td><td>DNSSEC validation, DNS-over-HTTPS resolvers</td></tr>
-<tr><td><strong>Stale records after key rotation</strong></td><td>Low</td><td>TTL management, re-publishing records before rotation</td></tr>
-<tr><td><strong>Downgrade to embedded-only</strong></td><td>Medium</td><td>Use <code>--require-dns</code> to prevent fallback</td></tr>
-</tbody></table>
-</div>
-<h2 id="what-jacs-provides"><a class="header" href="#what-jacs-provides">What JACS Provides</a></h2>
-<ul>
-<li><strong>Fingerprint binding</strong>: The TXT record ties a specific public key to a domain, preventing key substitution.</li>
-<li><strong>Multiple verification levels</strong>: From no-DNS (local development) to strict DNSSEC (production cross-org).</li>
-<li><strong>Fallback logic</strong>: When DNS is unavailable and not required, verification degrades gracefully to embedded fingerprint comparison.</li>
-<li><strong>Error specificity</strong>: Distinct error messages for "record missing," "fingerprint mismatch," "DNSSEC failed," and "agent ID mismatch."</li>
-</ul>
-<h2 id="what-jacs-does-not-yet-provide"><a class="header" href="#what-jacs-does-not-yet-provide">What JACS Does Not Yet Provide</a></h2>
-<ul>
-<li><strong>Active DNSSEC chain validation</strong>: JACS relies on the system resolver (or DoH) for DNSSEC; it does not perform independent DNSKEY/DS chain validation.</li>
-<li><strong>Certificate Transparency-style monitoring</strong>: No log of historical TXT record changes. Domain owners must monitor independently.</li>
-<li><strong>Automatic key-to-DNS synchronization</strong>: Publishing and updating TXT records is a manual step (or CI/CD-driven).</li>
-</ul>
-<h2 id="recommendations"><a class="header" href="#recommendations">Recommendations</a></h2>
-<div class="table-wrapper"><table><thead><tr><th>Environment</th><th>Minimum Setting</th><th>Reason</th></tr></thead><tbody>
-<tr><td>Local development</td><td><code>--ignore-dns</code> or <code>--no-dns</code></td><td>No real domain needed</td></tr>
-<tr><td>Internal org</td><td><code>--no-dns</code></td><td>DNS available but not critical</td></tr>
-<tr><td>Cross-org production</td><td><code>--require-dns</code></td><td>Prevents impersonation across trust boundaries</td></tr>
-<tr><td>High-security / regulated</td><td><code>--require-strict-dns</code></td><td>Full DNSSEC chain required</td></tr>
-</tbody></table>
-</div>
-<p>For production cross-organization deployments, use <code>--require-dns</code> at minimum. Enable DNSSEC on your domain and use <code>--require-strict-dns</code> when the infrastructure supports it.</p>
-<h2 id="see-also"><a class="header" href="#see-also">See Also</a></h2>
-<ul>
-<li><a href="../rust/dns.html">DNS-Based Verification</a> -- setup guide with provider-specific instructions</li>
-<li><a href="security.html">Security Model</a> -- broader security architecture</li>
-<li><a href="key-rotation.html">Key Rotation</a> -- coordinating key changes with DNS updates</li>
-</ul>
+<p><code>jac_public_key_hash</code> encodes SHA-256 of raw public-key bytes. It is not the
+signed envelope's historical <code>publicKeyHash</code> string or a hash of its PEM armor.
+An optional HTTPS <code>uri</code> points to supported discovery JSON; otherwise the
+resolver uses <code>https://&lt;domain&gt;/.well-known/jacs-pubkey.json</code>.</p>
+<p>A signed v2 <code>agentDomain</code> is authenticated only after the envelope verifies.
+Before then it is a routing hint. Network requests require explicit capability
+opt-in, bounded secure transport and key/reference checks. Existing identity
+conflicts or distrust are not overridden by discovering a new key.</p>
+<h2 id="dnssec-and-local-trust"><a class="header" href="#dnssec-and-local-trust">DNSSEC and local trust</a></h2>
+<p>Strict lookup requires the validating resolver to return a <code>Secure</code> DNSSEC
+proof. A remote server's AD bit is not accepted as proof on its own. The zone
+must be signed and its DS delegation correctly published. Non-strict lookup
+has no equivalent cryptographic DNS authentication.</p>
+<p>DNSSEC protects records in transit; it does not prevent a compromised or
+authorized DNS administrator from publishing a new key. Short TTLs do not fix
+that threat. Keep application identity pins, authorization and revocation
+policy separate from discovery. HTTPS and DNSSEC support also do not make the
+entire channel post-quantum secure. Because public DNSSEC root trust anchors
+(<code>KSK 20326</code>/<code>38696</code>) still sign with <code>RSASHA256</code>, <code>hickory-resolver</code> retains
+external DNSSEC RSA verification so strict DNSSEC validation continues to work;
+this external compatibility boundary is explicitly marked <strong>DEPRECATED</strong> in the
+<a href="https://github.com/HumanAssisted/JACS/blob/main/docs/PQ_CRYPTO_MIGRATION.md">PQ migration guide</a>.</p>
+<h2 id="rotation-limits"><a class="header" href="#rotation-limits">Rotation limits</a></h2>
+<p>Agent-specific lookup selects the relevant agent's records and matches a
+candidate's raw digest. Multiple agents and overlapping keys can coexist;
+conflicting locations for the same agent and fingerprint are rejected.
+Publishing an old key does not certify that it remains authorized. JACS does
+not automatically publish DNS changes, maintain a transparency history, or
+provide a DNS revocation feed. Plan overlap around actual caches and retained
+signed documents, and retain exact historical-version key endpoints as needed.</p>
+<p>See <a href="../rust/dns.html">DNS publication</a>, <a href="key-rotation.html">key rotation</a>, and the
+<a href="https://github.com/HumanAssisted/JACS/blob/main/docs/key-discovery.md">current key-discovery guide</a>.</p>
 
                     </main>
 

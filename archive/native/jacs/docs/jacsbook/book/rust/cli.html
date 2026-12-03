@@ -182,23 +182,23 @@
 jacs --help
 
 # Command-specific help
-jacs agent --help
-jacs document --help
+jacs-compat agent --help
+jacs-compat document --help
 </code></pre>
 <h2 id="commands-overview"><a class="header" href="#commands-overview">Commands Overview</a></h2>
 <div class="table-wrapper"><table><thead><tr><th>Command</th><th>Description</th></tr></thead><tbody>
-<tr><td><code>jacs init</code></td><td>Initialize JACS (create config and agent with keys)</td></tr>
-<tr><td><code>jacs version</code></td><td>Print version information</td></tr>
-<tr><td><code>jacs config</code></td><td>Manage configuration</td></tr>
-<tr><td><code>jacs agent</code></td><td>Manage agents</td></tr>
-<tr><td><code>jacs document</code></td><td>Manage documents</td></tr>
-<tr><td><code>jacs mcp</code></td><td>Start the built-in MCP server (stdio transport)</td></tr>
+<tr><td><code>jacs-compat init</code></td><td>Initialize JACS (create config and agent with keys)</td></tr>
+<tr><td><code>jacs-compat --version</code></td><td>Print version information</td></tr>
+<tr><td><code>jacs-compat config</code></td><td>Manage configuration</td></tr>
+<tr><td><code>jacs-compat agent</code></td><td>Manage agents</td></tr>
+<tr><td><code>jacs-compat document</code></td><td>Manage documents</td></tr>
+<tr><td><code>jacs-compat mcp</code></td><td>Start the built-in MCP server (stdio transport)</td></tr>
 </tbody></table>
 </div>
 <h2 id="initialization"><a class="header" href="#initialization">Initialization</a></h2>
 <h3 id="quick-start"><a class="header" href="#quick-start">Quick Start</a></h3>
 <pre><code class="language-bash"># Initialize everything in one step
-jacs init
+jacs-compat init
 </code></pre>
 <p>This command:</p>
 <ol>
@@ -207,28 +207,28 @@ jacs init
 <li>Creates an initial agent document</li>
 </ol>
 <h2 id="mcp-server"><a class="header" href="#mcp-server">MCP Server</a></h2>
-<p>The MCP server is built into the <code>jacs</code> binary. No separate install step needed.</p>
+<p>The MCP server is built into the <code>jacs-compat</code> binary. No separate install step needed.</p>
 <pre><code class="language-bash"># Start the MCP server (stdio transport)
-JACS_CONFIG="$PWD/jacs.config.json" jacs mcp
+JACS_CONFIG="$PWD/jacs.config.json" jacs-compat mcp
 </code></pre>
 <h2 id="configuration-commands"><a class="header" href="#configuration-commands">Configuration Commands</a></h2>
 <h3 id="create-configuration"><a class="header" href="#create-configuration">Create Configuration</a></h3>
-<pre><code class="language-bash">jacs config create
+<pre><code class="language-bash">jacs-compat config create
 </code></pre>
 <p>Creates a new <code>jacs.config.json</code> file in the current directory with default settings.</p>
 <h3 id="read-configuration"><a class="header" href="#read-configuration">Read Configuration</a></h3>
-<pre><code class="language-bash">jacs config read
+<pre><code class="language-bash">jacs-compat config read
 </code></pre>
 <p>Displays the current configuration, including values from both the config file and environment variables.</p>
 <h2 id="agent-commands"><a class="header" href="#agent-commands">Agent Commands</a></h2>
 <h3 id="create-agent"><a class="header" href="#create-agent">Create Agent</a></h3>
-<pre><code class="language-bash">jacs agent create --create-keys true
+<pre><code class="language-bash">jacs-compat agent create --create-keys true
 
 # With a custom agent definition file
-jacs agent create --create-keys true -f my-agent.json
+jacs-compat agent create --create-keys true -f my-agent.json
 
 # Without creating new keys (use existing)
-jacs agent create --create-keys false -f my-agent.json
+jacs-compat agent create --create-keys false -f my-agent.json
 </code></pre>
 <p><strong>Options:</strong></p>
 <div class="table-wrapper"><table><thead><tr><th>Option</th><th>Short</th><th>Required</th><th>Description</th></tr></thead><tbody>
@@ -238,21 +238,21 @@ jacs agent create --create-keys false -f my-agent.json
 </div>
 <h3 id="verify-agent"><a class="header" href="#verify-agent">Verify Agent</a></h3>
 <pre><code class="language-bash"># Verify agent from config
-jacs agent verify
+jacs-compat agent verify
 
 # Verify specific agent file
-jacs agent verify -a ./path/to/agent.json
+jacs-compat agent verify -a ./path/to/agent.json
 
 # With DNS validation options
-jacs agent verify --require-dns
-jacs agent verify --require-strict-dns
-jacs agent verify --no-dns
-jacs agent verify --ignore-dns
+jacs-compat agent verify --require-dns
+jacs-compat agent verify --require-strict-dns
+jacs-compat agent verify --no-dns
+jacs-compat agent verify --ignore-dns
 </code></pre>
 <p><strong>Options:</strong></p>
 <div class="table-wrapper"><table><thead><tr><th>Option</th><th>Short</th><th>Description</th></tr></thead><tbody>
 <tr><td><code>-a</code></td><td><code>--agent-file</code></td><td>Path to agent file (optional)</td></tr>
-<tr><td><code>--no-dns</code></td><td></td><td>Disable DNS validation</td></tr>
+<tr><td><code>--no-dns</code></td><td></td><td>Attempt DNS with embedded-fingerprint fallback</td></tr>
 <tr><td><code>--require-dns</code></td><td></td><td>Require DNS validation (not strict)</td></tr>
 <tr><td><code>--require-strict-dns</code></td><td></td><td>Require DNSSEC validation</td></tr>
 <tr><td><code>--ignore-dns</code></td><td></td><td>Ignore DNS validation entirely</td></tr>
@@ -260,14 +260,14 @@ jacs agent verify --ignore-dns
 </div>
 <h3 id="dns-commands"><a class="header" href="#dns-commands">DNS Commands</a></h3>
 <pre><code class="language-bash"># Generate DNS TXT record commands for agent publishing
-jacs agent dns --domain example.com --agent-id [uuid]
+jacs-compat agent dns --domain example.com --agent-id [uuid]
 
 # With different output formats
-jacs agent dns --domain example.com --encoding hex
-jacs agent dns --domain example.com --provider aws
+jacs-compat agent dns --domain example.com --encoding hex
+jacs-compat agent dns --domain example.com --provider aws
 
 # With custom TTL
-jacs agent dns --domain example.com --ttl 7200
+jacs-compat agent dns --domain example.com --ttl 7200
 </code></pre>
 <p><strong>Options:</strong></p>
 <div class="table-wrapper"><table><thead><tr><th>Option</th><th>Default</th><th>Description</th></tr></thead><tbody>
@@ -280,36 +280,36 @@ jacs agent dns --domain example.com --ttl 7200
 </div>
 <h3 id="lookup-agent"><a class="header" href="#lookup-agent">Lookup Agent</a></h3>
 <pre><code class="language-bash"># Look up another agent's public key from their domain
-jacs agent lookup agent.example.com
+jacs-compat agent lookup agent.example.com
 
 # With strict DNSSEC validation
-jacs agent lookup agent.example.com --strict
+jacs-compat agent lookup agent.example.com --strict
 
 # Skip DNS lookup
-jacs agent lookup agent.example.com --no-dns
+jacs-compat agent lookup agent.example.com --no-dns
 </code></pre>
 <h2 id="document-commands"><a class="header" href="#document-commands">Document Commands</a></h2>
 <h3 id="create-document"><a class="header" href="#create-document">Create Document</a></h3>
 <pre><code class="language-bash"># Create from a JSON file
-jacs document create -f ./document.json
+jacs-compat document create -f ./document.json
 
 # Create from a directory of files
-jacs document create -d ./documents/
+jacs-compat document create -d ./documents/
 
 # With custom schema
-jacs document create -f ./document.json -s ./custom-schema.json
+jacs-compat document create -f ./document.json -s ./custom-schema.json
 
 # With file attachments
-jacs document create -f ./document.json --attach ./attachment.pdf
+jacs-compat document create -f ./document.json --attach ./attachment.pdf
 
 # Embed attachments in document
-jacs document create -f ./document.json --attach ./files/ --embed true
+jacs-compat document create -f ./document.json --attach ./files/ --embed true
 
 # Output to specific file
-jacs document create -f ./document.json -o ./output.json
+jacs-compat document create -f ./document.json -o ./output.json
 
 # Print to stdout instead of saving
-jacs document create -f ./document.json --no-save
+jacs-compat document create -f ./document.json --no-save
 </code></pre>
 <p><strong>Options:</strong></p>
 <div class="table-wrapper"><table><thead><tr><th>Option</th><th>Short</th><th>Description</th></tr></thead><tbody>
@@ -326,13 +326,13 @@ jacs document create -f ./document.json --no-save
 </div>
 <h3 id="update-document"><a class="header" href="#update-document">Update Document</a></h3>
 <pre><code class="language-bash"># Update an existing document with new content
-jacs document update -f ./original.json -n ./updated.json
+jacs-compat document update -f ./original.json -n ./updated.json
 
 # With output file
-jacs document update -f ./original.json -n ./updated.json -o ./result.json
+jacs-compat document update -f ./original.json -n ./updated.json -o ./result.json
 
 # With file attachments
-jacs document update -f ./original.json -n ./updated.json --attach ./new-file.pdf
+jacs-compat document update -f ./original.json -n ./updated.json --attach ./new-file.pdf
 </code></pre>
 <p><strong>Options:</strong></p>
 <div class="table-wrapper"><table><thead><tr><th>Option</th><th>Short</th><th>Required</th><th>Description</th></tr></thead><tbody>
@@ -345,16 +345,16 @@ jacs document update -f ./original.json -n ./updated.json --attach ./new-file.pd
 </div>
 <h3 id="verify-document"><a class="header" href="#verify-document">Verify Document</a></h3>
 <pre><code class="language-bash"># Verify a document
-jacs document verify -f ./document.json
+jacs-compat document verify -f ./document.json
 
 # Verify all documents in a directory
-jacs document verify -d ./documents/
+jacs-compat document verify -d ./documents/
 
 # With custom schema
-jacs document verify -f ./document.json -s ./schema.json
+jacs-compat document verify -f ./document.json -s ./schema.json
 
 # Verbose output
-jacs document verify -f ./document.json -v
+jacs-compat document verify -f ./document.json -v
 </code></pre>
 <p><strong>Options:</strong></p>
 <div class="table-wrapper"><table><thead><tr><th>Option</th><th>Short</th><th>Description</th></tr></thead><tbody>
@@ -367,20 +367,20 @@ jacs document verify -f ./document.json -v
 </div>
 <h3 id="extract-embedded-content"><a class="header" href="#extract-embedded-content">Extract Embedded Content</a></h3>
 <pre><code class="language-bash"># Extract embedded content from a document
-jacs document extract -f ./document.json
+jacs-compat document extract -f ./document.json
 
 # Extract from all documents in directory
-jacs document extract -d ./documents/
+jacs-compat document extract -d ./documents/
 </code></pre>
 <h3 id="agreement-commands"><a class="header" href="#agreement-commands">Agreement Commands</a></h3>
 <pre><code class="language-bash"># Create an agreement requiring signatures from specified agents
-jacs document create-agreement -f ./document.json -i agent1-uuid,agent2-uuid
+jacs-compat document create-agreement -f ./document.json -i agent1-uuid,agent2-uuid
 
 # Check agreement status
-jacs document check-agreement -f ./document.json
+jacs-compat document check-agreement -f ./document.json
 
 # Sign an agreement
-jacs document sign-agreement -f ./document.json
+jacs-compat document sign-agreement -f ./document.json
 </code></pre>
 <p><strong>Create Agreement Options:</strong></p>
 <div class="table-wrapper"><table><thead><tr><th>Option</th><th>Short</th><th>Required</th><th>Description</th></tr></thead><tbody>
@@ -393,53 +393,48 @@ jacs document sign-agreement -f ./document.json
 <h2 id="environment-variables"><a class="header" href="#environment-variables">Environment Variables</a></h2>
 <p>The CLI respects the following environment variables:</p>
 <pre><code class="language-bash"># Use a specific configuration file
-JACS_CONFIG_PATH=./custom-config.json jacs agent verify
+JACS_CONFIG=./custom-config.json jacs-compat agent verify
 
 # Override settings
-JACS_DATA_DIRECTORY=./data jacs document create -f ./doc.json
-JACS_KEY_DIRECTORY=./keys jacs agent create --create-keys true
+JACS_DATA_DIRECTORY=./data jacs-compat document create -f ./doc.json
+JACS_KEY_DIRECTORY=./keys jacs-compat agent create --create-keys true
 </code></pre>
 <h2 id="common-workflows"><a class="header" href="#common-workflows">Common Workflows</a></h2>
 <h3 id="create-and-sign-a-document"><a class="header" href="#create-and-sign-a-document">Create and Sign a Document</a></h3>
 <pre><code class="language-bash"># 1. Initialize (if not done)
-jacs init
+jacs-compat init
 
 # 2. Create document
-jacs document create -f ./my-document.json
+jacs-compat document create -f ./my-document.json
 
 # 3. Verify the signed document
-jacs document verify -f ./jacs_data/[document-id].json
+jacs-compat document verify -f ./jacs_data/[document-id].json
 </code></pre>
 <h3 id="multi-agent-agreement"><a class="header" href="#multi-agent-agreement">Multi-Agent Agreement</a></h3>
 <pre><code class="language-bash"># 1. Create agreement on a document
-jacs document create-agreement -f ./document.json -i agent1-id,agent2-id
+jacs-compat document create-agreement -f ./document.json -i agent1-id,agent2-id
 
 # 2. First agent signs
-jacs document sign-agreement -f ./document.json
+jacs-compat document sign-agreement -f ./document.json
 
 # 3. Second agent signs (using their config)
-JACS_CONFIG_PATH=./agent2.config.json jacs document sign-agreement -f ./document.json
+JACS_CONFIG=./agent2.config.json jacs-compat document sign-agreement -f ./document.json
 
 # 4. Check agreement is complete
-jacs document check-agreement -f ./document.json
+jacs-compat document check-agreement -f ./document.json
 </code></pre>
 <h3 id="verify-another-agent"><a class="header" href="#verify-another-agent">Verify Another Agent</a></h3>
 <pre><code class="language-bash"># Look up agent by domain
-jacs agent lookup other-agent.example.com
+jacs-compat agent lookup other-agent.example.com
 
 # Verify with strict DNS
-jacs agent verify -a ./other-agent.json --require-strict-dns
+jacs-compat agent verify -a ./other-agent.json --require-strict-dns
 </code></pre>
 <h2 id="exit-codes"><a class="header" href="#exit-codes">Exit Codes</a></h2>
-<div class="table-wrapper"><table><thead><tr><th>Code</th><th>Meaning</th></tr></thead><tbody>
-<tr><td>0</td><td>Success</td></tr>
-<tr><td>1</td><td>General error</td></tr>
-<tr><td>2</td><td>Invalid arguments</td></tr>
-<tr><td>3</td><td>File not found</td></tr>
-<tr><td>4</td><td>Verification failed</td></tr>
-<tr><td>5</td><td>Signature invalid</td></tr>
-</tbody></table>
-</div>
+<p>Success is <code>0</code>; operation/verification errors generally use <code>1</code>. Argument
+parsing uses <code>2</code>, as does permissive text/image inspection with no signature.
+Check the <a href="../reference/errors.html">error reference</a> and the command's result
+fields; a completed inspection is not an authorization decision.</p>
 <h2 id="next-steps"><a class="header" href="#next-steps">Next Steps</a></h2>
 <ul>
 <li><a href="agent.html">Creating an Agent</a> - Detailed agent creation guide</li>

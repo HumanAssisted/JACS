@@ -182,7 +182,7 @@
 <div class="table-wrapper"><table><thead><tr><th>Schema</th><th>Purpose</th></tr></thead><tbody>
 <tr><td><code>header/v1/header.schema.json</code></td><td>Generic signature wrapper for signed JSON documents</td></tr>
 <tr><td><code>agent/v1/agent.schema.json</code></td><td>Agent identity and public signing metadata</td></tr>
-<tr><td><code>agreement/v2/agreement.schema.json</code></td><td>Standalone agreement document for verifiable consent to terms</td></tr>
+<tr><td><code>agreement/v2/agreement.schema.json</code></td><td>Standalone compatibility agreement document for signature inspection</td></tr>
 <tr><td><code>a2a-verification-result.schema.json</code></td><td>Cross-language A2A artifact verification result</td></tr>
 </tbody></table>
 </div>
@@ -241,17 +241,10 @@ https://hai.ai/schemas/jacs.config.schema.json
 }
 </code></pre>
 <h2 id="agreements"><a class="header" href="#agreements">Agreements</a></h2>
-<p>Use <code>agreement/v2/agreement.schema.json</code> for new agreement workflows. It is a standalone <code>jacsType: "agreement"</code> document with explicit terms, parties, signer/witness/notary policy, transcript references, links, controllers, and portable verification.</p>
-<p>Use <code>components/agreement/v1/agreement.schema.json</code> only when a generic signed document needs simple legacy <code>jacsAgreement</code> countersignature metadata. V1 answers "did these agents approve this payload?" V2 answers "did these agents consent to these terms with this process record?"</p>
+<p>Native Agreement v2 represents standalone terms, parties and signature records, but its verifier reports mathematical checks only: <code>valid=false</code>, <code>policyAccepted=false</code>, <code>overallScope=consent_signatures_only</code>. Legacy <code>jacsAgreement</code> v1 countersignatures likewise do not authenticate participant, role, quorum, question or context policy.</p>
+<p>For authenticated portable consent policy, use <a href="https://github.com/HumanAssisted/JACS/blob/main/jacs-core/README.md">Agreement v3</a>. Application authorization remains separate. The <a href="../rust/agreements.html">native agreement reference</a> documents compatibility inspection.</p>
 <h2 id="hai-extensions"><a class="header" href="#hai-extensions">HAI Extensions</a></h2>
-<p>JACS schemas include a custom <code>hai</code> property that categorizes fields:</p>
-<div class="table-wrapper"><table><thead><tr><th>Value</th><th>Description</th></tr></thead><tbody>
-<tr><td><code>meta</code></td><td>Metadata fields such as IDs, timestamps, and versions</td></tr>
-<tr><td><code>base</code></td><td>Core cryptographic fields such as hashes and signatures</td></tr>
-<tr><td><code>agent</code></td><td>Agent-controlled content fields</td></tr>
-</tbody></table>
-</div>
-<p>These categories help determine which fields participate in hashing and signing.</p>
+<p>The schema's custom <code>hai</code> property categorizes fields as <code>meta</code>, <code>base</code> or <code>agent</code>. These annotations participate in native schema-driven hashing; they do not supply an authorization policy.</p>
 
                     </main>
 

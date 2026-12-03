@@ -180,7 +180,7 @@
 <p>Most deployments start in one of four places:</p>
 <ul>
 <li><strong>Core signing</strong>: sign JSON, files, Markdown/text, images, or Rust email payloads directly.</li>
-<li><strong>MCP</strong>: run <code>jacs mcp</code> as a local tool server, or add signing around an existing MCP transport.</li>
+<li><strong>MCP</strong>: run <code>jacs-compat mcp</code> as a local tool server, or add signing around an existing MCP transport.</li>
 <li><strong>Frameworks</strong>: add provenance at LangChain, LangGraph, FastAPI, Express, Koa, or Vercel AI SDK boundaries.</li>
 <li><strong>A2A and agreements</strong>: exchange signed artifacts or require multiple agents to sign off.</li>
 </ul>
@@ -207,27 +207,28 @@
 </ol>
 <h2 id="install"><a class="header" href="#install">Install</a></h2>
 <h3 id="rust-cli-and-mcp-server"><a class="header" href="#rust-cli-and-mcp-server">Rust CLI and MCP server</a></h3>
-<pre><code class="language-bash">cargo install jacs-cli
-jacs quickstart --name my-agent --domain my-agent.example.com
-jacs mcp
+<pre><code class="language-bash">cargo install jacs-cli-compat --locked
+jacs-compat quickstart --name my-agent --domain my-agent.example.com
+jacs-compat mcp
 </code></pre>
 <h3 id="python"><a class="header" href="#python">Python</a></h3>
 <pre><code class="language-bash">pip install jacs
 </code></pre>
 <h3 id="nodejs"><a class="header" href="#nodejs">Node.js</a></h3>
 <blockquote>
-<p><strong>Registry status (observed 2026-07-11):</strong> npm serves
-<code>@hai.ai/jacs@0.10.1</code>, while these pages describe source <code>0.11.4</code>. The
-registry package does not expose every method shown here. Pin the version and
-inspect its exports; use a source build only when that is an explicit
-deployment choice.</p>
+<p><strong>Source and published packages:</strong> Version 0.16.1 has a recorded
+<a href="https://github.com/HumanAssisted/JACS/blob/main/docs/release-status.md">release inventory</a>.
+Version 0.16.0 is the first release whose source includes the native PQ DID/JWK and Agent
+Card behavior. See the
+<a href="https://github.com/HumanAssisted/JACS/blob/main/docs/identity-standards.md">identity integration guide</a>.</p>
 </blockquote>
 <pre><code class="language-bash">npm install @hai.ai/jacs
 </code></pre>
 <h3 id="go"><a class="header" href="#go">Go</a></h3>
-<p><code>go get</code> alone cannot link the CGo wrapper, and no matching native-library
-release existed at the 2026-07-09 baseline. Build the full repository by
-following <a href="go/installation.html">Go Installation and Quick Start</a>.</p>
+<p><code>go get</code> needs the matching CGo shared library. Each release publishes both
+the semantic module tag and native libraries for macOS and Linux. Follow
+<a href="go/installation.html">Go Installation and Quick Start</a> for the verified installer
+or a full-repository source build.</p>
 <h2 id="what-this-book-does-not-claim"><a class="header" href="#what-this-book-does-not-claim">What This Book Does Not Claim</a></h2>
 <ul>
 <li>MCP and A2A are different boundaries: MCP is model-to-tool; A2A is agent-to-agent discovery and exchange.</li>

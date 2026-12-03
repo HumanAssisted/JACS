@@ -174,458 +174,75 @@
 
                 <div id="content" class="content">
                     <main>
-                        <h1 id="http-server"><a class="header" href="#http-server">HTTP Server</a></h1>
+                        <h1 id="http-signing-and-verification"><a class="header" href="#http-signing-and-verification">HTTP Signing and Verification</a></h1>
 <blockquote>
-<p><strong>Registry status (observed 2026-07-11):</strong> npm serves
-<code>@hai.ai/jacs@0.10.1</code>, while these pages describe source <code>0.11.4</code>. The
-registry package does not expose every method shown here. Pin the version and
-inspect its exports; use a source build only when that is an explicit
-deployment choice.</p>
+<p><strong>Source and published packages:</strong> Version 0.16.1 has a recorded
+<a href="https://github.com/HumanAssisted/JACS/blob/main/docs/release-status.md">release inventory</a>.
+Version 0.16.0 is the first release whose source includes the native PQ DID/JWK and Agent
+Card behavior. See the
+<a href="https://github.com/HumanAssisted/JACS/blob/main/docs/identity-standards.md">identity integration guide</a>.</p>
 </blockquote>
-<p>JACS provides middleware and utilities for carrying signed documents over
-HTTP. The legacy middleware on this page is an artifact-integrity layer, not a
-complete HTTP authentication protocol.</p>
-<blockquote>
-<p><strong>Security boundary:</strong> <code>signRequest()</code> / <code>verifyResponse()</code> do not bind the
-actual method, absolute URL, query, exact body bytes, or service audience. Do
-not use them alone to authorize an endpoint. Source <code>0.13.0</code> clients use
-<code>JacsSimpleAgent.buildRequestAuthHeader(method, url, body, audience)</code> for a <code>JACS v2</code>
-credential. Servers verify the same request context with a trusted key and
-atomically consume its nonce. Signed events use <code>signResponse()</code> on
-<code>JacsSimpleAgent</code> and fail-closed <code>unwrapSignedEvent()</code> with pinned server
-keys. See <a href="../advanced/security.html#request-bound-http-authorization">Security</a>.</p>
-</blockquote>
-<h2 id="overview"><a class="header" href="#overview">Overview</a></h2>
-<p>JACS HTTP integration provides:</p>
+<p>HTTP integration has two separate jobs: verifying signed documents and
+binding authorization to the actual request. The maintained
+<a href="express.html">Express</a> and <a href="koa.html">Koa</a> adapters verify document bodies and
+optionally sign responses. They do not implement request-bound authorization.
+The old <code>@hai.ai/jacs/http</code> adapter calls removed root-module helpers; migrate
+to those framework adapters instead.</p>
+<h2 id="request-bound-credentials"><a class="header" href="#request-bound-credentials">Request-bound credentials</a></h2>
+<p>Use the synchronous <code>JacsSimpleAgent</code> instance API. Run this client as an ES
+module (<code>.mjs</code>), with an existing client configuration and a trusted server-key
+map provisioned independently of the response:</p>
+<pre><code class="language-javascript">import { readFile } from 'node:fs/promises';
+import { JacsSimpleAgent } from '@hai.ai/jacs';
+
+const agent = JacsSimpleAgent.load('./client/jacs.config.json');
+const serverKeysJson = await readFile('./trusted-server-keys.json', 'utf8');
+const url = 'https://api.example.com/v1/jobs?mode=strict';
+const body = JSON.stringify({ action: 'inspect', jobId: '42' });
+const authorization = agent.buildRequestAuthHeader('POST', url, body, 'jobs-api');
+
+const response = await fetch(url, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', Authorization: authorization },
+  body,
+});
+if (!response.ok) throw new Error(`HTTP ${response.status}`);
+const event = JSON.parse(agent.unwrapSignedEvent(await response.text(), serverKeysJson));
+console.log(event.data);
+</code></pre>
+<p>The key map is a JSON object mapping expected server agent IDs to trusted PEM
+public keys. Do not construct it from an unverified response. The credential
+binds method, absolute URL including query, exact body bytes, audience,
+signer/key, issue time, and nonce. Send the final body unchanged.</p>
+<p>The server must verify the same request context with a trusted key, enforce
+its caller policy, and atomically consume the nonce before executing work.
+Neither a generic signed body nor the legacy <code>buildAuthHeader()</code> provides
+that binding. See <a href="../advanced/security.html#request-bound-http-authorization">request-bound HTTP authorization</a>
+for the server contract.</p>
+<h2 id="signed-response-events"><a class="header" href="#signed-response-events">Signed response events</a></h2>
+<p>A server with an initialized <code>JacsSimpleAgent</code> creates the v2 envelope with:</p>
+<pre><code class="language-javascript">const envelope = agent.signResponse(JSON.stringify({ result: 42 }));
+</code></pre>
+<p><code>unwrapSignedEvent(envelope, serverKeysJson)</code> verifies the complete envelope,
+including payload and metadata. It throws on unsigned input, legacy
+payload-only envelopes, unknown signers, and mutations. Its result contains
+<code>verified</code>, <code>data</code>, <code>signerId</code>, <code>timestamp</code>, <code>algorithm</code>, and <code>documentId</code>.
+Verification alone does not consume an event for replay prevention or bind it
+to an outstanding request; enforce those application constraints before use.</p>
+<p>A signature proves possession of the selected key and integrity of the signed
+scope. Real-world identity, authorization, freshness, and permitted use come
+from the verifier's trust and application policies. Signatures do not encrypt
+the payload; use HTTPS for transport confidentiality.</p>
+<h2 id="signed-document-bodies"><a class="header" href="#signed-document-bodies">Signed document bodies</a></h2>
+<p>For document exchange, use <code>JacsClient.signMessage()</code> and <code>verify()</code> or the
+framework adapters. Configure sender trust and route authorization separately.
+Express's <code>authReplay</code> and Koa's matching option add freshness and in-process
+deduplication for signed bodies; they do not bind method, URL, or audience.</p>
 <ul>
-<li><strong>Artifact signing</strong>: Carry generic signed JACS documents in request bodies</li>
-<li><strong>Artifact verification</strong>: Verify those document signatures and hashes</li>
-<li><strong>Request-bound auth</strong>: Build a separate <code>JACS v2</code> Authorization header</li>
-<li><strong>Strict events</strong>: Verify the complete v2 response envelope with pinned keys</li>
-<li><strong>Framework middleware</strong>: Ready-to-use middleware for Express and Koa</li>
-</ul>
-<h2 id="core-concepts"><a class="header" href="#core-concepts">Core Concepts</a></h2>
-<h3 id="requestresponse-flow"><a class="header" href="#requestresponse-flow">Request/Response Flow</a></h3>
-<pre><code>Client                          Server
-  |                               |
-  |-- Authorization: JACS v2 ---&gt; |-- verify method/URL/body/audience
-  |-- exact body bytes ---------&gt; |-- atomically consume nonce
-  |                               |-- process payload
-  |                               |-- JacsSimpleAgent.signResponse(result)
-  |&lt;-- v2 signed envelope -------|
-  |-- unwrapSignedEvent(envelope, pinnedKeys)
-  |
-</code></pre>
-<p>Successful verification proves possession of the private key corresponding to
-the key selected by the verifier and integrity of the signed scope. It does not
-independently establish a person, organization, domain, or other real-world
-identity; that association comes from configured trust.</p>
-<h2 id="http-client"><a class="header" href="#http-client">HTTP Client</a></h2>
-<h3 id="basic-client-usage"><a class="header" href="#basic-client-usage">Basic Client Usage</a></h3>
-<pre><code class="language-javascript">import jacs from '@hai.ai/jacs';
-import http from 'http';
-
-async function main() {
-  // Load JACS agent
-  await jacs.load('./jacs.config.json');
-
-  // Prepare payload
-  const payload = {
-    message: "Hello, secure server!",
-    data: { id: 123, value: "some data" },
-    timestamp: new Date().toISOString()
-  };
-
-  // Sign the request
-  const signedRequest = await jacs.signRequest(payload);
-
-  // Send HTTP request
-  const response = await sendRequest(signedRequest, 'localhost', 3000, '/api/echo');
-
-  // Verify the response
-  const verifiedResponse = await jacs.verifyResponse(response);
-  console.log('Verified payload:', verifiedResponse.payload);
-}
-
-function sendRequest(body, host, port, path) {
-  return new Promise((resolve, reject) =&gt; {
-    const options = {
-      hostname: host,
-      port: port,
-      path: path,
-      method: 'POST',
-      headers: {
-        'Content-Type': 'text/plain',
-        'Content-Length': Buffer.byteLength(body),
-      },
-    };
-
-    const req = http.request(options, (res) =&gt; {
-      let data = '';
-      res.on('data', chunk =&gt; data += chunk);
-      res.on('end', () =&gt; {
-        if (res.statusCode &gt;= 200 &amp;&amp; res.statusCode &lt; 300) {
-          resolve(data);
-        } else {
-          reject(new Error(`HTTP ${res.statusCode}: ${data}`));
-        }
-      });
-    });
-
-    req.on('error', reject);
-    req.write(body);
-    req.end();
-  });
-}
-
-main();
-</code></pre>
-<h3 id="using-fetch"><a class="header" href="#using-fetch">Using Fetch</a></h3>
-<pre><code class="language-javascript">import jacs from '@hai.ai/jacs';
-
-async function sendJacsRequest(url, payload) {
-  await jacs.load('./jacs.config.json');
-
-  // Sign the payload
-  const signedRequest = await jacs.signRequest(payload);
-
-  // Send request
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'text/plain' },
-    body: signedRequest
-  });
-
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status}`);
-  }
-
-  // Verify response
-  const responseText = await response.text();
-  const verified = await jacs.verifyResponse(responseText);
-
-  return verified.payload;
-}
-
-// Usage
-const result = await sendJacsRequest('http://localhost:3000/api/data', {
-  action: 'fetch',
-  query: { id: 42 }
-});
-</code></pre>
-<h2 id="express-server"><a class="header" href="#express-server">Express Server</a></h2>
-<h3 id="using-express-middleware"><a class="header" href="#using-express-middleware">Using Express Middleware</a></h3>
-<p>JACS provides <code>JACSExpressMiddleware</code> that automatically:</p>
-<ul>
-<li>Verifies incoming JACS requests</li>
-<li>Attaches the verified payload to <code>req.jacsPayload</code></li>
-<li>Signs outgoing responses when you call <code>res.send()</code> with an object</li>
-</ul>
-<pre><code class="language-javascript">import express from 'express';
-import { JACSExpressMiddleware } from '@hai.ai/jacs/http';
-
-const app = express();
-const PORT = 3000;
-
-// IMPORTANT: Use express.text() BEFORE JACS middleware
-// This ensures req.body is a string for JACS verification
-app.use('/api', express.text({ type: '*/*' }));
-
-// Apply JACS middleware to API routes
-app.use('/api', JACSExpressMiddleware({
-  configPath: './jacs.server.config.json'
-}));
-
-// Route handler
-app.post('/api/echo', (req, res) =&gt; {
-  // Access verified payload from req.jacsPayload
-  const payload = req.jacsPayload;
-
-  if (!payload) {
-    return res.status(400).send('JACS payload missing');
-  }
-
-  console.log('Received verified payload:', payload);
-
-  // Send response object - middleware will sign it automatically
-  res.send({
-    echo: "Server says hello!",
-    received: payload,
-    timestamp: new Date().toISOString()
-  });
-});
-
-app.listen(PORT, () =&gt; {
-  console.log(`JACS Express server listening on port ${PORT}`);
-});
-</code></pre>
-<h3 id="middleware-configuration"><a class="header" href="#middleware-configuration">Middleware Configuration</a></h3>
-<pre><code class="language-javascript">JACSExpressMiddleware({
-  configPath: './jacs.config.json'  // Required: path to JACS config
-})
-</code></pre>
-<h3 id="manual-requestresponse-handling"><a class="header" href="#manual-requestresponse-handling">Manual Request/Response Handling</a></h3>
-<p>For more control, you can handle signing manually:</p>
-<pre><code class="language-javascript">import express from 'express';
-import jacs from '@hai.ai/jacs';
-
-const app = express();
-
-// Initialize JACS once at startup
-await jacs.load('./jacs.config.json');
-
-app.use(express.text({ type: '*/*' }));
-
-app.post('/api/process', async (req, res) =&gt; {
-  try {
-    // Manually verify incoming request
-    const verified = await jacs.verifyResponse(req.body);
-    const payload = verified.payload;
-
-    // Process the request
-    const result = {
-      success: true,
-      data: processData(payload),
-      timestamp: new Date().toISOString()
-    };
-
-    // Manually sign the response
-    const signedResponse = await jacs.signResponse(result);
-    res.type('text/plain').send(signedResponse);
-
-  } catch (error) {
-    console.error('JACS verification failed:', error);
-    res.status(400).send('Invalid JACS request');
-  }
-});
-</code></pre>
-<h2 id="koa-server"><a class="header" href="#koa-server">Koa Server</a></h2>
-<h3 id="using-koa-middleware"><a class="header" href="#using-koa-middleware">Using Koa Middleware</a></h3>
-<pre><code class="language-javascript">import Koa from 'koa';
-import { JACSKoaMiddleware } from '@hai.ai/jacs/http';
-
-const app = new Koa();
-const PORT = 3000;
-
-// Apply JACS Koa middleware
-// Handles raw body reading, verification, and response signing
-app.use(JACSKoaMiddleware({
-  configPath: './jacs.server.config.json'
-}));
-
-// Route handler
-app.use(async (ctx) =&gt; {
-  if (ctx.path === '/api/echo' &amp;&amp; ctx.method === 'POST') {
-    // Access verified payload from ctx.state.jacsPayload or ctx.jacsPayload
-    const payload = ctx.state.jacsPayload || ctx.jacsPayload;
-
-    if (!payload) {
-      ctx.status = 400;
-      ctx.body = 'JACS payload missing';
-      return;
-    }
-
-    console.log('Received verified payload:', payload);
-
-    // Set response object - middleware will sign it automatically
-    ctx.body = {
-      echo: "Koa server says hello!",
-      received: payload,
-      timestamp: new Date().toISOString()
-    };
-  } else {
-    ctx.status = 404;
-    ctx.body = 'Not Found. Try POST to /api/echo';
-  }
-});
-
-app.listen(PORT, () =&gt; {
-  console.log(`JACS Koa server listening on port ${PORT}`);
-});
-</code></pre>
-<h2 id="api-reference"><a class="header" href="#api-reference">API Reference</a></h2>
-<h3 id="jacssignrequestpayload"><a class="header" href="#jacssignrequestpayload">jacs.signRequest(payload)</a></h3>
-<p>Sign an object as a JACS request.</p>
-<p>This is a generic signed document, not a request-bound HTTP credential. Use
-<code>JacsSimpleAgent.buildAuthHeader(...)</code> for authorization.</p>
-<pre><code class="language-javascript">const signedRequest = await jacs.signRequest({
-  method: 'getData',
-  params: { id: 123 }
-});
-// Returns: JACS-signed JSON string
-</code></pre>
-<h3 id="jacsverifyresponseresponsestring"><a class="header" href="#jacsverifyresponseresponsestring">jacs.verifyResponse(responseString)</a></h3>
-<p>Verify a JACS-signed response and extract the payload.</p>
-<p>This is legacy generic-document verification, not strict v2 event unwrapping.
-Use <code>JacsSimpleAgent.unwrapSignedEvent(...)</code> with pinned server keys.</p>
-<pre><code class="language-javascript">const result = await jacs.verifyResponse(jacsResponseString);
-// Returns: { payload: {...}, jacsId: '...', ... }
-
-const payload = result.payload;
-</code></pre>
-<h3 id="jacssignresponsepayload"><a class="header" href="#jacssignresponsepayload">jacs.signResponse(payload)</a></h3>
-<p>Sign an object as a JACS response.</p>
-<p>For the fully bound <code>2.0.0</code> response envelope, call the instance method on
-<code>JacsSimpleAgent</code>; verify it with <code>unwrapSignedEvent()</code> rather than parsing data
-after an error.</p>
-<pre><code class="language-javascript">const signedResponse = await jacs.signResponse({
-  success: true,
-  data: { result: 42 }
-});
-// Returns: JACS-signed JSON string
-</code></pre>
-<h3 id="jacsexpressmiddlewareoptions"><a class="header" href="#jacsexpressmiddlewareoptions">JACSExpressMiddleware(options)</a></h3>
-<p>Express middleware for JACS request/response handling.</p>
-<pre><code class="language-javascript">import { JACSExpressMiddleware } from '@hai.ai/jacs/http';
-
-app.use(JACSExpressMiddleware({
-  configPath: './jacs.config.json'  // Required
-}));
-</code></pre>
-<p><strong>Request Processing:</strong></p>
-<ul>
-<li>Reads <code>req.body</code> as a JACS string</li>
-<li>Verifies the signature</li>
-<li>Attaches payload to <code>req.jacsPayload</code></li>
-<li>On failure, sends 400 response</li>
-</ul>
-<p><strong>Response Processing:</strong></p>
-<ul>
-<li>Intercepts <code>res.send()</code> calls</li>
-<li>If body is an object, signs it as JACS</li>
-<li>Sends signed string to client</li>
-</ul>
-<h3 id="jacskoamiddlewareoptions"><a class="header" href="#jacskoamiddlewareoptions">JACSKoaMiddleware(options)</a></h3>
-<p>Koa middleware for JACS request/response handling.</p>
-<pre><code class="language-javascript">import { JACSKoaMiddleware } from '@hai.ai/jacs/http';
-
-app.use(JACSKoaMiddleware({
-  configPath: './jacs.config.json'  // Required
-}));
-</code></pre>
-<p><strong>Request Processing:</strong></p>
-<ul>
-<li>Reads raw request body</li>
-<li>Verifies JACS signature</li>
-<li>Attaches payload to <code>ctx.state.jacsPayload</code> and <code>ctx.jacsPayload</code></li>
-</ul>
-<p><strong>Response Processing:</strong></p>
-<ul>
-<li>Signs <code>ctx.body</code> if it's an object</li>
-<li>Converts to JACS string before sending</li>
-</ul>
-<h2 id="complete-example"><a class="header" href="#complete-example">Complete Example</a></h2>
-<h3 id="server-serverjs"><a class="header" href="#server-serverjs">Server (server.js)</a></h3>
-<pre><code class="language-javascript">import express from 'express';
-import { JACSExpressMiddleware } from '@hai.ai/jacs/http';
-
-const app = express();
-
-// JACS middleware for /api routes
-app.use('/api', express.text({ type: '*/*' }));
-app.use('/api', JACSExpressMiddleware({
-  configPath: './jacs.server.config.json'
-}));
-
-// Echo endpoint
-app.post('/api/echo', (req, res) =&gt; {
-  const payload = req.jacsPayload;
-  res.send({
-    echo: payload,
-    serverTime: new Date().toISOString()
-  });
-});
-
-// Calculate endpoint
-app.post('/api/calculate', (req, res) =&gt; {
-  const { operation, a, b } = req.jacsPayload;
-
-  let result;
-  switch (operation) {
-    case 'add': result = a + b; break;
-    case 'subtract': result = a - b; break;
-    case 'multiply': result = a * b; break;
-    case 'divide': result = a / b; break;
-    default: return res.status(400).send({ error: 'Unknown operation' });
-  }
-
-  res.send({ operation, a, b, result });
-});
-
-app.listen(3000, () =&gt; console.log('Server running on port 3000'));
-</code></pre>
-<h3 id="client-clientjs"><a class="header" href="#client-clientjs">Client (client.js)</a></h3>
-<pre><code class="language-javascript">import jacs from '@hai.ai/jacs';
-
-async function main() {
-  await jacs.load('./jacs.client.config.json');
-
-  // Call echo endpoint
-  const echoResult = await callApi('/api/echo', {
-    message: 'Hello, server!'
-  });
-  console.log('Echo result:', echoResult);
-
-  // Call calculate endpoint
-  const calcResult = await callApi('/api/calculate', {
-    operation: 'multiply',
-    a: 7,
-    b: 6
-  });
-  console.log('Calculate result:', calcResult);
-}
-
-async function callApi(path, payload) {
-  const signedRequest = await jacs.signRequest(payload);
-
-  const response = await fetch(`http://localhost:3000${path}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'text/plain' },
-    body: signedRequest
-  });
-
-  const responseText = await response.text();
-  const verified = await jacs.verifyResponse(responseText);
-  return verified.payload;
-}
-
-main().catch(console.error);
-</code></pre>
-<h2 id="security-considerations"><a class="header" href="#security-considerations">Security Considerations</a></h2>
-<h3 id="content-type"><a class="header" href="#content-type">Content-Type</a></h3>
-<p>JACS requests should use <code>text/plain</code> content type since they are signed JSON strings, not raw JSON.</p>
-<h3 id="error-handling"><a class="header" href="#error-handling">Error Handling</a></h3>
-<p>Always handle verification failures gracefully:</p>
-<pre><code class="language-javascript">try {
-  const verified = await jacs.verifyResponse(responseText);
-  return verified.payload;
-} catch (error) {
-  console.error('JACS verification failed:', error.message);
-  // Handle invalid/tampered response
-}
-</code></pre>
-<h3 id="agent-keys"><a class="header" href="#agent-keys">Agent Keys</a></h3>
-<p>Each server and client needs its own JACS agent with:</p>
-<ul>
-<li>Unique agent ID</li>
-<li>Private/public key pair</li>
-<li>Configuration file pointing to the keys</li>
-</ul>
-<h3 id="middleware-order"><a class="header" href="#middleware-order">Middleware Order</a></h3>
-<p>For Express, ensure <code>express.text()</code> comes <strong>before</strong> <code>JACSExpressMiddleware</code>:</p>
-<pre><code class="language-javascript">// Correct order
-app.use('/api', express.text({ type: '*/*' }));
-app.use('/api', JACSExpressMiddleware({ configPath: '...' }));
-
-// Wrong - JACS middleware won't receive string body
-app.use('/api', JACSExpressMiddleware({ configPath: '...' }));
-app.use('/api', express.text({ type: '*/*' }));
-</code></pre>
-<h2 id="next-steps"><a class="header" href="#next-steps">Next Steps</a></h2>
-<ul>
-<li><a href="express.html">Express Middleware</a> - More Express integration patterns</li>
-<li><a href="mcp.html">MCP Integration</a> - Model Context Protocol support</li>
-<li><a href="api.html">API Reference</a> - Complete API documentation</li>
+<li><a href="express.html">Express middleware</a>: <code>jacsMiddleware</code> and <code>req.jacsPayload</code></li>
+<li><a href="koa.html">Koa middleware</a>: <code>jacsKoaMiddleware</code> and <code>ctx.state.jacsPayload</code></li>
+<li><a href="mcp.html">MCP integration</a>: signed messages between configured peers</li>
+<li><a href="simple-api.html">Simplified API</a>: documents and transport helper reference</li>
 </ul>
 
                     </main>

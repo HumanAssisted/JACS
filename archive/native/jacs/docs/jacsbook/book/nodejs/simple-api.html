@@ -176,24 +176,28 @@
                     <main>
                         <h1 id="simplified-api"><a class="header" href="#simplified-api">Simplified API</a></h1>
 <blockquote>
-<p><strong>Registry status (observed 2026-07-11):</strong> npm serves
-<code>@hai.ai/jacs@0.10.1</code>, while these pages describe source <code>0.11.4</code>. The
-registry package does not expose every method shown here. Pin the version and
-inspect its exports; use a source build only when that is an explicit
-deployment choice.</p>
+<p><strong>Source and published packages:</strong> Version 0.16.1 has a recorded
+<a href="https://github.com/HumanAssisted/JACS/blob/main/docs/release-status.md">release inventory</a>.
+Version 0.16.0 is the first release whose source includes the native PQ DID/JWK and Agent
+Card behavior. See the
+<a href="https://github.com/HumanAssisted/JACS/blob/main/docs/identity-standards.md">identity integration guide</a>.</p>
 </blockquote>
 <p>The simplified API (<code>@hai.ai/jacs/simple</code>) provides a streamlined, module-level interface for common JACS operations. It's designed to get you signing and verifying in under 2 minutes.</p>
-<h2 id="v070-async-first-api"><a class="header" href="#v070-async-first-api">v0.7.0: Async-First API</a></h2>
-<p>All NAPI operations now return Promises by default. Sync variants are available with a <code>Sync</code> suffix, following the Node.js convention (like <code>fs.readFile</code> vs <code>fs.readFileSync</code>).</p>
+<h2 id="async-and-synchronous-methods"><a class="header" href="#async-and-synchronous-methods">Async and synchronous methods</a></h2>
+<p>The standard <code>JacsAgent</code> I/O methods and simple signing helpers are async.
+Selected operations also provide <code>Sync</code> variants. Standalone verification,
+trust helpers and several low-level <code>JacsSimpleAgent</code> methods are synchronous;
+check the API signature for the method you call.</p>
 <pre><code class="language-javascript">// Async (default, recommended -- does not block the event loop)
 const signed = await jacs.signMessage({ action: 'approve' });
 
 // Sync (blocks event loop, use in scripts or CLI tools)
-const signed = jacs.signMessageSync({ action: 'approve' });
+const syncSigned = jacs.signMessageSync({ action: 'approve' });
 </code></pre>
 <h2 id="quick-start"><a class="header" href="#quick-start">Quick Start</a></h2>
-<p>Quickstart -- one call (with required <code>name</code>/<code>domain</code>) to start signing:</p>
-<pre><code class="language-javascript">const jacs = require('@hai.ai/jacs/simple');
+<p>Quickstart creates or loads an identity. Run this example as an ES module
+(<code>.mjs</code>); <code>name</code> and <code>domain</code> are required:</p>
+<pre><code class="language-javascript">import * as jacs from '@hai.ai/jacs/simple';
 
 const info = await jacs.quickstart({
   name: 'my-agent',
@@ -220,7 +224,7 @@ const signed = await jacs.signMessage({ action: 'approve', amount: 100 });
 </div>
 <hr />
 <h2 id="api-reference"><a class="header" href="#api-reference">API Reference</a></h2>
-<p>Every function that calls into NAPI has both async (default) and sync variants:</p>
+<p>The following operations offer async and explicit synchronous variants:</p>
 <div class="table-wrapper"><table><thead><tr><th>Function</th><th>Sync Variant</th><th>Description</th></tr></thead><tbody>
 <tr><td><code>quickstart(options)</code></td><td><code>quickstartSync(options)</code></td><td>Create a persistent agent with keys on disk</td></tr>
 <tr><td><code>create(options)</code></td><td><code>createSync(options)</code></td><td>Create a new agent programmatically</td></tr>
@@ -239,7 +243,7 @@ const signed = await jacs.signMessage({ action: 'approve', amount: 100 });
 <tr><td><code>audit(options?)</code></td><td><code>auditSync(options?)</code></td><td>Run a security audit</td></tr>
 </tbody></table>
 </div>
-<p>Pure sync functions (no NAPI call, no suffix needed):</p>
+<p>Synchronous helpers (some call the native binding; no suffix is needed):</p>
 <div class="table-wrapper"><table><thead><tr><th>Function</th><th>Description</th></tr></thead><tbody>
 <tr><td><code>verifyStandalone(doc, opts?)</code></td><td>Verify without loading an agent</td></tr>
 <tr><td><code>getPublicKey()</code></td><td>Get public key</td></tr>
@@ -270,18 +274,20 @@ console.log(`Config path: ${info.configPath}`);
 console.log(`Public key: ${info.publicKeyPath}`);
 console.log(`Private key: ${info.privateKeyPath}`);
 
-// Or with a specific algorithm
-const info = await jacs.quickstart({
+// Explicit compatibility identity in a separate config directory
+const compatibilityInfo = await jacs.quickstart({
   name: 'my-agent',
   domain: 'my-agent.example.com',
   algorithm: 'ed25519',
+  configPath: './compatibility/jacs.config.json',
 });
 
 // Sync variant (blocks event loop)
-const info = jacs.quickstartSync({
+const syncInfo = jacs.quickstartSync({
   name: 'my-agent',
   domain: 'my-agent.example.com',
   algorithm: 'ed25519',
+  configPath: './compatibility/jacs.config.json',
 });
 </code></pre>
 <hr />
@@ -296,7 +302,7 @@ const info = jacs.quickstartSync({
 console.log(`Agent ID: ${info.agentId}`);
 
 // Sync variant
-const info = jacs.loadSync('./jacs.config.json');
+const syncInfo = jacs.loadSync('./jacs.config.json');
 </code></pre>
 <hr />
 <h3 id="isloaded"><a class="header" href="#isloaded">isLoaded()</a></h3>
@@ -344,7 +350,7 @@ const signed = await jacs.signMessage({
 });
 
 // Sync
-const signed = jacs.signMessageSync({
+const syncSigned = jacs.signMessageSync({
   action: 'transfer',
   amount: 500,
   recipient: 'agent-123'
@@ -393,7 +399,7 @@ if (result.valid) {
 <li><code>signedDocument</code> (string): The signed JACS document JSON</li>
 <li><code>options</code> (object, optional): <code>{ keyResolution?, dataDirectory?, keyDirectory? }</code></li>
 </ul>
-<p><strong>Returns:</strong> <code>VerificationResult</code> (always sync -- no NAPI call)</p>
+<p><strong>Returns:</strong> <code>VerificationResult</code> (synchronous native verification)</p>
 <pre><code class="language-javascript">const result = jacs.verifyStandalone(signedJson, { keyResolution: 'local', keyDirectory: './keys' });
 console.log(result.valid, result.signerId);
 </code></pre>
@@ -401,7 +407,7 @@ console.log(result.valid, result.signerId);
 <h3 id="http-protocol-helpers-jacssimpleagent-instances"><a class="header" href="#http-protocol-helpers-jacssimpleagent-instances">HTTP protocol helpers (<code>JacsSimpleAgent</code> instances)</a></h3>
 <p>The module-level async API focuses on durable documents. Request-bound HTTP
 auth and signed event methods live on the synchronous instance class:</p>
-<pre><code class="language-javascript">const { JacsSimpleAgent } = require('@hai.ai/jacs');
+<pre><code class="language-javascript">import { JacsSimpleAgent } from '@hai.ai/jacs';
 
 const agent = JacsSimpleAgent.ephemeral('ed25519');
 const body = '{"action":"approve"}';
@@ -440,10 +446,11 @@ emits a WARN. Migrate both peers to v2; strict deployments can reject the
 legacy method with <code>JACS_REJECT_UNBOUND_AUTH_HEADER=true</code>. See
 <a href="../advanced/security.html#request-bound-http-authorization">Security</a>.</p>
 <hr />
-<h3 id="signtextpath"><a class="header" href="#signtextpath">signText(path)</a></h3>
-<p>Append a YAML-bodied JACS signature block to the end of a markdown or text file. The file content (everything before the first signature block) is preserved byte-for-byte; multi-signer files are unordered. Async-first since v0.7.0 — returns <code>Promise</code>.</p>
-<p><strong>Parameters:</strong> <code>path</code> (string): file to sign in place</p>
-<p><strong>Returns:</strong> <code>Promise&lt;void&gt;</code></p>
+<h3 id="signtextpath-options"><a class="header" href="#signtextpath-options">signText(path, options?)</a></h3>
+<p>Append a YAML-bodied JACS signature block to the end of a markdown or text file. The file content (everything before the first signature block) is preserved byte-for-byte; multi-signer files are unordered. Returns a Promise containing the signing report.</p>
+<p><strong>Parameters:</strong> <code>path</code> (string): file to sign in place; <code>options</code> may contain
+<code>noBackup?: boolean</code> (default false).</p>
+<p><strong>Returns:</strong> <code>Promise&lt;any&gt;</code> — the native signing report</p>
 <p><strong>Throws:</strong> <code>MarkerCollision</code> error if the file contains a column-zero <code>-----BEGIN JACS SIGNATURE-----</code> outside a valid block.</p>
 <pre><code class="language-typescript">await jacs.signText('README.md');
 </code></pre>
@@ -480,7 +487,7 @@ try {
 <li><code>out</code> (string): output path</li>
 <li><code>options</code> (object, optional): <code>{ robust?: boolean, refuseOverwrite?: boolean }</code>. <code>robust</code> opts in to LSB fallback for PNG/JPEG (off by default; WebP deferred). <code>refuseOverwrite</code> rejects with <code>AlreadySigned</code> if the input already carries a signature.</li>
 </ul>
-<p><strong>Returns:</strong> <code>Promise&lt;void&gt;</code></p>
+<p><strong>Returns:</strong> <code>Promise&lt;any&gt;</code> — the native signing report</p>
 <pre><code class="language-typescript">await jacs.signImage('photo.png', 'signed.png');
 </code></pre>
 <hr />
@@ -500,9 +507,11 @@ console.log(v.status);  // 'valid'
 <li><code>path</code> (string)</li>
 <li><code>options</code> (object, optional): <code>{ rawPayload?: boolean }</code> — when <code>true</code>, returns the base64url wire form instead of decoded JSON.</li>
 </ul>
-<p><strong>Returns:</strong> <code>Promise&lt;object&gt;</code> (decoded JSON) or <code>Promise&lt;string&gt;</code> (base64url when <code>rawPayload: true</code>).</p>
-<pre><code class="language-typescript">const payload = await jacs.extractMediaSignature('signed.png');
-console.log(payload.signedAt);
+<p><strong>Returns:</strong> <code>Promise&lt;string | null&gt;</code> — serialized JSON by default, base64url
+when <code>rawPayload: true</code>, or <code>null</code> when no payload is found.</p>
+<pre><code class="language-typescript">const payloadJson = await jacs.extractMediaSignature('signed.png');
+if (payloadJson !== null) console.log(JSON.parse(payloadJson));
+// Extraction does not verify the signature.
 </code></pre>
 <hr />
 <h3 id="auditoptions"><a class="header" href="#auditoptions">audit(options?)</a></h3>
@@ -527,11 +536,11 @@ agentDoc.jacsAgentType = 'hybrid';
 const updated = await jacs.updateAgent(agentDoc);
 </code></pre>
 <hr />
-<h3 id="updatedocumentdocumentid-newdocumentdata-attachments-embed"><a class="header" href="#updatedocumentdocumentid-newdocumentdata-attachments-embed">updateDocument(documentId, newDocumentData, attachments?, embed?)</a></h3>
+<h3 id="updatedocumentdocumentkey-newdocumentdata-attachments-embed"><a class="header" href="#updatedocumentdocumentkey-newdocumentdata-attachments-embed">updateDocument(documentKey, newDocumentData, attachments?, embed?)</a></h3>
 <p>Update an existing document with new data and re-sign it.</p>
 <p><strong>Parameters:</strong></p>
 <ul>
-<li><code>documentId</code> (string): The document ID (jacsId) to update</li>
+<li><code>documentKey</code> (string): Stored document key, <code>${jacsId}:${jacsVersion}</code></li>
 <li><code>newDocumentData</code> (object|string): Updated document as JSON string or object</li>
 <li><code>attachments</code> (string[], optional): Array of file paths to attach</li>
 <li><code>embed</code> (boolean, optional): If true, embed attachment contents</li>
@@ -540,28 +549,29 @@ const updated = await jacs.updateAgent(agentDoc);
 <pre><code class="language-javascript">const original = await jacs.signMessage({ status: 'pending', amount: 100 });
 const doc = JSON.parse(original.raw);
 doc.content.status = 'approved';
-const updated = await jacs.updateDocument(original.documentId, doc);
+const documentKey = `${doc.jacsId}:${doc.jacsVersion}`;
+const updated = await jacs.updateDocument(documentKey, doc);
 </code></pre>
 <hr />
 <h3 id="exportagent"><a class="header" href="#exportagent">exportAgent()</a></h3>
 <p>Export the current agent document for sharing or inspection.</p>
-<p><strong>Returns:</strong> string -- The agent JSON document (pure sync, no suffix needed)</p>
+<p><strong>Returns:</strong> string -- The agent JSON document (synchronous, no suffix needed)</p>
 <pre><code class="language-javascript">const agentDoc = jacs.exportAgent();
 const agent = JSON.parse(agentDoc);
 console.log(`Agent type: ${agent.jacsAgentType}`);
 </code></pre>
 <hr />
 <h3 id="getdnsrecorddomain-ttl"><a class="header" href="#getdnsrecorddomain-ttl">getDnsRecord(domain, ttl?)</a></h3>
-<p>Return the DNS TXT record line for the loaded agent. Pure sync, no suffix needed.</p>
+<p>Return the DNS TXT record line for the loaded agent. Synchronous, no suffix needed.</p>
 <p><strong>Parameters:</strong> <code>domain</code> (string), <code>ttl</code> (number, optional, default 3600)</p>
 <p><strong>Returns:</strong> string</p>
 <hr />
 <h3 id="getwellknownjson"><a class="header" href="#getwellknownjson">getWellKnownJson()</a></h3>
-<p>Return the well-known JSON object for the loaded agent. Pure sync, no suffix needed.</p>
+<p>Return the well-known JSON object for the loaded agent. Synchronous, no suffix needed.</p>
 <p><strong>Returns:</strong> object</p>
 <hr />
 <h3 id="getpublickey"><a class="header" href="#getpublickey">getPublicKey()</a></h3>
-<p>Get the loaded agent's public key in PEM format. Pure sync, no suffix needed.</p>
+<p>Get the loaded agent's public key in PEM format. Synchronous, no suffix needed.</p>
 <p><strong>Returns:</strong> string -- PEM-encoded public key</p>
 <pre><code class="language-javascript">const pem = jacs.getPublicKey();
 console.log(pem);
@@ -605,7 +615,7 @@ console.log(pem);
 </code></pre>
 <hr />
 <h2 id="complete-example"><a class="header" href="#complete-example">Complete Example</a></h2>
-<pre><code class="language-javascript">const jacs = require('@hai.ai/jacs/simple');
+<pre><code class="language-javascript">import * as jacs from '@hai.ai/jacs/simple';
 
 // Load agent
 const agent = await jacs.load('./jacs.config.json');
@@ -657,33 +667,13 @@ console.log(publicKey);
 </code></pre>
 <hr />
 <h2 id="mcp-integration"><a class="header" href="#mcp-integration">MCP Integration</a></h2>
-<p>The simplified API works well with MCP tool implementations:</p>
-<pre><code class="language-javascript">const { Server } = require('@modelcontextprotocol/sdk/server/index.js');
-const jacs = require('@hai.ai/jacs/simple');
-
-// Load agent once at startup
-await jacs.load('./jacs.config.json');
-
-// Define a signed tool
-server.setRequestHandler('tools/call', async (request) =&gt; {
-  const { name, arguments: args } = request.params;
-
-  if (name === 'approve_request') {
-    const signed = await jacs.signMessage({
-      action: 'approve',
-      requestId: args.requestId,
-      approvedBy: jacs.getAgentInfo().agentId
-    });
-
-    return {
-      content: [{ type: 'text', text: signed.raw }]
-    };
-  }
-});
-</code></pre>
+<p>Use the simplified API inside a real MCP SDK handler. The <a href="mcp.html">MCP chapter</a>
+shows <code>ListToolsRequestSchema</code> and <code>CallToolRequestSchema</code>, transport setup, and
+peer policy. A tool can return <code>signed.raw</code> as MCP text content, but signing a
+tool result alone does not authenticate the transport or authorize its caller.</p>
 <hr />
 <h2 id="error-handling"><a class="header" href="#error-handling">Error Handling</a></h2>
-<pre><code class="language-javascript">const jacs = require('@hai.ai/jacs/simple');
+<pre><code class="language-javascript">import * as jacs from '@hai.ai/jacs/simple';
 
 try {
   await jacs.load('./missing-config.json');
@@ -704,7 +694,7 @@ try {
   console.error('File not found:', e.message);
 }
 
-// Verification doesn't throw - check result.valid
+// With a loaded agent, invalid documents return valid:false; setup failures may throw
 const result = await jacs.verify('invalid json');
 if (!result.valid) {
   console.error('Verification errors:', result.errors);

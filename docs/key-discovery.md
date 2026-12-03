@@ -138,6 +138,11 @@ requires DNSSEC. Shared native key discovery is strict when the loaded agent
 has `jacs_dns_strict: true` in its configuration or `Agent::set_dns_strict(true)`.
 DNSSEC protects DNS data, not against an authorized domain administrator publishing
 an unwanted key, and it does not establish an organization's identity by itself.
+Note that public DNSSEC root trust anchors (`KSK 20326`/`38696`) and external
+HTTPS Web PKI certificates still rely on RSA across much of the public internet;
+JACS retains this external transport/DNSSEC compatibility intact so public
+DNSSEC validation and HTTPS web clients do not break, and marks those external
+RSA boundaries **DEPRECATED** in [PQ_CRYPTO_MIGRATION.md](PQ_CRYPTO_MIGRATION.md).
 
 For a caller-selected key, native Rust exposes
 `dns::bootstrap::verify_agent_dns_with_key(agent_json, domain, key, algorithm, require_secure)`.

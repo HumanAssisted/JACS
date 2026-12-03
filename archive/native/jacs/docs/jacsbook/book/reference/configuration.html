@@ -178,7 +178,13 @@
 <p>This is the comprehensive configuration guide covering zero-config quickstart, storage backends, observability, and environment variables. For the raw schema field list, see <a href="../schemas/configuration.html">Config File Schema</a>.</p>
 <h2 id="overview"><a class="header" href="#overview">Overview</a></h2>
 <h3 id="key-resolution-for-verifiers"><a class="header" href="#key-resolution-for-verifiers">Key resolution for verifiers</a></h3>
-<p>When verifying signed documents, JACS resolves the signer’s public key using a configurable order of sources. Set <strong><code>JACS_KEY_RESOLUTION</code></strong> (environment variable or in config) to a comma-separated list of sources: <code>local</code> (local key cache by <code>publicKeyHash</code>), <code>dns</code> (DNS TXT fingerprint validation), <code>hai</code> (HAI key service). Example: <code>JACS_KEY_RESOLUTION=local,hai</code> or <code>local,dns,hai</code>. The first source that yields verifiable key material is used. Use <code>verify_standalone()</code> with explicit <code>keyResolution</code> for one-off verification without loading a full config.</p>
+<p><code>JACS_KEY_RESOLUTION</code> is an environment-only comma-separated source list.
+The default is <code>local,registry</code>: local public-key cache/trust data, then the
+configured registry when network policy permits. <code>dns</code> looks up the publisher's
+TXT fingerprint and fetches the exact signed version's key over HTTPS when
+<code>JACS_ALLOW_DNS</code> and <code>JACS_ALLOW_REMOTE_KEY_FETCH</code> are set; see the
+<a href="https://github.com/HumanAssisted/JACS/blob/main/docs/key-discovery.md">key discovery guide</a>. <code>hai</code> is not a source name. Use independently trusted key evidence
+and the <a href="../rust/dns.html">DNS guide</a> for domain anchoring.</p>
 <h2 id="zero-config-path"><a class="header" href="#zero-config-path">Zero-Config Path</a></h2>
 <p>If you just want to sign and verify without manual config setup, use <code>quickstart(name, domain, ...)</code>:</p>
 <pre><code class="language-python">import jacs.simple as jacs
@@ -192,18 +198,25 @@ const info = await jacs.quickstart({
 });
 console.log(info.configPath, info.publicKeyPath, info.privateKeyPath);
 </code></pre>
-<pre><code class="language-bash">jacs quickstart --name config-agent --domain config.example.com
+<pre><code class="language-bash">jacs-compat quickstart --name config-agent --domain config.example.com
 </code></pre>
 <p><code>quickstart(name, domain, ...)</code> creates a persistent agent with keys on disk (default algorithm: <code>pq2025</code>). If <code>./jacs.config.json</code> already exists, it loads it; otherwise it creates a new agent. Returned <code>AgentInfo</code> includes config/key paths (<code>config_path</code>/<code>public_key_path</code>/<code>private_key_path</code> in Python, <code>configPath</code>/<code>publicKeyPath</code>/<code>privateKeyPath</code> in Node) plus key directory metadata so you can locate key material immediately. Rust/CLI quickstart requires an explicit password source (<code>JACS_PRIVATE_KEY_PASSWORD</code>, or <code>JACS_PASSWORD_FILE</code> in CLI). Python/Node can auto-generate a password if needed; set <code>JACS_SAVE_PASSWORD_FILE=true</code> if you want that generated password persisted to <code>./jacs_keys/.jacs_password</code>.</p>
 <h2 id="minimal-configuration"><a class="header" href="#minimal-configuration">Minimal Configuration</a></h2>
-<p>For persistent agents, a config file needs only two fields (plus <code>$schema</code>):</p>
+<p>Use <code>quickstart()</code> to create and sign a persistent config. A creation template
+must include the schema's six required settings:</p>
 <pre><code class="language-json">{
   "$schema": "https://hai.ai/schemas/jacs.config.schema.json",
-  "jacs_agent_id_and_version": "YOUR_AGENT_ID:YOUR_VERSION",
-  "jacs_agent_key_algorithm": "pq2025"
+  "jacs_data_directory": "./jacs_data",
+  "jacs_key_directory": "./jacs_keys",
+  "jacs_agent_private_key_filename": "jacs.private.pem.enc",
+  "jacs_agent_public_key_filename": "jacs.public.pem",
+  "jacs_agent_key_algorithm": "pq2025",
+  "jacs_default_storage": "fs"
 }
 </code></pre>
-<p>All other settings use sensible defaults (<code>./jacs_data</code>, <code>./jacs_keys</code>, <code>fs</code> storage). Override only what you need.</p>
+<p>This unsigned template does not load an existing identity. Existing-agent
+configs also need the generated identity/version and valid config signature;
+do not reconstruct them by editing this template.</p>
 <h2 id="signed-config-integrity"><a class="header" href="#signed-config-integrity">Signed-config integrity</a></h2>
 <p>Persistent agent configs are verified before JACS applies any config-controlled key path, storage backend, database URL, or network setting. A bad hash, signature, signer/identity mismatch, algorithm mismatch, unsafe key path, or invalid rotation journal stops the load; JACS does not continue with the tampered settings.</p>
 <p>An unsigned file may be used as a template while creating a new identity. Loading an existing identity from an unsigned file is rejected by default. For a one-time, audited legacy migration only, set <code>JACS_ALLOW_UNSIGNED_AGENT_CONFIG=true</code>, load and immediately re-sign the config, then remove the variable. This compatibility path emits a <code>security_outcome</code> WARN event and increments <code>jacs_security_outcomes_total</code> with <code>source="config"</code>, <code>outcome="unverified"</code>, and <code>policy="permissive"</code>.</p>
@@ -502,7 +515,10 @@ console.log(info.configPath, info.publicKeyPath, info.privateKeyPath);
 <p>You can also override via environment variable:</p>
 <pre><code class="language-bash">export JACS_KEYCHAIN_BACKEND=disabled  # skip keychain in CI
 </code></pre>
-<p>When not set to <code>"disabled"</code>, password resolution checks: env var first, then OS keychain, then error. See the <a href="cli-commands.html#jacs-keychain">CLI keychain commands</a> for storing and managing passwords.</p>
+<p>An explicit instance password takes precedence. Otherwise resolution checks the
+password environment variable, the selected/legacy password file, then the
+agent-specific OS keychain. The CLI rejects simultaneously configured explicit
+environment and password-file sources. See the <a href="cli-commands.html#jacs-compat-keychain">CLI keychain commands</a> for storing and managing passwords.</p>
 <p>These can be overridden by environment variables if needed, but they are primarily configured through the <code>jacs.config.json</code> file.</p>
 <p>The observability configuration is completely optional - JACS will work without any observability configuration.</p>
 <h2 id="storage-configuration"><a class="header" href="#storage-configuration">Storage Configuration</a></h2>

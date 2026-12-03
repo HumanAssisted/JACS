@@ -52,7 +52,13 @@
             },
             "signingAlgorithm": {
               "type": "string",
-              "description": "The cryptographic algorithm used to create the transition signature (the OLD key's algorithm)"
+              "description": "The cryptographic algorithm used to create the transition signature (the OLD key's algorithm)",
+              "enum": [
+                "ring-Ed25519",
+                "ed25519",
+                "pq2025",
+                "es256"
+              ]
             },
             "oldPublicKeyHash": {
               "type": "string",

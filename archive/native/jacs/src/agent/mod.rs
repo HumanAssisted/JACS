@@ -2534,6 +2534,7 @@ impl Agent {
         public_key: Vec<u8>,
         key_algorithm: &str,
     ) -> Result<(), JacsError> {
+        crate::crypt::ensure_private_key_operation_allowed(key_algorithm, "key loading")?;
         let resolved_pw = crate::crypt::aes_encrypt::resolve_private_key_password(
             self.password(),
             self.id.as_deref(),
@@ -2551,10 +2552,17 @@ impl Agent {
 
     /// Store keys without AES encryption. For ephemeral agents only.
     /// The raw private key bytes are wrapped in SecretBox directly.
-    pub fn set_keys_raw(&mut self, private_key: Vec<u8>, public_key: Vec<u8>, key_algorithm: &str) {
+    pub fn set_keys_raw(
+        &mut self,
+        private_key: Vec<u8>,
+        public_key: Vec<u8>,
+        key_algorithm: &str,
+    ) -> Result<(), JacsError> {
+        crate::crypt::ensure_private_key_operation_allowed(key_algorithm, "key loading")?;
         self.private_key = Some(SecretBox::new(Box::new(private_key)));
         self.public_key = Some(public_key);
         self.key_algorithm = Some(key_algorithm.to_string());
+        Ok(())
     }
 
     #[must_use = "private key must be used for signing operations"]
@@ -3484,7 +3492,7 @@ impl Agent {
 
         // Set new keys on the agent
         if self.ephemeral {
-            self.set_keys_raw(new_private_key, new_public_key.clone(), &key_algorithm);
+            self.set_keys_raw(new_private_key, new_public_key.clone(), &key_algorithm)?;
         } else {
             self.set_keys(new_private_key, new_public_key.clone(), &key_algorithm)?;
         }
@@ -3778,7 +3786,7 @@ impl Agent {
                     key_id: None,
                 };
                 let (private_key, public_key) = ks.generate(&spec)?;
-                self.set_keys_raw(private_key, public_key, &algo);
+                self.set_keys_raw(private_key, public_key, &algo)?;
             } else {
                 // Filesystem path applies the same no-substitution resolver.
                 self.generate_keys()?;
@@ -4973,5 +4981,22 @@ mod ephemeral_tests {
             dbg.contains("REDACTED"),
             "Agent Debug should show a redaction marker: {dbg}"
         );
+    }
+
+    #[test]
+    fn set_keys_raw_rejects_rsa_and_leaves_agent_state_clean() {
+        for rsa_alg in ["rsa", "RSA-PSS", "RS256", "PS256", "rsa-4096"] {
+            let mut agent = crate::get_empty_agent();
+            let err = agent
+                .set_keys_raw(vec![1, 2, 3], vec![4, 5, 6], rsa_alg)
+                .expect_err("set_keys_raw must reject RSA algorithm labels");
+            assert!(
+                err.to_string().contains("RSA"),
+                "expected RSA rejection for '{rsa_alg}', got: {err}"
+            );
+            assert!(agent.get_private_key().is_err());
+            assert!(agent.get_public_key().is_err());
+            assert!(agent.get_key_algorithm().is_none());
+        }
     }
 }

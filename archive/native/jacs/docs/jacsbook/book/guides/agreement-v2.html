@@ -223,7 +223,7 @@
 <h2 id="prerequisites"><a class="header" href="#prerequisites">Prerequisites</a></h2>
 <p>Before the first agreement-v2 call you need a loaded agent with keys on disk and a config:</p>
 <ul>
-<li>CLI: run <code>jacs quickstart --name my-agent --domain example.com</code> once. It creates <code>./jacs.config.json</code>, a key pair, and (if missing) a generated password under <code>./jacs_keys</code>. Set <code>JACS_PRIVATE_KEY_PASSWORD</code> or let quickstart manage it.</li>
+<li>CLI: run <code>jacs-compat quickstart --name my-agent --domain example.com</code> once. It creates <code>./jacs.config.json</code>, a key pair, and (if missing) a generated password under <code>./jacs_keys</code>. Set <code>JACS_PRIVATE_KEY_PASSWORD</code> or let quickstart manage it.</li>
 <li>Python / Node.js: load or create a <code>SimpleAgent</code> (<code>SimpleAgent.create_agent(...)</code> / <code>JacsSimpleAgent.create(...)</code>), or use <code>ephemeral()</code> for throwaway single-agent demos.</li>
 </ul>
 <p>Multiple distinct agents must share a <code>data_directory</code> (or exchange public keys out of band) so a verifier can resolve every signer's key. Ephemeral agents keep keys in memory only and cannot verify each other's signatures.</p>
@@ -293,16 +293,16 @@ async function main() {
 main();
 </code></pre>
 <h2 id="cli"><a class="header" href="#cli">CLI</a></h2>
-<pre><code class="language-bash">jacs quickstart --name agent-a --domain example.com
-jacs agreement-v2 create --input agreement-input.json &gt; agreement.json
-jacs agreement-v2 sign --agreement agreement.json --role signer &gt; signed.json
-jacs agreement-v2 verify --agreement signed.json
+<pre><code class="language-bash">jacs-compat quickstart --name agent-a --domain example.com
+jacs-compat agreement-v2 create --input agreement-input.json &gt; agreement.json
+jacs-compat agreement-v2 sign --agreement agreement.json --role signer &gt; signed.json
+jacs-compat agreement-v2 verify --agreement signed.json
 </code></pre>
 <p>The verify command emits the inspection report and exits non-zero because v2 does not produce an accepted policy verdict. This is the expected result even when the mathematical checks pass.</p>
 <p>For branch handling:</p>
-<pre><code class="language-bash">jacs agreement-v2 detect-conflict --base base.json --left left.json --right right.json
-jacs agreement-v2 merge-transcript --base base.json --left left.json --right right.json
-jacs agreement-v2 resolve-conflict --base base.json --previous left.json --side right.json --mutation resolution.json
+<pre><code class="language-bash">jacs-compat agreement-v2 detect-conflict --base base.json --left left.json --right right.json
+jacs-compat agreement-v2 merge-transcript --base base.json --left left.json --right right.json
+jacs-compat agreement-v2 resolve-conflict --base base.json --previous left.json --side right.json --mutation resolution.json
 </code></pre>
 <h2 id="branch-merge-and-conflicts"><a class="header" href="#branch-merge-and-conflicts">Branch Merge and Conflicts</a></h2>
 <p>Two agents can emit successor versions from the same prior version. Resolve them in core, never by editing JSON by hand:</p>
@@ -310,9 +310,9 @@ jacs agreement-v2 resolve-conflict --base base.json --previous left.json --side 
 <li>Transcript-only branches (each side only appended transcript entries) auto-merge. Detect with <code>detect-conflict</code>, then <code>merge-transcript</code>.</li>
 <li>Any terms, party, policy, status, signature, controller, or link divergence is a real conflict and requires an explicit successor via <code>resolve-conflict</code> (CLI) or <code>resolveAgreementV2BranchConflict</code> / <code>resolve_agreement_v2_branch_conflict</code> (Node/Python).</li>
 </ul>
-<pre><code class="language-bash">jacs agreement-v2 detect-conflict --base base.json --left left.json --right right.json
-jacs agreement-v2 merge-transcript --base base.json --left left.json --right right.json
-jacs agreement-v2 resolve-conflict --base base.json --previous left.json --side right.json --mutation resolution.json
+<pre><code class="language-bash">jacs-compat agreement-v2 detect-conflict --base base.json --left left.json --right right.json
+jacs-compat agreement-v2 merge-transcript --base base.json --left left.json --right right.json
+jacs-compat agreement-v2 resolve-conflict --base base.json --previous left.json --side right.json --mutation resolution.json
 </code></pre>
 <h2 id="golden-example"><a class="header" href="#golden-example">Golden Example</a></h2>
 <p>The repository includes a three-party Python example of the v2 consent-signature workflow:</p>
@@ -350,16 +350,16 @@ jacs agreement-v2 resolve-conflict --base base.json --previous left.json --side 
 </ul>
 <h3 id="operation-mapping"><a class="header" href="#operation-mapping">Operation mapping</a></h3>
 <div class="table-wrapper"><table><thead><tr><th>v1 operation</th><th>v2 equivalent</th></tr></thead><tbody>
-<tr><td><code>create_agreement</code> (binding) / <code>jacs document create-agreement</code> (CLI)</td><td><code>create_agreement_v2</code> / <code>jacs agreement-v2 create</code></td></tr>
-<tr><td><code>sign_agreement</code> (binding) / <code>jacs document sign-agreement</code> (CLI)</td><td><code>sign_agreement_v2</code> / <code>jacs agreement-v2 sign --role signer</code></td></tr>
-<tr><td><code>check_agreement</code> (binding) / <code>jacs document check-agreement</code> (CLI)</td><td><code>verify_agreement_v2</code> / <code>jacs agreement-v2 verify</code></td></tr>
+<tr><td><code>create_agreement</code> (binding) / <code>jacs-compat document create-agreement</code> (CLI)</td><td><code>create_agreement_v2</code> / <code>jacs-compat agreement-v2 create</code></td></tr>
+<tr><td><code>sign_agreement</code> (binding) / <code>jacs-compat document sign-agreement</code> (CLI)</td><td><code>sign_agreement_v2</code> / <code>jacs-compat agreement-v2 sign --role signer</code></td></tr>
+<tr><td><code>check_agreement</code> (binding) / <code>jacs-compat document check-agreement</code> (CLI)</td><td><code>verify_agreement_v2</code> / <code>jacs-compat agreement-v2 verify</code></td></tr>
 <tr><td><code>AgreementOptions.quorum</code> (M-of-N)</td><td><code>signaturePolicy.partyQuorum</code> (<code>all</code>, <code>majority</code>, or integer M)</td></tr>
 <tr><td><code>AgreementOptions.timeout</code></td><td><code>signaturePolicy.timeout</code></td></tr>
 <tr><td><code>AgreementOptions.required_algorithms</code></td><td><code>signaturePolicy.requiredAlgorithms</code></td></tr>
 <tr><td><code>AgreementOptions.minimum_strength</code></td><td><code>signaturePolicy.minimumStrength</code></td></tr>
 </tbody></table>
 </div>
-<p>There is no v1 equivalent for v2 mutations (<code>apply_agreement_v2</code> / <code>jacs agreement-v2 apply</code>) or branch handling (<code>jacs agreement-v2 detect-conflict</code> / <code>merge-transcript</code> / <code>resolve-conflict</code>) - these are new in v2.</p>
+<p>There is no v1 equivalent for v2 mutations (<code>apply_agreement_v2</code> / <code>jacs-compat agreement-v2 apply</code>) or branch handling (<code>jacs-compat agreement-v2 detect-conflict</code> / <code>merge-transcript</code> / <code>resolve-conflict</code>) - these are new in v2.</p>
 <h3 id="what-stays-the-same"><a class="header" href="#what-stays-the-same">What stays the same</a></h3>
 <ul>
 <li>The cryptographic signing model: the same agent identity and keys sign in both versions, and signatures are JACS signatures over canonical content.</li>
@@ -372,7 +372,7 @@ jacs agreement-v2 resolve-conflict --base base.json --previous left.json --side 
 <li>A <code>transcript</code> with tamper evidence for each signature's covered prefix.</li>
 <li>Branch merge / conflict resolution for concurrent successor versions.</li>
 <li>A diagnostic report from <code>verify_agreement_v2</code>: <code>mathematicalChecksValid</code>, <code>expectedStatus</code>, errors, and chain coverage. The retained <code>valid</code> and <code>policyAccepted</code> fields are always false.</li>
-<li>Fail-closed CLI: <code>jacs agreement-v2 verify</code> exits non-zero for v2 because no accepted policy verdict is produced.</li>
+<li>Fail-closed CLI: <code>jacs-compat agreement-v2 verify</code> exits non-zero for v2 because no accepted policy verdict is produced.</li>
 </ul>
 <p>For the full v2 walkthrough, see the <a href="#workflow">Workflow</a>, <a href="#python">Python</a>, <a href="#nodejs">Node.js</a>, and <a href="#cli">CLI</a> sections above and the <a href="../rust/agreements.html">Rust core / legacy comparison</a>.</p>
 <h2 id="verification-matrix"><a class="header" href="#verification-matrix">Verification Matrix</a></h2>
@@ -398,15 +398,15 @@ jacs agreement-v2 resolve-conflict --base base.json --previous left.json --side 
 </div>
 <p>The fixture <code>binding-core/tests/fixtures/agreement_v2_scenarios.json</code> is the portable workflow source of truth. Update it when an exposed workflow changes so every binding stays aligned.</p>
 <h2 id="exporting-an-agreement-as-a-verifiable-credential"><a class="header" href="#exporting-an-agreement-as-a-verifiable-credential">Exporting an Agreement as a Verifiable Credential</a></h2>
-<p><code>jacs agreement-v2 export-vc</code> (or <code>SimpleAgent::export_agreement_v2_as_vc</code> /
+<p><code>jacs-compat agreement-v2 export-vc</code> (or <code>SimpleAgent::export_agreement_v2_as_vc</code> /
 <code>export_agreement_v2_as_vc_json</code> in the bindings) projects an Agreement-v2
 document into a W3C Verifiable Credential 2.0 carrying an <code>ecdsa-jcs-2019</code>
 Data Integrity proof, signed with the agent's ES256 compatibility key:</p>
 <pre><code class="language-bash"># the agreement-vc content scope is never auto-issued — grant it first
-jacs agent issue-compat-binding \
+jacs-compat agent issue-compat-binding \
   --scopes jwks,did,a2a-agent-card,w3c-agent-identity,agreement-vc
 
-jacs agreement-v2 export-vc --agreement agreement.json &gt; vc_export.json
+jacs-compat agreement-v2 export-vc --agreement agreement.json &gt; vc_export.json
 </code></pre>
 <p>The VC's <code>@context</code> is <code>["https://www.w3.org/ns/credentials/v2", "https://hai.ai/ns/credentials/jacs-agreement/v1"]</code>, its <code>type</code> is
 <code>["VerifiableCredential", "JacsAgreementCredential"]</code>, and
@@ -418,7 +418,7 @@ The export is a derived view: the native agreement's bytes, <code>jacsSignature<
 <p>A stock Data Integrity verifier can check the proof classically — see
 <code>scripts/smoke/verify_di_vc.mjs</code>. That proves possession of the ES256 key
 only; tracing the credential to the agent's native root requires the
-native-root-signed compatibility key binding (<code>jacs agent export-compat-binding</code>).
+native-root-signed compatibility key binding (<code>jacs-compat agent export-compat-binding</code>).
 Verifying incoming VCs is out of scope for JACS in P2.</p>
 <h2 id="troubleshooting"><a class="header" href="#troubleshooting">Troubleshooting</a></h2>
 <ul>

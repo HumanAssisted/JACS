@@ -174,171 +174,76 @@
 
                 <div id="content" class="content">
                     <main>
-                        <h1 id="framework-adapter-attestation-guide"><a class="header" href="#framework-adapter-attestation-guide">Framework Adapter Attestation Guide</a></h1>
-<p>JACS provides Python framework adapters for LangChain, FastAPI, and
-Anthropic. Each adapter can be configured to produce attestations (not just
-signatures) for tool calls, API requests, and agent actions.</p>
-<h2 id="common-patterns"><a class="header" href="#common-patterns">Common Patterns</a></h2>
-<p>All framework adapters share these attestation patterns:</p>
-<h3 id="default-claims"><a class="header" href="#default-claims">Default Claims</a></h3>
-<p>When <code>attest=True</code> is enabled on any adapter, it automatically includes
-these default claims:</p>
-<pre><code class="language-python">[
-    {"name": "framework", "value": "langchain", "confidence": 1.0},
-    {"name": "tool_name", "value": "my_tool", "confidence": 1.0},
-    {"name": "timestamp", "value": "2026-03-04T...", "confidence": 1.0},
-]
-</code></pre>
-<h3 id="custom-claims"><a class="header" href="#custom-claims">Custom Claims</a></h3>
-<p>Add your own claims to any adapter call:</p>
-<pre><code class="language-python">extra_claims = [
-    {"name": "reviewed_by", "value": "human", "confidence": 0.95},
-    {"name": "approved", "value": True, "assuranceLevel": "verified"},
-]
-</code></pre>
-<h3 id="evidence-attachment"><a class="header" href="#evidence-attachment">Evidence Attachment</a></h3>
-<p>Attach evidence references from external systems:</p>
-<pre><code class="language-python">evidence = [
-    {
-        "kind": "custom",
-        "digests": {"sha256": "abc123..."},
-        "uri": "https://scanner.example.com/report/456",
-        "collectedAt": "2026-03-04T00:00:00Z",
-        "verifier": {"name": "security-scanner", "version": "2.0"},
-    }
-]
-</code></pre>
-<h2 id="langchain"><a class="header" href="#langchain">LangChain</a></h2>
-<h3 id="enabling-attestation-on-tool-calls"><a class="header" href="#enabling-attestation-on-tool-calls">Enabling Attestation on Tool Calls</a></h3>
-<p>Use <code>jacs_wrap_tool_call</code> with <code>attest=True</code>:</p>
-<pre><code class="language-python">from jacs.adapters.langchain import jacs_wrap_tool_call
+                        <h1 id="framework-adapter-attestations"><a class="header" href="#framework-adapter-attestations">Framework Adapter Attestations</a></h1>
+<p>Python adapters accept <code>attest=True</code> to produce an attestation about their
+output. A signed claim records what its issuer asserted; it does not prove a
+human reviewed the output or that an action is authorized.</p>
+<p>Install the corresponding <a href="../python/adapters.html">framework extra</a>. These
+examples require a native build with attestation support.</p>
+<h2 id="langchain-and-langgraph"><a class="header" href="#langchain-and-langgraph">LangChain and LangGraph</a></h2>
+<p>Wrap a LangChain tool instance:</p>
+<pre><code class="language-python">from langchain_core.tools import tool
 from jacs.client import JacsClient
+from jacs.adapters.langchain import signed_tool
 
-client = JacsClient.quickstart()
+client = JacsClient.ephemeral()
 
-# Wrap a tool call with attestation
-@jacs_wrap_tool_call(client, attest=True)
-def my_tool(query: str) -&gt; str:
-    return f"Result for: {query}"
+@tool
+def lookup_customer(customer_id: str) -&gt; str:
+    """Return the customer status."""
+    return "active"
 
-# The tool call now produces a signed attestation
-result = my_tool("test query")
-# result.attestation contains the signed attestation document
+attested_lookup = signed_tool(lookup_customer, client=client, attest=True)
 </code></pre>
-<h3 id="using-the-signed_tool-decorator"><a class="header" href="#using-the-signed_tool-decorator">Using the signed_tool Decorator</a></h3>
-<pre><code class="language-python">from jacs.adapters.langchain import signed_tool
-
-@signed_tool(client, attest=True, claims=[
-    {"name": "data_source", "value": "internal_db", "confidence": 1.0}
-])
-def lookup_customer(customer_id: str) -&gt; dict:
-    return {"name": "Alice", "status": "active"}
-</code></pre>
-<h3 id="with-langchain-chains"><a class="header" href="#with-langchain-chains">With LangChain Chains</a></h3>
-<pre><code class="language-python">from jacs.adapters.langchain import with_jacs_signing
-
-# Wrap an entire chain with attestation
-signed_chain = with_jacs_signing(
-    chain=my_chain,
-    client=client,
-    attest=True,
-)
-</code></pre>
+<p>For LangGraph, <code>with_jacs_signing([lookup_customer], client=client, attest=True)</code>
+constructs a <code>ToolNode</code>. <code>jacs_wrap_tool_call(client=client, attest=True)</code>
+returns a <code>(request, execute)</code> hook for a tool node; it is not a decorator for
+an ordinary Python function. For LangChain agents use
+<code>jacs_signing_middleware(client=client, attest=True)</code>.</p>
 <h2 id="fastapi"><a class="header" href="#fastapi">FastAPI</a></h2>
-<h3 id="attestation-middleware"><a class="header" href="#attestation-middleware">Attestation Middleware</a></h3>
-<p>The <code>JacsMiddleware</code> can be configured to produce attestations for all
-responses:</p>
 <pre><code class="language-python">from fastapi import FastAPI
+from jacs.client import JacsClient
 from jacs.adapters.fastapi import JacsMiddleware
-from jacs.client import JacsClient
 
+client = JacsClient.quickstart(name="api", domain="api.example.com")
 app = FastAPI()
-client = JacsClient.quickstart()
-
-app.add_middleware(
-    JacsMiddleware,
-    client=client,
-    attest=True,  # Produce attestations, not just signatures
-    default_claims=[
-        {"name": "service", "value": "my-api", "confidence": 1.0},
-    ],
-)
+app.add_middleware(JacsMiddleware, client=client, attest=True)
 </code></pre>
-<h3 id="per-route-attestation"><a class="header" href="#per-route-attestation">Per-Route Attestation</a></h3>
-<p>Use <code>jacs_route</code> for route-level attestation control:</p>
-<pre><code class="language-python">from jacs.adapters.fastapi import jacs_route
+<p>For an individual route, use <code>@jacs_route(client=client, attest=True)</code>.
+These constructors do not accept <code>claims</code> or <code>default_claims</code>.
+Request verification only checks signed POST JSON bodies; unsigned requests
+still pass through, including in strict mode. See
+<a href="../python/adapters.html#fastapi--starlette">FastAPI verification limits</a>.</p>
+<h2 id="anthropic-tools"><a class="header" href="#anthropic-tools">Anthropic tools</a></h2>
+<pre><code class="language-python">from jacs.client import JacsClient
+from jacs.adapters.anthropic import signed_tool
 
-@app.post("/approve")
-@jacs_route(client, attest=True, claims=[
-    {"name": "action", "value": "approve", "confidence": 1.0},
-    {"name": "requires_review", "value": True},
-])
-async def approve_request(request_id: str):
-    return {"approved": True, "request_id": request_id}
-</code></pre>
-<p>The response headers will include <code>X-JACS-Attestation-Id</code> with the
-attestation document ID.</p>
-<h2 id="anthropic"><a class="header" href="#anthropic">Anthropic</a></h2>
-<h3 id="tool-hook-attestation"><a class="header" href="#tool-hook-attestation">Tool Hook Attestation</a></h3>
-<p>The Anthropic adapter hooks into Claude tool calls to produce attestations:</p>
-<pre><code class="language-python">from jacs.adapters.anthropic import signed_tool, JacsToolHook
-from jacs.client import JacsClient
+client = JacsClient.ephemeral()
 
-client = JacsClient.quickstart()
-
-@signed_tool(client, attest=True)
+@signed_tool(client=client, attest=True)
 def search_database(query: str) -&gt; str:
     return "Found 3 results"
 
-# Or use the hook class for more control
-hook = JacsToolHook(
-    client=client,
-    attest=True,
-    default_claims=[
-        {"name": "model", "value": "claude-4.6"},
-        {"name": "tool_use_id", "value": "auto"},  # Auto-filled from tool call
-    ],
-)
+attestation_json = search_database("example")
 </code></pre>
-<h3 id="with-the-anthropic-sdk"><a class="header" href="#with-the-anthropic-sdk">With the Anthropic SDK</a></h3>
-<pre><code class="language-python">import anthropic
-from jacs.adapters.anthropic import JacsToolHook
-
-client = anthropic.Anthropic()
-jacs_client = JacsClient.quickstart()
-hook = JacsToolHook(jacs_client, attest=True)
-
-# Register tools with JACS attestation
-tools = hook.wrap_tools([
-    {
-        "name": "get_weather",
-        "description": "Get weather for a location",
-        "input_schema": {"type": "object", "properties": {"location": {"type": "string"}}},
-    }
-])
-</code></pre>
-<h2 id="verifying-framework-attestations"><a class="header" href="#verifying-framework-attestations">Verifying Framework Attestations</a></h2>
-<p>All framework attestations use the same JACS verification API:</p>
-<pre><code class="language-python"># Verify any attestation (from any framework adapter)
-result = client.verify_attestation(attestation_json, full=True)
-print(f"Valid: {result['valid']}")
-print(f"Framework: {result['claims'][0]['value']}")
-print(f"Evidence: {result.get('evidence', [])}")
-</code></pre>
-<h2 id="strict-vs-permissive-mode"><a class="header" href="#strict-vs-permissive-mode">Strict vs. Permissive Mode</a></h2>
-<p>All adapters respect the <code>strict</code> flag on <code>JacsClient</code>:</p>
-<ul>
-<li><strong>Permissive (default):</strong> Signing/attestation failures log warnings but
-do not block the operation</li>
-<li><strong>Strict:</strong> Signing/attestation failures raise exceptions and block
-the operation</li>
-</ul>
-<pre><code class="language-python"># Strict mode: attestation failure = operation failure
-client = JacsClient.quickstart(strict=True)
-
-# Permissive mode: attestation failure = warning + continue
-client = JacsClient.quickstart(strict=False)
-</code></pre>
+<p><code>JacsToolHook(client=client, attest=True)</code> is an async post-tool hook accepting
+an input dictionary containing <code>tool_response</code>. It does not register or wrap a
+list of tool schemas.</p>
+<h2 id="custom-claims-and-verification"><a class="header" href="#custom-claims-and-verification">Custom claims and verification</a></h2>
+<p>Use <code>JacsClient.create_attestation(subject=..., claims=..., evidence=...)</code>
+when you need explicit claims and evidence. The lower-level
+<code>BaseJacsAdapter</code> also accepts <code>default_claims</code>, and its
+<code>sign_output(data, extra_claims=...)</code> adds per-output claims. Framework wrappers
+do not expose all of those arguments.</p>
+<p><code>client.verify_attestation(attestation_json)</code> returns <code>valid</code>, <code>crypto</code>,
+<code>evidence</code>, <code>chain</code> and <code>errors</code>; it does not return a top-level <code>claims</code>
+list. The attestation must already be available in this agent's document store.
+Read the <a href="attestation-tutorial.html">attestation tutorial</a> for exact result keys
+and full-verification limits.</p>
+<p>Signing and attestation failures raise by default, even when strict mode is off.
+The explicit compatibility options <code>allow_unsigned_output=True</code> and
+<code>allow_plain_signature_fallback=True</code> respectively permit unsigned output or
+dropping attestation claims. <code>strict=True</code> disables those fallbacks.</p>
 
                     </main>
 

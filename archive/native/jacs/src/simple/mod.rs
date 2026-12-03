@@ -325,11 +325,13 @@ mod tests {
     #[test]
     fn test_simple_agent_get_public_key_pem_wraps_raw_bytes() {
         let mut agent = crate::get_empty_agent();
-        agent.set_keys_raw(
-            vec![1, 2, 3],
-            vec![0x34, 0x9e, 0x74, 0xd9, 0xd1, 0x60],
-            "pq2025",
-        );
+        agent
+            .set_keys_raw(
+                vec![1, 2, 3],
+                vec![0x34, 0x9e, 0x74, 0xd9, 0xd1, 0x60],
+                "pq2025",
+            )
+            .expect("set pq2025 raw keys");
         let simple = SimpleAgent {
             agent: std::sync::Arc::new(Mutex::new(agent)),
             config_path: None,

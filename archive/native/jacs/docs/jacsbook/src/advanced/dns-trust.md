@@ -35,7 +35,11 @@ DNSSEC protects records in transit; it does not prevent a compromised or
 authorized DNS administrator from publishing a new key. Short TTLs do not fix
 that threat. Keep application identity pins, authorization and revocation
 policy separate from discovery. HTTPS and DNSSEC support also do not make the
-entire channel post-quantum secure.
+entire channel post-quantum secure. Because public DNSSEC root trust anchors
+(`KSK 20326`/`38696`) still sign with `RSASHA256`, `hickory-resolver` retains
+external DNSSEC RSA verification so strict DNSSEC validation continues to work;
+this external compatibility boundary is explicitly marked **DEPRECATED** in the
+[PQ migration guide](https://github.com/HumanAssisted/JACS/blob/main/docs/PQ_CRYPTO_MIGRATION.md).
 
 ## Rotation limits
 

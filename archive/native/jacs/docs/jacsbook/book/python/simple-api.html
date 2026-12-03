@@ -175,9 +175,9 @@
                 <div id="content" class="content">
                     <main>
                         <h1 id="simplified-api"><a class="header" href="#simplified-api">Simplified API</a></h1>
-<p>The simplified API (<code>jacs.simple</code>) provides a streamlined, module-level interface for common JACS operations. It's designed to get you signing and verifying in under 2 minutes.</p>
+<p><code>jacs.simple</code> provides one process-wide session for signing and verification.</p>
 <h2 id="quick-start"><a class="header" href="#quick-start">Quick Start</a></h2>
-<p>Zero-config -- one call to start signing:</p>
+<p>Create or load a persistent agent:</p>
 <pre><code class="language-python">import jacs.simple as jacs
 
 info = jacs.quickstart(name="my-agent", domain="my-agent.example.com")
@@ -193,17 +193,12 @@ Pass <code>algorithm="ed25519"</code> to override the default (<code>pq2025</cod
 signed = jacs.sign_message({"action": "approve", "amount": 100})
 </code></pre>
 <h2 id="when-to-use-the-simplified-api"><a class="header" href="#when-to-use-the-simplified-api">When to Use the Simplified API</a></h2>
-<div class="table-wrapper"><table><thead><tr><th>Simplified API</th><th>JacsAgent Class</th></tr></thead><tbody>
-<tr><td>Quick prototyping</td><td>Multiple agents in one process</td></tr>
-<tr><td>Scripts and CLI tools</td><td>Complex multi-document workflows</td></tr>
-<tr><td>MCP tool implementations</td><td>Fine-grained control</td></tr>
-<tr><td>Single-agent applications</td><td>Custom error handling</td></tr>
-</tbody></table>
-</div>
-<hr />
+<p>Use <code>jacs.simple</code> for one agent per process, <code>JacsClient</code> for independent agents,
+and lower-level <code>JacsAgent</code> when you need direct document/config control.</p>
 <h2 id="api-reference"><a class="header" href="#api-reference">API Reference</a></h2>
 <h3 id="quickstartname-domain-descriptionnone-algorithmnone-config_pathnone"><a class="header" href="#quickstartname-domain-descriptionnone-algorithmnone-config_pathnone">quickstart(name, domain, description=None, algorithm=None, config_path=None)</a></h3>
-<p>Create a persistent agent with keys on disk. If <code>./jacs.config.json</code> already exists, loads it. Otherwise creates a new agent, saving keys and config to disk. If <code>JACS_PRIVATE_KEY_PASSWORD</code> is unset, Python quickstart auto-generates a secure password in-process (<code>JACS_SAVE_PASSWORD_FILE=true</code> persists it to <code>./jacs_keys/.jacs_password</code>). Call this once before <code>sign_message()</code> or <code>verify()</code>.</p>
+<p>Create or load a persistent agent. See the Quick Start above for password
+handling; call this before signing or verifying.</p>
 <p><strong>Parameters:</strong></p>
 <ul>
 <li><code>name</code> (str, required): Agent name used for first-time creation.</li>
@@ -332,7 +327,7 @@ signed event helpers live on the instance-based native <code>SimpleAgent</code>:
 <pre><code class="language-python">import json
 from jacs import SimpleAgent
 
-agent, _ = SimpleAgent.ephemeral(algorithm="ed25519")
+agent, _ = SimpleAgent.ephemeral()  # default pq2025
 body = '{"action":"approve"}'
 authorization = agent.build_request_auth_header(
     "POST",
@@ -372,8 +367,8 @@ legacy method with <code>JACS_REJECT_UNBOUND_AUTH_HEADER=true</code>. See
 <h3 id="sign_textpath"><a class="header" href="#sign_textpath">sign_text(path)</a></h3>
 <p>Append a YAML-bodied JACS signature block to the end of a markdown or text file. The file content (everything before the first signature block) is preserved byte-for-byte; multi-signer files are unordered.</p>
 <p><strong>Parameters:</strong> <code>path</code> (str): file to sign in place</p>
-<p><strong>Returns:</strong> <code>None</code></p>
-<p><strong>Raises:</strong> <code>MarkerCollisionError</code> if the file contains a column-zero <code>-----BEGIN JACS SIGNATURE-----</code> outside a valid block — see the <a href="../guides/inline-text-signing.html">inline-text-signing guide</a> for documented workarounds.</p>
+<p><strong>Returns:</strong> <code>SignTextResult</code></p>
+<p><strong>Raises:</strong> <code>RuntimeError</code> if the file contains a column-zero <code>-----BEGIN JACS SIGNATURE-----</code> outside a valid block — see the <a href="../guides/inline-text-signing.html">inline-text-signing guide</a> for documented workarounds.</p>
 <pre><code class="language-python">jacs.sign_text("README.md")
 </code></pre>
 <hr />
@@ -385,7 +380,7 @@ legacy method with <code>JACS_REJECT_UNBOUND_AUTH_HEADER=true</code>. See
 <li><code>strict</code> (bool, keyword-only): when <code>True</code>, raises <code>MissingSignatureError</code> if the file is unsigned. Default <code>False</code>.</li>
 <li><code>key_dir</code> (str, keyword-only): directory of <code>&lt;signer_id&gt;.public.pem</code> files used in addition to the local trust store.</li>
 </ul>
-<p><strong>Returns:</strong> <code>VerifyTextResult</code> — <code>.status</code> is <code>'signed' | 'missing_signature' | 'malformed'</code>; <code>.signers</code> lists per-signer outcomes.</p>
+<p><strong>Returns:</strong> <code>VerifyTextResult</code> — <code>.status</code> is <code>'signed' | 'missing_signature' | 'malformed'</code>; <code>.signatures</code> lists per-signer outcomes.</p>
 <pre><code class="language-python">result = jacs.verify_text("README.md")
 print(result.status)  # 'signed'
 
@@ -397,23 +392,25 @@ except MissingSignatureError:
 </code></pre>
 <p>See the <a href="../guides/inline-text-signing.html">inline text signing guide</a> for the full feature set.</p>
 <hr />
-<h3 id="sign_imagepath--outnone-robustfalse-refuse_overwritefalse"><a class="header" href="#sign_imagepath--outnone-robustfalse-refuse_overwritefalse">sign_image(path, *, out=None, robust=False, refuse_overwrite=False)</a></h3>
+<h3 id="sign_imageinput_path-output_path--robustfalse-refuse_overwritefalse"><a class="header" href="#sign_imageinput_path-output_path--robustfalse-refuse_overwritefalse">sign_image(input_path, output_path, *, robust=False, refuse_overwrite=False)</a></h3>
 <p>Embed a JACS signature inside a PNG, JPEG, or WebP image. The signature lives in a metadata chunk (PNG iTXt / JPEG APP11 / WebP XMP).</p>
 <p><strong>Parameters:</strong></p>
 <ul>
-<li><code>path</code> (str): input image</li>
-<li><code>out</code> (str, keyword-only): output path. If omitted, signs in place.</li>
+<li><code>input_path</code> (str): input image</li>
+<li><code>output_path</code> (str): required output path.</li>
 <li><code>robust</code> (bool, keyword-only): opt-in LSB embedding fallback for PNG/JPEG (off by default; WebP deferred).</li>
-<li><code>refuse_overwrite</code> (bool, keyword-only): raise <code>AlreadySignedError</code> if the input already carries a signature.</li>
+<li><code>refuse_overwrite</code> (bool, keyword-only): raise an error if the input already carries a signature.</li>
 </ul>
-<p><strong>Returns:</strong> <code>None</code></p>
-<pre><code class="language-python">jacs.sign_image("photo.png", out="signed.png")
+<p><strong>Returns:</strong> <code>SignImageResult</code></p>
+<pre><code class="language-python">jacs.sign_image("photo.png", "signed.png")
 </code></pre>
 <hr />
 <h3 id="verify_imagepath--strictfalse-key_dirnone"><a class="header" href="#verify_imagepath--strictfalse-key_dirnone">verify_image(path, *, strict=False, key_dir=None)</a></h3>
 <p>Verify the embedded signature on an image. Same permissive / strict model as <code>verify_text</code>.</p>
 <p><strong>Parameters:</strong> as for <code>verify_text</code>.</p>
-<p><strong>Returns:</strong> <code>VerifyImageResult</code> — <code>.status</code> is <code>'valid' | 'invalid' | 'missing_signature'</code>; <code>.signer_id</code>, <code>.signed_at</code>, <code>.algorithm</code> populated when valid.</p>
+<p><strong>Returns:</strong> <code>VerifyImageResult</code> with <code>.status</code>, optional <code>.signer_id</code> and
+<code>.format</code>. Status values include <code>valid</code>, <code>invalid_signature</code>, <code>hash_mismatch</code>,
+<code>missing_signature</code>, <code>key_not_found</code>, <code>unsupported_format</code> and <code>malformed</code>.</p>
 <pre><code class="language-python">v = jacs.verify_image("signed.png")
 print(v.status)  # 'valid'
 </code></pre>
@@ -426,9 +423,13 @@ print(v.status)  # 'valid'
 <li><code>path</code> (str)</li>
 <li><code>raw_payload</code> (bool, keyword-only): emit the base64url wire form instead of decoded JSON. Default <code>False</code>.</li>
 </ul>
-<p><strong>Returns:</strong> <code>dict</code> (decoded JSON) or <code>str</code> (base64url wire form when <code>raw_payload=True</code>).</p>
-<pre><code class="language-python">payload = jacs.extract_media_signature("signed.png")
-print(payload["signedAt"])
+<p><strong>Returns:</strong> <code>Optional[str]</code>: a JSON string, or the base64url wire form when
+<code>raw_payload=True</code>; <code>None</code> if no signature is present.</p>
+<pre><code class="language-python">import json
+
+payload = jacs.extract_media_signature("signed.png")
+if payload is not None:
+    print(json.loads(payload))  # Extraction alone does not verify the payload.
 </code></pre>
 <hr />
 <h3 id="verify_by_iddocument_id"><a class="header" href="#verify_by_iddocument_id">verify_by_id(document_id)</a></h3>
@@ -477,30 +478,31 @@ print(f"Previous: {new_doc['jacsPreviousVersion']}")
 <hr />
 <h3 id="update_documentdocument_id-new_document_data-attachmentsnone-embedfalse"><a class="header" href="#update_documentdocument_id-new_document_data-attachmentsnone-embedfalse">update_document(document_id, new_document_data, attachments=None, embed=False)</a></h3>
 <p>Update an existing document with new data and re-sign it.</p>
-<p><strong>Note:</strong> The original document must have been saved to disk (created without <code>no_save=True</code>).</p>
+<p>The original must be available in the agent's document store. <code>no_save</code> controls
+file export; it does not prevent in-memory storage.</p>
 <p><strong>Parameters:</strong></p>
 <ul>
-<li><code>document_id</code> (str): The document ID (jacsId) to update</li>
-<li><code>new_document_data</code> (dict|str): Updated document as JSON string or dict</li>
+<li><code>document_id</code> (str): Full <code>jacsId:jacsVersion</code> lookup key</li>
+<li><code>new_document_data</code> (dict|str): Complete updated document, preserving its headers</li>
 <li><code>attachments</code> (list, optional): List of file paths to attach</li>
 <li><code>embed</code> (bool, optional): If True, embed attachment contents</li>
 </ul>
 <p><strong>Returns:</strong> <code>SignedDocument</code> with the updated document</p>
 <p><strong>Raises:</strong> <code>JacsError</code> if document not found, no agent loaded, or validation fails</p>
 <pre><code class="language-python">import json
+import jacs as native
 
-# Create a document (must be saved to disk)
-original = jacs.sign_message({"status": "pending", "amount": 100})
-
-# Later, update it
-doc = json.loads(original.raw)
-doc["content"]["status"] = "approved"
-
-updated = jacs.update_document(original.document_id, doc)
-new_doc = json.loads(updated.raw)
-
-print(f"New version: {new_doc['jacsVersion']}")
-print(f"Previous: {new_doc['jacsPreviousVersion']}")
+# Use a native stored document and its full id:version lookup key.
+agent = native.JacsAgent()
+agent.load("./jacs.config.json")
+original = json.loads(agent.create_document(
+    json.dumps({"content": {"status": "pending"}}), None, None, False, None, None
+))
+document_key = f"{original['jacsId']}:{original['jacsVersion']}"
+original["content"]["status"] = "approved"
+updated = json.loads(agent.update_document(document_key, json.dumps(original), None, None))
+print(f"New version: {updated['jacsVersion']}")
+print(f"Previous: {updated['jacsPreviousVersion']}")
 </code></pre>
 <hr />
 <h3 id="export_agent"><a class="header" href="#export_agent">export_agent()</a></h3>
@@ -516,7 +518,7 @@ print(f"Agent type: {agent['jacsAgentType']}")
 </code></pre>
 <hr />
 <h3 id="get_dns_recorddomain-ttl3600"><a class="header" href="#get_dns_recorddomain-ttl3600">get_dns_record(domain, ttl=3600)</a></h3>
-<p>Return the DNS TXT record line for the loaded agent (for DNS-based discovery). Format: <code>_v1.agent.jacs.{domain}. TTL IN TXT "v=hai.ai; ..."</code>.</p>
+<p>Return the DNS TXT record line for the loaded agent (for DNS-based discovery). Format: <code>_v1.agent.jacs.{domain}. TTL IN TXT "v=jacs; ..."</code>.</p>
 <p><strong>Returns:</strong> str</p>
 <hr />
 <h3 id="get_well_known_json"><a class="header" href="#get_well_known_json">get_well_known_json()</a></h3>
@@ -535,50 +537,17 @@ print(pem)
 </code></pre>
 <hr />
 <h2 id="type-definitions"><a class="header" href="#type-definitions">Type Definitions</a></h2>
-<p>All types are Python dataclasses for convenient access:</p>
-<h3 id="agentinfo"><a class="header" href="#agentinfo">AgentInfo</a></h3>
-<pre><code class="language-python">@dataclass
-class AgentInfo:
-    agent_id: str       # Agent's UUID
-    config_path: str    # Path to loaded config
-    public_key_path: Optional[str] = None  # Path to public key file
-</code></pre>
-<h3 id="signeddocument"><a class="header" href="#signeddocument">SignedDocument</a></h3>
-<pre><code class="language-python">@dataclass
-class SignedDocument:
-    raw: str            # Full JSON document with signature
-    document_id: str    # Document's UUID (jacsId)
-    agent_id: str       # Signing agent's ID
-    timestamp: str      # ISO 8601 timestamp
-</code></pre>
-<h3 id="verificationresult"><a class="header" href="#verificationresult">VerificationResult</a></h3>
-<pre><code class="language-python">@dataclass
-class VerificationResult:
-    valid: bool                  # True if signature verified
-    signer_id: Optional[str]     # Agent who signed
-    timestamp: Optional[str]     # When it was signed
-    attachments: List[Attachment]  # File attachments
-    errors: List[str]            # Error messages if invalid
-</code></pre>
-<h3 id="attachment"><a class="header" href="#attachment">Attachment</a></h3>
-<pre><code class="language-python">@dataclass
-class Attachment:
-    filename: str       # Original filename
-    mime_type: str      # MIME type
-    content_hash: str   # SHA-256 hash of file content
-    content: Optional[str] = None  # Base64-encoded content (if embedded)
-    size_bytes: int = 0 # Size of the original file
-</code></pre>
-<h3 id="exceptions"><a class="header" href="#exceptions">Exceptions</a></h3>
-<pre><code class="language-python">class JacsError(Exception):
-    """Base exception for JACS errors."""
-    pass
-
-class AgentNotLoadedError(JacsError):
-    """Raised when an operation requires a loaded agent."""
-    pass
-</code></pre>
-<hr />
+<p>These result types provide attributes for common operations:</p>
+<div class="table-wrapper"><table><thead><tr><th>Type</th><th>Key attributes</th></tr></thead><tbody>
+<tr><td><code>AgentInfo</code></td><td><code>agent_id</code>, <code>version</code>, <code>config_path</code>, <code>public_key_path</code></td></tr>
+<tr><td><code>SignedDocument</code></td><td><code>document_id</code>, <code>version</code>, <code>signer_id</code>, <code>payload</code>, <code>raw_json</code>; <code>raw</code> aliases <code>raw_json</code></td></tr>
+<tr><td><code>VerificationResult</code></td><td><code>valid</code>, <code>signer_id</code>, <code>timestamp</code>, <code>errors</code>, <code>attachments</code></td></tr>
+<tr><td><code>Attachment</code></td><td><code>filename</code>, <code>mime_type</code>, <code>content_hash</code>, optional <code>content</code>, <code>size_bytes</code></td></tr>
+</tbody></table>
+</div>
+<p>See the <a href="https://github.com/HumanAssisted/JACS/blob/main/archive/native/jacspy/python/jacs/types.py">type definitions</a>
+for constructors, defaults and aliases, and <a href="#error-handling">error handling</a>
+for exceptions. Signer timestamps are claims, not an independent time authority.</p>
 <h2 id="complete-example"><a class="header" href="#complete-example">Complete Example</a></h2>
 <pre><code class="language-python">import json
 import jacs.simple as jacs
@@ -610,9 +579,8 @@ print(f"Transaction signed: {signed.document_id}")
 verification = jacs.verify(signed.raw)
 
 if verification.valid:
-    doc = json.loads(signed.raw)
     print(f"Payment verified from: {verification.signer_id}")
-    print(f"Amount: {doc['content']['amount']} {doc['content']['currency']}")
+    print(json.loads(signed.raw))  # Inspect the document only after verification.
 else:
     print(f"Verification failed: {', '.join(verification.errors)}")
 
@@ -684,7 +652,8 @@ try:
 except JacsError as e:
     print(f"File not found: {e}")
 
-# Verification doesn't throw - check result.valid
+# With an agent loaded and strict mode disabled, inspect result.valid.
+# An unloaded agent raises AgentNotLoadedError; strict mode raises VerificationError.
 result = jacs.verify("invalid json")
 if not result.valid:
     print(f"Verification errors: {result.errors}")
@@ -692,8 +661,8 @@ if not result.valid:
 <hr />
 <h2 id="see-also"><a class="header" href="#see-also">See Also</a></h2>
 <ul>
-<li><a href="basic-usage.html">Basic Usage</a> - JacsAgent class usage</li>
-<li><a href="api.html">API Reference</a> - Complete JacsAgent API</li>
+<li><a href="basic-usage.html">Basic Usage</a> - Independent JacsClient instances</li>
+<li><a href="api.html">API Reference</a> - Client APIs and native argument requirements</li>
 <li><a href="mcp.html">MCP Integration</a> - Model Context Protocol</li>
 </ul>
 

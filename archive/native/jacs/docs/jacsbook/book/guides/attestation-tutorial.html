@@ -174,196 +174,72 @@
 
                 <div id="content" class="content">
                     <main>
-                        <h1 id="tutorial-add-attestations-to-your-workflow"><a class="header" href="#tutorial-add-attestations-to-your-workflow">Tutorial: Add Attestations to Your Workflow</a></h1>
-<p>This step-by-step tutorial walks you through adding attestation support to an
-existing JACS workflow. You'll go from basic signing to full attestation
-creation and verification in under 5 minutes.</p>
-<h2 id="prerequisites"><a class="header" href="#prerequisites">Prerequisites</a></h2>
-<ul>
-<li>JACS installed (Python, Node.js, or CLI)</li>
-<li>Attestation feature enabled (built with <code>--features attestation</code>)</li>
-</ul>
-<h2 id="step-1-create-an-agent"><a class="header" href="#step-1-create-an-agent">Step 1: Create an Agent</a></h2>
-<p>Use an ephemeral agent for testing (no files on disk):</p>
-<p>{{#tabs }}
-{{#tab name="Python" }}</p>
-<pre><code class="language-python">from jacs.client import JacsClient
-
-client = JacsClient.ephemeral(algorithm="ed25519")
-print(f"Agent ID: {client.agent_id}")
-</code></pre>
-<p>{{#endtab }}
-{{#tab name="Node.js" }}</p>
-<pre><code class="language-javascript">const { JacsClient } = require('@hai.ai/jacs/client');
-
-const client = await JacsClient.ephemeral('ring-Ed25519');
-console.log(`Agent ID: ${client.agentId}`);
-</code></pre>
-<p>{{#endtab }}
-{{#tab name="CLI" }}</p>
-<pre><code class="language-bash">export JACS_PRIVATE_KEY_PASSWORD="YourP@ssw0rd"
-jacs quickstart --algorithm ed25519
-</code></pre>
-<p>{{#endtab }}
-{{#endtabs }}</p>
-<h2 id="step-2-sign-a-document"><a class="header" href="#step-2-sign-a-document">Step 2: Sign a Document</a></h2>
-<p>Sign some data to establish the base document:</p>
-<p>{{#tabs }}
-{{#tab name="Python" }}</p>
-<pre><code class="language-python">signed = client.sign_message({"action": "approve", "amount": 100})
-print(f"Document ID: {signed.document_id}")
-</code></pre>
-<p>{{#endtab }}
-{{#tab name="Node.js" }}</p>
-<pre><code class="language-javascript">const signed = await client.signMessage({ action: 'approve', amount: 100 });
-console.log(`Document ID: ${signed.documentId}`);
-</code></pre>
-<p>{{#endtab }}
-{{#endtabs }}</p>
-<h2 id="step-3-create-an-attestation"><a class="header" href="#step-3-create-an-attestation">Step 3: Create an Attestation</a></h2>
-<p>Now add trust context -- <em>why</em> this document should be trusted:</p>
-<p>{{#tabs }}
-{{#tab name="Python" }}</p>
+                        <h1 id="create-and-verify-an-attestation"><a class="header" href="#create-and-verify-an-attestation">Create and Verify an Attestation</a></h1>
+<p>An attestation signs claims about a subject. Verification authenticates the
+issuer's statement; the truth of a claim and permission to act require separate
+evidence and application policy.</p>
+<p>The Python example below uses an ephemeral <code>pq2025</code> agent. It requires the
+native attestation feature; source builds enable it with the <code>attestation</code>
+Cargo feature. See <a href="../python/installation.html">Python installation</a>.</p>
+<h2 id="create-a-claim-about-a-signed-document"><a class="header" href="#create-a-claim-about-a-signed-document">Create a claim about a signed document</a></h2>
 <pre><code class="language-python">import hashlib
-content_hash = hashlib.sha256(signed.raw_json.encode()).hexdigest()
+from jacs.client import JacsClient
+
+client = JacsClient.ephemeral()
+signed = client.sign_message({"tool": "calculator", "answer": 42})
+content_hash = hashlib.sha256(signed.raw.encode("utf-8")).hexdigest()
+
 attestation = client.create_attestation(
     subject={
         "type": "artifact",
         "id": signed.document_id,
         "digests": {"sha256": content_hash},
     },
-    claims=[
-        {
-            "name": "reviewed_by",
-            "value": "human",
-            "confidence": 0.95,
-            "assuranceLevel": "verified",
-        }
-    ],
+    claims=[{
+        "name": "purpose",
+        "value": "calculation example",
+        "assuranceLevel": "self-asserted",
+    }],
 )
-print(f"Attestation ID: {attestation.document_id}")
+result = client.verify_attestation(attestation.raw)
+assert result["valid"]
+assert result["crypto"]["signatureValid"]
+assert result["crypto"]["hashValid"]
 </code></pre>
-<p>{{#endtab }}
-{{#tab name="Node.js" }}</p>
-<pre><code class="language-javascript">const { createHash } = require('crypto');
-const contentHash = createHash('sha256').update(signed.raw).digest('hex');
-const attestation = await client.createAttestation({
-  subject: {
-    type: 'artifact',
-    id: signed.documentId,
-    digests: { sha256: contentHash },
-  },
-  claims: [{
-    name: 'reviewed_by',
-    value: 'human',
-    confidence: 0.95,
-    assuranceLevel: 'verified',
-  }],
-});
-console.log(`Attestation ID: ${attestation.documentId}`);
+<p>The subject digest here covers the exact UTF-8 signed-document JSON. Preserve
+those bytes when exchanging the subject. A subject reference alone does not
+make the referenced artifact available to a verifier.</p>
+<h2 id="local-and-full-verification"><a class="header" href="#local-and-full-verification">Local and full verification</a></h2>
+<p><code>verify_attestation()</code> extracts the document's <code>id:version</code> and checks the
+copy already in this agent's document store. It is not an arbitrary inbound JSON
+verification API. Full verification additionally examines evidence and derivation:</p>
+<pre><code class="language-python">full = client.verify_attestation(attestation.raw, full=True)
+print(full["valid"], full.get("evidence"), full.get("chain"))
 </code></pre>
-<p>{{#endtab }}
-{{#endtabs }}</p>
-<h2 id="step-4-verify-the-attestation"><a class="header" href="#step-4-verify-the-attestation">Step 4: Verify the Attestation</a></h2>
-<h3 id="local-verification-fast----signature--hash-only"><a class="header" href="#local-verification-fast----signature--hash-only">Local Verification (fast -- signature + hash only)</a></h3>
-<p>{{#tabs }}
-{{#tab name="Python" }}</p>
-<pre><code class="language-python">result = client.verify_attestation(attestation.raw_json)
-print(f"Valid: {result['valid']}")
-print(f"Signature OK: {result['crypto']['signature_valid']}")
-print(f"Hash OK: {result['crypto']['hash_valid']}")
+<p>Inspect the complete report and errors before accepting it. Packages before
+0.16.0 check the signature with the loaded agent's key, so they cannot fully
+verify another agent's attestation. Since 0.16.0, verification resolves the
+signer's exact signed key: local verification uses own, enrolled or cached keys and stays
+offline; full verification also follows the opt-in
+<a href="https://github.com/HumanAssisted/JACS/blob/main/docs/key-discovery.md">key discovery</a> settings.</p>
+<p>Full verification does not fetch URI-only evidence. Non-embedded evidence whose
+bytes are unavailable reports <code>digestValid=false</code>; an HTTPS URL and a claimed
+digest do not form a passing evidence check by themselves. Built-in A2A and
+Email evidence adapters only record and compare digests, not protocol signatures
+or signer trust. See <a href="custom-adapters.html">custom evidence adapters</a>.</p>
+<p>Claims such as <code>reviewed_by=human</code>, a confidence score or an assurance label
+are assertions until supported by independently verified reviewer evidence.
+Never use a self-selected label as a substitute for that evidence.</p>
+<h2 id="dsse-export"><a class="header" href="#dsse-export">DSSE export</a></h2>
+<pre><code class="language-python">envelope = client.export_attestation_dsse(attestation.raw)
+print(envelope["payloadType"], len(envelope["signatures"]))
 </code></pre>
-<p>{{#endtab }}
-{{#tab name="Node.js" }}</p>
-<pre><code class="language-javascript">const result = await client.verifyAttestation(attestation.raw);
-console.log(`Valid: ${result.valid}`);
-console.log(`Signature OK: ${result.crypto.signature_valid}`);
-console.log(`Hash OK: ${result.crypto.hash_valid}`);
-</code></pre>
-<p>{{#endtab }}
-{{#endtabs }}</p>
-<h3 id="full-verification-thorough----includes-evidence--derivation-chain"><a class="header" href="#full-verification-thorough----includes-evidence--derivation-chain">Full Verification (thorough -- includes evidence + derivation chain)</a></h3>
-<p>{{#tabs }}
-{{#tab name="Python" }}</p>
-<pre><code class="language-python">full = client.verify_attestation(attestation.raw_json, full=True)
-print(f"Valid: {full['valid']}")
-print(f"Evidence: {full.get('evidence', [])}")
-print(f"Chain: {full.get('chain')}")
-</code></pre>
-<p>{{#endtab }}
-{{#tab name="Node.js" }}</p>
-<pre><code class="language-javascript">const full = await client.verifyAttestation(attestation.raw, { full: true });
-console.log(`Valid: ${full.valid}`);
-console.log(`Evidence: ${JSON.stringify(full.evidence)}`);
-console.log(`Chain: ${JSON.stringify(full.chain)}`);
-</code></pre>
-<p>{{#endtab }}
-{{#endtabs }}</p>
-<h2 id="step-5-add-evidence-optional"><a class="header" href="#step-5-add-evidence-optional">Step 5: Add Evidence (Optional)</a></h2>
-<p>Evidence references link to external proofs that support your claims:</p>
-<p>{{#tabs }}
-{{#tab name="Python" }}</p>
-<pre><code class="language-python">attestation_with_evidence = client.create_attestation(
-    subject={
-        "type": "artifact",
-        "id": "doc-001",
-        "digests": {"sha256": "abc123..."},
-    },
-    claims=[{"name": "scanned", "value": True, "confidence": 1.0}],
-    evidence=[
-        {
-            "kind": "custom",
-            "digests": {"sha256": "evidence-hash..."},
-            "uri": "https://scanner.example.com/results/123",
-            "collectedAt": "2026-03-04T00:00:00Z",
-            "verifier": {"name": "security-scanner", "version": "2.0"},
-        }
-    ],
-)
-</code></pre>
-<p>{{#endtab }}
-{{#tab name="Node.js" }}</p>
-<pre><code class="language-javascript">const attWithEvidence = await client.createAttestation({
-  subject: {
-    type: 'artifact',
-    id: 'doc-001',
-    digests: { sha256: 'abc123...' },
-  },
-  claims: [{ name: 'scanned', value: true, confidence: 1.0 }],
-  evidence: [{
-    kind: 'custom',
-    digests: { sha256: 'evidence-hash...' },
-    uri: 'https://scanner.example.com/results/123',
-    collectedAt: '2026-03-04T00:00:00Z',
-    verifier: { name: 'security-scanner', version: '2.0' },
-  }],
-});
-</code></pre>
-<p>{{#endtab }}
-{{#endtabs }}</p>
-<h2 id="step-6-export-as-dsse-optional"><a class="header" href="#step-6-export-as-dsse-optional">Step 6: Export as DSSE (Optional)</a></h2>
-<p>Export your attestation as a DSSE (Dead Simple Signing Envelope) for
-compatibility with in-toto, SLSA, and Sigstore:</p>
-<p>{{#tabs }}
-{{#tab name="Python" }}</p>
-<pre><code class="language-python">envelope = client.export_attestation_dsse(attestation.raw_json)
-print(f"Payload type: {envelope['payloadType']}")
-print(f"Signatures: {len(envelope['signatures'])}")
-</code></pre>
-<p>{{#endtab }}
-{{#tab name="Node.js" }}</p>
-<pre><code class="language-javascript">const envelope = await client.exportAttestationDsse(attestation.raw);
-console.log(`Payload type: ${envelope.payloadType}`);
-console.log(`Signatures: ${envelope.signatures.length}`);
-</code></pre>
-<p>{{#endtab }}
-{{#endtabs }}</p>
-<h2 id="whats-next"><a class="header" href="#whats-next">What's Next?</a></h2>
-<ul>
-<li><a href="sign-vs-attest.html">Sign vs. Attest decision guide</a> -- when to use which API</li>
-<li><a href="../reference/attestation-errors.html">Attestation error catalog</a> -- understand verification results</li>
-<li><a href="../getting-started/attestation.html">What is an attestation?</a> -- concept deep dive</li>
-</ul>
+<p>This produces a DSSE-shaped export. Acceptance by in-toto, SLSA or Sigstore
+consumers depends on their verifier, algorithms and policy; export alone does
+not demonstrate interoperability or authorization.</p>
+<p>Continue with <a href="framework-attestation.html">framework attestations</a>,
+<a href="sign-vs-attest.html">sign versus attest</a>, or the
+<a href="../reference/attestation-errors.html">attestation error catalog</a>.</p>
 
                     </main>
 

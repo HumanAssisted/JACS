@@ -175,8 +175,8 @@
                 <div id="content" class="content">
                     <main>
                         <h1 id="verifying-signed-documents"><a class="header" href="#verifying-signed-documents">Verifying Signed Documents</a></h1>
-<p>Verify a JACS-signed document in under 2 minutes. Verification confirms two things: the document was signed by the claimed agent, and the content has not been modified since signing.</p>
-<p><strong>Verification does NOT require creating an agent.</strong> You only need the signed document (and optionally access to the signer's public key).</p>
+<p>Verify a JACS-signed document in under 2 minutes. Verification checks that the document has not changed and was signed by the key selected under your trust policy. A signature alone does not establish a real-world identity or permission to act.</p>
+<p><strong>Verification does NOT require creating an agent.</strong> You need the signed document and independently trusted public evidence for its signer.</p>
 <p>Raw JSON is decoded strictly before signing, canonicalization, or verification.
 Duplicate object names are rejected at every nesting level, including names
 that become equal after JSON escape decoding (for example, <code>agentID</code> and
@@ -186,29 +186,37 @@ ordinary JSON and remain supported.</p>
 <h2 id="strict-vs-permissive-verification"><a class="header" href="#strict-vs-permissive-verification">Strict vs permissive verification</a></h2>
 <p><code>verify-text</code> and <code>verify-image</code> use a <strong>permissive default</strong>: a missing signature is a <em>typed status</em>, not an error. Strict mode opts in to error-on-missing. The choice maps onto every binding the same way.</p>
 <div class="table-wrapper"><table><thead><tr><th>Surface</th><th>Permissive (default)</th><th>Strict (<code>--strict</code> / <code>strict=True</code> / <code>{ strict: true }</code> / <code>Strict: true</code>)</th></tr></thead><tbody>
-<tr><td><code>jacs verify-text</code> (CLI)</td><td>Exit <code>0</code> valid · <code>2</code> missing-sig · <code>1</code> invalid</td><td>Exit <code>0</code> valid · <code>1</code> missing OR invalid (stderr: <code>no JACS signature found</code>)</td></tr>
-<tr><td><code>jacs verify-image</code> (CLI)</td><td>Same as above</td><td>Same as above</td></tr>
+<tr><td><code>jacs-compat verify-text</code> (CLI)</td><td>Exit <code>0</code> valid · <code>2</code> missing-sig · <code>1</code> invalid</td><td>Exit <code>0</code> valid · <code>1</code> missing OR invalid (stderr: <code>no JACS signature found</code>)</td></tr>
+<tr><td><code>jacs-compat verify-image</code> (CLI)</td><td>Same as above</td><td>Same as above</td></tr>
 <tr><td>Python (<code>jacs.verify_text</code>, <code>jacs.verify_image</code>)</td><td>Returns result with <code>status == "missing_signature"</code></td><td>Raises <code>MissingSignatureError</code></td></tr>
 <tr><td>Node (<code>jacs.verifyText</code>, <code>jacs.verifyImage</code>)</td><td>Returns result with <code>status === "missing_signature"</code></td><td>Promise rejects with <code>MissingSignature</code>-bearing message</td></tr>
 <tr><td>Go (<code>jacs.VerifyText</code>, <code>jacs.VerifyImage</code>)</td><td>Returns <code>Status == "missing_signature"</code></td><td>Returns error matching <code>errors.Is(err, jacs.ErrMissingSignature)</code></td></tr>
-<tr><td>Rust (<code>jacs::text</code>, <code>jacs::media</code>)</td><td><code>Ok(Status::MissingSignature)</code></td><td><code>Err(ErrorKind::MissingSignature)</code></td></tr>
+<tr><td>Rust (<code>jacs::simple::advanced</code>)</td><td>Successful result with a missing-signature variant/status</td><td><code>Err(JacsError::MissingSignature)</code></td></tr>
 </tbody></table>
 </div>
-<p>Pre-existing verify surfaces (<code>jacs verify</code>, <code>jacs document verify</code>, <code>jacs.verify</code>) are unaffected — they keep their existing exit codes and return shapes.</p>
+<p>Pre-existing verify surfaces (<code>jacs-compat verify</code>, <code>jacs-compat document verify</code>, <code>jacs.verify</code>) are unaffected — they keep their existing exit codes and return shapes.</p>
 <p>For hands-on examples see <a href="../guides/inline-text-signing.html">Inline Text Signatures</a> and <a href="../guides/media-signing.html">Image and Media Signatures</a>.</p>
-<h2 id="cli-jacs-verify"><a class="header" href="#cli-jacs-verify">CLI: <code>jacs verify</code></a></h2>
+<h2 id="portable-cli"><a class="header" href="#portable-cli">Portable CLI</a></h2>
+<pre><code class="language-bash">cargo install jacs-cli --locked
+jacs verify --public-identity trusted-public-identity.json --input signed-document.json
+</code></pre>
+<p>Obtain <code>trusted-public-identity.json</code> independently of the untrusted document.
+The portable CLI uses explicit <code>--input</code> and <code>--public-identity</code> arguments;
+it does not use the native config or remote/key-directory options below.</p>
+<p>Install <code>cargo install jacs-cli-compat --locked</code> for the extended native commands.</p>
+<h2 id="cli-jacs-compat-verify"><a class="header" href="#cli-jacs-compat-verify">CLI: <code>jacs-compat verify</code></a></h2>
 <p>The fastest way to verify a document from the command line. No config file, no agent setup.</p>
 <pre><code class="language-bash"># Verify a local file
-jacs verify signed-document.json
+jacs-compat verify signed-document.json
 
 # Verify with JSON output (for scripting)
-jacs verify signed-document.json --json
+jacs-compat verify signed-document.json --json
 
 # Verify a remote document by URL
-jacs verify --remote https://example.com/signed-doc.json
+jacs-compat verify --remote https://example.com/signed-doc.json
 
 # Specify a directory containing public keys
-jacs verify signed-document.json --key-dir ./trusted-keys/
+jacs-compat verify signed-document.json --key-dir ./trusted-keys/
 </code></pre>
 <p>Output on success:</p>
 <pre><code>Status:    VALID
@@ -223,7 +231,7 @@ Signed at: 2026-02-10T12:00:00Z
 }
 </code></pre>
 <p>The exit code is <code>0</code> for valid, <code>1</code> for invalid or error. Use this in CI/CD pipelines:</p>
-<pre><code class="language-bash">if jacs verify artifact.json --json; then
+<pre><code class="language-bash">if jacs-compat verify artifact.json --json; then
   echo "Artifact is authentic"
 else
   echo "Verification failed" &gt;&amp;2
@@ -282,19 +290,19 @@ console.log(`Valid: ${result.valid}, Signer: ${result.signerId}`);
 <h2 id="dns-verification"><a class="header" href="#dns-verification">DNS Verification</a></h2>
 <p>DNS verification checks that an agent's public key hash matches a DNS TXT record published at <code>_v1.agent.jacs.&lt;domain&gt;</code>. This provides a decentralized trust anchor: anyone can look up the agent's expected key fingerprint via DNS without contacting a central server.</p>
 <h3 id="publishing-a-dns-record"><a class="header" href="#publishing-a-dns-record">Publishing a DNS record</a></h3>
-<pre><code class="language-bash">jacs agent dns --domain example.com --provider plain
+<pre><code class="language-bash">jacs-compat agent dns --domain example.com --provider plain
 </code></pre>
 <p>This outputs the TXT record to add to your DNS zone. Provider options: <code>plain</code>, <code>aws</code>, <code>azure</code>, <code>cloudflare</code>.</p>
 <h3 id="looking-up-an-agent-by-domain"><a class="header" href="#looking-up-an-agent-by-domain">Looking up an agent by domain</a></h3>
-<pre><code class="language-bash">jacs agent lookup example.com
+<pre><code class="language-bash">jacs-compat agent lookup example.com
 </code></pre>
-<p>This fetches the agent's public key from <code>https://example.com/.well-known/jacs-pubkey.json</code> and checks the DNS TXT record at <code>_v1.agent.jacs.example.com</code>.</p>
+<p>This inspection command fetches and prints <code>https://example.com/.well-known/jacs-pubkey.json</code> and the DNS TXT record at <code>_v1.agent.jacs.example.com</code>. It does not compare the fetched key against the TXT fingerprint or establish trust. Use the verification APIs and an independently selected key for that decision.</p>
 <h3 id="cli-verification-with-dns"><a class="header" href="#cli-verification-with-dns">CLI verification with DNS</a></h3>
 <pre><code class="language-bash"># Require DNS validation (fail if no DNS record)
-jacs agent verify --require-dns
+jacs-compat agent verify --require-dns
 
 # Require strict DNSSEC validation
-jacs agent verify --require-strict-dns
+jacs-compat agent verify --require-strict-dns
 </code></pre>
 <p>For full DNS setup instructions, see <a href="../rust/dns.html">DNS-Based Verification</a> and <a href="../advanced/dns-trust.html">DNS Trust Anchoring</a>.</p>
 <h2 id="cross-language-verification"><a class="header" href="#cross-language-verification">Cross-Language Verification</a></h2>
@@ -319,14 +327,14 @@ different algorithm, proving round-trip interoperability.</p>
 <li>Node.js consumer: <code>jacsnpm/test/cross-language.test.js</code></li>
 </ul>
 <h2 id="key-resolution-order"><a class="header" href="#key-resolution-order">Key Resolution Order</a></h2>
-<p>When verifying a document, JACS resolves the signer's public key in a configurable order. Set <code>JACS_KEY_RESOLUTION</code> to control this:</p>
-<div class="table-wrapper"><table><thead><tr><th>Value</th><th>Source</th></tr></thead><tbody>
-<tr><td><code>local</code></td><td>Local trust store (added via <code>trust_agent</code>)</td></tr>
-<tr><td><code>dns</code></td><td>DNS TXT record lookup</td></tr>
-<tr><td><code>hai</code></td><td>HAI key distribution service</td></tr>
-</tbody></table>
-</div>
-<p>Default: <code>local,hai</code>. Example: <code>JACS_KEY_RESOLUTION=local,dns,hai</code>.</p>
+<p>Native document verification uses <code>JACS_KEY_RESOLUTION</code> (environment only),
+defaulting to <code>local,registry</code>. Local storage supplies cached/trusted public
+keys; registry lookup requires the relevant network policy. Adding <code>dns</code>, with
+DNS and remote key fetch allowed and a configured or signed publisher domain,
+fetches the exact signed version's key over HTTPS and pins it to the TXT
+record's raw-key fingerprint. Discovered keys do not enroll a trusted identity.
+See the <a href="https://github.com/HumanAssisted/JACS/blob/main/docs/key-discovery.md">key discovery guide</a>,
+<a href="../rust/dns.html">DNS verification</a> and <a href="../advanced/trust-store.html">trust enrollment</a>.</p>
 
                     </main>
 

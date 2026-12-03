@@ -152,7 +152,7 @@ def get_well_known_document(path: str) -> Dict[str, Any]:
 
         # Create a mock JWS signature (in production, use proper signing)
         jws_signature = (
-            "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJhZ2VudENhcmQiOiJ0cnVlIn0.signature"
+            "eyJhbGciOiJNTC1EU0EtODciLCJ0eXAiOiJKT1NFIn0.eyJhZ2VudENhcmQiOiJ0cnVlIn0.signature"
         )
 
         # Get public key (mock for example)

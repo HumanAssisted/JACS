@@ -733,7 +733,9 @@ pub fn load_test_agent_two_ed25519() -> Agent {
     // the generated Ed25519 key material set below.
     let mut agent =
         Agent::ephemeral_legacy_ed25519_for_fixtures().expect("create Ed25519 test agent");
-    agent.set_keys_raw(generated.private_key, generated.public_key, "ring-Ed25519");
+    agent
+        .set_keys_raw(generated.private_key, generated.public_key, "ring-Ed25519")
+        .expect("set Ed25519 raw keys");
     agent
         .load(&generated.agent_json)
         .expect("generated Ed25519 fixture agent should load");

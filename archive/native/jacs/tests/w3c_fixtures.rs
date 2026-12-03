@@ -81,7 +81,9 @@ fn fixture_agent() -> jacs::agent::Agent {
     ));
     document["jacsSha256"] = json!(jacs_core::document_hash_v1(&document).unwrap());
     let mut agent = jacs::agent::Agent::ephemeral_legacy_ed25519_for_fixtures().unwrap();
-    agent.set_keys_raw(private.as_slice().to_vec(), public, "ring-Ed25519");
+    agent
+        .set_keys_raw(private.as_slice().to_vec(), public, "ring-Ed25519")
+        .expect("set Ed25519 raw keys");
     agent
         .load(&document.to_string())
         .expect("verify reconstructed fixture identity");

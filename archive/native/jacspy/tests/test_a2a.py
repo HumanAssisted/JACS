@@ -751,11 +751,11 @@ class TestA2ADataClasses:
     def test_a2a_agent_card_signature(self):
         """Test A2AAgentCardSignature dataclass"""
         sig = A2AAgentCardSignature(
-            jws="eyJhbGciOiJSUzI1NiJ9.payload.signature",
+            jws="eyJhbGciOiJNTC1EU0EtODcifQ.payload.signature",
             key_id="key-123",
         )
 
-        assert sig.jws == "eyJhbGciOiJSUzI1NiJ9.payload.signature"
+        assert sig.jws == "eyJhbGciOiJNTC1EU0EtODcifQ.payload.signature"
         assert sig.key_id == "key-123"
 
     def test_a2a_agent_capabilities(self):

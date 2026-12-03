@@ -435,6 +435,8 @@ client in the repository.
 Registry verification requires HTTPS (`JACS_REGISTRY_URL`, legacy alias
 `HAI_API_URL`); localhost HTTP is restricted to test/development endpoints.
 
+> **DEPRECATED external RSA compatibility:** Outbound HTTPS/TLS clients (`rustls-webpki`) continue accepting public Web PKI servers that still present RSA certificates so existing web clients do not break. This external RSA TLS compatibility is marked **DEPRECATED** pending Web PKI migration to non-RSA and PQ-hybrid TLS 1.3; operators should prefer TLS 1.3 with non-RSA certificates.
+
 ## Signature Timestamp Validation
 
 A document's signed timestamp records the signer's claimed signing time. It is
@@ -553,6 +555,8 @@ JACS supports DNSSEC-validated identity verification:
 2. Verifier queries DNS for `_v1.agent.jacs.<domain>.`
 3. Strict mode validates DNSSEC; optional modes have different guarantees
 4. Fingerprint is compared against agent's public key
+
+> **DEPRECATED external RSA compatibility:** Public DNSSEC root trust anchors (`KSK 20326`/`38696`) and many public zones still sign with `RSASHA256`. Strict DNSSEC validation via `hickory-resolver` (`dnssec-ring`) remains intact and unaffected by JACS's removal of RSA document keys; external RSA DNSSEC compatibility is marked **DEPRECATED** pending public DNSSEC migration off RSA.
 
 ### Configuration
 

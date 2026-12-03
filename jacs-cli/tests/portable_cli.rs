@@ -397,3 +397,52 @@ fn public_verification_is_available_without_private_storage() {
     ));
     assert_eq!(output["valid"], true);
 }
+
+#[test]
+fn cli_rejects_all_rsa_algorithms_for_create_and_verify() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let temp = private_directory();
+    let mut agent = CoreAgent::ephemeral(SigningAlgorithm::Pq2025).unwrap();
+    let signed = agent.sign_message(&json!({"portable": true})).unwrap();
+
+    for alg in [
+        "rsa", "RSA", "rsa-pss", "RSA-PSS", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512",
+    ] {
+        let out_path = temp.path().join(format!("should-not-create-{alg}.json"));
+        let create_out = run(
+            &["create", "--algorithm", alg, "--output", text(&out_path)],
+            Some(OLD),
+            None,
+            None,
+        );
+        assert!(
+            !create_out.status.success(),
+            "jacs create --algorithm {alg} must fail"
+        );
+        assert!(!out_path.exists());
+
+        let public = json!({
+            "agent_id": agent.export_agent()["jacsId"],
+            "public_key": STANDARD.encode(agent.public_key()),
+            "algorithm": alg
+        });
+        let public_path = temp.path().join(format!("public-{alg}.json"));
+        fs::write(&public_path, public.to_string()).unwrap();
+        let verify_out = run(
+            &[
+                "verify",
+                "--public-identity",
+                text(&public_path),
+                "--input",
+                "-",
+            ],
+            None,
+            None,
+            Some(&signed.to_string()),
+        );
+        assert!(
+            !verify_out.status.success(),
+            "jacs verify with RSA public identity '{alg}' must fail"
+        );
+    }
+}

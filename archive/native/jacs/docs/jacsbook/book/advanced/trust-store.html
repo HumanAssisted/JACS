@@ -175,78 +175,24 @@
                 <div id="content" class="content">
                     <main>
                         <h1 id="trust-store-operations"><a class="header" href="#trust-store-operations">Trust Store Operations</a></h1>
-<p>The JACS trust store is a local directory of agent public keys and metadata that your agent has explicitly chosen to trust. It enables offline signature verification without a central authority -- once you trust an agent, you can verify its signatures without network access.</p>
-<h2 id="how-it-works"><a class="header" href="#how-it-works">How it works</a></h2>
-<p>When you add an agent to your trust store, JACS:</p>
-<ol>
-<li>Parses the agent's JSON document</li>
-<li>Extracts the public key and verifies the agent's self-signature</li>
-<li>Saves the agent document, public key, and metadata to <code>~/.jacs/trust_store/</code></li>
-</ol>
-<p>After that, any document signed by that agent can be verified locally using the cached public key.</p>
-<h2 id="api"><a class="header" href="#api">API</a></h2>
-<p>All bindings expose five trust store functions:</p>
-<div class="table-wrapper"><table><thead><tr><th>Function</th><th>Description</th></tr></thead><tbody>
-<tr><td><code>trust_agent(agent_json)</code></td><td>Add an agent to the trust store (verifies self-signature first)</td></tr>
-<tr><td><code>list_trusted_agents()</code></td><td>List all trusted agent IDs</td></tr>
-<tr><td><code>is_trusted(agent_id)</code></td><td>Check if an agent is in the trust store</td></tr>
-<tr><td><code>get_trusted_agent(agent_id)</code></td><td>Retrieve the full agent JSON</td></tr>
-<tr><td><code>untrust_agent(agent_id)</code></td><td>Remove an agent from the trust store</td></tr>
-</tbody></table>
-</div>
-<h2 id="python-example"><a class="header" href="#python-example">Python example</a></h2>
-<pre><code class="language-python">import jacs
+<p>The native trust store retains explicitly enrolled public identities for selection by verification and admission workflows. First enrollment requires both the full self-signed agent document and an independently authenticated public key. A fetched Agent Card or its same-origin JWKS does not establish that trust.</p>
+<h2 id="enroll-a-partner"><a class="header" href="#enroll-a-partner">Enroll a partner</a></h2>
+<p>Obtain <code>partner-agent.json</code> and <code>partner-public.pem</code> through an authenticated channel, then:</p>
+<pre><code class="language-python">from pathlib import Path
+from jacs.client import JacsClient
 
-# Receive an agent document from a partner organization
-remote_agent_json = receive_from_partner()
-
-# Add to trust store (self-signature is verified automatically)
-agent_id = jacs.trust_agent(remote_agent_json)
-print(f"Now trusting: {agent_id}")
-
-# Later, check trust before processing a signed document
-if jacs.is_trusted(sender_id):
-    # Verify their signature using the cached public key
-    result = jacs.verify(signed_document)
-
-# List all trusted agents
-for aid in jacs.list_trusted_agents():
-    print(aid)
-
-# Remove trust
-jacs.untrust_agent(agent_id)
+client = JacsClient.quickstart(name="receiver", domain="receiver.example.com")
+agent_json = Path("partner-agent.json").read_text()
+public_key_pem = Path("partner-public.pem").read_text()
+lookup_id = client.trust_agent_with_key(agent_json, public_key_pem)
+assert client.is_trusted(lookup_id)
 </code></pre>
-<h2 id="nodejs-example"><a class="header" href="#nodejs-example">Node.js example</a></h2>
-<pre><code class="language-typescript">import { trustAgent, isTrusted, listTrustedAgents, untrustAgent } from '@hai.ai/jacs';
-
-// Add a partner's agent to the trust store
-const agentId = trustAgent(remoteAgentJson);
-
-// Check trust
-if (isTrusted(senderId)) {
-  const result = verify(signedDocument);
-}
-
-// List and remove
-const trusted = listTrustedAgents();
-untrustAgent(agentId);
-</code></pre>
-<h2 id="cross-organization-scenario"><a class="header" href="#cross-organization-scenario">Cross-organization scenario</a></h2>
-<p>A realistic deployment involves two organizations that need to verify each other's agent signatures:</p>
-<ol>
-<li><strong>Org B</strong> creates an agent and publishes its public key via DNS TXT records or a HAI key distribution endpoint</li>
-<li><strong>Org A</strong> fetches Org B's agent document (via <code>fetch_remote_key</code> or direct exchange)</li>
-<li><strong>Org A</strong> calls <code>trust_agent()</code> with Org B's agent JSON -- JACS verifies the self-signature and caches the public key</li>
-<li>From this point on, Org A can verify any document signed by Org B's agent <strong>offline</strong>, using only the local trust store</li>
-</ol>
-<p>This is the same model as SSH <code>known_hosts</code> or PGP key signing: trust is established once through a verified channel, then used repeatedly without network round-trips.</p>
-<h2 id="security-notes"><a class="header" href="#security-notes">Security notes</a></h2>
-<ul>
-<li><code>trust_agent()</code> cryptographically verifies the agent's self-signature before adding it to the store. A tampered agent document will be rejected.</li>
-<li>Agent IDs are validated against path traversal attacks before any filesystem operations.</li>
-<li>The trust store directory (<code>~/.jacs/trust_store/</code>) should be protected with appropriate file permissions.</li>
-<li>Revoking trust with <code>untrust_agent()</code> removes both the agent document and cached key material.</li>
-</ul>
+<p>The partner can export these public values with <code>share_agent()</code> and <code>share_public_key()</code>. Enrollment checks the document's self-signature against the supplied key and returns the exact <code>agent_id:version</code> lookup ID. Protect the local trust directory and its writes; native storage uses the OS/XDG JACS data location under <code>trusted_agents</code>, not a universal <code>~/.jacs/trust_store</code> path.</p>
+<p>The Rust equivalent is <code>jacs::trust::trust_agent_with_key(&amp;agent_json, Some(&amp;public_key_pem))?</code>. The older <code>trust_agent(agent_json)</code> refreshes an already enrolled identity; it cannot bootstrap an unknown key.</p>
+<h2 id="use-and-revoke-trust"><a class="header" href="#use-and-revoke-trust">Use and revoke trust</a></h2>
+<p>Check the exact identity/version and verify the signed document before applying application authorization. With <code>local</code> in <code>JACS_KEY_RESOLUTION</code> (the default), the shared native resolver for documents, A2A artifacts and attestations uses this enrollment for v2 signatures by the exact enrolled <code>agent_id:version</code>, and refuses a key that conflicts with it. Other signers and versions need a cached local key or opt-in registry or DNS/HTTPS <a href="https://github.com/HumanAssisted/JACS/blob/main/docs/key-discovery.md">key discovery</a>. Trust-store membership alone does not validate arbitrary input or approve an action. Retain independently trusted historical keys when old signatures must remain verifiable; UUID versions are identifiers, not ordered ranges.</p>
+<p><code>untrust_agent()</code> records stable-identity distrust and retains historical documents and keys. It does not erase public history. Subsequent trust decisions must honor that marker; re-enrollment is an explicit administrative decision.</p>
+<p>DNS TXT records publish a public-key fingerprint, not the key; opt-in discovery fetches the key over HTTPS and checks it against that fingerprint. See <a href="dns-trust.html">DNS trust</a>, <a href="../getting-started/verification.html">verification</a>, and <a href="../guides/a2a-discover.html">A2A discovery</a> for the separate resolution and admission steps.</p>
 
                     </main>
 
