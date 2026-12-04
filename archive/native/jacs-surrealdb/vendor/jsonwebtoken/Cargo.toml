@@ -90,6 +90,10 @@ path = "tests/lib.rs"
 name = "backport_ecdsa"
 path = "tests/backport_ecdsa.rs"
 
+[[test]]
+name = "backport_hmac"
+path = "tests/backport_hmac.rs"
+
 [[bench]]
 name = "jwt"
 path = "benches/jwt.rs"
@@ -113,8 +117,7 @@ features = ["pkcs8"]
 optional = true
 
 [dependencies.hmac]
-version = "0.12.1"
-features = ["reset"]
+version = "0.13.0"
 optional = true
 
 [dependencies.p256]
@@ -139,6 +142,9 @@ default-features = false
 
 [dependencies.rsa]
 version = "0.9.6"
+# The external JWT RSA compatibility backend still uses digest 0.10. Take its
+# matching SHA-2 implementation from rsa rather than mixing digest generations.
+features = ["sha2"]
 optional = true
 
 [dependencies.serde]
@@ -149,7 +155,7 @@ features = ["derive"]
 version = "1.0"
 
 [dependencies.sha2]
-version = "0.10.7"
+version = "0.11.1"
 features = ["oid"]
 optional = true
 
@@ -178,7 +184,7 @@ features = ["std"]
 default-features = false
 
 [dev-dependencies.rand_core]
-version = "0.6.4"
+version = "0.10.1"
 
 [dev-dependencies.wasm-bindgen-test]
 version = "0.3.1"

@@ -422,17 +422,17 @@
  
  [[package]]
  name = "digest"
-@@ -346,10 +423,22 @@
+@@ -346,10 +423,21 @@
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "9ed9a281f7bc9b7576e61468ba615a66a5c8cfdff42420a70aa82701a3b1e292"
  dependencies = [
 - "block-buffer",
 - "const-oid",
 - "crypto-common",
+- "subtle",
 + "block-buffer 0.10.4",
 + "const-oid 0.9.6",
 + "crypto-common 0.1.7",
-  "subtle",
 +]
 +
 +[[package]]
@@ -448,7 +448,7 @@
  ]
  
  [[package]]
-@@ -360,65 +449,66 @@
+@@ -360,65 +448,66 @@
  
  [[package]]
  name = "ecdsa"
@@ -547,7 +547,7 @@
   "sec1",
   "subtle",
   "zeroize",
-@@ -426,25 +516,25 @@
+@@ -426,25 +515,25 @@
  
  [[package]]
  name = "ff"
@@ -584,7 +584,7 @@
  
  [[package]]
  name = "fs_extra"
-@@ -453,14 +543,37 @@
+@@ -453,14 +542,37 @@
  checksum = "42703706b716c37f96a77aea830392ad231f44c9e9a67872fa5548707e11b11c"
  
  [[package]]
@@ -626,7 +626,7 @@
  ]
  
  [[package]]
-@@ -470,30 +583,34 @@
+@@ -470,30 +582,34 @@
  checksum = "ff2abc00be7fca6ebc474524697ae276ad847ad0a6b3faa4bcb027e9a4614ad0"
  dependencies = [
   "cfg-if",
@@ -669,7 +669,7 @@
   "subtle",
  ]
  
-@@ -509,21 +626,32 @@
+@@ -509,21 +625,23 @@
  ]
  
  [[package]]
@@ -683,16 +683,11 @@
 -
 -[[package]]
  name = "hmac"
- version = "0.12.1"
- source = "registry+https://github.com/rust-lang/crates.io-index"
- checksum = "6c49c37c09c17a53d937dfbb742eb3a961d65a994e6bcdcf37e7399d0cc8ab5e"
- dependencies = [
+-version = "0.12.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "6c49c37c09c17a53d937dfbb742eb3a961d65a994e6bcdcf37e7399d0cc8ab5e"
+-dependencies = [
 - "digest",
-+ "digest 0.10.7",
-+]
-+
-+[[package]]
-+name = "hmac"
 +version = "0.13.0"
 +source = "registry+https://github.com/rust-lang/crates.io-index"
 +checksum = "6303bc9732ae41b04cb554b844a762b4115a61bfaa81e3e83050991eeb56863f"
@@ -712,7 +707,7 @@
  ]
  
  [[package]]
-@@ -537,27 +665,28 @@
+@@ -537,27 +655,28 @@
  
  [[package]]
  name = "itoa"
@@ -754,7 +749,7 @@
   "wasm-bindgen",
  ]
  
-@@ -566,22 +695,24 @@
+@@ -566,22 +685,24 @@
  version = "10.4.0"
  dependencies = [
   "aws-lc-rs",
@@ -764,27 +759,26 @@
 + "crypto-bigint",
   "ed25519-dalek",
   "getrandom 0.2.17",
-- "hmac",
 + "getrandom 0.4.3",
-+ "hmac 0.12.1",
+  "hmac",
   "js-sys",
   "p256",
   "p384",
   "pem",
   "rand",
 - "rand_core",
-+ "rand_core 0.6.4",
++ "rand_core 0.10.1",
   "rsa",
   "serde",
   "serde_json",
 - "sha2",
 - "signature",
-+ "sha2 0.10.9",
++ "sha2 0.11.1",
 + "signature 2.2.0",
   "simple_asn1",
   "time",
   "wasm-bindgen-test",
-@@ -590,30 +721,30 @@
+@@ -590,30 +711,30 @@
  
  [[package]]
  name = "lazy_static"
@@ -827,7 +821,7 @@
  
  [[package]]
  name = "minicov"
-@@ -636,9 +767,9 @@
+@@ -636,9 +757,9 @@
  
  [[package]]
  name = "num-bigint"
@@ -840,7 +834,7 @@
  dependencies = [
   "num-integer",
   "num-traits",
-@@ -662,26 +793,25 @@
+@@ -662,26 +783,25 @@
  
  [[package]]
  name = "num-conv"
@@ -881,7 +875,7 @@
   "num-integer",
   "num-traits",
  ]
-@@ -698,9 +828,9 @@
+@@ -698,9 +818,9 @@
  
  [[package]]
  name = "once_cell"
@@ -894,7 +888,7 @@
  
  [[package]]
  name = "oorandom"
-@@ -710,26 +840,29 @@
+@@ -710,26 +830,29 @@
  
  [[package]]
  name = "p256"
@@ -932,7 +926,7 @@
  ]
  
  [[package]]
-@@ -744,11 +877,11 @@
+@@ -744,11 +867,11 @@
  
  [[package]]
  name = "pem"
@@ -949,7 +943,7 @@
   "serde_core",
  ]
  
-@@ -762,14 +895,29 @@
+@@ -762,14 +885,29 @@
  ]
  
  [[package]]
@@ -982,7 +976,7 @@
  ]
  
  [[package]]
-@@ -778,9 +926,25 @@
+@@ -778,9 +916,25 @@
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "f950b2377845cebe5cf8b5165cb3cc1a5e0fa5cfa3e1f7f55707d8fd82e0a7b7"
  dependencies = [
@@ -1011,7 +1005,7 @@
  
  [[package]]
  name = "plotters"
-@@ -812,9 +976,9 @@
+@@ -812,9 +966,9 @@
  
  [[package]]
  name = "powerfmt"
@@ -1024,7 +1018,7 @@
  
  [[package]]
  name = "ppv-lite86"
-@@ -826,47 +990,65 @@
+@@ -826,47 +980,65 @@
  ]
  
  [[package]]
@@ -1106,7 +1100,7 @@
  ]
  
  [[package]]
-@@ -876,7 +1058,7 @@
+@@ -876,7 +1048,7 @@
  checksum = "e6c10a63a0fa32252be49d21e7709d4d4baf8d231c2dbce1eaa8141b9b127d88"
  dependencies = [
   "ppv-lite86",
@@ -1115,7 +1109,7 @@
  ]
  
  [[package]]
-@@ -889,10 +1071,16 @@
+@@ -889,10 +1061,16 @@
  ]
  
  [[package]]
@@ -1135,7 +1129,7 @@
  dependencies = [
   "either",
   "rayon-core",
-@@ -910,9 +1098,9 @@
+@@ -910,9 +1088,9 @@
  
  [[package]]
  name = "regex"
@@ -1148,7 +1142,7 @@
  dependencies = [
   "aho-corasick",
   "memchr",
-@@ -922,9 +1110,9 @@
+@@ -922,9 +1100,9 @@
  
  [[package]]
  name = "regex-automata"
@@ -1161,7 +1155,7 @@
  dependencies = [
   "aho-corasick",
   "memchr",
-@@ -933,18 +1121,18 @@
+@@ -933,18 +1111,18 @@
  
  [[package]]
  name = "regex-syntax"
@@ -1178,18 +1172,17 @@
 -source = "registry+https://github.com/rust-lang/crates.io-index"
 -checksum = "f8dd2a808d456c4a54e300a23e9f5a67e122c3024119acbfd73e3bf664491cb2"
 -dependencies = [
-- "hmac",
-- "subtle",
 +version = "0.6.0"
 +source = "registry+https://github.com/rust-lang/crates.io-index"
 +checksum = "b4a459cddafb3fe76b31fd8f1108007566c40301feb64dc7b54656eb7388172b"
 +dependencies = [
 + "crypto-bigint",
-+ "hmac 0.13.0",
+  "hmac",
+- "subtle",
  ]
  
  [[package]]
-@@ -953,16 +1141,16 @@
+@@ -953,16 +1131,17 @@
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "b8573f03f5883dcaebdfcf4725caa1ecb9c15b2ef50c43a07b816e06799bb12d"
  dependencies = [
@@ -1207,12 +1200,13 @@
 - "spki",
 + "pkcs8 0.10.2",
 + "rand_core 0.6.4",
++ "sha2 0.10.9",
 + "signature 2.2.0",
 + "spki 0.7.3",
   "subtle",
   "zeroize",
  ]
-@@ -978,9 +1166,9 @@
+@@ -978,9 +1157,9 @@
  
  [[package]]
  name = "rustversion"
@@ -1225,7 +1219,7 @@
  
  [[package]]
  name = "same-file"
-@@ -993,29 +1181,29 @@
+@@ -993,29 +1172,29 @@
  
  [[package]]
  name = "sec1"
@@ -1267,7 +1261,7 @@
  dependencies = [
   "serde_core",
   "serde_derive",
-@@ -1023,29 +1211,29 @@
+@@ -1023,29 +1202,29 @@
  
  [[package]]
  name = "serde_core"
@@ -1307,7 +1301,7 @@
  dependencies = [
   "itoa",
   "memchr",
-@@ -1055,21 +1243,42 @@
+@@ -1055,21 +1234,42 @@
  ]
  
  [[package]]
@@ -1355,7 +1349,7 @@
  
  [[package]]
  name = "signature"
-@@ -1077,15 +1286,25 @@
+@@ -1077,15 +1277,25 @@
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "77549399552de45a898a580c1b41d445bf730df867cc44e6c0233bbc4b8329de"
  dependencies = [
@@ -1386,7 +1380,7 @@
  dependencies = [
   "num-bigint",
   "num-traits",
-@@ -1094,16 +1313,22 @@
+@@ -1094,16 +1304,22 @@
  ]
  
  [[package]]
@@ -1415,7 +1409,7 @@
  
  [[package]]
  name = "spki"
-@@ -1112,7 +1337,17 @@
+@@ -1112,7 +1328,17 @@
  checksum = "d91ed6c858b01f942cd56b37a94b3e0a1798290327d1236e4d9cf4eaca44d29d"
  dependencies = [
   "base64ct",
@@ -1434,7 +1428,7 @@
  ]
  
  [[package]]
-@@ -1123,9 +1358,9 @@
+@@ -1123,9 +1349,9 @@
  
  [[package]]
  name = "syn"
@@ -1447,7 +1441,7 @@
  dependencies = [
   "proc-macro2",
   "quote",
-@@ -1133,52 +1368,62 @@
+@@ -1133,52 +1359,62 @@
  ]
  
  [[package]]
@@ -1535,7 +1529,7 @@
  dependencies = [
   "num-conv",
   "time-core",
-@@ -1195,16 +1440,25 @@
+@@ -1195,16 +1431,25 @@
  ]
  
  [[package]]
@@ -1567,7 +1561,7 @@
  
  [[package]]
  name = "untrusted"
-@@ -1235,19 +1489,10 @@
+@@ -1235,19 +1480,10 @@
  checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
  
  [[package]]
@@ -1590,7 +1584,7 @@
  dependencies = [
   "cfg-if",
   "once_cell",
-@@ -1258,22 +1503,20 @@
+@@ -1258,22 +1494,20 @@
  
  [[package]]
  name = "wasm-bindgen-futures"
@@ -1621,7 +1615,7 @@
  dependencies = [
   "quote",
   "wasm-bindgen-macro-support",
-@@ -1281,31 +1524,31 @@
+@@ -1281,31 +1515,31 @@
  
  [[package]]
  name = "wasm-bindgen-macro-support"
@@ -1663,7 +1657,7 @@
  dependencies = [
   "async-trait",
   "cast",
-@@ -1320,24 +1563,31 @@
+@@ -1320,24 +1554,31 @@
   "wasm-bindgen",
   "wasm-bindgen-futures",
   "wasm-bindgen-test-macro",
@@ -1703,7 +1697,7 @@
  dependencies = [
   "js-sys",
   "wasm-bindgen",
-@@ -1390,53 +1640,59 @@
+@@ -1390,53 +1631,59 @@
  ]
  
  [[package]]
@@ -1807,7 +1801,7 @@
      "ed25519-dalek",
      "hmac",
      "p256",
-@@ -80,6 +86,10 @@
+@@ -80,6 +86,14 @@
  name = "lib"
  path = "tests/lib.rs"
  
@@ -1815,10 +1809,14 @@
 +name = "backport_ecdsa"
 +path = "tests/backport_ecdsa.rs"
 +
++[[test]]
++name = "backport_hmac"
++path = "tests/backport_hmac.rs"
++
  [[bench]]
  name = "jwt"
  path = "benches/jwt.rs"
-@@ -92,27 +102,33 @@
+@@ -92,27 +106,32 @@
  [dependencies.base64]
  version = "0.22"
  
@@ -1834,8 +1832,8 @@
  optional = true
  
  [dependencies.hmac]
- version = "0.12.1"
-+features = ["reset"]
+-version = "0.12.1"
++version = "0.13.0"
  optional = true
  
  [dependencies.p256]
@@ -1856,7 +1854,26 @@
  optional = true
  
  [dependencies.rand]
-@@ -150,7 +166,7 @@
+@@ -123,6 +142,9 @@
+ 
+ [dependencies.rsa]
+ version = "0.9.6"
++# The external JWT RSA compatibility backend still uses digest 0.10. Take its
++# matching SHA-2 implementation from rsa rather than mixing digest generations.
++features = ["sha2"]
+ optional = true
+ 
+ [dependencies.serde]
+@@ -133,7 +155,7 @@
+ version = "1.0"
+ 
+ [dependencies.sha2]
+-version = "0.10.7"
++version = "0.11.1"
+ features = ["oid"]
+ optional = true
+ 
+@@ -150,7 +172,7 @@
  features = ["derive"]
  
  [dev-dependencies.ed25519-dalek]
@@ -1865,7 +1882,16 @@
  features = [
      "pkcs8",
      "rand_core",
-@@ -183,6 +199,13 @@
+@@ -162,7 +184,7 @@
+ default-features = false
+ 
+ [dev-dependencies.rand_core]
+-version = "0.6.4"
++version = "0.10.1"
+ 
+ [dev-dependencies.wasm-bindgen-test]
+ version = "0.3.1"
+@@ -183,6 +205,13 @@
  
  [target.'cfg(target_arch = "wasm32")'.dependencies.getrandom]
  version = "0.2"
@@ -1976,6 +2002,41 @@
          Ok(())
      }
  }
+--- a/src/crypto/rust_crypto/hmac.rs
++++ b/src/crypto/rust_crypto/hmac.rs
+@@ -1,7 +1,7 @@
+ //! Implementations of the [`JwtSigner`] and [`JwtVerifier`] traits for the
+ //! HMAC family of algorithms using `RustCrypto`'s [`hmac`].
+ 
+-use hmac::{Hmac, Mac};
++use hmac::{HmacReset, KeyInit, Mac};
+ use sha2::{Sha256, Sha384, Sha512};
+ use signature::{Signer, Verifier};
+ 
+@@ -9,9 +9,9 @@
+ use crate::errors::Result;
+ use crate::{Algorithm, DecodingKey, EncodingKey};
+ 
+-type HmacSha256 = Hmac<Sha256>;
+-type HmacSha384 = Hmac<Sha384>;
+-type HmacSha512 = Hmac<Sha512>;
++type HmacSha256 = HmacReset<Sha256>;
++type HmacSha384 = HmacReset<Sha384>;
++type HmacSha512 = HmacReset<Sha512>;
+ 
+ /// Macro to define an HMAC signer for a specific algorithm
+ macro_rules! define_hmac_signer {
+@@ -69,7 +69,9 @@
+                 verifier.reset();
+                 verifier.update(msg);
+ 
+-                verifier.verify_slice(signature).map_err(signature::Error::from_source)
++                verifier
++                    .verify_slice(signature)
++                    .map_err(signature::Error::from_source)
+             }
+         }
+ 
 --- a/src/crypto/rust_crypto/mod.rs
 +++ b/src/crypto/rust_crypto/mod.rs
 @@ -31,7 +31,7 @@
@@ -1996,6 +2057,34 @@
              match encoded.coordinates() {
                  p384::elliptic_curve::sec1::Coordinates::Uncompressed { x, y } => {
                      Ok((EllipticCurve::P384, x.to_vec(), y.to_vec()))
+--- a/src/crypto/rust_crypto/rsa.rs
++++ b/src/crypto/rust_crypto/rsa.rs
+@@ -1,22 +1,21 @@
+ //! Implementations of the [`JwtSigner`] and [`JwtVerifier`] traits for the
+ //! RSA family of algorithms using RustCrypto.
+ 
+-use hmac::digest::FixedOutputReset;
+ use rsa::{
+-    BigUint, Pkcs1v15Sign, Pss, RsaPublicKey,
+     pkcs1::{DecodeRsaPrivateKey, DecodeRsaPublicKey},
+     pkcs1v15::SigningKey,
+     pkcs8::AssociatedOid,
+     pss::BlindedSigningKey,
++    sha2::{digest::FixedOutputReset, Digest, Sha256, Sha384, Sha512},
+     traits::SignatureScheme,
++    BigUint, Pkcs1v15Sign, Pss, RsaPublicKey,
+ };
+-use sha2::{Digest, Sha256, Sha384, Sha512};
+ use signature::{RandomizedSigner, SignatureEncoding, Signer, Verifier};
+ 
+ use crate::algorithms::AlgorithmFamily;
+ use crate::crypto::{JwtSigner, JwtVerifier};
+ use crate::decoding::DecodingKeyKind;
+-use crate::errors::{ErrorKind, Result, new_error};
++use crate::errors::{new_error, ErrorKind, Result};
+ use crate::{Algorithm, DecodingKey, EncodingKey};
+ 
+ fn try_sign_rsa<H>(
 --- /dev/null
 +++ b/tests/backport_ecdsa.rs
 @@ -0,0 +1,134 @@
@@ -2132,4 +2221,68 @@
 +            "y": URL_SAFE_NO_PAD.encode(hex("b2f393dfd51470f2513920f516a60bb9e774ad78a8a088a2d43de3696ea9986549161a1dcc2df5732e6c7ce628b6bcc5")),
 +        })
 +    );
++}
+--- /dev/null
++++ b/tests/backport_hmac.rs
+@@ -0,0 +1,61 @@
++//! RFC 4231 section 4.2 vectors for the SHA-2 / HMAC dependency upgrade.
++//! https://www.rfc-editor.org/rfc/rfc4231.html#section-4.2
++
++#![cfg(any(feature = "rust_crypto", feature = "aws_lc_rs"))]
++
++use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, crypto::CryptoProvider};
++
++fn check_vectors(provider: &CryptoProvider) {
++    for (algorithm, expected) in [
++        (
++            Algorithm::HS256,
++            "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7",
++        ),
++        (
++            Algorithm::HS384,
++            "afd03944d84895626b0825f4ab46907f15f9dadbe4101ec682aa034c7cebc59cfaea9ea9076ede7f4af152e8b2fa9cb6",
++        ),
++        (
++            Algorithm::HS512,
++            "87aa7cdea5ef619d4ff0b4241a1d6cb02379f4e2ce4ec2787ad0b30545e17cdedaa833b7d6b8a702038b274eaea3f4e4be9d914eeb61f1702e696c203a126854",
++        ),
++    ] {
++        let expected: Vec<u8> = expected
++            .as_bytes()
++            .chunks_exact(2)
++            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
++            .collect();
++        let key = [0x0b; 20];
++        let signer =
++            (provider.signer_factory)(&algorithm, &EncodingKey::from_secret(&key)).unwrap();
++        let verifier =
++            (provider.verifier_factory)(&algorithm, &DecodingKey::from_secret(&key)).unwrap();
++        // Reusing a provider must not retain message state, including after errors.
++        for _ in 0..2 {
++            assert_eq!(signer.try_sign(b"Hi There").unwrap(), expected);
++            verifier.verify(b"Hi There", &expected).unwrap();
++            assert!(verifier.verify(b"tampered", &expected).is_err());
++            let mut corrupted = expected.clone();
++            corrupted[0] ^= 1;
++            assert!(verifier.verify(b"Hi There", &corrupted).is_err());
++            assert!(
++                verifier
++                    .verify(b"Hi There", &expected[..expected.len() - 1].to_vec())
++                    .is_err()
++            );
++            assert_ne!(signer.try_sign(b"another message").unwrap(), expected);
++        }
++    }
++}
++
++#[cfg(feature = "rust_crypto")]
++#[test]
++fn rust_crypto_sha2_vectors_and_reused_providers() {
++    check_vectors(&jsonwebtoken::crypto::rust_crypto::DEFAULT_PROVIDER);
++}
++
++#[cfg(feature = "aws_lc_rs")]
++#[test]
++fn aws_lc_sha2_vectors_and_reused_providers() {
++    check_vectors(&jsonwebtoken::crypto::aws_lc::DEFAULT_PROVIDER);
 +}

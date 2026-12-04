@@ -83,15 +83,22 @@ exception is RSA's RUSTSEC-2023-0071, governed by the repository security policy
 native SurrealDB uses AWS-LC, and upstream vendor RSA tests use public synthetic
 fixtures. No new advisory ID is suppressed.
 
+The JWT backport also uses SHA-2 0.11 with HMAC 0.13 (`HmacReset`) for HMAC
+and JWK thumbprints. Its external JWT RSA compatibility code takes SHA-2 0.10
+from the RSA crate's own re-export, keeping that backend's digest traits aligned.
+The independent test lock includes the updated rand_core 0.10 development
+dependency. RFC 4231 HS256/HS384/HS512 vectors exercise both crypto providers,
+repeated signing and verification, and rejection of altered or truncated MACs.
+
 ## Verification
 
 From the repository root, the focused checks retained in CI are:
 
 ```sh
-cargo test --locked --manifest-path archive/native/jacs-surrealdb/vendor/jsonwebtoken/Cargo.toml --no-default-features --features rust_crypto,use_pem --test lib ecdsa::
-cargo test --locked --manifest-path archive/native/jacs-surrealdb/vendor/jsonwebtoken/Cargo.toml --no-default-features --features aws_lc_rs,use_pem --test lib ecdsa::
-cargo test --locked --manifest-path archive/native/jacs-surrealdb/vendor/jsonwebtoken/Cargo.toml --no-default-features --features rust_crypto,use_pem --test backport_ecdsa
-cargo test --locked --manifest-path archive/native/jacs-surrealdb/vendor/jsonwebtoken/Cargo.toml --no-default-features --features aws_lc_rs,use_pem --test backport_ecdsa
+cargo test --locked --manifest-path archive/native/jacs-surrealdb/vendor/jsonwebtoken/Cargo.toml --no-default-features --features rust_crypto,use_pem --test lib
+cargo test --locked --manifest-path archive/native/jacs-surrealdb/vendor/jsonwebtoken/Cargo.toml --no-default-features --features aws_lc_rs,use_pem --test lib
+cargo test --locked --manifest-path archive/native/jacs-surrealdb/vendor/jsonwebtoken/Cargo.toml --no-default-features --features rust_crypto,use_pem --test backport_ecdsa --test backport_hmac
+cargo test --locked --manifest-path archive/native/jacs-surrealdb/vendor/jsonwebtoken/Cargo.toml --no-default-features --features aws_lc_rs,use_pem --test backport_ecdsa --test backport_hmac
 cargo check --locked --manifest-path archive/native/jacs-surrealdb/vendor/jsonwebtoken/Cargo.toml --target wasm32-unknown-unknown --no-default-features --features rust_crypto --lib
 cargo test --locked --manifest-path archive/native/jacs-surrealdb/vendor/object_store/Cargo.toml --all-features --lib deserde_
 cargo test --locked --manifest-path archive/native/jacs-surrealdb/vendor/object_store/Cargo.toml --all-features --lib to_xml

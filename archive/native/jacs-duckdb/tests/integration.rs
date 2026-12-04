@@ -193,6 +193,48 @@ fn file_based_persistence() {
         assert_eq!(doc.id, "persist-1");
         assert_eq!(doc.value["data"], "test content");
     }
+
+    assert_legacy_storage_format(&db_path);
+}
+
+fn assert_legacy_storage_format(path: &std::path::Path) {
+    let conn = duckdb::Connection::open(path).unwrap();
+    let storage_version: String = conn
+        .query_row(
+            "SELECT tags['storage_version'] FROM duckdb_databases() WHERE database_name = current_database()",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(storage_version, "v1.0.0+");
+}
+
+#[test]
+fn reads_and_appends_to_duckdb_1_5_6_without_upgrading_the_file_format() {
+    let tmpdir = tempfile::tempdir().unwrap();
+    let path = tmpdir.path().join("legacy.duckdb");
+    std::fs::write(&path, include_bytes!("fixtures/duckdb-1.5.6.duckdb")).unwrap();
+    {
+        let storage = DuckDbStorage::new(path.to_str().unwrap()).unwrap();
+        storage.run_migrations().unwrap();
+        let legacy = storage.get_document("duckdb-1.5.6:v1").unwrap();
+        assert_eq!(legacy.value["data"], "pre-upgrade fixture");
+        storage
+            .store_document(&make_doc("duckdb-1.5.6", "v2", "config", None))
+            .unwrap();
+    }
+    {
+        let storage = DuckDbStorage::new(path.to_str().unwrap()).unwrap();
+        assert_eq!(
+            storage.get_document("duckdb-1.5.6:v1").unwrap().value["data"],
+            "pre-upgrade fixture"
+        );
+        assert_eq!(
+            storage.get_latest_document("duckdb-1.5.6").unwrap().version,
+            "v2"
+        );
+    }
+    assert_legacy_storage_format(&path);
 }
 
 // =============================================================================

@@ -104,7 +104,7 @@ jobs:
         run: python3 scripts/rust_release.py package
 
       - name: Generate pre-publish Rust candidate SPDX SBOM
-        uses: anchore/sbom-action@3ad7283483fc7af8ff2b4ea19663c2d5ca935e26 # v0.24.2
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           path: target/crate-release/extracted
           format: spdx-json
@@ -324,7 +324,7 @@ jobs:
           cp target/crate-release/candidate.json packaged-crates/source.json
 
       - name: Generate packaged Rust-crate SPDX SBOM
-        uses: anchore/sbom-action@3ad7283483fc7af8ff2b4ea19663c2d5ca935e26 # v0.24.2
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           path: packaged-crates/extracted
           format: spdx-json
@@ -381,7 +381,7 @@ jobs:
             release-evidence/pre-publish-rust-candidates.spdx.json
 
       - name: Publish durable Rust release evidence
-        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           tag_name: ${{ github.ref_name }}
           name: JACS Rust crates v${{ needs.verify-version.outputs.version }}

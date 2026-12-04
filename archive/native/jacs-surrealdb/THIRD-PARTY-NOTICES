@@ -53,10 +53,9 @@ Distinct Cargo license files: 3
 
 -------------------------------------------------------------------------------
 License expression: (Apache-2.0 OR MIT) AND BSD-3-Clause
-Used by 2 package(s):
+Used by 1 package(s):
 
-  - encoding_rs 0.8.35 (https://github.com/hsivonen/encoding_rs)
-  - encoding_rs 0.8.41 (https://github.com/hsivonen/encoding_rs)
+  - encoding_rs 0.8.44 (https://github.com/hsivonen/encoding_rs)
 
 -------------------------------------------------------------------------------
 License expression: (MIT OR Apache-2.0) AND Apache-2.0
@@ -88,16 +87,17 @@ License expression: Apache-2.0
 Used by 55 package(s):
 
   - approx 0.5.1 (https://github.com/brendanzab/approx)
-  - arrow 58.4.0 (https://github.com/apache/arrow-rs)
-  - arrow-arith 58.4.0 (https://github.com/apache/arrow-rs)
-  - arrow-buffer 58.4.0 (https://github.com/apache/arrow-rs)
-  - arrow-cast 58.4.0 (https://github.com/apache/arrow-rs)
-  - arrow-data 58.4.0 (https://github.com/apache/arrow-rs)
-  - arrow-ord 58.4.0 (https://github.com/apache/arrow-rs)
-  - arrow-row 58.4.0 (https://github.com/apache/arrow-rs)
-  - arrow-schema 58.4.0 (https://github.com/apache/arrow-rs)
-  - arrow-select 58.4.0 (https://github.com/apache/arrow-rs)
-  - arrow-string 58.4.0 (https://github.com/apache/arrow-rs)
+  - arrow 60.2.0 (https://github.com/apache/arrow-rs)
+  - arrow-arith 60.2.0 (https://github.com/apache/arrow-rs)
+  - arrow-buffer 60.2.0 (https://github.com/apache/arrow-rs)
+  - arrow-cast 60.2.0 (https://github.com/apache/arrow-rs)
+  - arrow-cmp 60.2.0 (https://github.com/apache/arrow-rs)
+  - arrow-data 60.2.0 (https://github.com/apache/arrow-rs)
+  - arrow-ord 60.2.0 (https://github.com/apache/arrow-rs)
+  - arrow-row 60.2.0 (https://github.com/apache/arrow-rs)
+  - arrow-schema 60.2.0 (https://github.com/apache/arrow-rs)
+  - arrow-select 60.2.0 (https://github.com/apache/arrow-rs)
+  - arrow-string 60.2.0 (https://github.com/apache/arrow-rs)
   - artmap 0.6.0 (https://github.com/surrealdb/artmap)
   - bollard 0.20.2 (https://github.com/fussybeaver/bollard)
   - bollard-buildkit-proto 0.7.0 (https://github.com/fussybeaver/bollard)
@@ -128,8 +128,8 @@ Used by 55 package(s):
   - prost-types 0.14.4 (https://github.com/tokio-rs/prost)
   - revision 0.30.0 (https://github.com/surrealdb/revision)
   - revision-derive 0.30.0 (https://github.com/surrealdb/revision)
-  - rmcp 3.9.0 (https://github.com/modelcontextprotocol/rust-sdk/)
-  - rmcp-macros 3.9.0 (https://github.com/modelcontextprotocol/rust-sdk/)
+  - rmcp 3.12.0 (https://github.com/modelcontextprotocol/rust-sdk/)
+  - rmcp-macros 3.12.0 (https://github.com/modelcontextprotocol/rust-sdk/)
   - rpassword 7.5.4 (https://github.com/conradkleinespel/rpassword)
   - rtoolbox 0.0.5 (https://github.com/conradkleinespel/rtoolbox)
   - rtoolbox 0.0.6 (https://github.com/conradkleinespel/rtoolbox)
@@ -141,7 +141,6 @@ Used by 55 package(s):
   - sync_wrapper 1.0.2 (https://github.com/Actyx/sync_wrapper)
   - trice 0.4.0 (https://github.com/surrealdb/trice)
   - unicode-general-category 1.1.0 (https://github.com/yeslogic/unicode-general-category)
-  - zopfli 0.8.3 (https://github.com/zopfli-rs/zopfli)
 
 -------------------------------------------------------------------------------
 License expression: Apache-2.0 / MIT
@@ -159,7 +158,7 @@ Used by 1 package(s):
 License expression: Apache-2.0 AND MIT
 Used by 1 package(s):
 
-  - arrow-array 58.4.0 (https://github.com/apache/arrow-rs)
+  - arrow-array 60.2.0 (https://github.com/apache/arrow-rs)
 
 -------------------------------------------------------------------------------
 License expression: Apache-2.0 OR BSL-1.0
@@ -275,7 +274,7 @@ Used by 90 package(s):
   - uuid 1.29.3 (https://github.com/uuid-rs/uuid)
   - wnaf 0.14.1 (https://github.com/RustCrypto/elliptic-curves)
   - x509-cert 0.3.1 (https://github.com/RustCrypto/formats)
-  - zeroize 1.9.1 (https://github.com/RustCrypto/utils)
+  - zeroize 1.9.2 (https://github.com/RustCrypto/utils)
   - zeroize_derive 1.5.0 (https://github.com/RustCrypto/utils)
 
 -------------------------------------------------------------------------------
@@ -286,11 +285,9 @@ Used by 1 package(s):
 
 -------------------------------------------------------------------------------
 License expression: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
-Used by 7 package(s):
+Used by 5 package(s):
 
   - linux-raw-sys 0.12.1 (https://github.com/sunfishcode/linux-raw-sys)
-  - linux-raw-sys 0.4.15 (https://github.com/sunfishcode/linux-raw-sys)
-  - rustix 0.38.44 (https://github.com/bytecodealliance/rustix)
   - rustix 1.1.6 (https://github.com/bytecodealliance/rustix)
   - wasi 0.11.1+wasi-snapshot-preview1 (https://github.com/bytecodealliance/wasi)
   - wasip2 1.0.4+wasi-0.2.12 (https://github.com/bytecodealliance/wasi-rs)
@@ -392,12 +389,13 @@ Used by 2 package(s):
 
 -------------------------------------------------------------------------------
 License expression: MIT
-Used by 202 package(s):
+Used by 200 package(s):
 
   - alloca 0.4.0 (https://github.com/playXE/alloca-rs)
   - async-stream 0.3.6 (https://github.com/tokio-rs/async-stream)
   - async-stream-impl 0.3.6 (https://github.com/tokio-rs/async-stream)
   - atoi 2.0.0 (https://github.com/pacman82/atoi-rs)
+  - atoi 3.1.1 (https://github.com/pacman82/atoi-rs)
   - axum 0.8.9 (https://github.com/tokio-rs/axum)
   - axum-core 0.5.6 (https://github.com/tokio-rs/axum)
   - bcrypt 0.18.0 (https://github.com/Keats/rust-bcrypt)
@@ -412,10 +410,8 @@ Used by 202 package(s):
   - cfg_aliases 0.2.2 (https://github.com/katharostech/cfg_aliases)
   - combine 4.6.7 (https://github.com/Marwes/combine)
   - combine 4.6.8 (https://github.com/Marwes/combine)
-  - comfy-table 7.1.4 (https://github.com/nukesor/comfy-table)
+  - comfy-table 8.0.1 (https://github.com/nukesor/comfy-table)
   - convert_case 0.12.0 (https://github.com/rutrum/convert-case)
-  - crossterm 0.28.1 (https://github.com/crossterm-rs/crossterm)
-  - crossterm_winapi 0.9.1 (https://github.com/crossterm-rs/crossterm-winapi)
   - crunchy 0.2.4 (https://github.com/eira-fransham/crunchy)
   - darling 0.20.11 (https://github.com/TedDriggs/darling)
   - darling 0.24.1 (https://github.com/TedDriggs/darling)
@@ -432,7 +428,7 @@ Used by 202 package(s):
   - diskann-wide 0.61.0 (https://github.com/microsoft/DiskANN)
   - dmp 0.2.3 (https://github.com/surrealdb/dmp)
   - dotenvy 0.15.7 (https://github.com/allan2/dotenvy)
-  - duckdb 1.10506.1 (https://github.com/duckdb/duckdb-rs)
+  - duckdb 1.20001.0 (https://github.com/duckdb/duckdb-rs)
   - egg 0.11.0 (https://github.com/egraphs-good/egg)
   - email_address 0.2.9 (https://github.com/johnstonskj/rust-email_address.git)
   - fancy-regex 0.20.2 (https://github.com/fancy-regex/fancy-regex)
@@ -471,7 +467,7 @@ Used by 202 package(s):
   - jsonwebtoken 10.4.0 (https://github.com/Keats/jsonwebtoken)
   - kqueue 1.2.1 (https://gitlab.com/rust-kqueue/rust-kqueue)
   - kqueue-sys 1.1.2 (https://gitlab.com/rust-kqueue/rust-kqueue-sys)
-  - libduckdb-sys 1.10506.1 (https://github.com/duckdb/duckdb-rs)
+  - libduckdb-sys 1.20001.0 (https://github.com/duckdb/duckdb-rs)
   - libm 0.2.16 (https://github.com/rust-lang/compiler-builtins)
   - libredox 0.1.18 (https://gitlab.redox-os.org/redox-os/libredox.git)
   - libredox 0.1.23 (https://gitlab.redox-os.org/redox-os/libredox.git)
@@ -594,7 +590,6 @@ Used by 202 package(s):
   - want 0.3.2 (https://github.com/seanmonstar/want)
   - wasmtimer 0.4.3 (https://github.com/whizsid/wasmtimer-rs)
   - winnow 1.0.4 (https://github.com/winnow-rs/winnow)
-  - zip 9.1.2 (https://github.com/zip-rs/zip2)
   - zmij 1.0.23 (https://github.com/dtolnay/zmij)
 
 -------------------------------------------------------------------------------
@@ -605,7 +600,7 @@ Used by 1 package(s):
 
 -------------------------------------------------------------------------------
 License expression: MIT OR Apache-2.0
-Used by 475 package(s):
+Used by 479 package(s):
 
   - aead 0.6.1 (https://github.com/RustCrypto/traits)
   - aes 0.9.3 (https://github.com/RustCrypto/block-ciphers)
@@ -720,6 +715,7 @@ Used by 475 package(s):
   - encoding_rs_io 0.1.8 (https://github.com/BurntSushi/encoding_rs_io)
   - env_filter 2.0.0 (https://github.com/rust-cli/env_logger)
   - env_logger 0.11.11 (https://github.com/rust-cli/env_logger)
+  - env_logger 0.11.12 (https://github.com/rust-cli/env_logger)
   - env_logger 0.9.3 (https://github.com/env-logger-rs/env_logger/)
   - errno 0.3.14 (https://github.com/lambda-fairy/rust-errno)
   - etcetera 0.11.0 (https://github.com/lunacookies/etcetera)
@@ -771,8 +767,11 @@ Used by 475 package(s):
   - hermit-abi 0.5.2 (https://github.com/hermit-os/hermit-rs)
   - hex 0.4.3 (https://github.com/KokaKiwi/rust-hex)
   - hickory-net 0.26.3 (https://github.com/hickory-dns/hickory-dns)
+  - hickory-net 0.26.4 (https://github.com/hickory-dns/hickory-dns)
   - hickory-proto 0.26.3 (https://github.com/hickory-dns/hickory-dns)
+  - hickory-proto 0.26.4 (https://github.com/hickory-dns/hickory-dns)
   - hickory-resolver 0.26.3 (https://github.com/hickory-dns/hickory-dns)
+  - hickory-resolver 0.26.4 (https://github.com/hickory-dns/hickory-dns)
   - hkdf 0.12.4 (https://github.com/RustCrypto/KDFs/)
   - hkdf 0.13.0 (https://github.com/RustCrypto/KDFs/)
   - hmac 0.12.1 (https://github.com/RustCrypto/MACs)
@@ -826,8 +825,6 @@ Used by 475 package(s):
   - md-5 0.11.0 (https://github.com/RustCrypto/hashes)
   - memmap2 0.9.11 (https://github.com/RazrFalcon/memmap2-rs)
   - mime 0.3.17 (https://github.com/hyperium/mime)
-  - multiversion 0.9.0 (https://github.com/calebzulawski/multiversion)
-  - multiversion-macros 0.9.0 (https://github.com/calebzulawski/multiversion)
   - ndarray 0.17.2 (https://github.com/rust-ndarray/ndarray)
   - ndk-context 0.1.1 (https://github.com/rust-windowing/android-ndk-rs)
   - normpath 1.5.1 (https://github.com/dylni/normpath)
@@ -835,6 +832,7 @@ Used by 475 package(s):
   - notify-types 2.1.0 (https://github.com/notify-rs/notify.git)
   - num 0.4.3 (https://github.com/rust-num/num)
   - num-bigint 0.4.8 (https://github.com/rust-num/num-bigint)
+  - num-bigint 0.5.1 (https://github.com/rust-num/num-bigint)
   - num-complex 0.4.6 (https://github.com/rust-num/num-complex)
   - num-conv 0.2.2 (https://github.com/jhpratt/num-conv)
   - num-integer 0.1.46 (https://github.com/rust-num/num-integer)
@@ -873,6 +871,7 @@ Used by 475 package(s):
   - predicates 3.1.4 (https://github.com/assert-rs/predicates-rs)
   - predicates-core 1.0.10 (https://github.com/assert-rs/predicates-rs)
   - predicates-tree 1.0.13 (https://github.com/assert-rs/predicates-rs)
+  - prefix-trie 0.10.2 (https://github.com/tiborschneider/prefix-trie)
   - prefix-trie 0.8.4 (https://github.com/tiborschneider/prefix-trie)
   - proc-macro-crate 3.5.0 (https://github.com/bkchr/proc-macro-crate)
   - proc-macro2 1.0.106 (https://github.com/dtolnay/proc-macro2)
@@ -977,6 +976,7 @@ Used by 475 package(s):
   - syn 3.0.10 (https://github.com/dtolnay/syn)
   - syn 3.0.6 (https://github.com/dtolnay/syn)
   - system-configuration 0.7.0 (https://github.com/mullvad/system-configuration-rs)
+  - system-configuration 0.8.0 (https://github.com/mullvad/system-configuration-rs)
   - system-configuration-sys 0.6.0 (https://github.com/mullvad/system-configuration-rs)
   - tar 0.4.46 (https://github.com/composefs/tar-rs)
   - tempfile 3.27.0 (https://github.com/Stebalien/tempfile)
@@ -1000,7 +1000,6 @@ Used by 475 package(s):
   - toml_parser 1.1.2+spec-1.1.0 (https://github.com/toml-rs/toml)
   - topological-sort 0.2.2 (https://github.com/gifnksm/topological-sort-rs)
   - tungstenite 0.29.0 (https://github.com/snapview/tungstenite-rs)
-  - typed-path 0.13.0 (https://github.com/chipsenkbeil/typed-path)
   - typenum 1.20.1 (https://github.com/paholg/typenum)
   - ucd-trie 0.1.7 (https://github.com/BurntSushi/ucd-generate)
   - unarray 0.1.4 (https://github.com/cameron1024/unarray)
@@ -1126,6 +1125,7 @@ Used by 64 package(s):
   - addr 0.15.6 (https://github.com/addr-rs/addr)
   - affinitypool 0.8.0 (https://github.com/surrealdb/affinitypool)
   - android_system_properties 0.1.5 (https://github.com/nical/android_system_properties)
+  - array-const-fn-init 0.1.1 (https://github.com/haraldh/array-const-fn-init)
   - arraydeque 0.5.1 (https://github.com/andylokandy/arraydeque)
   - asn1-rs-impl 0.2.0 (https://github.com/rusticata/asn1-rs.git)
   - bitflags 1.3.2 (https://github.com/bitflags/bitflags)
@@ -1156,7 +1156,6 @@ Used by 64 package(s):
   - ndarray-stats 0.7.0 (https://github.com/rust-ndarray/ndarray-stats)
   - num-bigint-dig 0.8.6 (https://github.com/dignifiedquire/num-bigint)
   - num-cmp 0.1.0 (https://github.com/lifthrasiir/num-cmp)
-  - object_store 0.14.1 (https://github.com/apache/arrow-rs-object-store)
   - object_store 0.14.2 (https://github.com/apache/arrow-rs-object-store)
   - openssl-macros 0.1.1 (registry+https://github.com/rust-lang/crates.io-index)
   - openssl-src 300.6.1+3.6.3 (https://github.com/alexcrichton/openssl-src-rs)
@@ -1253,7 +1252,7 @@ Used by 1 package(s):
 
 -------------------------------------------------------------------------------
 License expression: Unlicense OR MIT
-Used by 15 package(s):
+Used by 16 package(s):
 
   - aho-corasick 1.1.4 (https://github.com/BurntSushi/aho-corasick)
   - aho-corasick 1.1.5 (https://github.com/BurntSushi/aho-corasick)
@@ -1261,11 +1260,12 @@ Used by 15 package(s):
   - byteorder-lite 0.1.0 (https://github.com/image-rs/byteorder-lite)
   - globset 0.4.20 (https://github.com/BurntSushi/ripgrep/tree/master/crates/globset)
   - ignore 0.4.33 (https://github.com/BurntSushi/ripgrep/tree/master/crates/ignore)
-  - jiff 0.2.32 (https://github.com/BurntSushi/jiff)
   - jiff 0.2.35 (https://github.com/BurntSushi/jiff)
+  - jiff 1.0.3 (https://github.com/BurntSushi/jiff)
   - jiff-core 0.1.0 (https://github.com/BurntSushi/jiff)
-  - jiff-static 0.2.32 (https://github.com/BurntSushi/jiff)
+  - jiff-core 1.0.2 (https://github.com/BurntSushi/jiff)
   - jiff-static 0.2.35 (https://github.com/BurntSushi/jiff)
+  - jiff-static 1.0.3 (https://github.com/BurntSushi/jiff)
   - jiff-tzdb 0.1.8 (https://github.com/BurntSushi/jiff)
   - jiff-tzdb-platform 0.1.3 (https://github.com/BurntSushi/jiff)
   - memchr 2.8.3 (https://github.com/BurntSushi/memchr)

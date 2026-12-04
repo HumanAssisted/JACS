@@ -47,7 +47,7 @@ Source graph: locked all-feature active portable workspace; archived native inte
 First-party workspace packages are excluded by exact Cargo package ID.
 License expressions are reproduced exactly from Cargo package metadata.
 
-Third-party packages: 306
+Third-party packages: 302
 License expressions: 21
 Distinct Cargo license files: 0
 
@@ -68,7 +68,7 @@ Used by 2 package(s):
 License expression: Apache-2.0
 Used by 4 package(s):
 
-  - rmcp 3.11.0 (https://github.com/modelcontextprotocol/rust-sdk/)
+  - rmcp 3.12.0 (https://github.com/modelcontextprotocol/rust-sdk/)
   - rpassword 7.5.5 (https://github.com/conradkleinespel/rpassword)
   - rtoolbox 0.0.6 (https://github.com/conradkleinespel/rtoolbox)
   - unicode-general-category 1.1.0 (https://github.com/yeslogic/unicode-general-category)
@@ -81,7 +81,7 @@ Used by 1 package(s):
 
 -------------------------------------------------------------------------------
 License expression: Apache-2.0 OR MIT
-Used by 40 package(s):
+Used by 42 package(s):
 
   - aes-gcm 0.11.1 (https://github.com/RustCrypto/AEADs)
   - autocfg 1.5.1 (https://github.com/cuviper/autocfg)
@@ -91,8 +91,8 @@ Used by 40 package(s):
   - bit-vec 0.8.0 (https://github.com/contain-rs/bit-vec)
   - cmov 0.5.4 (https://github.com/RustCrypto/utils)
   - const-oid 0.10.2 (https://github.com/RustCrypto/formats)
-  - crypto-bigint 0.7.10 (https://github.com/RustCrypto/crypto-bigint)
-  - ctutils 0.4.6 (https://github.com/RustCrypto/utils)
+  - crypto-bigint 0.7.11 (https://github.com/RustCrypto/crypto-bigint)
+  - ctutils 0.4.8 (https://github.com/RustCrypto/utils)
   - der 0.8.2 (https://github.com/RustCrypto/formats)
   - ecdsa 0.17.0 (https://github.com/RustCrypto/signatures)
   - ed25519 3.0.0 (https://github.com/RustCrypto/signatures)
@@ -109,6 +109,8 @@ Used by 40 package(s):
   - pin-project-lite 0.2.17 (https://github.com/taiki-e/pin-project-lite)
   - pkcs8 0.11.0 (https://github.com/RustCrypto/formats)
   - polyval 0.7.3 (https://github.com/RustCrypto/universal-hashes)
+  - portable-atomic 1.15.0 (https://github.com/taiki-e/portable-atomic)
+  - portable-atomic-util 0.2.8 (https://github.com/taiki-e/portable-atomic-util)
   - primefield 0.14.0 (https://github.com/RustCrypto/elliptic-curves)
   - primeorder 0.14.0 (https://github.com/RustCrypto/elliptic-curves)
   - rfc6979 0.6.0 (https://github.com/RustCrypto/signatures)
@@ -116,7 +118,7 @@ Used by 40 package(s):
   - secrecy 0.10.3 (https://github.com/iqlusioninc/crates/tree/main/secrecy)
   - serdect 0.4.3 (https://github.com/RustCrypto/formats)
   - signature 3.0.0 (https://github.com/RustCrypto/traits)
-  - spki 0.8.0 (https://github.com/RustCrypto/formats)
+  - spki 0.8.1 (https://github.com/RustCrypto/formats)
   - utf8_iter 1.0.4 (https://github.com/hsivonen/utf8_iter)
   - utf8parse 0.2.2 (https://github.com/alacritty/vte)
   - uuid 1.29.3 (https://github.com/uuid-rs/uuid)
@@ -211,13 +213,12 @@ Used by 47 package(s):
 
 -------------------------------------------------------------------------------
 License expression: MIT OR Apache-2.0
-Used by 156 package(s):
+Used by 147 package(s):
 
   - aead 0.6.1 (https://github.com/RustCrypto/traits)
-  - aes 0.9.3 (https://github.com/RustCrypto/block-ciphers)
+  - aes 0.9.4 (https://github.com/RustCrypto/block-ciphers)
   - ahash 0.8.12 (https://github.com/tkaitchuck/ahash)
   - allocator-api2 0.2.21 (https://github.com/zakarumych/allocator-api2)
-  - android_system_properties 0.1.6 (https://github.com/nical/android_system_properties)
   - anstream 1.0.0 (https://github.com/rust-cli/anstyle.git)
   - anstyle 1.0.14 (https://github.com/rust-cli/anstyle.git)
   - anstyle-parse 1.0.0 (https://github.com/rust-cli/anstyle.git)
@@ -239,12 +240,11 @@ Used by 156 package(s):
   - chacha20 0.10.2 (https://github.com/RustCrypto/stream-ciphers)
   - chrono 0.4.45 (https://github.com/chronotope/chrono)
   - cipher 0.5.2 (https://github.com/RustCrypto/traits)
-  - clap 4.6.9 (https://github.com/clap-rs/clap)
-  - clap_builder 4.6.7 (https://github.com/clap-rs/clap)
+  - clap 4.6.10 (https://github.com/clap-rs/clap)
+  - clap_builder 4.6.10 (https://github.com/clap-rs/clap)
   - clap_derive 4.6.9 (https://github.com/clap-rs/clap)
   - clap_lex 1.1.0 (https://github.com/clap-rs/clap)
   - colorchoice 1.0.5 (https://github.com/rust-cli/anstyle.git)
-  - core-foundation-sys 0.8.7 (https://github.com/servo/core-foundation-rs)
   - cpubits 0.1.1 (https://github.com/RustCrypto/utils)
   - cpufeatures 0.2.17 (https://github.com/RustCrypto/utils)
   - cpufeatures 0.3.1 (https://github.com/RustCrypto/utils)
@@ -280,8 +280,6 @@ Used by 156 package(s):
   - hex 0.4.3 (https://github.com/KokaKiwi/rust-hex)
   - hmac 0.13.0 (https://github.com/RustCrypto/MACs)
   - hybrid-array 0.4.15 (https://github.com/RustCrypto/hybrid-array)
-  - iana-time-zone 0.1.65 (https://github.com/strawlab/iana-time-zone)
-  - iana-time-zone-haiku 0.1.2 (https://github.com/strawlab/iana-time-zone)
   - idna 1.1.0 (https://github.com/servo/rust-url/)
   - inout 0.2.2 (https://github.com/RustCrypto/utils)
   - is_terminal_polyfill 1.70.2 (https://github.com/polyfill-rs/is_terminal_polyfill)
@@ -362,12 +360,7 @@ Used by 156 package(s):
   - wasm-bindgen-test-macro 0.3.78 (https://github.com/wasm-bindgen/wasm-bindgen)
   - wasm-bindgen-test-shared 0.2.128 (https://github.com/rustwasm/wasm-bindgen/tree/master/crates/test-shared)
   - web-sys 0.3.105 (https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/web-sys)
-  - windows-core 0.62.2 (https://github.com/microsoft/windows-rs)
-  - windows-implement 0.60.2 (https://github.com/microsoft/windows-rs)
-  - windows-interface 0.59.3 (https://github.com/microsoft/windows-rs)
   - windows-link 0.2.1 (https://github.com/microsoft/windows-rs)
-  - windows-result 0.4.1 (https://github.com/microsoft/windows-rs)
-  - windows-strings 0.5.1 (https://github.com/microsoft/windows-rs)
   - windows-sys 0.61.2 (https://github.com/microsoft/windows-rs)
 
 -------------------------------------------------------------------------------
@@ -405,12 +398,12 @@ Used by 7 package(s):
 License expression: MPL-2.0
 Used by 6 package(s):
 
-  - uniffi 0.32.2 (https://github.com/mozilla/uniffi-rs)
-  - uniffi_core 0.32.2 (https://github.com/mozilla/uniffi-rs)
-  - uniffi_internal_macros 0.32.2 (https://github.com/mozilla/uniffi-rs)
-  - uniffi_macros 0.32.2 (https://github.com/mozilla/uniffi-rs)
-  - uniffi_meta 0.32.2 (https://github.com/mozilla/uniffi-rs)
-  - uniffi_pipeline 0.32.2 (https://github.com/mozilla/uniffi-rs)
+  - uniffi 0.33.0 (https://github.com/mozilla/uniffi-rs)
+  - uniffi_core 0.33.0 (https://github.com/mozilla/uniffi-rs)
+  - uniffi_internal_macros 0.33.0 (https://github.com/mozilla/uniffi-rs)
+  - uniffi_macros 0.33.0 (https://github.com/mozilla/uniffi-rs)
+  - uniffi_meta 0.33.0 (https://github.com/mozilla/uniffi-rs)
+  - uniffi_pipeline 0.33.0 (https://github.com/mozilla/uniffi-rs)
 
 -------------------------------------------------------------------------------
 License expression: Unicode-3.0
@@ -437,9 +430,12 @@ Used by 18 package(s):
 
 -------------------------------------------------------------------------------
 License expression: Unlicense OR MIT
-Used by 3 package(s):
+Used by 6 package(s):
 
   - aho-corasick 1.1.5 (https://github.com/BurntSushi/aho-corasick)
+  - jiff 1.0.3 (https://github.com/BurntSushi/jiff)
+  - jiff-core 1.0.2 (https://github.com/BurntSushi/jiff)
+  - jiff-static 1.0.3 (https://github.com/BurntSushi/jiff)
   - memchr 2.8.3 (https://github.com/BurntSushi/memchr)
   - winapi-util 0.1.11 (https://github.com/BurntSushi/winapi-util)
 

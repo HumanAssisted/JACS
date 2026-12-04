@@ -99,3 +99,11 @@ fd42449722ed83427b8dcd5574d315a32ae3a197:jacs-mcp/README.md:generic-api-key:52
 76998c7aac2459b906e47a16d02326bbdcff5b54:archive/native/jacs-surrealdb/vendor/provenance.json:generic-api-key:91
 76998c7aac2459b906e47a16d02326bbdcff5b54:archive/native/jacs-surrealdb/vendor/provenance.json:generic-api-key:92
 76998c7aac2459b906e47a16d02326bbdcff5b54:archive/native/jacs-surrealdb/vendor/provenance.json:generic-api-key:93
+
+# Reviewed 2026-12-04 with gitleaks 8.30.1. The full remote-history scan also
+# includes feat/rfc10073-hybrid-signing. This historical rejection test labels
+# generated SPKI public-key bytes as PRIVATE KEY PEM to assert fail-closed
+# envelope/trust handling. It contains no private-key material; the current
+# RFC branch has already removed the literal wrapper. Suppress only this
+# exact historical fingerprint, never the path or private-key detector.
+2dc25a9b13f2013dc7a0bb4a27145412ff0de7f7:archive/native/jacs/tests/composite_rfc10073_native.rs:private-key:550
