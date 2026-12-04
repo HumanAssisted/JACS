@@ -24,24 +24,23 @@
   `inline_envelope_marker`). V1 to V3 keep `data-hai-template-version` and
   `data-hai-jacs-envelope` exactly as published; `v4` under the old name is no
   version, and a V4 document with an old-style envelope script is refused.
-- V4 refuses to sign, and fails to verify, an email whose MIME structure a
-  mail client could read differently from JACS's parser
-  (`ParsedEmailParts::unbindable_mime`), read from the raw bytes:
-  `Content-Type`, `Content-Transfer-Encoding`, `Content-Disposition` or
-  `Content-ID` given twice or with a name not written plainly
-  (`Content -Type`); a line break that is not a fold, or another control
-  byte; a transfer encoding that is not one plain token; a Content-Type
-  without a subtype or a Content-Disposition with one; more than 32
-  parameters; a `boundary`, `charset` or other structural parameter given
-  twice, split or encoded by RFC 2231, escaped, holding an encoded word or a
-  byte that isn't ASCII, or not byte for byte what the parser read; a `name`
-  or `filename` whose forms the parser merges, drops or reads as different
-  names; a `Content-ID` that is not exactly one `<id>`; a
-  `Content-Location` or `Content-Base`, since V4 binds pictures by
-  Content-ID only; and a multipart boundary that is not a whole line where
-  the parser's part tree puts it (more than 32 multiparts, a boundary that
-  starts another, a delimiter mid-line or with text after it, or delimiters
-  out of order).
+- V4 never reads MIME through `mail-parser`. Its only reader is JACS's own
+  strict RFC 2045/2046 parser (`extract_v4_email_parts`), which accepts only
+  the MIME a conformant sender writes, so JACS and a mail client can't read
+  one signed V4 email two ways: one `MIME-Version: 1.0`, an explicit
+  `Content-Type` on every part, plain unique parameters (UTF-8 allowed in a
+  quoted `name` or `filename`), whole-line delimiters for mixed, alternative
+  or related multiparts with blank preambles and epilogues, strict 7bit,
+  8bit, base64 and quoted-printable, and UTF-8 text parts. Signing,
+  transport detection, envelope extraction and verification choose it
+  themselves; V4 content verification fails unless its parts came from it
+  (`ParsedEmailParts::strict_mime`, which replaces `unbindable_mime`). V4
+  compares signed address headers by their canonical hashes. V1 to V3 and
+  attachment mode still read MIME with `mail-parser`.
+- The producer budget for a hidden envelope (`HAI_HIDDEN_ENVELOPE_MAX_BYTES`)
+  is 32 KiB, up from 8 KiB. With hybrid ML-DSA-87 and ECDSA P-384 keys a V4
+  envelope measured 8,965 bytes, and 18,028 bytes countersigned by a second
+  hybrid key. The verifier captures up to 64 KiB.
 - Presentation normalization now keeps a doctype's public and system
   identifiers and its quirks flag, so a doctype that changes layout no longer
   matches `<!doctype html>`.

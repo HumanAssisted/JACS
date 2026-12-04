@@ -1,5 +1,6 @@
 use super::canonicalize::extract_email_parts;
 use super::error::EmailError;
+use super::strict_mime::extract_inline_v4_parts;
 use html5ever::interface::{Attribute, QualName};
 use html5ever::tendril::StrTendril;
 use html5ever::tokenizer::{
@@ -9,7 +10,7 @@ use html5ever::tokenizer::{
 use mail_parser::{MessageParser, MimeHeaders as _};
 use std::cell::{Cell, RefCell};
 
-use super::types::ParsedAttachment;
+use super::types::{ParsedAttachment, ParsedEmailParts};
 
 pub const HAI_JACS_ENVELOPE_MARKER: &str = "data-hai-jacs-envelope";
 /// The `<html>` attribute that names inline template V1 to V3 (published).
@@ -36,7 +37,11 @@ pub const HAI_BANNER_CONTENT_DISPOSITION: &str = "inline";
 pub const HAI_BANNER_CONTENT_TYPE: &str = "image/png";
 pub const HAI_BANNER_FILENAME: &str = "mediationbench-judge.png";
 pub const HAI_BANNER_ALT: &str = "MediationBench judge";
-pub const HAI_HIDDEN_ENVELOPE_MAX_BYTES: usize = 8 * 1024;
+/// Producer budget for the hidden envelope before countersigning. With hybrid
+/// ML-DSA-87 and ECDSA P-384 keys a V4 envelope measured 8,965 bytes, and
+/// 18,028 bytes countersigned by a second hybrid key. The 32 KiB budget leaves
+/// room for a countersignature within the verifier's 64 KiB capture.
+pub const HAI_HIDDEN_ENVELOPE_MAX_BYTES: usize = 32 * 1024;
 /// Alt text of the verification logo in every HAI and haiai producer.
 pub const HAI_LOGO_ALT: &str = "HAI verification logo";
 /// Footer text before the verify URL, in the HTML footer and as the final
@@ -244,6 +249,7 @@ impl TokenSink for TagsSink {
 /// Accommodates dual ML-DSA-87 countersigned envelopes (~16 KiB) while bounding
 /// memory against oversized hostile HTML inputs.
 const MAX_CAPTURED_INLINE_ENVELOPE_BYTES: usize = 64 * 1024;
+const _: () = assert!(2 * HAI_HIDDEN_ENVELOPE_MAX_BYTES <= MAX_CAPTURED_INLINE_ENVELOPE_BYTES);
 
 /// Map HTML5 start-tag names that switch the tokenizer out of Data state into
 /// their spec-defined raw/RCDATA/script/plaintext states so embedded markup
@@ -322,9 +328,7 @@ pub(crate) fn normalize_inline_presentation_html(html: &str) -> Option<String> {
 /// and after signing. `None` (refuse to sign, fail to verify) unless the bytes
 /// are UTF-8 with no U+FFFD and the document holds exactly one JACS envelope
 /// script (marked [`JACS_ENVELOPE_MARKER`]; a V1 to V3 envelope script is
-/// refused), no comment and no tokenizer parse error. The MIME parser replaces
-/// bytes its charset can't decode with U+FFFD, so refusing U+FFFD keeps two
-/// different byte strings from sharing one signed preimage.
+/// refused), no comment and no tokenizer parse error.
 pub fn inline_signed_html_preimage(html: &[u8]) -> Option<String> {
     let html = std::str::from_utf8(html).ok()?;
     if html.contains('\u{FFFD}') {
@@ -458,13 +462,27 @@ pub struct StrippedInlineEmailArtifacts {
 }
 
 pub fn detect_signed_email_transport(raw_email: &[u8]) -> Result<SignedEmailTransport, EmailError> {
-    let parts = extract_email_parts(raw_email)?;
+    signed_transport_from_parts(&read_inline_email_parts(raw_email)?)
+}
+
+/// Select the strict reader when its HTML names V4. A document recovered by
+/// the legacy reader can still report a failed V4 MIME check to the caller.
+pub(super) fn read_inline_email_parts(raw_email: &[u8]) -> Result<ParsedEmailParts, EmailError> {
+    extract_inline_v4_parts(raw_email).or_else(|_| extract_email_parts(raw_email))
+}
+
+pub(super) fn signed_transport_from_parts(
+    parts: &ParsedEmailParts,
+) -> Result<SignedEmailTransport, EmailError> {
+    if parts.strict_mime {
+        return Ok(SignedEmailTransport::HtmlInline);
+    }
 
     if !parts.jacs_attachments.is_empty() {
         return Ok(SignedEmailTransport::AttachmentJacs);
     }
 
-    if let Some(html) = parts.body_html {
+    if let Some(html) = &parts.body_html {
         let html = String::from_utf8_lossy(&html.content);
         if html.contains(HAI_JACS_ENVELOPE_MARKER)
             || html.contains(JACS_ENVELOPE_MARKER)
@@ -480,8 +498,11 @@ pub fn detect_signed_email_transport(raw_email: &[u8]) -> Result<SignedEmailTran
 }
 
 pub fn extract_topmost_inline_jacs_envelope(raw_email: &[u8]) -> Result<String, EmailError> {
-    let parts = extract_email_parts(raw_email)?;
-    let Some(html) = parts.body_html else {
+    inline_envelope_from_parts(&read_inline_email_parts(raw_email)?)
+}
+
+pub(super) fn inline_envelope_from_parts(parts: &ParsedEmailParts) -> Result<String, EmailError> {
+    let Some(html) = &parts.body_html else {
         return Err(EmailError::MissingJacsSignature);
     };
     let html = String::from_utf8_lossy(&html.content);
@@ -614,6 +635,8 @@ fn png_chunks(png: &[u8]) -> Option<Vec<(&[u8; 4], &[u8])>> {
     }
 }
 
+/// Remove the V1 to V3 presentation artifacts. V4 verification hashes the
+/// sender's complete presentation and does not use this helper.
 pub fn remove_inline_signature_artifacts(
     raw_email: &[u8],
 ) -> Result<StrippedInlineEmailArtifacts, EmailError> {

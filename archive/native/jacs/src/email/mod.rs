@@ -39,6 +39,7 @@ pub(crate) mod attachment;
 pub(crate) mod canonicalize;
 mod result;
 mod sign;
+mod strict_mime;
 mod transport;
 #[cfg(test)]
 mod unsigned_parts_tests;
@@ -82,6 +83,7 @@ pub use attachment::{
 
 // Canonicalization utilities (needed by fixture conformance tests).
 pub use canonicalize::{canonicalize_header, extract_email_parts};
+pub use strict_mime::extract_v4_email_parts;
 
 // Transport detection for migration from attachment-based email signatures to
 // HTML-inline signatures.

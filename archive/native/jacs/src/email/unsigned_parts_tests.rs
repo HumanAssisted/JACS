@@ -850,7 +850,21 @@ fn unsigned_parts_inline_transport_added_parts_fail_verification() {
             .unwrap();
             let (doc, parts) =
                 verify_html_inline_email_document(&tampered, &hai.agent, &hai.public_key).unwrap();
-            let content = verify_html_inline_email_content(&doc, &parts);
+            let mut content = verify_html_inline_email_content(&doc, &parts);
+            // V4 reads MIME only through the strict parser. A part it refuses
+            // (one with no Content-Type) also fails the MIME structure check.
+            if version == InlineEmailTemplateVersion::V4
+                && crate::email::extract_v4_email_parts(&tampered).is_err()
+            {
+                assert!(!parts.strict_mime, "{name}");
+                assert!(
+                    failing_fields(&content).contains(&"mime_structure".to_string()),
+                    "{name}"
+                );
+                content
+                    .field_results
+                    .retain(|field| field.field != "mime_structure");
+            }
             println!(
                 "inline {} + {name}: strict={:?} content_valid={}",
                 version.as_str(),

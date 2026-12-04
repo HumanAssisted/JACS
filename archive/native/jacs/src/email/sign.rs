@@ -22,6 +22,8 @@ use super::canonicalize::{
     compute_header_entry, compute_mime_headers_hash, extract_email_parts,
 };
 use super::error::{EmailError, check_email_size};
+use super::strict_mime::{extract_inline_v4_parts, html_body};
+use super::transport::{InlineEmailTemplateVersion, inline_email_template_version};
 use super::types::{
     AttachmentEntry, BodyPartEntry, EmailSignatureHeaders, EmailSignaturePayload, ParsedEmailParts,
     SignedHeaderEntry,
@@ -135,20 +137,27 @@ pub fn build_html_inline_email_signature_payload(
     raw_email: &[u8],
 ) -> Result<EmailSignaturePayload, EmailError> {
     check_email_size(raw_email)?;
-    let parts = extract_email_parts(raw_email)?;
-    refuse_unsigned_parts(&parts)?;
-    // Callers may prepare the signed preimage before generating HTML. Keep
-    // that historical plaintext-only helper usage as V1 (no signed field).
-    let version = match parts.body_html.as_ref() {
-        None => super::transport::InlineEmailTemplateVersion::V1,
-        Some(html) => {
-            super::transport::inline_email_template_version(&String::from_utf8_lossy(&html.content))
-                .ok_or_else(|| {
-                    EmailError::InvalidEmailFormat("invalid inline template version".into())
-                })?
+    let (parts, version) = match extract_inline_v4_parts(raw_email) {
+        Ok(parts) => (parts, Some(InlineEmailTemplateVersion::V4)),
+        Err(strict_error) => {
+            let parts = extract_email_parts(raw_email)?;
+            // Callers may prepare the V1 preimage before generating HTML.
+            let version = match &parts.body_html {
+                None => Some(InlineEmailTemplateVersion::V1),
+                Some(html) => {
+                    inline_email_template_version(&String::from_utf8_lossy(&html.content))
+                }
+            };
+            if version == Some(InlineEmailTemplateVersion::V4) {
+                return Err(strict_error);
+            }
+            (parts, version)
         }
     };
-    let v4 = version == super::transport::InlineEmailTemplateVersion::V4;
+    refuse_unsigned_parts(&parts)?;
+    let version = version
+        .ok_or_else(|| EmailError::InvalidEmailFormat("invalid inline template version".into()))?;
+    let v4 = version == InlineEmailTemplateVersion::V4;
     if !v4 {
         // Before V4 the verifier removes exactly one logo artifact; any other
         // logo-shaped part would be left uncovered, so refuse it here.
@@ -163,17 +172,8 @@ pub fn build_html_inline_email_signature_payload(
             )));
         }
     }
-    if v4 && parts.unbindable_mime {
-        return Err(EmailError::InvalidEmailFormat(
-            "inline V4 email has MIME structure a mail client may read differently from \
-             JACS's parser (a header or parameter given twice or not written plainly, a line \
-             break that is not a fold, a Content-ID that is not one <id>, a Content-Location, \
-             or a boundary that is not a whole line)"
-                .into(),
-        ));
-    }
-    let mut payload = build_email_signature_payload(&parts, None, false, false, !v4, v4)?;
-    if version != super::transport::InlineEmailTemplateVersion::V1 {
+    let mut payload = build_email_signature_payload(&parts, None, false, v4, !v4, v4)?;
+    if version != InlineEmailTemplateVersion::V1 {
         payload.inline_template_version = Some(version.as_str().into());
     }
     // V4 is the producer's own presentation, so the HTML itself is signed.
@@ -190,18 +190,15 @@ pub fn build_html_inline_email_signature_payload(
                 )
             })?;
         payload.body_html = Some(entry);
-        let html = parts
-            .body_html
-            .as_ref()
-            .map(|html| String::from_utf8_lossy(&html.content))
-            .unwrap_or_default();
-        let tags = super::transport::inline_email_tags(&html).ok_or_else(|| {
-            EmailError::InvalidEmailFormat(format!(
-                "inline V4 tags must be on <html>, once each, 1 to {} characters with no \
-                 surrounding whitespace or control characters",
-                super::transport::MAX_INLINE_TAG_CHARS
-            ))
-        })?;
+        let tags = html_body(&parts)
+            .and_then(super::transport::inline_email_tags)
+            .ok_or_else(|| {
+                EmailError::InvalidEmailFormat(format!(
+                    "inline V4 tags must be on <html>, once each, 1 to {} characters with no \
+                     surrounding whitespace or control characters",
+                    super::transport::MAX_INLINE_TAG_CHARS
+                ))
+            })?;
         payload.brand = tags.brand;
         payload.template = tags.template;
     }
@@ -592,7 +589,12 @@ pub(crate) fn build_jacs_email_document(
             EmailError::InvalidJacsDocument("email payload is not a JSON object".to_string())
         })?;
         for (key, value) in extras {
-            if obj.contains_key(key) {
+            // Attachment payloads omit the template version. Only the strict
+            // inline builder can supply the V4 version and its signed HTML.
+            if obj.contains_key(key)
+                || (key == "inline_template_version"
+                    && value.as_str() == Some(InlineEmailTemplateVersion::V4.as_str()))
+            {
                 return Err(EmailError::InvalidJacsDocument(format!(
                     "extra content field '{key}' collides with a reserved email payload field"
                 )));
@@ -862,15 +864,19 @@ mod tests {
         let _lock = EMAIL_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
         let (agent, _tmp, _env_guard) = create_test_agent();
         let email = simple_text_email();
-        let mut extras = serde_json::Map::new();
-        extras.insert("headers".to_string(), serde_json::Value::Null);
-
-        let err = sign_email_named_with_extras(&email, &agent, "jacs-signature.json", &extras)
-            .unwrap_err();
-        assert!(
-            err.to_string().contains("collides"),
-            "collision must be rejected, got: {err}"
-        );
+        for (key, value) in [
+            ("headers", serde_json::Value::Null),
+            ("inline_template_version", serde_json::json!("v4")),
+        ] {
+            let mut extras = serde_json::Map::new();
+            extras.insert(key.to_string(), value);
+            let err = sign_email_named_with_extras(&email, &agent, "jacs-signature.json", &extras)
+                .unwrap_err();
+            assert!(
+                err.to_string().contains("collides"),
+                "{key} collision must be rejected, got: {err}"
+            );
+        }
     }
     #[test]
     #[serial(jacs_env)]

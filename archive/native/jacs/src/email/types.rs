@@ -141,16 +141,9 @@ pub struct ParsedEmailParts {
     /// No JACS email signature covers them: signing refuses them and
     /// content verification fails on them.
     pub unsigned_parts: Vec<UnsignedPart>,
-    /// The email's MIME structure, read from its raw bytes, says something a
-    /// signature can't pin to one meaning: a part's MIME headers or a
-    /// multipart boundary delimiter that the parser and a mail client may
-    /// read differently (a header or parameter given twice or not written
-    /// plainly, a split, escaped or encoded parameter, a line break that is
-    /// not a fold, a `Content-ID` that is not exactly one `<id>`, a
-    /// `Content-Location`, or a boundary that is not a whole line where the
-    /// parser's part tree puts it). Inline template V4 refuses to sign or
-    /// verify such an email.
-    pub unbindable_mime: bool,
+    /// True when JACS's strict V4 MIME parser produced these parts. V4
+    /// content verification requires this, including for two-step callers.
+    pub strict_mime: bool,
 }
 
 /// A MIME leaf part outside the signed email structure: not the selected
@@ -190,7 +183,7 @@ impl std::fmt::Display for UnsignedPart {
 }
 
 /// A parsed body part with content and MIME metadata.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedBodyPart {
     /// Decoded and canonicalized body content.
     pub content: Vec<u8>,
@@ -203,7 +196,7 @@ pub struct ParsedBodyPart {
 }
 
 /// A parsed attachment with content and metadata.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedAttachment {
     /// Filename (UTF-8 NFC normalized).
     pub filename: String,
@@ -485,7 +478,7 @@ mod tests {
             attachments: vec![],
             jacs_attachments: vec![],
             unsigned_parts: vec![],
-            unbindable_mime: false,
+            strict_mime: false,
         };
 
         assert!(parts.body_plain.is_some());

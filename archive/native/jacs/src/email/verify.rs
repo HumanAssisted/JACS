@@ -16,14 +16,14 @@ use super::canonicalize::{
 };
 use super::error::{EmailError, check_email_size};
 use super::result::{EmailVerificationReason, SignedEmailVerificationResult, VerificationMode};
+use super::strict_mime::{extract_v4_inline_envelope, html_body};
 use super::transport::{
     HAI_JACS_ENVELOPE_MARKER, HAI_JACS_ENVELOPE_SCRIPT_TYPE, HAI_LOGO_ALT, HAI_LOGO_CID,
     HAI_LOGO_VERIFY_LINK_MARKER, HAI_VERIFY_FOOTER_MARKER, HAI_VERIFY_FOOTER_TEXT_PREFIX,
-    HAI_VERIFY_LINK_MARKER, InlineEmailTemplateVersion, SignedEmailTransport,
-    detect_signed_email_transport, escape_html_attr, extract_inline_logo_part,
-    extract_jacs_header_from_logo_png, extract_topmost_inline_jacs_envelope,
-    inline_email_template_version, logo_shows_signed_hai_logo, normalize_inline_presentation_html,
-    render_inline_email_message_main,
+    HAI_VERIFY_LINK_MARKER, InlineEmailTemplateVersion, SignedEmailTransport, escape_html_attr,
+    extract_inline_logo_part, extract_jacs_header_from_logo_png, inline_email_template_version,
+    inline_envelope_from_parts, logo_shows_signed_hai_logo, normalize_inline_presentation_html,
+    read_inline_email_parts, render_inline_email_message_main, signed_transport_from_parts,
 };
 use super::types::{
     ChainEntry, ContentVerificationResult, FieldResult, FieldStatus, JacsEmailSignatureDocument,
@@ -121,8 +121,22 @@ pub fn verify_html_inline_email_document(
 ) -> Result<(JacsEmailSignatureDocument, ParsedEmailParts), EmailError> {
     check_email_size(raw_email)?;
 
-    let envelope = extract_topmost_inline_jacs_envelope(raw_email)?;
-    let envelope_members = parse_inline_envelope(&envelope)?;
+    let parts = read_inline_email_parts(raw_email)?;
+    let envelope = inline_envelope_from_parts(&parts)?;
+    verify_inline_document_from_envelope(raw_email, &envelope, parts, verifier, public_key)
+}
+
+/// Verify the document, then bind a V4 result to the exact envelope from
+/// the strictly parsed HTML. Callers inspect the MIME result alongside the
+/// other content checks when a legacy reader could extract the document.
+fn verify_inline_document_from_envelope(
+    raw_email: &[u8],
+    envelope: &str,
+    parts: ParsedEmailParts,
+    verifier: &impl super::JacsSigner,
+    public_key: &[u8],
+) -> Result<(JacsEmailSignatureDocument, ParsedEmailParts), EmailError> {
+    let envelope_members = parse_inline_envelope(envelope)?;
     let jacs_envelope = envelope_members.get("jacsEnvelope").ok_or_else(|| {
         EmailError::InvalidJacsDocument("inline JACS envelope missing jacsEnvelope".to_string())
     })?;
@@ -131,8 +145,22 @@ pub fn verify_html_inline_email_document(
     })?;
 
     let doc = verify_jacs_email_document_json(&jacs_json, verifier, public_key)?;
+    // The router already tried the strict reader on these same bytes.
+    // Legacy parts fail the V4 content check even if all field hashes match.
+    if !parts.strict_mime {
+        return Ok((doc, parts));
+    }
+    if is_inline_v4_document(&doc)
+        && extract_v4_inline_envelope(raw_email).ok().as_deref() == Some(envelope)
+    {
+        return Ok((doc, parts));
+    }
     let parts = extract_email_parts(raw_email)?;
     Ok((doc, parts))
+}
+
+fn is_inline_v4_document(doc: &JacsEmailSignatureDocument) -> bool {
+    doc.payload.inline_template_version.as_deref() == Some(InlineEmailTemplateVersion::V4.as_str())
 }
 
 fn verify_jacs_email_document_json(
@@ -248,8 +276,8 @@ pub fn verify_email(
 
 /// Detect the signed email transport and verify it through one entrypoint.
 ///
-/// Attachment-backed messages delegate to the existing verifier. HTML-inline
-/// verification is added incrementally by the inline transport tasks.
+/// For inline mail, the selected MIME reader supplies both the transport
+/// markers and the envelope. The verified document selects the content checks.
 pub fn verify_signed_email(
     raw_eml: &[u8],
     verifier: &impl super::JacsSigner,
@@ -257,9 +285,31 @@ pub fn verify_signed_email(
     _mode: VerificationMode,
 ) -> Result<SignedEmailVerificationResult, EmailError> {
     check_email_size(raw_eml)?;
-    match detect_signed_email_transport(raw_eml)? {
+    let parts = read_inline_email_parts(raw_eml)?;
+    match signed_transport_from_parts(&parts)? {
         SignedEmailTransport::AttachmentJacs => {
-            let result = verify_email(raw_eml, verifier, public_key)?;
+            let result = match verify_email(raw_eml, verifier, public_key) {
+                Ok(result) => result,
+                Err(error) => {
+                    // With malformed MIME the legacy router puts JACS-named
+                    // attachments first. A V4 sender may have attached an
+                    // ordinary file with that name. Recover its signed inline
+                    // document so the strict MIME failure is reported.
+                    if matches!(
+                        &error,
+                        EmailError::MissingJacsSignature
+                            | EmailError::InvalidJacsDocument(_)
+                            | EmailError::SignatureVerificationFailed(_)
+                    ) && let Ok(envelope) = inline_envelope_from_parts(&parts)
+                        && inline_envelope_claims_v4(&envelope)
+                        && let Ok(result) =
+                            verify_inline_v4_email(raw_eml, &envelope, parts, verifier, public_key)
+                    {
+                        return Ok(result);
+                    }
+                    return Err(error);
+                }
+            };
             if result.valid {
                 Ok(SignedEmailVerificationResult::verified(
                     SignedEmailTransport::AttachmentJacs,
@@ -272,7 +322,7 @@ pub fn verify_signed_email(
             }
         }
         SignedEmailTransport::HtmlInline => {
-            let envelope = match extract_topmost_inline_jacs_envelope(raw_eml) {
+            let envelope = match inline_envelope_from_parts(&parts) {
                 Ok(envelope) => envelope,
                 Err(_) => {
                     return Ok(SignedEmailVerificationResult::failed(
@@ -282,7 +332,7 @@ pub fn verify_signed_email(
                 }
             };
             if inline_envelope_claims_v4(&envelope) {
-                return verify_inline_v4_email(raw_eml, verifier, public_key);
+                return verify_inline_v4_email(raw_eml, &envelope, parts, verifier, public_key);
             }
             let expected_logo_header = match expected_logo_header_from_inline_envelope(&envelope) {
                 Some(header) => header,
@@ -333,7 +383,9 @@ pub fn verify_signed_email(
                 ));
             }
 
-            let (doc, parts) = verify_html_inline_email_document(raw_eml, verifier, public_key)?;
+            let (doc, parts) = verify_inline_document_from_envelope(
+                raw_eml, &envelope, parts, verifier, public_key,
+            )?;
             let content_result = verify_html_inline_email_content(&doc, &parts);
             if !content_result.valid {
                 return Ok(SignedEmailVerificationResult::failed(
@@ -380,13 +432,14 @@ fn inline_envelope_claims_v4(envelope: &str) -> bool {
 /// the signed ones. Any difference fails, in every mode.
 fn verify_inline_v4_email(
     raw_eml: &[u8],
+    envelope: &str,
+    parts: ParsedEmailParts,
     verifier: &impl super::JacsSigner,
     public_key: &[u8],
 ) -> Result<SignedEmailVerificationResult, EmailError> {
-    let (doc, parts) = verify_html_inline_email_document(raw_eml, verifier, public_key)?;
-    let signed_v4 = doc.payload.inline_template_version.as_deref()
-        == Some(InlineEmailTemplateVersion::V4.as_str());
-    if !signed_v4
+    let (doc, parts) =
+        verify_inline_document_from_envelope(raw_eml, envelope, parts, verifier, public_key)?;
+    if !is_inline_v4_document(&doc)
         || !verify_html_inline_email_content(&doc, &parts).valid
         || !html_inline_presentation_equivalent(&doc, &parts)
     {
@@ -453,10 +506,8 @@ fn html_inline_presentation_equivalent(
         // (`verify_html_inline_email_content`); here only the marker.
         Some("v4") => {
             return doc.payload.body_html.is_some()
-                && parts.body_html.as_ref().is_some_and(|html| {
-                    inline_email_template_version(&String::from_utf8_lossy(&html.content))
-                        == Some(InlineEmailTemplateVersion::V4)
-                });
+                && html_body(parts).and_then(inline_email_template_version)
+                    == Some(InlineEmailTemplateVersion::V4);
         }
         _ => return false,
     };
@@ -654,24 +705,28 @@ const SINGLE_INSTANCE_HEADERS: [&str; 8] = [
 /// - Missing body parts return `Unverifiable` (not `Fail`)
 /// - A body part present but not signed returns `Fail`
 /// - Each part in `parts.unsigned_parts` returns `Fail` as `unsigned_parts[i]`
-/// - An address header (From, To, Cc) that differs only in formatting returns
-///   `Modified`: quoting, angle brackets, address order or local-part case.
-///   A changed display name or address returns `Fail`.
+/// - V4 requires each signed address header to have the same canonical hash.
+///   Other versions report `Modified` for differences in mailbox formatting.
 /// - From, To, Cc, Subject, Date, Message-ID, In-Reply-To or References
 ///   appearing more than once returns `Fail`, signed or not
+/// - A V4 document requires strictly parsed MIME and its signed HTML preimage
 pub fn verify_email_content(
     doc: &JacsEmailSignatureDocument,
     parts: &ParsedEmailParts,
 ) -> ContentVerificationResult {
-    verify_email_content_binding(doc, parts, false)
+    if is_inline_v4_document(doc) {
+        verify_inline_v4_content(doc, parts.clone())
+    } else {
+        verify_email_content_binding(doc, parts, false)
+    }
 }
 
-/// [`verify_email_content`], also comparing each attachment's Content-ID
-/// when `bind_content_id` (inline template V4).
+/// Compare a document's signed fields. Inline V4 binds address header hashes
+/// and attachment Content-IDs.
 fn verify_email_content_binding(
     doc: &JacsEmailSignatureDocument,
     parts: &ParsedEmailParts,
-    bind_content_id: bool,
+    inline_v4: bool,
 ) -> ContentVerificationResult {
     let mut field_results = Vec::new();
 
@@ -680,14 +735,14 @@ fn verify_email_content_binding(
         "headers.from",
         &doc.payload.headers.from,
         parts.headers.get("from"),
-        true,
+        !inline_v4,
         &mut field_results,
     );
     verify_header_field(
         "headers.to",
         &doc.payload.headers.to,
         parts.headers.get("to"),
-        true,
+        !inline_v4,
         &mut field_results,
     );
     if let Some(ref cc) = doc.payload.headers.cc {
@@ -695,7 +750,7 @@ fn verify_email_content_binding(
             "headers.cc",
             cc,
             parts.headers.get("cc"),
-            true,
+            !inline_v4,
             &mut field_results,
         );
     }
@@ -808,7 +863,7 @@ fn verify_email_content_binding(
     verify_attachments(
         &doc.payload.attachments,
         &all_current_attachments,
-        bind_content_id,
+        inline_v4,
         &mut field_results,
     );
 
@@ -874,9 +929,7 @@ pub fn verify_html_inline_email_content(
     parts: &ParsedEmailParts,
 ) -> ContentVerificationResult {
     // V4 has no logo artifact: every part, whatever it is named, is signed.
-    if doc.payload.inline_template_version.as_deref()
-        == Some(InlineEmailTemplateVersion::V4.as_str())
-    {
+    if is_inline_v4_document(doc) {
         return verify_inline_v4_content(doc, parts.clone());
     }
     let mut parts_without_artifacts = parts.clone();
@@ -890,7 +943,7 @@ pub fn verify_html_inline_email_content(
     if doc.payload.body_html.is_none() {
         parts_without_artifacts.body_html = None;
     }
-    verify_email_content(doc, &parts_without_artifacts)
+    verify_email_content_binding(doc, &parts_without_artifacts, false)
 }
 
 /// V4 content: everything but the HTML as usual, with each part's
@@ -906,20 +959,20 @@ fn verify_inline_v4_content(
     let signed = without_html.payload.body_html.take();
     let mut result = verify_email_content_binding(&without_html, &parts, true);
 
-    // MIME structure a mail client may read differently.
+    // A V4 document can authenticate only the strict reader's MIME parts.
     result.field_results.push(FieldResult {
         field: "mime_structure".to_string(),
-        status: if parts.unbindable_mime {
-            FieldStatus::Fail
-        } else {
+        status: if parts.strict_mime {
             FieldStatus::Pass
+        } else {
+            FieldStatus::Fail
         },
         original_hash: None,
         current_hash: None,
         original_value: None,
         current_value: None,
     });
-    if parts.unbindable_mime {
+    if !parts.strict_mime {
         result.valid = false;
         if let Some(signer) = result.chain.first_mut() {
             signer.valid = false;
@@ -1073,7 +1126,7 @@ fn verify_header_field(
     field_name: &str,
     stored: &SignedHeaderEntry,
     current_values: Option<&Vec<String>>,
-    is_address_header: bool,
+    allow_address_reformatting: bool,
     results: &mut Vec<FieldResult>,
 ) {
     let current_value = current_values.and_then(|v| v.first()).cloned();
@@ -1123,7 +1176,7 @@ fn verify_header_field(
             original_value: Some(stored.value.clone()),
             current_value: Some(canonical),
         });
-    } else if is_address_header {
+    } else if allow_address_reformatting {
         // The same mailboxes written differently are reported, not failed.
         if address_headers_match(&stored.value, &canonical) {
             results.push(FieldResult {
@@ -1343,11 +1396,13 @@ fn verify_attachments(
 mod tests {
     use super::*;
     use crate::email::canonicalize::extract_email_parts;
+    use crate::email::extract_v4_email_parts;
     use crate::email::sign::{
         build_html_inline_email_signature_payload, sign_email, sign_email_named,
     };
     use crate::email::transport::{
-        HAI_LOGO_CID, HAI_LOGO_FILENAME, MAX_INLINE_TAG_CHARS, remove_inline_signature_artifacts,
+        HAI_LOGO_CID, HAI_LOGO_FILENAME, MAX_INLINE_TAG_CHARS,
+        extract_topmost_inline_jacs_envelope, remove_inline_signature_artifacts,
     };
     use crate::email::types::*;
     use crate::simple::SimpleAgent;
@@ -2979,11 +3034,7 @@ mod tests {
         });
     }
 
-    /// A producer's own V4 design around the V1 fixture's text: a head with
-    /// styles, a table layout and the same logo, envelope and footer.
-    /// A third party's own V4 design: its brand and template tags and its own
-    /// two pictures. Nothing in it is HAI's: V4's protocol markers (template
-    /// version and envelope script) are JACS's neutral names.
+    /// A third party's V4 design with its own brand, template and two pictures.
     const INLINE_V4_DESIGN: &str = concat!(
         "<!doctype html>\n",
         "<html data-jacs-template-version=\"v4\" data-jacs-brand=\"Example Co\" ",
@@ -3093,6 +3144,329 @@ mod tests {
         raw
     }
 
+    /// Encode the HTML in quoted-printable as a composer would on the wire.
+    fn inline_v4_qp_fixture(envelope: &str) -> String {
+        let design = INLINE_V4_DESIGN.replace("A designed message", "Grüße");
+        let html = design.replace("{envelope}", envelope);
+        let mut encoded = String::new();
+        let mut column = 0;
+        for byte in html.bytes() {
+            if byte == b'\n' {
+                encoded.push_str("\r\n");
+                column = 0;
+                continue;
+            }
+            let literal = (b'!'..=b'~').contains(&byte) && byte != b'=';
+            let width = if literal { 1 } else { 3 };
+            if column + width > 75 {
+                encoded.push_str("=\r\n");
+                column = 0;
+            }
+            if literal {
+                encoded.push(char::from(byte));
+            } else {
+                use std::fmt::Write as _;
+                write!(encoded, "={byte:02X}").unwrap();
+            }
+            column += width;
+        }
+        let raw = String::from_utf8(inline_v4_fixture(envelope, &design)).unwrap();
+        raw.replace(
+            &format!("Content-Transfer-Encoding: 8bit\r\n\r\n{html}"),
+            &format!("Content-Transfer-Encoding: quoted-printable\r\n\r\n{encoded}"),
+        )
+    }
+
+    const PDF_NAME: &str = "Zertifikat für Ana – Übersicht.pdf";
+
+    /// A mixed message containing the alternative, its two related images and a PDF.
+    fn inline_v4_composer_fixture(envelope: &str, pdf_name: &str) -> Vec<u8> {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+        let mut raw = inline_v4_qp_fixture(envelope).replace(
+            "Content-Type: multipart/alternative;",
+            concat!(
+                "Content-Type: multipart/mixed; boundary=\"v4-mixed\"\r\n\r\n",
+                "--v4-mixed\r\nContent-Type: multipart/alternative;",
+            ),
+        );
+        for (picture, placeholder, color) in [
+            ("banner", INLINE_V4_BANNER, [40, 60, 80, 255]),
+            ("badge", INLINE_V4_BADGE, [100, 80, 60, 255]),
+        ] {
+            let id = format!("\r\nContent-ID: <{picture}@");
+            raw = raw.replace(
+                &format!("Content-Type: image/png{id}"),
+                &format!("Content-Type: image/png; name=\"{picture}.png\"{id}"),
+            );
+            raw = raw.replace(
+                &STANDARD.encode(placeholder),
+                &STANDARD.encode(solid_fixture_png(color)),
+            );
+        }
+        raw.push_str(&format!(
+            concat!(
+                "\r\n--v4-mixed\r\n",
+                "Content-Type: application/pdf; name=\"{0}\"\r\n",
+                "Content-Disposition: attachment; filename=\"{0}\"\r\n",
+                "Content-Transfer-Encoding: base64\r\n\r\n",
+                "JVBERi0xLjc=\r\n--v4-mixed--\r\n",
+            ),
+            pdf_name,
+        ));
+        raw.into_bytes()
+    }
+
+    #[test]
+    fn inline_v4_parsers_agree_on_composed_mail() {
+        use crate::email::strict_mime::tests::assert_parser_parity;
+
+        assert_parser_parity(&inline_v4_fixture("{}", INLINE_V4_DESIGN));
+        let qp = inline_v4_qp_fixture("{}");
+        for encoding in ["quoted-printable", "=3D", "=C3=BC", "=\r\n"] {
+            assert!(qp.contains(encoding), "{encoding}");
+        }
+        assert_parser_parity(qp.as_bytes());
+        assert_parser_parity(&inline_v4_composer_fixture("{}", PDF_NAME));
+    }
+
+    #[test]
+    #[serial(jacs_env)]
+    fn inline_v4_survives_transit() {
+        use crate::email::EmailVerificationStatus::Verified;
+
+        let _lock = EMAIL_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let (agent, _tmp, _env_guard) = create_test_agent("inline-v4-transit");
+        let key = get_pubkey(&agent);
+        let subject = "Welcome to Example Co and thank you for subscribing to our newsletter";
+        let compose = |envelope: &str| {
+            String::from_utf8(inline_v4_fixture(envelope, INLINE_V4_DESIGN))
+                .unwrap()
+                .replace(
+                    "Subject: Welcome to Example Co",
+                    &format!("Subject: {subject}"),
+                )
+                .into_bytes()
+        };
+        let raw = String::from_utf8(sign_inline_v4(&agent, compose, |_| {})).unwrap();
+        // The signature binds the unfolded Subject and leaf MIME headers. A multipart
+        // boundary and its header folding only frame the leaves.
+        for (name, delivered) in [
+            ("LF", raw.replace("\r\n", "\n")),
+            (
+                "From fold",
+                raw.replacen("From: Example Co <", "From: Example Co\r\n <", 1),
+            ),
+            (
+                "Subject fold",
+                raw.replacen("you for subscribing", "you for\r\n subscribing", 1),
+            ),
+            (
+                "MIME fold",
+                raw.replace("related; boundary=", "related;\r\n boundary="),
+            ),
+            (
+                "transit headers",
+                format!(
+                    "Received: from sender.example\r\n\tby mx.example with ESMTP\r\n\
+                     DKIM-Signature: v=1; d=example.com; b=abc\r\n\
+                     ARC-Seal: i=1; a=rsa-sha256; b=abc\r\n{raw}"
+                ),
+            ),
+            (
+                "renamed boundaries",
+                raw.replace("v4-alt", "boundary-A")
+                    .replace("v4-related", "boundary-B"),
+            ),
+        ] {
+            assert_ne!(delivered, raw, "{name}");
+            for mode in [VerificationMode::Strict, VerificationMode::Degraded] {
+                let result = verify_signed_email(delivered.as_bytes(), &agent, &key, mode).unwrap();
+                assert_eq!(result.status, Verified, "{name} {mode:?} {result:?}");
+                assert_eq!(result.transport, SignedEmailTransport::HtmlInline);
+            }
+        }
+
+        // A composer's layout (quoted-printable HTML with hard line breaks, a
+        // file) saved with LF line endings: the QP hard breaks decode to LF,
+        // as mail-parser decodes them, and the HTML preimage is the same.
+        let composed = String::from_utf8(sign_inline_v4(
+            &agent,
+            |envelope| inline_v4_composer_fixture(envelope, PDF_NAME),
+            |_| {},
+        ))
+        .unwrap();
+        let lf = composed.replace("\r\n", "\n");
+        crate::email::strict_mime::tests::assert_parser_parity(lf.as_bytes());
+        for (name, delivered) in [("composed", &composed), ("composed, LF", &lf)] {
+            let result =
+                verify_signed_email(delivered.as_bytes(), &agent, &key, VerificationMode::Strict)
+                    .unwrap();
+            assert_eq!(result.status, Verified, "{name} {result:?}");
+        }
+    }
+
+    #[test]
+    #[serial(jacs_env)]
+    fn inline_v4_signs_the_nfc_attachment_filename() {
+        use crate::email::EmailVerificationStatus::Verified;
+        use unicode_normalization::UnicodeNormalization;
+
+        let _lock = EMAIL_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let (agent, _tmp, _env_guard) = create_test_agent("inline-v4-filename");
+        let key = get_pubkey(&agent);
+        let decomposed: String = PDF_NAME.nfd().collect();
+        assert_ne!(decomposed, PDF_NAME);
+        let raw = sign_inline_v4(
+            &agent,
+            |envelope| inline_v4_composer_fixture(envelope, &decomposed),
+            |_| {},
+        );
+        let (doc, parts) = verify_html_inline_email_document(&raw, &agent, &key).unwrap();
+        assert!(parts.strict_mime);
+        let pdf = doc
+            .payload
+            .attachments
+            .iter()
+            .find(|a| a.filename.ends_with(".pdf"))
+            .unwrap();
+        assert_eq!(pdf.filename, PDF_NAME);
+        let result = verify_signed_email(&raw, &agent, &key, VerificationMode::Strict).unwrap();
+        assert_eq!(result.status, Verified, "{result:?}");
+    }
+
+    #[test]
+    #[serial(jacs_env)]
+    fn inline_v4_round_trips_a_large_envelope() {
+        use crate::email::EmailVerificationStatus::Verified;
+        use crate::email::transport::HAI_HIDDEN_ENVELOPE_MAX_BYTES;
+
+        let _lock = EMAIL_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let (agent, _tmp, _env_guard) = create_test_agent("inline-v4-large-envelope");
+        let key = get_pubkey(&agent);
+        let original = signed_inline_v4_fixture(&agent);
+        let envelope = extract_topmost_inline_jacs_envelope(&original).unwrap();
+        let mut members: serde_json::Value = serde_json::from_str(&envelope).unwrap();
+        let agent_doc = agent
+            .sign_message(&serde_json::json!({ "note": "x".repeat(16 * 1024) }))
+            .unwrap();
+        members["agentEnvelope"] = serde_json::from_str(&agent_doc.raw).unwrap();
+        let large = members.to_string();
+        assert!(large.len() > 16 * 1024 && large.len() < HAI_HIDDEN_ENVELOPE_MAX_BYTES);
+        let raw = inline_v4_fixture(&large, INLINE_V4_DESIGN);
+        assert_eq!(extract_topmost_inline_jacs_envelope(&raw).unwrap(), large);
+        let result = verify_signed_email(&raw, &agent, &key, VerificationMode::Strict).unwrap();
+        assert_eq!(result.status, Verified, "{result:?}");
+    }
+
+    #[test]
+    #[serial(jacs_env)]
+    fn inline_v4_requires_strict_parts_to_verify_content() {
+        let _lock = EMAIL_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let (agent, _tmp, _env_guard) = create_test_agent("inline-v4-strict-router");
+        let key = get_pubkey(&agent);
+        let raw = signed_inline_v4_fixture(&agent);
+        let (doc, strict) = verify_html_inline_email_document(&raw, &agent, &key).unwrap();
+        assert!(strict.strict_mime);
+        assert!(verify_html_inline_email_content(&doc, &strict).valid);
+
+        // A caller may supply legacy parts even for a well-formed V4 email.
+        let assert_refused = |doc: &JacsEmailSignatureDocument, parts: &ParsedEmailParts| {
+            assert!(!parts.strict_mime);
+            for content in [
+                verify_html_inline_email_content(doc, parts),
+                verify_email_content(doc, parts),
+            ] {
+                assert!(!content.valid);
+                assert!(!content.chain.first().unwrap().valid);
+                assert!(content.field_results.iter().any(|field| {
+                    field.field == "mime_structure" && field.status == FieldStatus::Fail
+                }));
+            }
+        };
+        assert_refused(&doc, &extract_email_parts(&raw).unwrap());
+
+        let raw = String::from_utf8(raw)
+            .unwrap()
+            .replace("MIME-Version: 1.0\r\n", "");
+        let Err(EmailError::InvalidEmailFormat(reason)) = extract_v4_email_parts(raw.as_bytes())
+        else {
+            panic!("strict V4 parsing requires MIME-Version");
+        };
+        let (doc, fallback) =
+            verify_html_inline_email_document(raw.as_bytes(), &agent, &key).unwrap();
+        assert_refused(&doc, &fallback);
+        assert!(matches!(
+            build_html_inline_email_signature_payload(raw.as_bytes()),
+            Err(EmailError::InvalidEmailFormat(message)) if message == reason
+        ));
+        let result =
+            verify_signed_email(raw.as_bytes(), &agent, &key, VerificationMode::Strict).unwrap();
+        assert_eq!(result.status, crate::email::EmailVerificationStatus::Failed);
+        assert_eq!(result.transport, SignedEmailTransport::HtmlInline);
+        assert_eq!(
+            result.reasons,
+            vec![EmailVerificationReason::CanonicalPreimageHashMismatch]
+        );
+    }
+
+    #[test]
+    #[serial(jacs_env)]
+    fn inline_v4_binds_jacs_named_attachments() {
+        use crate::email::EmailVerificationStatus::{Failed, Verified};
+
+        let _lock = EMAIL_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let (agent, _tmp, _env_guard) = create_test_agent("inline-v4-jacs-attachment");
+        let key = get_pubkey(&agent);
+        let filename = "record.jacs.json";
+        let compose = |envelope: &str| {
+            String::from_utf8(inline_v4_composer_fixture(envelope, filename))
+                .unwrap()
+                .replace(
+                    "Content-Type: application/pdf",
+                    "Content-Type: application/json",
+                )
+                .replace("JVBERi0xLjc=\r\n--v4-mixed--", "e30=\r\n--v4-mixed--")
+                .into_bytes()
+        };
+        let raw = sign_inline_v4(&agent, compose, |_| {});
+        let (doc, parts) = verify_html_inline_email_document(&raw, &agent, &key).unwrap();
+        assert!(parts.strict_mime);
+        assert_eq!(parts.jacs_attachments.len(), 1);
+        assert!(
+            doc.payload
+                .attachments
+                .iter()
+                .any(|a| a.filename == filename)
+        );
+        let result = verify_signed_email(&raw, &agent, &key, VerificationMode::Strict).unwrap();
+        assert_eq!(result.transport, SignedEmailTransport::HtmlInline);
+        assert_eq!(result.status, Verified, "{result:?}");
+        let raw = String::from_utf8(raw).unwrap();
+        let changed = raw.replace("e30=\r\n--v4-mixed--", "W10=\r\n--v4-mixed--");
+        let result =
+            verify_signed_email(changed.as_bytes(), &agent, &key, VerificationMode::Strict)
+                .unwrap();
+        assert_eq!(result.status, Failed, "{result:?}");
+
+        let malformed = raw.replace("MIME-Version: 1.0\r\n", "");
+        assert_eq!(
+            crate::email::detect_signed_email_transport(malformed.as_bytes()).unwrap(),
+            SignedEmailTransport::AttachmentJacs
+        );
+        for mode in [VerificationMode::Strict, VerificationMode::Degraded] {
+            let result = verify_signed_email(malformed.as_bytes(), &agent, &key, mode).unwrap();
+            assert_eq!(
+                result,
+                SignedEmailVerificationResult::failed(
+                    SignedEmailTransport::HtmlInline,
+                    EmailVerificationReason::CanonicalPreimageHashMismatch,
+                ),
+                "{mode:?}"
+            );
+        }
+    }
+
     #[test]
     #[serial(jacs_env)]
     fn inline_v4_third_party_design_verifies_and_binds_every_byte() {
@@ -3102,8 +3476,7 @@ mod tests {
         let (agent, _tmp, _env_guard) = create_test_agent("inline-v4-design");
         let key = get_pubkey(&agent);
 
-        // Nothing of HAI's is needed: no logo, footer, wording, domain or
-        // marker name.
+        // The fixture uses the sender's own design and the neutral V4 markers.
         let unsigned = String::from_utf8(inline_v4_fixture("{}", INLINE_V4_DESIGN))
             .unwrap()
             .to_lowercase();
@@ -3156,9 +3529,12 @@ mod tests {
             use base64::Engine as _;
             base64::engine::general_purpose::STANDARD.encode(bytes)
         };
-        // Any change to the HTML, the tags or the pictures is a signed-content
-        // failure, in both modes: never a degraded "partially verified".
-        for (name, mutated) in [
+        // Any change to the HTML, tags or pictures fails content verification in both modes.
+        let changed_content = [
+            (
+                "quoted From display name",
+                original.replacen("From: Example Co <", "From: \"Example Co\" <", 1),
+            ),
             (
                 "text",
                 original.replace(
@@ -3259,8 +3635,12 @@ mod tests {
                 "a picture's Content-ID stripped",
                 original.replace("Content-ID: <badge@example.com>\r\n", ""),
             ),
-            // The parser keeps a part's last Content-ID; a mail client may
-            // show its first. A part that names two is never bound.
+            (
+                "a picture's bytes changed",
+                original.replace(&b64(INLINE_V4_BANNER), &b64(b"attacker banner picture")),
+            ),
+        ];
+        let malformed_mime = [
             (
                 "each picture given the other's Content-ID first",
                 original
@@ -3400,11 +3780,18 @@ mod tests {
                     "Content-Disposition: inline/evil; filename=\"badge.png\"\r\n",
                 ),
             ),
-            (
-                "a picture's bytes changed",
-                original.replace(&b64(INLINE_V4_BANNER), &b64(b"attacker banner picture")),
-            ),
-        ] {
+        ];
+        for (name, mutated) in &malformed_mime {
+            assert!(
+                extract_v4_email_parts(mutated.as_bytes()).is_err(),
+                "{name}"
+            );
+            assert!(
+                build_html_inline_email_signature_payload(mutated.as_bytes()).is_err(),
+                "{name}"
+            );
+        }
+        for (name, mutated) in changed_content.into_iter().chain(malformed_mime) {
             assert_ne!(mutated, original, "mutation must change fixture: {name}");
             // An envelope script put before the signed one is the one read:
             // it holds no signature. A document that isn't V4 under V4's
@@ -3473,6 +3860,10 @@ mod tests {
         ] {
             assert_eq!(original.matches(header).count(), 1, "{name}");
             let mutated = original.replace(header, bare);
+            assert!(
+                extract_v4_email_parts(mutated.as_bytes()).is_err(),
+                "{name}"
+            );
             for mode in [VerificationMode::Strict, VerificationMode::Degraded] {
                 let result = verify_signed_email(mutated.as_bytes(), &agent, &key, mode);
                 assert!(
@@ -3509,9 +3900,8 @@ mod tests {
         }
     }
 
-    /// A signer that signs tags other than the HTML's, or a part named like
-    /// HAI's V1 to V3 logo, gains nothing: the tags must match the HTML, and
-    /// every V4 part is signed as it is.
+    /// The signed tags must match the HTML and every V4 part is signed as it is,
+    /// including parts named like the V1 to V3 logo.
     #[test]
     #[serial(jacs_env)]
     fn inline_v4_tags_must_match_the_html_and_no_part_is_set_aside() {
@@ -3627,8 +4017,25 @@ mod tests {
                 "{name}"
             );
         }
-        // A part whose MIME headers say two things can't be bound to either.
+        // V4 requires a single plain spelling for each MIME header and parameter.
+        // Even matching RFC 2231 alternatives use a spelling outside the strict grammar.
         for (header, twice) in [
+            (
+                "Content-ID: <badge@example.com>\r\n",
+                "Content-ID: <badge@example.com>\r\nContent-Base: https://example.org/\r\n",
+            ),
+            (
+                "Content-Disposition: inline; filename=\"badge.png\"\r\n",
+                "Content-Disposition: inline; filename=\"=?utf-8?q?badge.png?=\"\r\n",
+            ),
+            (
+                "Content-Disposition: inline; filename=\"badge.png\"\r\n",
+                "Content-Disposition: inline; filename=\"badge.png\"; filename*=UTF-8''badge.png\r\n",
+            ),
+            (
+                "Content-Disposition: inline; filename=\"badge.png\"\r\n",
+                "Content-Disposition: inline; filename*0=\"bad\"; filename*1=\"ge.png\"\r\n",
+            ),
             (
                 "Content-ID: <badge@example.com>\r\n",
                 "Content-ID: <badge@example.com>\r\nContent-ID: <banner@example.com>\r\n",
@@ -3713,6 +4120,7 @@ mod tests {
             let raw = String::from_utf8(inline_v4_fixture("{}", INLINE_V4_DESIGN)).unwrap();
             assert_eq!(raw.matches(header).count(), 1, "{header}");
             let raw = raw.replace(header, twice);
+            assert!(extract_v4_email_parts(raw.as_bytes()).is_err(), "{twice}");
             assert!(
                 matches!(
                     build_html_inline_email_signature_payload(raw.as_bytes()),
@@ -3734,33 +4142,15 @@ mod tests {
             raw.replace("v4-alt", "v4\u{0}alt"),
         ] {
             assert_ne!(refused, raw);
+            assert!(extract_v4_email_parts(refused.as_bytes()).is_err());
             assert!(build_html_inline_email_signature_payload(refused.as_bytes()).is_err());
         }
-        // A folded Content-ID is still one `<id>`, a name given in a plain
-        // and an RFC 2231 form that agree is one name, and so is a set of
-        // RFC 2231 continuations alone.
-        for (header, plain) in [
-            (
-                "Content-ID: <badge@example.com>\r\n",
-                "Content-ID:\r\n <badge@example.com>\r\n",
-            ),
-            (
-                "Content-Disposition: inline; filename=\"badge.png\"\r\n",
-                "Content-Disposition: inline; filename=\"badge.png\"; filename*=UTF-8''badge.png\r\n",
-            ),
-            (
-                "Content-Disposition: inline; filename=\"badge.png\"\r\n",
-                "Content-Disposition: inline; filename*0=\"bad\"; filename*1=\"ge.png\"\r\n",
-            ),
-        ] {
-            let raw = String::from_utf8(inline_v4_fixture("{}", INLINE_V4_DESIGN))
-                .unwrap()
-                .replace(header, plain);
-            assert!(
-                build_html_inline_email_signature_payload(raw.as_bytes()).is_ok(),
-                "{plain}"
-            );
-        }
+        // A fold before a single Content-ID leaves its value intact.
+        let folded = raw.replace(
+            "Content-ID: <badge@example.com>\r\n",
+            "Content-ID:\r\n <badge@example.com>\r\n",
+        );
+        assert!(build_html_inline_email_signature_payload(folded.as_bytes()).is_ok());
         // V4 is named only by the neutral marker: `v4` under V1 to V3's is
         // no version at all.
         let old_name = INLINE_V4_DESIGN.replace(
