@@ -1,22 +1,21 @@
 //! Implementations of the [`JwtSigner`] and [`JwtVerifier`] traits for the
 //! RSA family of algorithms using RustCrypto.
 
-use hmac::digest::FixedOutputReset;
 use rsa::{
-    BigUint, Pkcs1v15Sign, Pss, RsaPublicKey,
     pkcs1::{DecodeRsaPrivateKey, DecodeRsaPublicKey},
     pkcs1v15::SigningKey,
     pkcs8::AssociatedOid,
     pss::BlindedSigningKey,
+    sha2::{digest::FixedOutputReset, Digest, Sha256, Sha384, Sha512},
     traits::SignatureScheme,
+    BigUint, Pkcs1v15Sign, Pss, RsaPublicKey,
 };
-use sha2::{Digest, Sha256, Sha384, Sha512};
 use signature::{RandomizedSigner, SignatureEncoding, Signer, Verifier};
 
 use crate::algorithms::AlgorithmFamily;
 use crate::crypto::{JwtSigner, JwtVerifier};
 use crate::decoding::DecodingKeyKind;
-use crate::errors::{ErrorKind, Result, new_error};
+use crate::errors::{new_error, ErrorKind, Result};
 use crate::{Algorithm, DecodingKey, EncodingKey};
 
 fn try_sign_rsa<H>(

@@ -42,9 +42,9 @@ BLOCKING_IGNORES = {
 }
 # Unmaintained chrono (RUSTSEC-2026-0543) is the only advisory the portable graph
 # may ignore. It is dated in SECURITY_AUDIT.md and bound to these exact parents:
-# removing it needs rmcp to drop chrono and jacs-core's public API to move off it.
+# rmcp 3.12 dropped chrono; removing it now needs jacs-core's API to move off it.
 ACTIVE_IGNORES = {"RUSTSEC-2026-0543"}
-ACTIVE_CHRONO_PARENTS = {"jacs-core", "rmcp", "schemars"}
+ACTIVE_CHRONO_PARENTS = {"jacs-core"}
 DOCUMENTED_EXCEPTIONS = BLOCKING_IGNORES | ACTIVE_IGNORES | {
     "RUSTSEC-2023-0089",
     "RUSTSEC-2025-0141",

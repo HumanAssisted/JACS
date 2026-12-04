@@ -1,7 +1,7 @@
 //! Implementations of the [`JwtSigner`] and [`JwtVerifier`] traits for the
 //! HMAC family of algorithms using `RustCrypto`'s [`hmac`].
 
-use hmac::{Hmac, Mac};
+use hmac::{HmacReset, KeyInit, Mac};
 use sha2::{Sha256, Sha384, Sha512};
 use signature::{Signer, Verifier};
 
@@ -9,9 +9,9 @@ use crate::crypto::{JwtSigner, JwtVerifier};
 use crate::errors::Result;
 use crate::{Algorithm, DecodingKey, EncodingKey};
 
-type HmacSha256 = Hmac<Sha256>;
-type HmacSha384 = Hmac<Sha384>;
-type HmacSha512 = Hmac<Sha512>;
+type HmacSha256 = HmacReset<Sha256>;
+type HmacSha384 = HmacReset<Sha384>;
+type HmacSha512 = HmacReset<Sha512>;
 
 /// Macro to define an HMAC signer for a specific algorithm
 macro_rules! define_hmac_signer {
@@ -69,7 +69,9 @@ macro_rules! define_hmac_verifier {
                 verifier.reset();
                 verifier.update(msg);
 
-                verifier.verify_slice(signature).map_err(signature::Error::from_source)
+                verifier
+                    .verify_slice(signature)
+                    .map_err(signature::Error::from_source)
             }
         }
 

@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "reviewed_on": "2026-12-01",
+  "reviewed_on": "2026-12-04",
   "purpose": "Unpublished source-only security backports; not release artifacts.",
   "packages": [
     {
@@ -15,18 +15,18 @@
         "https://github.com/Keats/jsonwebtoken/commit/b5d9c38ed39a5c3883f9084ac1da87c61ed782a1"
       ],
       "patch_file": "patches/jsonwebtoken-10.4.0.patch",
-      "patch_sha256": "de2a83e892a0177be5914b9adc4ff4f6466be0a64b1016684143b0c55f3ca4d3",
+      "patch_sha256": "718158f84a858a9c6d1a44b9d5d1342389678efb234479f011fec4f5fd4f9215",
       "original_file_count": 66,
       "changed_files": [
         {
           "path": "Cargo.lock",
           "original_sha256": "8a3d86181697f39b5220ee8c10d287102c2407cc1febc074c3f296f291442eb4",
-          "patched_sha256": "fe541a5481f393beb61051af253d091a8e49b514af87a978b029813a49e6925b"
+          "patched_sha256": "6ea29aa9c2e9fef8dd17647e54609e80ae09db7e798fa8f1ee00dae20694df00"
         },
         {
           "path": "Cargo.toml",
           "original_sha256": "3bf75ec9c841d9cd33d1fe5b0d656d841c4eb1dd6339e048c9c5719ce11a21af",
-          "patched_sha256": "330352f331fd4869335d6420f8a65a5222596f76c8482833b7fee9b208a291d7"
+          "patched_sha256": "cc471deff8c04147c816d200827e6064598d5c0a7aaef942e3e3f4a174b3edbb"
         },
         {
           "path": "src/crypto/rust_crypto/ecdsa.rs",
@@ -39,21 +39,36 @@
           "patched_sha256": "c327cc47f37fcfe037ba2b2d3aad6d2058607970dd7412e081704de75016d460"
         },
         {
+          "path": "src/crypto/rust_crypto/hmac.rs",
+          "original_sha256": "1ea20f5cbe78ca1c94ce0b7ec1f608e0f79b8080bc4336046faa1b7e88943559",
+          "patched_sha256": "cf04af32f397183111c1da31cad5a986b39bec6b2aa286aa2b078b0731b9c650"
+        },
+        {
           "path": "src/crypto/rust_crypto/mod.rs",
           "original_sha256": "812fe41ab0f9a4551011a30111bb5ccaa1a3a3d0cc1e4d0deefda3f8f6670801",
           "patched_sha256": "d67e60623b0b16cd77930bf70793def69396a80f32fff73b9c87adba435c3a68"
         },
         {
+          "path": "src/crypto/rust_crypto/rsa.rs",
+          "original_sha256": "dd7768eecd73e323eabbbf9cdb75e7d2c9dfa08a8be494be8470f3b19993c11f",
+          "patched_sha256": "3ffccb57442a95618e3a2faa0e635046bede0752ab39151b39094a8e638a698e"
+        },
+        {
           "path": "tests/backport_ecdsa.rs",
           "original_sha256": null,
           "patched_sha256": "2ccd11f305dd9eaa28f4cdd93536ef0cefc7e945f7a1d90c2ec41ef136994d83"
+        },
+        {
+          "path": "tests/backport_hmac.rs",
+          "original_sha256": null,
+          "patched_sha256": "2f4d7897f84facc0abf0dbbc5f48e4d76b69d7b55d486862647ba0321cb464ef"
         }
       ],
       "source_files_sha256": {
         ".cargo_vcs_info.json": "4e1e26cb132ad108c1a67087ec6ac8e7f629d56b22929bb1c993962c6422a354",
         "CHANGELOG.md": "dcfeddd21a03b861b5d0fe06f42e785f03360cfc5fb1a0fe416772b734e86cc8",
-        "Cargo.lock": "fe541a5481f393beb61051af253d091a8e49b514af87a978b029813a49e6925b",
-        "Cargo.toml": "330352f331fd4869335d6420f8a65a5222596f76c8482833b7fee9b208a291d7",
+        "Cargo.lock": "6ea29aa9c2e9fef8dd17647e54609e80ae09db7e798fa8f1ee00dae20694df00",
+        "Cargo.toml": "cc471deff8c04147c816d200827e6064598d5c0a7aaef942e3e3f4a174b3edbb",
         "Cargo.toml.orig": "3788086069df245dce586ab150c21f0f94dfa8e6300008ece404bc854eac0c1b",
         "LICENSE": "a8012be84ea176195305bfb4e9109ed6f28860a8e697bc50302e75c2040813f3",
         "README.md": "919e13ef828c7b77435c10b10e79f26f6f777a3e9ab47f0ea01531e6afc6c266",
@@ -67,9 +82,9 @@
         "src/crypto/mod.rs": "f6bc5d088e6f3deb4652e0c5941e4563aebddf984ed994a71a5da8a5757bb8cd",
         "src/crypto/rust_crypto/ecdsa.rs": "5226604a69f48d815afe87697a6da5d3d0afd07612de98864992a4add809a0e7",
         "src/crypto/rust_crypto/eddsa.rs": "c327cc47f37fcfe037ba2b2d3aad6d2058607970dd7412e081704de75016d460",
-        "src/crypto/rust_crypto/hmac.rs": "1ea20f5cbe78ca1c94ce0b7ec1f608e0f79b8080bc4336046faa1b7e88943559",
+        "src/crypto/rust_crypto/hmac.rs": "cf04af32f397183111c1da31cad5a986b39bec6b2aa286aa2b078b0731b9c650",
         "src/crypto/rust_crypto/mod.rs": "d67e60623b0b16cd77930bf70793def69396a80f32fff73b9c87adba435c3a68",
-        "src/crypto/rust_crypto/rsa.rs": "dd7768eecd73e323eabbbf9cdb75e7d2c9dfa08a8be494be8470f3b19993c11f",
+        "src/crypto/rust_crypto/rsa.rs": "3ffccb57442a95618e3a2faa0e635046bede0752ab39151b39094a8e638a698e",
         "src/decoding.rs": "358eec3256f460b4e07551ad7b473dfc37a9e33cac69da98fc90ab10c91c719c",
         "src/encoding.rs": "0b58b3eeed1db3e04c273891964da959deed8e9583a3694dd6409f35d7fce0e0",
         "src/errors.rs": "a191c4e53445136f47d5cb269cc6c6c79d2404989e6b74e2cbb150921ca2e4eb",
@@ -82,6 +97,7 @@
         "src/serialization.rs": "996bdbe54a9fb16c613e05cec329f3cdb2ea02be89377332ac8a4f18b25be569",
         "src/validation.rs": "e65a6e24129f5b4afb4ade510ea2eee70d569cd0d2c9e9d90f337611b2951777",
         "tests/backport_ecdsa.rs": "2ccd11f305dd9eaa28f4cdd93536ef0cefc7e945f7a1d90c2ec41ef136994d83",
+        "tests/backport_hmac.rs": "2f4d7897f84facc0abf0dbbc5f48e4d76b69d7b55d486862647ba0321cb464ef",
         "tests/dangerous.rs": "4091cb7ececbfed72fe307e4dce91a980107366bbc28ce9ec06e3384b09701df",
         "tests/ecdsa/mod.rs": "1aa28713719a2f566523f93cbe8a1c271bb98ec3695110079a280654782e0a30",
         "tests/ecdsa/private_ecdsa_key.pem": "8f7c1c35bf060712debe18451603c6b343d2f2c6e2ccc59526da66fa4106addb",

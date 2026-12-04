@@ -113,8 +113,7 @@ features = ["pkcs8"]
 optional = true
 
 [dependencies.hmac]
-version = "0.12.1"
-features = ["reset"]
+version = "0.13.0"
 optional = true
 
 [dependencies.p256]
@@ -139,6 +138,9 @@ default-features = false
 
 [dependencies.rsa]
 version = "0.9.6"
+# The external JWT RSA compatibility backend still uses digest 0.10. Take its
+# matching SHA-2 implementation from rsa rather than mixing digest generations.
+features = ["sha2"]
 optional = true
 
 [dependencies.serde]

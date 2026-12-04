@@ -38,12 +38,10 @@ db-urls = ["https://github.com/rustsec/advisory-db"]
 # exact parent set.
 ignore = [
     # chrono is unmaintained (informational, no patched version, no reported
-    # vulnerability). Its only parents here are jacs-core's public deadline and
-    # evidence APIs, rmcp (which requires chrono on every target, including
-    # 3.11.0) and schemars' chrono04 feature, which rmcp enables. Remove when
-    # rmcp drops chrono (modelcontextprotocol/rust-sdk#1469) and jacs-core's
-    # public API moves to `time`.
-    # Owner: JACS maintainers. Reviewed 2026-11-26 in SECURITY_AUDIT.md.
+    # vulnerability). Its only parent here is jacs-core's public deadline and
+    # evidence APIs. rmcp 3.12 no longer pulls it in directly or via schemars.
+    # Remove when jacs-core's public API moves to `time`.
+    # Owner: JACS maintainers. Reachability reviewed 2026-12-04 in SECURITY_AUDIT.md.
     # Review by: 2026-12-26.
     "RUSTSEC-2026-0543",
 ]
