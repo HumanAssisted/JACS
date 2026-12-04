@@ -3338,6 +3338,41 @@ mod tests {
                 ),
             ),
             (
+                "the root's boundary split by RFC 2231",
+                original.replace(
+                    "Content-Type: multipart/alternative; boundary=\"v4-alt\"\r\n",
+                    "Content-Type: multipart/alternative; boundary=\"v4-\"; boundary*1=\"alt\"\r\n",
+                ),
+            ),
+            (
+                "the root's boundary as an encoded word",
+                original.replace(
+                    "Content-Type: multipart/alternative; boundary=\"v4-alt\"\r\n",
+                    "Content-Type: multipart/alternative; boundary=\"=?utf-8?q?v4-alt?=\"\r\n",
+                ),
+            ),
+            (
+                "a backslash in the root's boundary",
+                original.replace(
+                    "Content-Type: multipart/alternative; boundary=\"v4-alt\"\r\n",
+                    "Content-Type: multipart/alternative; boundary=\"v4\\-alt\"\r\n",
+                ),
+            ),
+            (
+                "a space in the HTML part's Content-Type name",
+                original.replace(
+                    "Content-Type: text/html; charset=utf-8\r\n",
+                    "Content -Type: text/html; charset=utf-8\r\n",
+                ),
+            ),
+            (
+                "the HTML part's transfer encoding as an encoded word",
+                original.replace(
+                    "Content-Transfer-Encoding: 8bit\r\n\r\n<!doctype",
+                    "Content-Transfer-Encoding: =?utf-8?b?OGJpdA==?=\r\n\r\n<!doctype",
+                ),
+            ),
+            (
                 "a picture's bytes changed",
                 original.replace(&b64(INLINE_V4_BANNER), &b64(b"attacker banner picture")),
             ),
@@ -3357,8 +3392,8 @@ mod tests {
                 _ => EmailVerificationReason::CanonicalPreimageHashMismatch,
             };
             for mode in [VerificationMode::Strict, VerificationMode::Degraded] {
-                let result =
-                    verify_signed_email(mutated.as_bytes(), &agent, &key, mode).unwrap();
+                let result = verify_signed_email(mutated.as_bytes(), &agent, &key, mode)
+                    .unwrap_or_else(|error| panic!("{name} {mode:?}: {error:?}"));
                 assert_eq!(result.status, Failed, "{name} {mode:?}");
                 assert_eq!(result.reasons, vec![reason], "{name} {mode:?}");
             }
@@ -3540,6 +3575,30 @@ mod tests {
                 "Content-ID: <banner@example.com>\r\n",
                 "Content-ID: <banner@example.com>\r\nContent-Location: banner.png\r\n",
             ),
+            (
+                "Content-Type: multipart/alternative; boundary=\"v4-alt\"\r\n",
+                "Content-Type: multipart/alternative; boundary=\"v4-\"; boundary*1=\"alt\"\r\n",
+            ),
+            (
+                "Content-Type: multipart/alternative; boundary=\"v4-alt\"\r\n",
+                "Content-Type: multipart/alternative; boundary=\"=?utf-8?q?v4-alt?=\"\r\n",
+            ),
+            (
+                "Content-Type: multipart/alternative; boundary=\"v4-alt\"\r\n",
+                "Content-Type: multipart/alternative; boundary=\"v4\\-alt\"\r\n",
+            ),
+            (
+                "Content-Type: text/html; charset=utf-8\r\n",
+                "Content -Type: text/html; charset=utf-8\r\n",
+            ),
+            (
+                "Content-Transfer-Encoding: 8bit\r\n\r\n<!doctype",
+                "Content-Transfer-Encoding: =?utf-8?b?OGJpdA==?=\r\n\r\n<!doctype",
+            ),
+            (
+                "Content-Disposition: inline; filename=\"badge.png\"\r\n",
+                "Content-Disposition: inline; filename=\"badge.png\"; filename*=UTF-8''banner.png\r\n",
+            ),
         ] {
             let raw = String::from_utf8(inline_v4_fixture("{}", INLINE_V4_DESIGN)).unwrap();
             assert_eq!(raw.matches(header).count(), 1, "{header}");
@@ -3552,14 +3611,26 @@ mod tests {
                 "{twice}"
             );
         }
-        // A folded Content-ID is still one `<id>`.
-        let folded = String::from_utf8(inline_v4_fixture("{}", INLINE_V4_DESIGN))
-            .unwrap()
-            .replace(
+        // A folded Content-ID is still one `<id>`, and a name given in a
+        // plain and an RFC 2231 form that agree is one name.
+        for (header, plain) in [
+            (
                 "Content-ID: <badge@example.com>\r\n",
                 "Content-ID:\r\n <badge@example.com>\r\n",
+            ),
+            (
+                "Content-Disposition: inline; filename=\"badge.png\"\r\n",
+                "Content-Disposition: inline; filename=\"badge.png\"; filename*=UTF-8''badge.png\r\n",
+            ),
+        ] {
+            let raw = String::from_utf8(inline_v4_fixture("{}", INLINE_V4_DESIGN))
+                .unwrap()
+                .replace(header, plain);
+            assert!(
+                build_html_inline_email_signature_payload(raw.as_bytes()).is_ok(),
+                "{plain}"
             );
-        assert!(build_html_inline_email_signature_payload(folded.as_bytes()).is_ok());
+        }
         // V4 is named only by the neutral marker: `v4` under V1 to V3's is
         // no version at all.
         let old_name = INLINE_V4_DESIGN.replace(

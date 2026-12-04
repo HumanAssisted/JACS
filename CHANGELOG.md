@@ -26,12 +26,16 @@
   version, and a V4 document with an old-style envelope script is refused.
 - V4 refuses to sign, and fails to verify, an email with a part whose MIME
   headers a mail client could read differently from JACS's parser
-  (`ParsedEmailParts::unbindable_mime_headers`): `Content-Type`,
-  `Content-Transfer-Encoding`, `Content-Disposition` or `Content-ID` given
-  twice; a parameter given twice in one header (two `boundary` or `filename`
-  values); a `Content-ID` that is not exactly one `<id>`; or a
-  `Content-Location` or `Content-Base`, since V4 binds pictures by Content-ID
-  only.
+  (`ParsedEmailParts::unbindable_mime_headers`), checked on the part's raw
+  bytes: `Content-Type`, `Content-Transfer-Encoding`, `Content-Disposition`
+  or `Content-ID` given twice or with a name not written plainly
+  (`Content -Type`); a transfer encoding that is not one plain token; a
+  `boundary`, `charset` or other structural parameter that is given twice,
+  split or encoded by RFC 2231, escaped, holds an encoded word, or is not
+  byte for byte what the parser read; a `name` or `filename` whose plain and
+  RFC 2231 forms give different names; a `Content-ID` that is not exactly
+  one `<id>`; or a `Content-Location` or `Content-Base`, since V4 binds
+  pictures by Content-ID only.
 - Presentation normalization now keeps a doctype's public and system
   identifiers and its quirks flag, so a doctype that changes layout no longer
   matches `<!doctype html>`.

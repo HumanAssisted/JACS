@@ -294,11 +294,22 @@ Any difference in the HTML, a part, a Content-ID or a tag fails with
 `CanonicalPreimageHashMismatch`, in Strict and Degraded mode. So does a part
 whose MIME headers a mail client could read differently from JACS's parser
 (`ParsedEmailParts::unbindable_mime_headers`), and V4 refuses to sign such an
-email too: `Content-Type`, `Content-Transfer-Encoding`, `Content-Disposition`
-or `Content-ID` given twice; a parameter given twice in one header (two
-`boundary` or `filename` values); a `Content-ID` that is not exactly one
-`<id>`; or a `Content-Location` or `Content-Base`, since V4 binds pictures by
-Content-ID only.
+email too. JACS reads these from the part's raw bytes, because its parser
+merges or decodes forms a mail client may read literally:
+
+- `Content-Type`, `Content-Transfer-Encoding`, `Content-Disposition` or
+  `Content-ID` given twice, or with a name not written plainly
+  (`Content -Type`);
+- a transfer encoding that is not one plain token;
+- a `boundary`, `charset` or other structural parameter given twice, split
+  or encoded by RFC 2231 (`boundary*1=`), escaped (`"v4\-alt"`), holding an
+  encoded word, or not byte for byte what the parser read;
+- a `name` or `filename` whose forms give different names. A plain form and
+  an RFC 2231 form that agree (`filename="a.pdf"; filename*=UTF-8''a.pdf`)
+  are fine;
+- a `Content-ID` that is not exactly one `<id>`, or a comment beside it;
+- a `Content-Location` or `Content-Base`, since V4 binds pictures by
+  Content-ID only.
 
 V2 binds `inline_template_version: "v2"` inside the signed email payload.
 In V1 to V3, the strict verifier rebuilds the whole HTML document from the

@@ -11,21 +11,41 @@ use unicode_normalization::UnicodeNormalization;
 
 use super::error::EmailError;
 
+/// The MIME headers inline template V4 reads a part by, lowercased.
+const BOUND_MIME_HEADERS: [&str; 6] = [
+    "content-type",
+    "content-transfer-encoding",
+    "content-disposition",
+    "content-id",
+    "content-location",
+    "content-base",
+];
+
 /// Whether a part's MIME headers say something a signature can't pin to
-/// one meaning. mail-parser and a mail client may each pick a different
-/// value, so inline template V4 binds none of these:
+/// one meaning. mail-parser decodes or merges some forms a mail client reads
+/// literally, and each may pick a different value from several, so inline
+/// template V4 binds none of these. Each is read from the part's raw bytes:
 ///
 /// - `Content-Type`, `Content-Transfer-Encoding`, `Content-Disposition` or
 ///   `Content-ID` given twice (the parser keeps the last header);
-/// - a parameter given twice in one `Content-Type` or `Content-Disposition`,
-///   such as two `boundary` or `filename` values (the parser reads the
-///   first);
+/// - one of those headers, `Content-Location` or `Content-Base` with a
+///   name not written plainly (`Content -Type`: the parser drops the space,
+///   a client ignores the header);
+/// - a `Content-Transfer-Encoding` that is not one plain token (the parser
+///   decodes an encoded word);
+/// - a `Content-Type` or `Content-Disposition` that is not a plain
+///   `type[/subtype]` with `name=value` parameters, or one whose structural
+///   parameters (`boundary`, `charset`, every one but `name` and `filename`)
+///   are given twice, split or encoded by RFC 2231, escaped, hold an encoded
+///   word, or are not byte for byte what the parser read. `name` and
+///   `filename` may come in a plain and an RFC 2231 form, as long as every
+///   form gives the same name;
 /// - a `Content-ID` that is not exactly one `<id>` (the parser folds several
-///   IDs, or a malformed one, into one);
+///   IDs, or a malformed one, into one), or not the ID the parser read;
 /// - a `Content-Location` or `Content-Base`: V4 binds pictures by Content-ID
 ///   only, so a part can't be found by an unsigned location.
 fn mime_headers_are_unbindable(headers: &[mail_parser::Header<'_>], raw: &[u8]) -> bool {
-    use mail_parser::{HeaderName, HeaderValue};
+    use mail_parser::HeaderName;
     let names = [
         HeaderName::ContentType,
         HeaderName::ContentTransferEncoding,
@@ -35,27 +55,186 @@ fn mime_headers_are_unbindable(headers: &[mail_parser::Header<'_>], raw: &[u8]) 
     let repeated = names
         .iter()
         .any(|name| headers.iter().filter(|header| &header.name == name).count() > 1);
-    let repeated_parameter = headers.iter().any(|header| match &header.value {
-        HeaderValue::ContentType(value) => value.attributes().is_some_and(|attributes| {
-            attributes.iter().enumerate().any(|(i, attribute)| {
-                attributes[..i]
+    repeated
+        || headers
+            .iter()
+            .any(|header| header_is_unbindable(header, raw))
+}
+
+/// One header's part of `mime_headers_are_unbindable`. Headers V4 doesn't
+/// read are never unbindable.
+fn header_is_unbindable(header: &mail_parser::Header<'_>, raw: &[u8]) -> bool {
+    use mail_parser::HeaderValue;
+    let (Some(field), Some(value)) = (
+        raw.get(header.offset_field as usize..header.offset_start as usize),
+        raw.get(header.offset_start as usize..header.offset_end as usize),
+    ) else {
+        return true;
+    };
+    let field = field.strip_suffix(b":").unwrap_or(field);
+    let squeezed: Vec<u8> = field
+        .iter()
+        .copied()
+        .filter(|byte| !byte.is_ascii_whitespace())
+        .collect();
+    let Some(name) = BOUND_MIME_HEADERS
+        .iter()
+        .find(|name| squeezed.eq_ignore_ascii_case(name.as_bytes()))
+    else {
+        return false;
+    };
+    if squeezed.len() != field.len() {
+        return true;
+    }
+    // Unfolded: a fold is a line break before whitespace.
+    let value: Vec<u8> = value
+        .iter()
+        .copied()
+        .filter(|byte| !matches!(byte, b'\r' | b'\n'))
+        .collect();
+    let value = value.trim_ascii();
+    match *name {
+        "content-location" | "content-base" => true,
+        "content-id" => {
+            !is_one_angle_id(value)
+                || !matches!(&header.value, HeaderValue::Text(parsed)
+                    if parsed.as_bytes() == &value[1..value.len() - 1])
+        }
+        "content-transfer-encoding" => {
+            value.is_empty()
+                || !value
                     .iter()
-                    .any(|earlier| earlier.name.eq_ignore_ascii_case(&attribute.name))
-            })
-        }),
-        _ => false,
-    });
-    let odd_content_id = headers.iter().any(|header| {
-        header.name == HeaderName::ContentId
-            && !raw
-                .get(header.offset_start as usize..header.offset_end as usize)
-                .is_some_and(is_one_angle_id)
-    });
-    let located = headers.iter().any(|header| {
-        header.name == HeaderName::ContentLocation
-            || header.name.as_str().eq_ignore_ascii_case("content-base")
-    });
-    repeated || repeated_parameter || odd_content_id || located
+                    .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
+                || !matches!(&header.value, HeaderValue::Text(parsed)
+                    if parsed.as_bytes().eq_ignore_ascii_case(value))
+        }
+        _ => match &header.value {
+            HeaderValue::ContentType(parsed) => !parameters_are_plain(value, parsed),
+            _ => true,
+        },
+    }
+}
+
+/// Whether an unfolded `Content-Type` or `Content-Disposition` value is
+/// plain, as `mime_headers_are_unbindable` describes, and says what the
+/// parser read from it.
+fn parameters_are_plain(value: &[u8], parsed: &mail_parser::ContentType<'_>) -> bool {
+    let Some((kind, parameters)) = plain_mime_parameters(value) else {
+        return false;
+    };
+    let parsed_kind = match parsed.subtype() {
+        Some(subtype) => format!("{}/{subtype}", parsed.ctype()),
+        None => parsed.ctype().to_string(),
+    };
+    if !kind.eq_ignore_ascii_case(parsed_kind.as_bytes()) {
+        return false;
+    }
+    let attributes = parsed.attributes().unwrap_or_default();
+    // The values the parser read for one parameter name.
+    fn read<'a>(attributes: &'a [mail_parser::Attribute<'_>], name: &[u8]) -> Vec<&'a [u8]> {
+        attributes
+            .iter()
+            .filter(|attribute| attribute.name.as_bytes().eq_ignore_ascii_case(name))
+            .map(|attribute| attribute.value.as_bytes())
+            .collect()
+    }
+    parameters
+        .iter()
+        .enumerate()
+        .all(|(i, &(name, value, escaped))| {
+            let base = name.split(|byte| *byte == b'*').next().unwrap_or(name);
+            if base.eq_ignore_ascii_case(b"name") || base.eq_ignore_ascii_case(b"filename") {
+                // Every form of the name must give the same name.
+                let forms = read(attributes, base);
+                return forms
+                    .first()
+                    .is_some_and(|first| forms.iter().all(|other| other == first));
+            }
+            !name.contains(&b'*')
+                && !escaped
+                && !value.windows(2).any(|pair| pair == b"=?")
+                && parameters[..i]
+                    .iter()
+                    .all(|(earlier, ..)| !earlier.eq_ignore_ascii_case(name))
+                && read(attributes, name) == [value]
+        })
+}
+
+/// A parsed `name=value` MIME parameter: its name, its value with any
+/// quotes removed and quoted pairs left as written, and whether it held a
+/// quoted pair.
+type PlainParameter<'a> = (&'a [u8], &'a [u8], bool);
+
+/// Splits an unfolded `type[/subtype]; name=value; ...` header value by
+/// RFC 2045's grammar alone: no comments, encoded words or RFC 2231
+/// decoding. `None` if the value is anything else.
+fn plain_mime_parameters(value: &[u8]) -> Option<(&[u8], Vec<PlainParameter<'_>>)> {
+    fn is_token(byte: u8) -> bool {
+        byte > b' ' && byte != 0x7f && !b"()<>@,;:\\\"/[]?=".contains(&byte)
+    }
+    let skip = |at: &mut usize| {
+        while value
+            .get(*at)
+            .is_some_and(|byte| matches!(byte, b' ' | b'\t'))
+        {
+            *at += 1;
+        }
+    };
+    let token = |at: &mut usize| {
+        let start = *at;
+        while value.get(*at).copied().is_some_and(is_token) {
+            *at += 1;
+        }
+        (*at > start).then(|| &value[start..*at])
+    };
+    let mut at = 0;
+    skip(&mut at);
+    let start = at;
+    token(&mut at)?;
+    if value.get(at) == Some(&b'/') {
+        at += 1;
+        token(&mut at)?;
+    }
+    let kind = &value[start..at];
+    let mut parameters = Vec::new();
+    loop {
+        skip(&mut at);
+        match value.get(at) {
+            None => return Some((kind, parameters)),
+            Some(b';') => at += 1,
+            Some(_) => return None,
+        }
+        skip(&mut at);
+        if at == value.len() {
+            return Some((kind, parameters));
+        }
+        let name = token(&mut at)?;
+        skip(&mut at);
+        if value.get(at) != Some(&b'=') {
+            return None;
+        }
+        at += 1;
+        skip(&mut at);
+        if value.get(at) == Some(&b'"') {
+            at += 1;
+            let start = at;
+            let mut escaped = false;
+            loop {
+                match value.get(at)? {
+                    b'"' => break,
+                    b'\\' => {
+                        escaped = true;
+                        at += 2;
+                    }
+                    _ => at += 1,
+                }
+            }
+            parameters.push((name, &value[start..at], escaped));
+            at += 1;
+        } else {
+            parameters.push((name, token(&mut at)?, false));
+        }
+    }
 }
 
 /// Exactly `<id>`, with nothing but whitespace around it and no `<`, `>` or
