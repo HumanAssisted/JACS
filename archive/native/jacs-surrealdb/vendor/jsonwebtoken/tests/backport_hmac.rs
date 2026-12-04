@@ -1,6 +1,8 @@
 //! RFC 4231 section 4.2 vectors for the SHA-2 / HMAC dependency upgrade.
 //! https://www.rfc-editor.org/rfc/rfc4231.html#section-4.2
 
+#![cfg(any(feature = "rust_crypto", feature = "aws_lc_rs"))]
+
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, crypto::CryptoProvider};
 
 fn check_vectors(provider: &CryptoProvider) {

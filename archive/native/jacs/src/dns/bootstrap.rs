@@ -1208,8 +1208,10 @@ mod tests {
                     Name::from_ascii(owner).unwrap(),
                     60,
                     RData::TXT(
-                        TXT::try_new(vec![expected[..7].to_string(), expected[7..].to_string()])
-                            .expect("test TXT chunks fit DNS wire limits"),
+                        TXT::try_new(
+                            [expected[..7].as_bytes(), expected[7..].as_bytes()].into_iter(),
+                        )
+                        .expect("test TXT chunks fit DNS wire limits"),
                     ),
                 ));
                 socket.send_to(&response.to_vec().unwrap(), peer).unwrap();
@@ -1306,7 +1308,7 @@ mod tests {
         let mut answer = Record::from_rdata(
             Name::from_ascii(owner).expect("owner"),
             60,
-            RData::TXT(TXT::try_new(vec![text.clone()]).expect("test TXT fits DNS wire limits")),
+            RData::TXT(TXT::try_from(text.clone()).expect("test TXT fits DNS wire limits")),
         );
         answer.proof = Proof::Secure;
         assert_eq!(
@@ -1335,14 +1337,14 @@ mod tests {
             Name::from_ascii(owner).unwrap(),
             60,
             RData::TXT(
-                TXT::try_new(vec![text[..20].to_string(), text[20..].to_string()])
+                TXT::try_new([text[..20].as_bytes(), text[20..].as_bytes()].into_iter())
                     .expect("test TXT chunks fit DNS wire limits"),
             ),
         );
         let mut second = Record::from_rdata(
             Name::from_ascii(owner).unwrap(),
             60,
-            RData::TXT(TXT::try_new(vec![other.clone()]).expect("test TXT fits DNS wire limits")),
+            RData::TXT(TXT::try_from(other.clone()).expect("test TXT fits DNS wire limits")),
         );
         first.proof = Proof::Secure;
         second.proof = Proof::Secure;
