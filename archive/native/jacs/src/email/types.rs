@@ -141,11 +141,14 @@ pub struct ParsedEmailParts {
     /// No JACS email signature covers them: signing refuses them and
     /// content verification fails on them.
     pub unsigned_parts: Vec<UnsignedPart>,
-    /// Some part gives `Content-Type`, `Content-Transfer-Encoding`,
-    /// `Content-Disposition` or `Content-ID` twice, or one `Content-ID` holds
-    /// several IDs. The parser keeps the last value; a mail client may use the
-    /// first. Inline template V4 refuses to sign or verify such an email.
-    pub ambiguous_mime_headers: bool,
+    /// Some part's MIME headers say something a signature can't pin to one
+    /// meaning: `Content-Type`, `Content-Transfer-Encoding`,
+    /// `Content-Disposition` or `Content-ID` given twice, a parameter given
+    /// twice in one header, a `Content-ID` that is not exactly one `<id>`, or
+    /// a `Content-Location` or `Content-Base`. The parser and a mail client
+    /// may read different values. Inline template V4 refuses to sign or
+    /// verify such an email.
+    pub unbindable_mime_headers: bool,
 }
 
 /// A MIME leaf part outside the signed email structure: not the selected
@@ -480,7 +483,7 @@ mod tests {
             attachments: vec![],
             jacs_attachments: vec![],
             unsigned_parts: vec![],
-            ambiguous_mime_headers: false,
+            unbindable_mime_headers: false,
         };
 
         assert!(parts.body_plain.is_some());

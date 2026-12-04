@@ -292,10 +292,13 @@ is refused. The signed payload binds:
 
 Any difference in the HTML, a part, a Content-ID or a tag fails with
 `CanonicalPreimageHashMismatch`, in Strict and Degraded mode. So does a part
-that gives `Content-Type`, `Content-Transfer-Encoding`, `Content-Disposition`
-or `Content-ID` twice, or one `Content-ID` with several IDs
-(`ParsedEmailParts::ambiguous_mime_headers`): the parser keeps the last value
-and a mail client may use the first, so V4 refuses to sign such an email too.
+whose MIME headers a mail client could read differently from JACS's parser
+(`ParsedEmailParts::unbindable_mime_headers`), and V4 refuses to sign such an
+email too: `Content-Type`, `Content-Transfer-Encoding`, `Content-Disposition`
+or `Content-ID` given twice; a parameter given twice in one header (two
+`boundary` or `filename` values); a `Content-ID` that is not exactly one
+`<id>`; or a `Content-Location` or `Content-Base`, since V4 binds pictures by
+Content-ID only.
 
 V2 binds `inline_template_version: "v2"` inside the signed email payload.
 In V1 to V3, the strict verifier rebuilds the whole HTML document from the

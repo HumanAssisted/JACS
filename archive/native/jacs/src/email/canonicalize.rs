@@ -11,12 +11,20 @@ use unicode_normalization::UnicodeNormalization;
 
 use super::error::EmailError;
 
-/// Whether a part's MIME headers say two things: `Content-Type`,
-/// `Content-Transfer-Encoding`, `Content-Disposition` or `Content-ID` given
-/// twice, or one `Content-ID` holding several IDs. The parser keeps the last;
-/// a mail client may use the first, so no one value can be said to be the
-/// part's.
-fn mime_headers_are_ambiguous(headers: &[mail_parser::Header<'_>]) -> bool {
+/// Whether a part's MIME headers say something a signature can't pin to
+/// one meaning. mail-parser and a mail client may each pick a different
+/// value, so inline template V4 binds none of these:
+///
+/// - `Content-Type`, `Content-Transfer-Encoding`, `Content-Disposition` or
+///   `Content-ID` given twice (the parser keeps the last header);
+/// - a parameter given twice in one `Content-Type` or `Content-Disposition`,
+///   such as two `boundary` or `filename` values (the parser reads the
+///   first);
+/// - a `Content-ID` that is not exactly one `<id>` (the parser folds several
+///   IDs, or a malformed one, into one);
+/// - a `Content-Location` or `Content-Base`: V4 binds pictures by Content-ID
+///   only, so a part can't be found by an unsigned location.
+fn mime_headers_are_unbindable(headers: &[mail_parser::Header<'_>], raw: &[u8]) -> bool {
     use mail_parser::{HeaderName, HeaderValue};
     let names = [
         HeaderName::ContentType,
@@ -24,12 +32,42 @@ fn mime_headers_are_ambiguous(headers: &[mail_parser::Header<'_>]) -> bool {
         HeaderName::ContentDisposition,
         HeaderName::ContentId,
     ];
-    names
+    let repeated = names
         .iter()
-        .any(|name| headers.iter().filter(|header| &header.name == name).count() > 1)
-        || headers.iter().any(|header| {
-            header.name == HeaderName::ContentId && matches!(header.value, HeaderValue::TextList(_))
-        })
+        .any(|name| headers.iter().filter(|header| &header.name == name).count() > 1);
+    let repeated_parameter = headers.iter().any(|header| match &header.value {
+        HeaderValue::ContentType(value) => value.attributes().is_some_and(|attributes| {
+            attributes.iter().enumerate().any(|(i, attribute)| {
+                attributes[..i]
+                    .iter()
+                    .any(|earlier| earlier.name.eq_ignore_ascii_case(&attribute.name))
+            })
+        }),
+        _ => false,
+    });
+    let odd_content_id = headers.iter().any(|header| {
+        header.name == HeaderName::ContentId
+            && !raw
+                .get(header.offset_start as usize..header.offset_end as usize)
+                .is_some_and(is_one_angle_id)
+    });
+    let located = headers.iter().any(|header| {
+        header.name == HeaderName::ContentLocation
+            || header.name.as_str().eq_ignore_ascii_case("content-base")
+    });
+    repeated || repeated_parameter || odd_content_id || located
+}
+
+/// Exactly `<id>`, with nothing but whitespace around it and no `<`, `>` or
+/// whitespace inside it.
+fn is_one_angle_id(value: &[u8]) -> bool {
+    let value = value.trim_ascii();
+    value.len() > 2
+        && value[0] == b'<'
+        && value[value.len() - 1] == b'>'
+        && value[1..value.len() - 1]
+            .iter()
+            .all(|byte| !matches!(byte, b'<' | b'>') && !byte.is_ascii_whitespace())
 }
 use super::types::{ParsedAttachment, ParsedBodyPart, ParsedEmailParts, UnsignedPart};
 
@@ -164,10 +202,10 @@ pub fn extract_email_parts(raw_email: &[u8]) -> Result<ParsedEmailParts, EmailEr
         })
         .collect();
 
-    let ambiguous_mime_headers = message
+    let unbindable_mime_headers = message
         .parts
         .iter()
-        .any(|part| mime_headers_are_ambiguous(&part.headers));
+        .any(|part| mime_headers_are_unbindable(&part.headers, raw_email));
 
     Ok(ParsedEmailParts {
         headers,
@@ -176,7 +214,7 @@ pub fn extract_email_parts(raw_email: &[u8]) -> Result<ParsedEmailParts, EmailEr
         attachments,
         jacs_attachments,
         unsigned_parts,
-        ambiguous_mime_headers,
+        unbindable_mime_headers,
     })
 }
 

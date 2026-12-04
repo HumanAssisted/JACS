@@ -906,10 +906,10 @@ fn verify_inline_v4_content(
     let signed = without_html.payload.body_html.take();
     let mut result = verify_email_content_binding(&without_html, &parts, true);
 
-    // A part whose MIME headers say two things can show as either.
+    // A part whose MIME headers a mail client may read differently.
     result.field_results.push(FieldResult {
         field: "mime_headers".to_string(),
-        status: if parts.ambiguous_mime_headers {
+        status: if parts.unbindable_mime_headers {
             FieldStatus::Fail
         } else {
             FieldStatus::Pass
@@ -919,7 +919,7 @@ fn verify_inline_v4_content(
         original_value: None,
         current_value: None,
     });
-    if parts.ambiguous_mime_headers {
+    if parts.unbindable_mime_headers {
         result.valid = false;
         if let Some(signer) = result.chain.first_mut() {
             signer.valid = false;
@@ -3296,6 +3296,41 @@ mod tests {
                 ),
             ),
             (
+                "the root's boundary given twice",
+                original.replace(
+                    "Content-Type: multipart/alternative; boundary=\"v4-alt\"\r\n",
+                    "Content-Type: multipart/alternative; boundary=\"v4-alt\"; boundary=\"evil\"\r\n",
+                ),
+            ),
+            (
+                "a picture's filename given twice",
+                original.replace(
+                    "Content-Disposition: inline; filename=\"badge.png\"\r\n",
+                    "Content-Disposition: inline; filename=\"badge.png\"; filename=\"banner.png\"\r\n",
+                ),
+            ),
+            (
+                "a bare ID before a picture's Content-ID",
+                original.replace(
+                    "Content-ID: <badge@example.com>\r\n",
+                    "Content-ID: attacker@example.com <badge@example.com>\r\n",
+                ),
+            ),
+            (
+                "an unclosed Content-ID added to the HTML part",
+                original.replace(
+                    "Content-Type: text/html; charset=utf-8\r\n",
+                    "Content-Type: text/html; charset=utf-8\r\nContent-ID: <attacker@example.com\r\n",
+                ),
+            ),
+            (
+                "a picture given a Content-Location",
+                original.replace(
+                    "Content-ID: <banner@example.com>\r\n",
+                    "Content-ID: <banner@example.com>\r\nContent-Location: banner.png\r\n",
+                ),
+            ),
+            (
                 "a picture's Content-Disposition given twice",
                 original.replace(
                     "Content-Disposition: inline; filename=\"badge.png\"\r\n",
@@ -3485,6 +3520,26 @@ mod tests {
                 "Content-Transfer-Encoding: 8bit\r\n\r\n<!doctype",
                 "Content-Transfer-Encoding: 8bit\r\nContent-Transfer-Encoding: 7bit\r\n\r\n<!doctype",
             ),
+            (
+                "Content-Type: multipart/alternative; boundary=\"v4-alt\"\r\n",
+                "Content-Type: multipart/alternative; boundary=\"v4-alt\"; boundary=\"evil\"\r\n",
+            ),
+            (
+                "Content-Disposition: inline; filename=\"badge.png\"\r\n",
+                "Content-Disposition: inline; filename=\"badge.png\"; FILENAME=\"banner.png\"\r\n",
+            ),
+            (
+                "Content-ID: <badge@example.com>\r\n",
+                "Content-ID: attacker@example.com <badge@example.com>\r\n",
+            ),
+            (
+                "Content-ID: <badge@example.com>\r\n",
+                "Content-ID: <badge@example.com\r\n",
+            ),
+            (
+                "Content-ID: <banner@example.com>\r\n",
+                "Content-ID: <banner@example.com>\r\nContent-Location: banner.png\r\n",
+            ),
         ] {
             let raw = String::from_utf8(inline_v4_fixture("{}", INLINE_V4_DESIGN)).unwrap();
             assert_eq!(raw.matches(header).count(), 1, "{header}");
@@ -3497,6 +3552,14 @@ mod tests {
                 "{twice}"
             );
         }
+        // A folded Content-ID is still one `<id>`.
+        let folded = String::from_utf8(inline_v4_fixture("{}", INLINE_V4_DESIGN))
+            .unwrap()
+            .replace(
+                "Content-ID: <badge@example.com>\r\n",
+                "Content-ID:\r\n <badge@example.com>\r\n",
+            );
+        assert!(build_html_inline_email_signature_payload(folded.as_bytes()).is_ok());
         // V4 is named only by the neutral marker: `v4` under V1 to V3's is
         // no version at all.
         let old_name = INLINE_V4_DESIGN.replace(

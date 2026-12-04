@@ -24,11 +24,14 @@
   `inline_envelope_marker`). V1 to V3 keep `data-hai-template-version` and
   `data-hai-jacs-envelope` exactly as published; `v4` under the old name is no
   version, and a V4 document with an old-style envelope script is refused.
-- V4 refuses to sign, and fails to verify, an email in which a part gives
-  `Content-Type`, `Content-Transfer-Encoding`, `Content-Disposition` or
-  `Content-ID` twice, or one `Content-ID` holds several IDs. The parser keeps
-  the last value and a mail client may use the first
-  (`ParsedEmailParts::ambiguous_mime_headers`).
+- V4 refuses to sign, and fails to verify, an email with a part whose MIME
+  headers a mail client could read differently from JACS's parser
+  (`ParsedEmailParts::unbindable_mime_headers`): `Content-Type`,
+  `Content-Transfer-Encoding`, `Content-Disposition` or `Content-ID` given
+  twice; a parameter given twice in one header (two `boundary` or `filename`
+  values); a `Content-ID` that is not exactly one `<id>`; or a
+  `Content-Location` or `Content-Base`, since V4 binds pictures by Content-ID
+  only.
 - Presentation normalization now keeps a doctype's public and system
   identifiers and its quirks flag, so a doctype that changes layout no longer
   matches `<!doctype html>`.

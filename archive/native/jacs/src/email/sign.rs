@@ -163,10 +163,11 @@ pub fn build_html_inline_email_signature_payload(
             )));
         }
     }
-    if v4 && parts.ambiguous_mime_headers {
+    if v4 && parts.unbindable_mime_headers {
         return Err(EmailError::InvalidEmailFormat(
-            "inline V4 email gives a part's Content-Type, Content-Transfer-Encoding, \
-             Content-Disposition or Content-ID twice"
+            "inline V4 email has a part whose MIME headers a signature can't pin to one meaning \
+             (a header or parameter given twice, a Content-ID that is not one <id>, or a \
+             Content-Location)"
                 .into(),
         ));
     }
