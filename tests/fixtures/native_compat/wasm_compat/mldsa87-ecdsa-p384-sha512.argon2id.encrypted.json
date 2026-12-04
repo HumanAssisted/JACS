@@ -1,0 +1,1 @@
+{"jacsEncryptedPrivateKeyVersion":2,"cipher":"AES-256-GCM","kdf":{"name":"Argon2id","version":19,"m_cost_kib":19456,"t_cost":2,"p_cost":1},"salt":"q1MZsUQcgKb5sibFNA54hA","nonce":"q84CUHg7Q7yv3soV","ciphertext":"ieneE94zxTlsLRmpGDm3V-aZn23O-DjvUTqCIn_McqtbxTcquk5C2wiSft8Gz-Dx2VO4vOz7-rhTgdD1Ca-3d4oIrupp23rMsYMmo84AOIvphoOdiMk54_8JFNDwZf3D3P66EzmcPK8jdgx2CrzNMg"}

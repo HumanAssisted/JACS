@@ -509,9 +509,12 @@ class JACSA2AIntegration:
 
     @staticmethod
     def _infer_jws_alg(key_algorithm: str) -> Optional[str]:
-        if "ring-ed25519" in key_algorithm or "ed25519" in key_algorithm:
+        normalized = key_algorithm.strip().lower()
+        if "mldsa" in normalized or "pq2025" in normalized:
+            return None
+        if "ring-ed25519" in normalized or "ed25519" in normalized:
             return "EdDSA"
-        if "ecdsa" in key_algorithm or "es256" in key_algorithm:
+        if "ecdsa" in normalized or "es256" in normalized:
             return "ES256"
         return None
 

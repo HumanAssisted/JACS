@@ -295,6 +295,17 @@ fn generate_pq2025_fixture() {
     generate_fixture("pq2025", "pq2025");
 }
 
+#[cfg(feature = "pq-tests")]
+#[test]
+#[serial]
+fn generate_composite_fixture() {
+    if !should_update_fixtures() {
+        eprintln!("Skipping fixture regeneration (set UPDATE_CROSS_LANG_FIXTURES=1 to update)");
+        return;
+    }
+    generate_fixture("mldsa87-ecdsa-p384-sha512", "mldsa87_ecdsa_p384_sha512");
+}
+
 #[test]
 #[serial]
 fn generate_ed25519_curve_fixture() {
@@ -316,6 +327,13 @@ fn verify_ed25519_fixture_standalone() {
 #[serial]
 fn verify_pq2025_fixture_standalone() {
     verify_fixture("pq2025");
+}
+
+#[cfg(feature = "pq-tests")]
+#[test]
+#[serial]
+fn verify_composite_fixture_standalone() {
+    verify_fixture("mldsa87_ecdsa_p384_sha512");
 }
 
 #[test]

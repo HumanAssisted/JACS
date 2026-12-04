@@ -132,6 +132,11 @@ class WorkspaceBoundaryTests(unittest.TestCase):
             "canonical_inputs.json", "canonical_outputs.json",
             "ed25519.public.bin", "ed25519.signed.json",
             "pq2025.public.bin", "pq2025.signed.json",
+            "mldsa87-ecdsa-p384-sha512.public.bin",
+            "mldsa87-ecdsa-p384-sha512.public.pem",
+            "mldsa87-ecdsa-p384-sha512.signed.json",
+            "mldsa87-ecdsa-p384-sha512.document.json",
+            "mldsa87-ecdsa-p384-sha512.argon2id.encrypted.json",
             "argon2id.encrypted.json", "pbkdf2.encrypted.bin",
         })
 

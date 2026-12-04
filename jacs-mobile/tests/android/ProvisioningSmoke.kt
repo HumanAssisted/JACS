@@ -119,6 +119,29 @@ fun main() {
             ai.hai.jacs.MobileException.Core("UnsupportedAlgorithm", "detail")
         ).code == JacsVaultException.Code.UNSUPPORTED_ALGORITHM
     )
+
+    // Verify stored RFC 10073 composite compatibility fixture & encrypted test key envelope shape.
+    val compatDir = java.io.File("tests/fixtures/native_compat/wasm_compat")
+    if (compatDir.isDirectory) {
+        val pubBytes = java.io.File(compatDir, "mldsa87-ecdsa-p384-sha512.public.bin").readBytes()
+        check(pubBytes.size == 2689) { "composite public key fixture must be 2689 bytes" }
+        val pubPem = java.io.File(compatDir, "mldsa87-ecdsa-p384-sha512.public.pem").readText()
+        check(pubPem.startsWith("-----BEGIN PUBLIC KEY-----\n")) { "composite PEM fixture must be PUBLIC KEY SPKI" }
+        val docText = java.io.File(compatDir, "mldsa87-ecdsa-p384-sha512.document.json").readText()
+        check(docText.contains("\"signingAlgorithm\": \"mldsa87-ecdsa-p384-sha512\"") ||
+            docText.contains("\"signingAlgorithm\":\"mldsa87-ecdsa-p384-sha512\"")) {
+            "composite document fixture must declare mldsa87-ecdsa-p384-sha512"
+        }
+        val encEnvelope = java.io.File(compatDir, "mldsa87-ecdsa-p384-sha512.argon2id.encrypted.json").readText()
+        check(
+            encEnvelope.contains("\"jacsEncryptedPrivateKeyVersion\":2") &&
+                encEnvelope.contains("\"Argon2id\"") &&
+                !encEnvelope.contains("BEGIN PRIVATE KEY"),
+        ) {
+            "composite encrypted test key fixture must be Argon2id V2 encrypted JSON without plaintext PEM"
+        }
+    }
+
     println("PASS: provisioning descriptor isolation, persisted readback corruption, MAC callback ownership, " +
         "vault PQ algorithm policy, and $ownership Keystore ownership cases across .hmac-v2 alias chains")
 }

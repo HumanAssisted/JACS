@@ -1662,3 +1662,69 @@ fn verification_policy_pq_only_allowlist_accepts_composite_and_denies_classical(
         "PQ-only allowlist must reject classical Ed25519"
     );
 }
+
+#[test]
+fn stored_wasm_compat_composite_fixtures_verify_and_decrypt_to_public_key_oracle() {
+    let raw_pk: &[u8] = include_bytes!(
+        "../../tests/fixtures/native_compat/wasm_compat/mldsa87-ecdsa-p384-sha512.public.bin"
+    );
+    let spki_pem: &str = include_str!(
+        "../../tests/fixtures/native_compat/wasm_compat/mldsa87-ecdsa-p384-sha512.public.pem"
+    );
+    let signed_detached: serde_json::Value = serde_json::from_str(include_str!(
+        "../../tests/fixtures/native_compat/wasm_compat/mldsa87-ecdsa-p384-sha512.signed.json"
+    ))
+    .unwrap();
+    let signed_doc: serde_json::Value = serde_json::from_str(include_str!(
+        "../../tests/fixtures/native_compat/wasm_compat/mldsa87-ecdsa-p384-sha512.document.json"
+    ))
+    .unwrap();
+    let encrypted_key: &[u8] = include_bytes!(
+        "../../tests/fixtures/native_compat/wasm_compat/mldsa87-ecdsa-p384-sha512.argon2id.encrypted.json"
+    );
+
+    assert_eq!(raw_pk.len(), COMPOSITE_MLDSA87_P384_PUBLIC_KEY_SIZE);
+    assert!(spki_pem.starts_with("-----BEGIN PUBLIC KEY-----\n"));
+    assert!(spki_pem.trim_end().ends_with("-----END PUBLIC KEY-----"));
+    let pem_b64: String = spki_pem
+        .lines()
+        .filter(|l| !l.starts_with("-----"))
+        .collect();
+    let pem_der = STANDARD.decode(&pem_b64).expect("valid SPKI PEM base64");
+    assert_eq!(pem_der.len(), COMPOSITE_MLDSA87_P384_SPKI_DER_SIZE);
+    let spki_raw = CompositeMldsa87P384Signer::decode_spki_der(&pem_der).unwrap();
+    assert_eq!(spki_raw.as_slice(), raw_pk);
+    assert_eq!(
+        spki_pem.trim_end(),
+        public_key_pem(raw_pk, SigningAlgorithm::CompositeMldsa87P384)
+            .unwrap()
+            .trim_end()
+    );
+
+    // Decrypt stored Argon2id V2 encrypted test key envelope and verify derived public key.
+    let decrypted = jacs_core::envelope::decrypt_private_key(encrypted_key, "Test#Password!2026")
+        .expect("stored composite Argon2id envelope must decrypt");
+    let signer = CompositeMldsa87P384Signer::from_private_bytes(decrypted.as_slice())
+        .expect("decrypted 96-byte composite private key");
+    assert_eq!(signer.public_key(), raw_pk);
+
+    // Verify stored detached canonical signature oracle.
+    let canonical = signed_detached["canonical"].as_str().unwrap();
+    let sig_bytes = STANDARD
+        .decode(signed_detached["signature_b64"].as_str().unwrap())
+        .unwrap();
+    CompositeMldsa87P384Signer::verify_strict_low_s(raw_pk, canonical.as_bytes(), &sig_bytes)
+        .expect("stored detached composite signature verifies under strict low-S");
+
+    // Verify stored full JACS document and reject tampering.
+    let outcome =
+        CoreAgent::verify_with_key(&signed_doc, raw_pk, SigningAlgorithm::CompositeMldsa87P384)
+            .unwrap();
+    assert!(outcome.valid, "stored composite document must verify");
+
+    let mut tampered = signed_doc;
+    tampered["content"]["purpose"] = json!("tampered");
+    let bad = CoreAgent::verify_with_key(&tampered, raw_pk, SigningAlgorithm::CompositeMldsa87P384)
+        .unwrap();
+    assert!(!bad.valid, "tampered stored composite document must fail");
+}

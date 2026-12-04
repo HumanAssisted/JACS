@@ -174,8 +174,12 @@ function validateMetadata(metadata) {
   if (metadata.signature !== '') {
     throw new TypeError('$.jacsSignature.signature must be empty in a prepared envelope');
   }
-  if (metadata.signingAlgorithm !== 'ed25519' && metadata.signingAlgorithm !== 'pq2025') {
-    throw new TypeError('$.jacsSignature.signingAlgorithm must be ed25519 or pq2025');
+  if (
+    metadata.signingAlgorithm !== 'ed25519'
+    && metadata.signingAlgorithm !== 'pq2025'
+    && metadata.signingAlgorithm !== 'mldsa87-ecdsa-p384-sha512'
+  ) {
+    throw new TypeError('$.jacsSignature.signingAlgorithm must be ed25519, pq2025, or mldsa87-ecdsa-p384-sha512');
   }
   requireNonEmptyString(metadata.publicKeyHash, '$.jacsSignature.publicKeyHash');
   if (metadata.signatureContentVersion !== SIGNATURE_CONTENT_VERSION_V2) {

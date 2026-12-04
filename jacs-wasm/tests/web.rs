@@ -64,3 +64,21 @@ fn algorithm_enum_serializes_to_lowercase_string() {
     // Unknown algorithm surfaces a typed error to JS.
     assert!(signing_algorithm_to_js("rsa").is_err());
 }
+
+#[wasm_bindgen_test]
+fn stored_composite_fixture_verifies_in_browser() {
+    use base64::Engine as _;
+
+    let raw_pk: &[u8] = include_bytes!(
+        "../../tests/fixtures/native_compat/wasm_compat/mldsa87-ecdsa-p384-sha512.public.bin"
+    );
+    let signed_doc_str: &str = include_str!(
+        "../../tests/fixtures/native_compat/wasm_compat/mldsa87-ecdsa-p384-sha512.document.json"
+    );
+    let pk_b64 = base64::engine::general_purpose::STANDARD.encode(raw_pk);
+    let verifier = jacs_wasm::create_verifier(&pk_b64, "mldsa87-ecdsa-p384-sha512")
+        .expect("composite browser verifier");
+    let verified: serde_json::Value =
+        serde_json::from_str(&verifier.verify_json(signed_doc_str).expect("verify")).expect("json");
+    assert_eq!(verified["valid"], serde_json::Value::Bool(true));
+}

@@ -102,6 +102,7 @@ pub fn write_metadata(
     out_dir: &Path,
     agent_ed25519: &SimpleAgent,
     agent_pq2025: &SimpleAgent,
+    agent_composite: &SimpleAgent,
 ) -> std::io::Result<()> {
     let metadata = serde_json::json!({
         "schema": "jacs-provenance-fixture-v1",
@@ -123,10 +124,19 @@ pub fn write_metadata(
                 encode_signer_id_for_filename(&agent_pq2025.get_agent_id().expect("id"))
             ),
         },
+        "agent_composite": {
+            "agent_id": agent_composite.get_agent_id().expect("composite id"),
+            "algorithm": "mldsa87-ecdsa-p384-sha512",
+            "public_key_filename": format!(
+                "{}.public.pem",
+                encode_signer_id_for_filename(&agent_composite.get_agent_id().expect("id"))
+            ),
+        },
         "files": {
             "unsigned_text": "unsigned.md",
             "rust_signed_ed25519_text": "rust_signed_ed25519.md",
             "rust_signed_pq2025_text": "rust_signed_pq2025.md",
+            "rust_signed_composite_text": "rust_signed_mldsa87_ecdsa_p384_sha512.md",
             "rust_signed_multi_algo_text": "rust_signed_multi_algo.md",
             "unsigned_png": "unsigned.png",
             "unsigned_jpeg": "unsigned.jpg",
@@ -138,6 +148,43 @@ pub fn write_metadata(
     });
     let path = out_dir.join("metadata.json");
     fs::write(&path, serde_json::to_string_pretty(&metadata).unwrap())
+}
+
+/// Add or refresh only the RFC 10073 composite provenance fixture without
+/// regenerating existing Ed25519 / pq2025 golden files.
+pub fn add_composite_provenance_fixture() -> std::io::Result<()> {
+    let out_dir = fixtures_dir();
+    let key_dir = keys_dir();
+    fs::create_dir_all(&out_dir)?;
+    fs::create_dir_all(&key_dir)?;
+    let (agent_composite, _) =
+        SimpleAgent::ephemeral(Some("mldsa87-ecdsa-p384-sha512")).expect("ephemeral composite");
+    let signed_composite_md = out_dir.join("rust_signed_mldsa87_ecdsa_p384_sha512.md");
+    fs::write(&signed_composite_md, FIXTURE_MARKDOWN)?;
+    sign_text_file(
+        &agent_composite,
+        signed_composite_md.to_str().unwrap(),
+        SignTextOptions {
+            backup: false,
+            allow_duplicate: false,
+            unsafe_bak_mode: None,
+        },
+    )
+    .expect("sign rust_signed_mldsa87_ecdsa_p384_sha512.md");
+    write_public_key_file(&agent_composite, &key_dir)?;
+    let meta_path = out_dir.join("metadata.json");
+    let mut meta: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&meta_path)?).expect("parse metadata.json");
+    let agent_id = agent_composite.get_agent_id().expect("composite id");
+    let pk_filename = format!("{}.public.pem", encode_signer_id_for_filename(&agent_id));
+    meta["agent_composite"] = serde_json::json!({
+        "agent_id": agent_id,
+        "algorithm": "mldsa87-ecdsa-p384-sha512",
+        "public_key_filename": pk_filename,
+    });
+    meta["files"]["rust_signed_composite_text"] =
+        serde_json::json!("rust_signed_mldsa87_ecdsa_p384_sha512.md");
+    fs::write(&meta_path, serde_json::to_string_pretty(&meta).unwrap())
 }
 
 /// Regenerate all fixtures under `jacs/tests/fixtures/provenance/`. Idempotent
@@ -165,6 +212,8 @@ pub fn regenerate_all() -> std::io::Result<()> {
     let (agent_ed25519, _) = SimpleAgent::ephemeral_legacy_ed25519_for_fixtures()
         .expect("grandfathered Ed25519 fixture");
     let (agent_pq2025, _) = SimpleAgent::ephemeral(Some("pq2025")).expect("ephemeral pq2025");
+    let (agent_composite, _) =
+        SimpleAgent::ephemeral(Some("mldsa87-ecdsa-p384-sha512")).expect("ephemeral composite");
 
     // ----- Unsigned text fixture (also serves as canonical content for the
     // signed text fixtures and for the lock test).
@@ -198,6 +247,20 @@ pub fn regenerate_all() -> std::io::Result<()> {
         },
     )
     .expect("sign rust_signed_pq2025.md");
+
+    // ----- rust_signed_mldsa87_ecdsa_p384_sha512.md (single RFC 10073 composite block).
+    let signed_composite_md = out_dir.join("rust_signed_mldsa87_ecdsa_p384_sha512.md");
+    fs::write(&signed_composite_md, FIXTURE_MARKDOWN)?;
+    sign_text_file(
+        &agent_composite,
+        signed_composite_md.to_str().unwrap(),
+        SignTextOptions {
+            backup: false,
+            allow_duplicate: false,
+            unsafe_bak_mode: None,
+        },
+    )
+    .expect("sign rust_signed_mldsa87_ecdsa_p384_sha512.md");
 
     // ----- rust_signed_multi_algo.md — both blocks (ed25519 then pq2025).
     let signed_multi_md = out_dir.join("rust_signed_multi_algo.md");
@@ -263,13 +326,14 @@ pub fn regenerate_all() -> std::io::Result<()> {
     )
     .expect("sign rust_signed_ed25519.webp");
 
-    // ----- Public key files for both agents (key_dir convention).
+    // ----- Public key files for all three agents (key_dir convention).
     write_public_key_file(&agent_ed25519, &key_dir)?;
     write_public_key_file(&agent_pq2025, &key_dir)?;
+    write_public_key_file(&agent_composite, &key_dir)?;
 
     // ----- Metadata sidecar (each binding pulls agent IDs from here so we
     // don't have to re-derive them at verify time).
-    write_metadata(&out_dir, &agent_ed25519, &agent_pq2025)?;
+    write_metadata(&out_dir, &agent_ed25519, &agent_pq2025, &agent_composite)?;
 
     Ok(())
 }

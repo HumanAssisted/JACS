@@ -91,6 +91,30 @@ fn create_ephemeral_composite_mldsa87_p384_signs_verifies_and_exports_via_handle
 }
 
 #[test]
+fn stored_composite_fixture_verifies_and_rejects_tampering() {
+    use base64::Engine as _;
+
+    let raw_pk: &[u8] = include_bytes!(
+        "../../tests/fixtures/native_compat/wasm_compat/mldsa87-ecdsa-p384-sha512.public.bin"
+    );
+    let signed_doc_str: &str = include_str!(
+        "../../tests/fixtures/native_compat/wasm_compat/mldsa87-ecdsa-p384-sha512.document.json"
+    );
+    let pk_b64 = base64::engine::general_purpose::STANDARD.encode(raw_pk);
+    let verifier = create_verifier(&pk_b64, "mldsa87-ecdsa-p384-sha512").unwrap();
+
+    let verified: Value =
+        serde_json::from_str(&verifier.verify_json(signed_doc_str).unwrap()).unwrap();
+    assert_eq!(verified["valid"], Value::Bool(true));
+
+    let mut tampered: Value = serde_json::from_str(signed_doc_str).unwrap();
+    tampered["content"]["purpose"] = json!("tampered-wasm-fixture");
+    let rejected: Value =
+        serde_json::from_str(&verifier.verify_json(&tampered.to_string()).unwrap()).unwrap();
+    assert_eq!(rejected["valid"], Value::Bool(false));
+}
+
+#[test]
 fn es256_identity_update_raw_sign_and_pinned_transfer_round_trip() {
     use base64::Engine as _;
     use jacs_core::{CoreAgent, SigningAlgorithm};

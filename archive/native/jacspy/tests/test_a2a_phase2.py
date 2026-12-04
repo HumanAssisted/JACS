@@ -296,7 +296,11 @@ class TestNativeWellKnownDocuments:
 
 class TestB6Algorithms:
     def test_supported_algorithms_class_attr(self):
-        assert JACSA2AIntegration.SUPPORTED_ALGORITHMS == ["ring-Ed25519", "pq2025"]
+        assert JACSA2AIntegration.SUPPORTED_ALGORITHMS == [
+            "ring-Ed25519",
+            "pq2025",
+            "mldsa87-ecdsa-p384-sha512",
+        ]
 
     def test_extension_descriptor_uses_supported_algorithms(self):
         a2a = _make_integration()
@@ -306,7 +310,7 @@ class TestB6Algorithms:
         assert signing_algos == JACSA2AIntegration.SUPPORTED_ALGORITHMS
 
         pq_algos = descriptor["capabilities"]["postQuantumCrypto"]["algorithms"]
-        assert pq_algos == ["pq2025"]
+        assert pq_algos == ["pq2025", "mldsa87-ecdsa-p384-sha512"]
         # No fake algorithms like "falcon", "sphincs+", "ecdsa"
         for fake in ["falcon", "sphincs+", "ecdsa"]:
             assert fake not in signing_algos

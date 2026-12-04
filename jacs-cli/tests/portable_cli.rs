@@ -399,6 +399,50 @@ fn public_verification_is_available_without_private_storage() {
 }
 
 #[test]
+fn stored_composite_public_verification_fixture_verifies_and_rejects_tampering() {
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/composite_public_verification.json")).unwrap();
+    assert_eq!(
+        fixture["public_identity"]["algorithm"],
+        "mldsa87-ecdsa-p384-sha512"
+    );
+
+    let temp = private_directory();
+    let public_path = temp.path().join("composite_public.json");
+    fs::write(&public_path, fixture["public_identity"].to_string()).unwrap();
+
+    let verified = success(run(
+        &[
+            "verify",
+            "--public-identity",
+            text(&public_path),
+            "--input",
+            "-",
+        ],
+        None,
+        None,
+        Some(&fixture["signed_document"].to_string()),
+    ));
+    assert_eq!(verified["valid"], true);
+
+    let mut tampered = fixture["signed_document"].clone();
+    tampered["content"]["purpose"] = json!("tampered-cli-fixture");
+    let rejected = run(
+        &[
+            "verify",
+            "--public-identity",
+            text(&public_path),
+            "--input",
+            "-",
+        ],
+        None,
+        None,
+        Some(&tampered.to_string()),
+    );
+    assert!(!rejected.status.success());
+}
+
+#[test]
 fn cli_rejects_all_rsa_algorithms_for_create_and_verify() {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     let temp = private_directory();

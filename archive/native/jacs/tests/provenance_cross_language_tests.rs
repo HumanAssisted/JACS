@@ -26,7 +26,8 @@ use std::fs;
 use std::path::PathBuf;
 
 use support::generate_provenance_fixtures::{
-    FIXTURE_MARKDOWN, fixtures_dir, keys_dir, regenerate_all, should_regenerate,
+    FIXTURE_MARKDOWN, add_composite_provenance_fixture, fixtures_dir, keys_dir, regenerate_all,
+    should_regenerate,
 };
 
 fn ephemeral_ed25519() -> SimpleAgent {
@@ -72,6 +73,21 @@ fn regenerate_provenance_fixtures() {
     regenerate_all().expect("regenerate fixtures");
     println!(
         "Regenerated provenance fixtures at {}",
+        fixtures_dir().display()
+    );
+}
+
+#[test]
+#[ignore]
+#[serial]
+fn generate_composite_provenance_fixture() {
+    if !should_regenerate() {
+        eprintln!("Skipping composite fixture generation (set UPDATE_PROVENANCE_FIXTURES=1)");
+        return;
+    }
+    add_composite_provenance_fixture().expect("add composite provenance fixture");
+    println!(
+        "Added composite provenance fixture at {}",
         fixtures_dir().display()
     );
 }
@@ -125,6 +141,31 @@ fn rust_verifies_rust_signed_md_pq2025() {
             assert_eq!(signatures.len(), 1);
             assert_eq!(signatures[0].status, SignatureStatus::Valid);
             assert_eq!(signatures[0].algorithm, "pq2025");
+        }
+        other => panic!("expected Signed; got {:?}", other),
+    }
+}
+
+#[test]
+fn rust_verifies_rust_signed_md_composite() {
+    let Some(path) = skip_if_missing("rust_signed_mldsa87_ecdsa_p384_sha512.md") else {
+        return;
+    };
+    let agent = ephemeral_ed25519();
+    let result = verify_text_file(
+        &agent,
+        path.to_str().unwrap(),
+        VerifyOptions {
+            strict: false,
+            key_dir: Some(keys_dir()),
+        },
+    )
+    .expect("verify ok");
+    match result {
+        VerifyTextResult::Signed { signatures } => {
+            assert_eq!(signatures.len(), 1);
+            assert_eq!(signatures[0].status, SignatureStatus::Valid);
+            assert_eq!(signatures[0].algorithm, "mldsa87-ecdsa-p384-sha512");
         }
         other => panic!("expected Signed; got {:?}", other),
     }

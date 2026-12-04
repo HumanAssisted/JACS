@@ -63,10 +63,12 @@ pub struct VerifyDocumentParams {
 
     /// Exact raw public-key bytes selected by the caller. Supplying a key
     /// proves signature integrity only; it does not establish signer trust.
-    #[schemars(description = "Exact raw Ed25519 or ML-DSA-87 public-key bytes")]
+    #[schemars(
+        description = "Exact raw Ed25519 (32 B), ML-DSA-87 (2592 B), or RFC 10073 composite ML-DSA-87+P-384 (2689 B) public-key bytes"
+    )]
     pub public_key: Vec<u8>,
 
-    /// Exact verification algorithm (`ed25519` or `pq2025`).
+    /// Exact verification algorithm (`ed25519`, `pq2025`, or `mldsa87-ecdsa-p384-sha512`).
     pub algorithm: String,
 }
 
@@ -106,7 +108,7 @@ pub struct CreateAgentProgrammaticParams {
 
     /// Cryptographic algorithm. Default: "pq2025" (ML-DSA-87, FIPS-204).
     #[schemars(
-        description = "Cryptographic algorithm: 'pq2025' (default, post-quantum) or 'ed25519'; 'ring-Ed25519' is accepted as a legacy input alias and returned as the canonical Ed25519 wire label"
+        description = "Cryptographic algorithm: 'pq2025' (default, post-quantum ML-DSA-87), 'mldsa87-ecdsa-p384-sha512' (opt-in RFC 10073 hybrid PQ+classical), or 'ed25519'; 'ring-Ed25519' is accepted as a legacy input alias and returned as the canonical Ed25519 wire label"
     )]
     pub algorithm: Option<String>,
 

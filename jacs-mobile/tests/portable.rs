@@ -794,3 +794,42 @@ fn composite_staged_rotation_preserves_algorithm_and_emits_rfc10073_spki_pem() {
         .valid
     );
 }
+
+#[test]
+fn stored_composite_fixture_verifies_and_decrypts_in_mobile_core() {
+    let raw_pk: &[u8] = include_bytes!(
+        "../../tests/fixtures/native_compat/wasm_compat/mldsa87-ecdsa-p384-sha512.public.bin"
+    );
+    let signed_doc_str: &str = include_str!(
+        "../../tests/fixtures/native_compat/wasm_compat/mldsa87-ecdsa-p384-sha512.document.json"
+    );
+    let encrypted_key: &[u8] = include_bytes!(
+        "../../tests/fixtures/native_compat/wasm_compat/mldsa87-ecdsa-p384-sha512.argon2id.encrypted.json"
+    );
+
+    let ok = jacs_mobile::verify_with_key(
+        signed_doc_str.to_string(),
+        raw_pk.to_vec(),
+        MobileAlgorithm::CompositeMldsa87P384,
+    )
+    .unwrap();
+    assert!(ok.valid, "mobile core must verify stored composite fixture");
+
+    let mut tampered: serde_json::Value = serde_json::from_str(signed_doc_str).unwrap();
+    tampered["content"]["purpose"] = serde_json::json!("tampered-mobile-fixture");
+    let bad = jacs_mobile::verify_with_key(
+        tampered.to_string(),
+        raw_pk.to_vec(),
+        MobileAlgorithm::CompositeMldsa87P384,
+    )
+    .unwrap();
+    assert!(!bad.valid);
+
+    let decrypted = jacs_core::envelope::decrypt_private_key(encrypted_key, "Test#Password!2026")
+        .expect("stored composite Argon2id envelope decrypts");
+    let signer =
+        jacs_core::composite::CompositeMldsa87P384Signer::from_private_bytes(decrypted.as_slice())
+            .expect("parse decrypted composite key");
+    use jacs_core::sign::DetachedSigner as _;
+    assert_eq!(signer.public_key(), raw_pk);
+}

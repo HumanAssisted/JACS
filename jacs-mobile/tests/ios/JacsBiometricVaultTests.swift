@@ -1257,4 +1257,43 @@ final class JacsBiometricVaultTests: XCTestCase {
         }
         XCTAssertEqual(committed, stage.agentJson)
     }
+
+    func testStoredCompositeFixtureVerifiesAndDetectsTampering() throws {
+        let testFileURL = URL(fileURLWithPath: #filePath)
+        let repoRoot = testFileURL
+            .deletingLastPathComponent() // ios
+            .deletingLastPathComponent() // tests
+            .deletingLastPathComponent() // jacs-mobile
+            .deletingLastPathComponent() // repo root
+        let fixturesDir = repoRoot
+            .appendingPathComponent("tests/fixtures/native_compat/wasm_compat", isDirectory: true)
+        let publicKey = try Data(contentsOf: fixturesDir.appendingPathComponent("mldsa87-ecdsa-p384-sha512.public.bin"))
+        XCTAssertEqual(publicKey.count, 2689)
+        let signedDoc = try String(
+            contentsOf: fixturesDir.appendingPathComponent("mldsa87-ecdsa-p384-sha512.document.json"),
+            encoding: .utf8
+        )
+
+        let ok = try verifyWithKey(
+            json: signedDoc,
+            publicKey: publicKey,
+            algorithm: .compositeMldsa87P384
+        )
+        XCTAssertTrue(ok.valid)
+
+        var tamperedObj = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(signedDoc.utf8)) as? [String: Any]
+        )
+        var tamperedContent = try XCTUnwrap(tamperedObj["content"] as? [String: Any])
+        tamperedContent["purpose"] = "tampered-ios-fixture"
+        tamperedObj["content"] = tamperedContent
+        let tamperedData = try JSONSerialization.data(withJSONObject: tamperedObj)
+        let tamperedJSON = try XCTUnwrap(String(data: tamperedData, encoding: .utf8))
+        let bad = try verifyWithKey(
+            json: tamperedJSON,
+            publicKey: publicKey,
+            algorithm: .compositeMldsa87P384
+        )
+        XCTAssertFalse(bad.valid)
+    }
 }

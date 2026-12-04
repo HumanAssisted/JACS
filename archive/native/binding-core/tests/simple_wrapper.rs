@@ -231,6 +231,54 @@ fn test_ephemeral_honors_ed25519_without_algorithm_substitution() {
     assert_eq!(signed["jacsSignature"]["signingAlgorithm"], "ring-Ed25519");
 }
 
+#[test]
+fn test_ephemeral_honors_composite_and_verifies_stored_fixture() {
+    let (wrapper, info_json) = SimpleAgentWrapper::ephemeral(Some("mldsa87-ecdsa-p384-sha512"))
+        .expect("supported RFC 10073 composite creation");
+    let info: Value = serde_json::from_str(&info_json).expect("agent info");
+    assert_eq!(info["algorithm"], "mldsa87-ecdsa-p384-sha512");
+    let public_key = wrapper.get_public_key_base64().expect("public key");
+    assert_eq!(
+        base64::engine::general_purpose::STANDARD
+            .decode(&public_key)
+            .expect("base64 public key")
+            .len(),
+        2689
+    );
+    let signed_raw = wrapper
+        .sign_message_json(r#"{"algorithm": "mldsa87-ecdsa-p384-sha512"}"#)
+        .expect("composite signing");
+    let signed: Value = serde_json::from_str(&signed_raw).expect("signed JSON");
+    assert_eq!(
+        signed["jacsSignature"]["signingAlgorithm"],
+        "mldsa87-ecdsa-p384-sha512"
+    );
+
+    let verified: Value = serde_json::from_str(
+        &wrapper
+            .verify_with_key_json(&signed_raw, &public_key)
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(verified["valid"], Value::Bool(true));
+
+    // Also verify the committed stored RFC 10073 composite wasm_compat fixture.
+    let stored_pk = include_bytes!(
+        "../../jacs/tests/fixtures/wasm_compat/mldsa87-ecdsa-p384-sha512.public.bin"
+    );
+    let stored_doc = include_str!(
+        "../../jacs/tests/fixtures/wasm_compat/mldsa87-ecdsa-p384-sha512.document.json"
+    );
+    let stored_pk_b64 = base64::engine::general_purpose::STANDARD.encode(stored_pk);
+    let stored_ok: Value = serde_json::from_str(
+        &wrapper
+            .verify_with_key_json(stored_doc, &stored_pk_b64)
+            .expect("verify stored composite fixture"),
+    )
+    .unwrap();
+    assert_eq!(stored_ok["valid"], Value::Bool(true));
+}
+
 fn assert_removed_pq_dilithium_is_agent_load_error() {
     let error = match SimpleAgentWrapper::ephemeral(Some("pq-dilithium")) {
         Err(error) => error,

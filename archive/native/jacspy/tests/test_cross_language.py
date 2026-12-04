@@ -44,11 +44,12 @@ FIXTURES_DIR = (
 )
 
 # Algorithms that the Rust fixture generator creates
-ALGORITHMS = ["ed25519", "pq2025", "ed25519_curve"]
+ALGORITHMS = ["ed25519", "pq2025", "ed25519_curve", "mldsa87_ecdsa_p384_sha512"]
 PYTHON_FIXTURES = [
     "python_ed25519",
     "python_pq2025",
     "python_ed25519_curve",
+    "python_mldsa87_ecdsa_p384_sha512",
 ]
 UPDATE_FIXTURES = os.environ.get("UPDATE_CROSS_LANG_FIXTURES", "").lower() in {
     "1",
@@ -269,6 +270,7 @@ COUNTERSIGN_ALGO = {
     "ed25519": "ed25519",
     "pq2025": "pq2025",
     "ed25519_curve": "ed25519",
+    "mldsa87_ecdsa_p384_sha512": "mldsa87-ecdsa-p384-sha512",
 }
 
 
@@ -294,9 +296,12 @@ class TestCrossLanguageCountersign:
             countersigned_json, cs_metadata = _read_fixture(out_prefix)
             countersigned_doc = json.loads(countersigned_json)
             expected_requested = COUNTERSIGN_ALGO[algo]
-            expected_wire = (
-                "pq2025" if expected_requested == "pq2025" else "ring-Ed25519"
-            )
+            if expected_requested == "pq2025":
+                expected_wire = "pq2025"
+            elif expected_requested == "mldsa87-ecdsa-p384-sha512":
+                expected_wire = "mldsa87-ecdsa-p384-sha512"
+            else:
+                expected_wire = "ring-Ed25519"
             assert cs_metadata["algorithm"] == expected_requested
             assert cs_metadata["signing_algorithm"] == expected_wire
             assert (
@@ -308,6 +313,8 @@ class TestCrossLanguageCountersign:
             ).stat().st_size
             if expected_wire == "pq2025":
                 assert public_key_size == 2592
+            elif expected_wire == "mldsa87-ecdsa-p384-sha512":
+                assert public_key_size == 2689
             else:
                 assert public_key_size < 512
             result = simple.verify_standalone(
@@ -421,3 +428,51 @@ class TestCrossLanguageCountersign:
             f"Countersigned doc verification failed for {algo}: errors={result.errors}"
         )
         assert result.signer_id == agent_info.agent_id
+
+
+class TestCompositeStoredFixtures:
+    """Verify stored RFC 10073 composite compatibility fixtures and key files in Python."""
+
+    def test_verify_stored_wasm_compat_composite_document_and_tamper_rejection(self):
+        import base64
+        from jacs import SimpleAgent
+
+        wasm_compat = FIXTURES_DIR.parent / "wasm_compat"
+        pub_bin = (wasm_compat / "mldsa87-ecdsa-p384-sha512.public.bin").read_bytes()
+        pub_pem = (wasm_compat / "mldsa87-ecdsa-p384-sha512.public.pem").read_text()
+        doc_raw = (wasm_compat / "mldsa87-ecdsa-p384-sha512.document.json").read_text()
+        assert len(pub_bin) == 2689
+        assert pub_pem.startswith("-----BEGIN PUBLIC KEY-----\n")
+
+        agent, _info = SimpleAgent.ephemeral(algorithm="mldsa87-ecdsa-p384-sha512")
+        pub_b64 = base64.b64encode(pub_bin).decode("ascii")
+        ok = agent.verify_with_key(doc_raw, pub_b64)
+        assert ok["valid"] is True
+
+        tampered = json.loads(doc_raw)
+        tampered["content"]["purpose"] = "tampered-python-composite"
+        bad = agent.verify_with_key(json.dumps(tampered), pub_b64)
+        assert bad["valid"] is False
+
+    def test_stored_encrypted_composite_key_fixtures_exist_without_plaintext_key(self):
+        keys_dir = FIXTURES_DIR.parent / "keys"
+        enc = (keys_dir / "jacs.private.composite.pem.enc").read_bytes()
+        raw_pub = (keys_dir / "jacs.public.composite.pub").read_bytes()
+        pem_pub = (keys_dir / "test-composite-public.pem").read_text()
+        assert len(enc) > 96
+        assert b"BEGIN PRIVATE KEY" not in enc
+        assert len(raw_pub) == 2689
+        assert pem_pub.startswith("-----BEGIN PUBLIC KEY-----\n")
+
+    def test_legacy_a2a_infer_jws_alg_does_not_misclassify_composite_as_es256(self):
+        import importlib.util
+
+        legacy_a2a_path = pathlib.Path(__file__).resolve().parent.parent / "src" / "a2a.py"
+        spec = importlib.util.spec_from_file_location("legacy_jacs_a2a", legacy_a2a_path)
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        assert module.JACSA2AIntegration._infer_jws_alg("mldsa87-ecdsa-p384-sha512") is None
+        assert module.JACSA2AIntegration._infer_jws_alg("id-MLDSA87-ECDSA-P384-SHA512") is None
+        assert module.JACSA2AIntegration._infer_jws_alg("pq2025") is None
+        assert module.JACSA2AIntegration._infer_jws_alg("ring-Ed25519") == "EdDSA"

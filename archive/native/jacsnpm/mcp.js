@@ -557,9 +557,9 @@ function getJacsMcpToolDefinitions() {
                     public_key: {
                         type: 'array',
                         items: { type: 'integer', minimum: 0, maximum: 255 },
-                        description: 'Exact raw Ed25519 (32 bytes) or ML-DSA-87 (2592 bytes) public-key bytes',
+                        description: 'Exact raw Ed25519 (32 bytes), ML-DSA-87 (2592 bytes), or RFC 10073 composite ML-DSA-87+P-384 (2689 bytes) public-key bytes',
                     },
-                    algorithm: { type: 'string', description: 'Exact verification algorithm (`ed25519` or `pq2025`)' },
+                    algorithm: { type: 'string', description: 'Exact verification algorithm (`ed25519`, `pq2025`, or `mldsa87-ecdsa-p384-sha512`)' },
                 },
                 required: ['document', 'public_key', 'algorithm'],
             },
@@ -890,6 +890,7 @@ function getJacsMcpToolDefinitions() {
 const EXACT_VERIFY_KEY_LENGTHS = Object.freeze({
     ed25519: 32,
     pq2025: 2592,
+    'mldsa87-ecdsa-p384-sha512': 2689,
 });
 function exactKeyBytes(value) {
     const source = value instanceof Uint8Array ? Array.from(value) : Array.isArray(value) ? value : null;
@@ -921,7 +922,7 @@ function verifyDocumentWithExactKey(args) {
     const algorithm = typeof args.algorithm === 'string' ? args.algorithm : '';
     const expectedLength = EXACT_VERIFY_KEY_LENGTHS[algorithm];
     if (expectedLength === undefined) {
-        return failure('Explicit verifier requires ed25519 or pq2025', 'INVALID_ALGORITHM');
+        return failure('Explicit verifier requires ed25519, pq2025, or mldsa87-ecdsa-p384-sha512', 'INVALID_ALGORITHM');
     }
     const publicKey = exactKeyBytes(args.public_key);
     if (publicKey === null || publicKey.length !== expectedLength) {

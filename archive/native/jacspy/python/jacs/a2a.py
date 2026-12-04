@@ -497,7 +497,8 @@ class JACSA2AIntegration:
     JACS_EXTENSION_URI = "urn:jacs:provenance-v1"
 
     # Algorithms actually supported by the JACS cryptographic stack.
-    SUPPORTED_ALGORITHMS = ["ring-Ed25519", "pq2025"]
+    SUPPORTED_ALGORITHMS = ["ring-Ed25519", "pq2025", "mldsa87-ecdsa-p384-sha512"]
+    POST_QUANTUM_ALGORITHMS = ("pq2025", "mldsa87-ecdsa-p384-sha512")
 
     VALID_TRUST_POLICIES = ("open", "verified", "strict")
 
@@ -763,7 +764,7 @@ class JACSA2AIntegration:
                     "description": "Support for quantum-resistant signatures",
                     "algorithms": [
                         a for a in self.SUPPORTED_ALGORITHMS
-                        if a.startswith("pq")
+                        if a in self.POST_QUANTUM_ALGORITHMS
                     ]
                 }
             },

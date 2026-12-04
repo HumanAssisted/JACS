@@ -20,7 +20,8 @@ var (
 type CreateAgentOptions struct {
 	// Password for encrypting the private key. Required unless JACS_PRIVATE_KEY_PASSWORD is set.
 	Password string
-	// Algorithm is the signing algorithm: "pq2025" (default) or "ed25519".
+	// Algorithm is the signing algorithm: "pq2025" (default), "mldsa87-ecdsa-p384-sha512"
+	// (opt-in RFC 10073 hybrid PQ+classical), or "ed25519".
 	// "ring-Ed25519" remains accepted as a legacy input alias.
 	Algorithm string
 	// DataDirectory is the directory for agent data (default: "./jacs_data").
