@@ -1,6 +1,7 @@
 use super::canonicalize::extract_email_parts;
 use super::error::EmailError;
 use super::strict_mime::extract_inline_v4_parts;
+use super::verify::inline_envelope_claims_v4;
 use html5ever::interface::{Attribute, QualName};
 use html5ever::tendril::StrTendril;
 use html5ever::tokenizer::{
@@ -471,6 +472,14 @@ pub(super) fn read_inline_email_parts(raw_email: &[u8]) -> Result<ParsedEmailPar
     extract_inline_v4_parts(raw_email).or_else(|_| extract_email_parts(raw_email))
 }
 
+/// The filenames JACS and HAI write an attachment signature under.
+const SIGNATURE_FILENAMES: [&str; 4] = [
+    super::attachment::DEFAULT_JACS_SIGNATURE_FILENAME,
+    "jacs-signature.yaml",
+    "jacs-signature.html",
+    "hai.ai.signature.jacs.yaml",
+];
+
 pub(super) fn signed_transport_from_parts(
     parts: &ParsedEmailParts,
 ) -> Result<SignedEmailTransport, EmailError> {
@@ -484,6 +493,20 @@ pub(super) fn signed_transport_from_parts(
     }
 
     if !parts.jacs_attachments.is_empty() {
+        // When the strict reader refused a V4 email, the legacy reader lists
+        // a JACS-named file the email signs as one of its parts among the
+        // JACS attachments. Without a signature file, the V4 envelope routes
+        // the email inline, where its MIME check fails it.
+        let signature_file = parts
+            .jacs_attachments
+            .iter()
+            .any(|file| SIGNATURE_FILENAMES.contains(&file.filename.as_str()));
+        if !signature_file
+            && inline_envelope_from_parts(parts)
+                .is_ok_and(|envelope| inline_envelope_claims_v4(&envelope))
+        {
+            return Ok(SignedEmailTransport::HtmlInline);
+        }
         return Ok(SignedEmailTransport::AttachmentJacs);
     }
 

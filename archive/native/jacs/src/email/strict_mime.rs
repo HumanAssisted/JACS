@@ -1,6 +1,6 @@
 //! The MIME reader for inline template V4.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use base64::Engine as _;
 use unicode_normalization::UnicodeNormalization;
@@ -46,6 +46,7 @@ pub fn extract_v4_email_parts(raw: &[u8]) -> Result<ParsedEmailParts, EmailError
         boundaries: Vec::new(),
         delimiters: 0,
         count: 0,
+        content_ids: HashSet::new(),
     };
     parser.part(raw, 0)?;
     parser.check_delimiters(raw)?;
@@ -83,6 +84,15 @@ struct Parser {
     boundaries: Vec<String>,
     delimiters: usize,
     count: usize,
+    /// Each part's Content-ID, so one ID names one part.
+    content_ids: HashSet<String>,
+}
+
+/// What a multipart checks about each part directly inside it.
+struct Child {
+    kind: String,
+    attachment: bool,
+    content_id: bool,
 }
 
 impl Parser {
@@ -111,7 +121,7 @@ impl Parser {
         Ok(())
     }
 
-    fn part(&mut self, raw: &[u8], depth: usize) -> Result<(), EmailError> {
+    fn part(&mut self, raw: &[u8], depth: usize) -> Result<Child, EmailError> {
         self.count += 1;
         if self.count > MAX_V4_PARTS || depth > MAX_V4_DEPTH {
             return Err(invalid("MIME part count or nesting limit exceeded"));
@@ -133,6 +143,22 @@ impl Parser {
             }
         }
         let mime = PartHeaders::parse(&headers)?;
+        // A client may resolve a `cid:` reference by any part with the ID.
+        if let Some(id) = mime.id
+            && !self
+                .content_ids
+                .insert(normalize_content_id(id).to_ascii_lowercase())
+        {
+            return Err(invalid("two parts share a Content-ID"));
+        }
+        let child = Child {
+            kind: mime.media.kind.clone(),
+            attachment: mime
+                .disposition
+                .as_ref()
+                .is_some_and(|d| d.kind == "attachment"),
+            content_id: mime.id.is_some(),
+        };
         let body = &raw[body_at..];
         if mime.media.kind.starts_with("multipart/") {
             if !matches!(
@@ -144,12 +170,20 @@ impl Parser {
             if !matches!(mime.encoding.as_str(), "7bit" | "8bit") {
                 return Err(invalid("multipart transfer encoding must be 7bit or 8bit"));
             }
+            if mime.id.is_some()
+                || mime.disposition.is_some()
+                || mime.media.parameter("name").is_some()
+                || mime.media.parameter("start").is_some()
+            {
+                return Err(invalid(
+                    "a multipart has no Content-ID, Content-Disposition, name or start",
+                ));
+            }
             let boundary = mime
                 .media
                 .parameter("boundary")
                 .ok_or_else(|| invalid("missing multipart boundary"))?;
-            self.classify(&mime, &[], true);
-            self.multipart(body, boundary, depth)
+            self.multipart(body, boundary, &mime.media.kind, depth)?;
         } else {
             // Keep the delimiter's leading line break available to a nested
             // multipart's closing line, but remove it before decoding a leaf.
@@ -163,12 +197,18 @@ impl Parser {
             }
             let content = decode_body(body, &mime.encoding)?;
             mime.validate_text(&content)?;
-            self.classify(&mime, &content, false);
-            Ok(())
+            self.classify(&mime, &content)?;
         }
+        Ok(child)
     }
 
-    fn multipart(&mut self, body: &[u8], boundary: &str, depth: usize) -> Result<(), EmailError> {
+    fn multipart(
+        &mut self,
+        body: &[u8],
+        boundary: &str,
+        kind: &str,
+        depth: usize,
+    ) -> Result<(), EmailError> {
         if !(1..=70).contains(&boundary.len())
             || boundary.ends_with(' ')
             || !boundary
@@ -192,6 +232,7 @@ impl Parser {
         self.boundaries.push(marker);
         let mut start = 0;
         let mut child = None;
+        let mut children = Vec::new();
         for line in body.split_inclusive(|&b| b == b'\n') {
             let end = start + line.len();
             let Some(suffix) =
@@ -213,18 +254,17 @@ impl Parser {
             }
             self.delimiters += 1;
             if let Some(child_start) = child {
-                self.part(&body[child_start..start], depth + 1)?;
+                children.push(self.part(&body[child_start..start], depth + 1)?);
             } else if closes || !mime_whitespace(&body[..start]) {
                 return Err(invalid(
                     "multipart needs a blank preamble and at least one part",
                 ));
             }
             if closes {
-                return if mime_whitespace(&body[end..]) {
-                    Ok(())
-                } else {
-                    Err(invalid("non-whitespace multipart epilogue"))
-                };
+                if !mime_whitespace(&body[end..]) {
+                    return Err(invalid("non-whitespace multipart epilogue"));
+                }
+                return check_container(kind, &children);
             }
             child = Some(end);
             start = end;
@@ -232,7 +272,7 @@ impl Parser {
         Err(invalid("missing multipart closing delimiter"))
     }
 
-    fn classify(&mut self, mime: &PartHeaders<'_>, content: &[u8], multipart: bool) {
+    fn classify(&mut self, mime: &PartHeaders<'_>, content: &[u8]) -> Result<(), EmailError> {
         let kind = &mime.media.kind;
         let disposition = mime.disposition.as_ref().map(|d| d.kind.as_str());
         let body = match kind.as_str() {
@@ -271,15 +311,67 @@ impl Parser {
             } else {
                 self.parts.attachments.push(attachment);
             }
-        } else if !classified && !multipart {
+        } else if mime.id.is_some() {
+            // Only an attachment's Content-ID is signed.
+            return Err(invalid("Content-ID on a part that is not an attachment"));
+        } else if !classified {
             self.parts.unsigned_parts.push(UnsignedPart {
                 content_type: kind.clone(),
                 content_disposition: disposition.map(str::to_owned),
-                content_id: mime.id.map(normalize_content_id),
+                content_id: None,
                 size_bytes: content.len(),
             });
         }
+        Ok(())
     }
+}
+
+/// V4 signs the parts, not the multiparts around them, so each multipart
+/// must show its parts as the signed reading does. RFC 2046 clients show the
+/// last alternative they can display, and RFC 2387 clients show the first
+/// related part as the root, with the others as resources it names by
+/// Content-ID.
+fn check_container(kind: &str, children: &[Child]) -> Result<(), EmailError> {
+    match kind {
+        "multipart/alternative" => {
+            let (mut plain, mut html) = (false, false);
+            for child in children {
+                let allowed = match child.kind.as_str() {
+                    "text/plain" => !plain && !html,
+                    "text/html" | "multipart/related" => !html,
+                    _ => false,
+                };
+                if child.attachment || !allowed {
+                    return Err(invalid(
+                        "multipart/alternative holds a text/plain, then a text/html or multipart/related",
+                    ));
+                }
+                plain |= child.kind == "text/plain";
+                html |= child.kind != "text/plain";
+            }
+        }
+        "multipart/related" => {
+            let mut children = children.iter();
+            if children.next().is_some_and(|root| {
+                root.attachment
+                    || !matches!(
+                        root.kind.as_str(),
+                        "text/html" | "text/plain" | "multipart/alternative"
+                    )
+            }) || children.any(|resource| {
+                resource.attachment
+                    || !resource.content_id
+                    || resource.kind.starts_with("multipart/")
+                    || matches!(resource.kind.as_str(), "text/html" | "text/plain")
+            }) {
+                return Err(invalid(
+                    "multipart/related holds its root, then resources with a Content-ID",
+                ));
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 fn mime_whitespace(bytes: &[u8]) -> bool {
@@ -356,7 +448,8 @@ fn unfold(value: &[u8], parameter_header: bool) -> Result<Vec<u8>, EmailError> {
     let mut between_parameters = true;
     for (i, line) in value.split(|&b| b == b'\n').enumerate() {
         let line = line.strip_suffix(b"\r").unwrap_or(line);
-        if i > 0 && !matches!(line.first(), Some(b' ' | b'\t')) {
+        // Some readers end the header block at a line of only spaces or tabs.
+        if i > 0 && (!matches!(line.first(), Some(b' ' | b'\t')) || trim_spaces(line).is_empty()) {
             return Err(invalid("invalid header fold"));
         }
         if parameter_header {
@@ -452,8 +545,16 @@ impl<'a> PartHeaders<'a> {
     }
 
     /// All text parts use the same byte representation, including attachments.
+    /// Decoded text holds no NUL or bare CR, as the raw message does not.
     fn validate_text(&self, content: &[u8]) -> Result<(), EmailError> {
         if self.media.kind.starts_with("text/") {
+            if content
+                .iter()
+                .enumerate()
+                .any(|(i, &b)| b == 0 || (b == b'\r' && content.get(i + 1) != Some(&b'\n')))
+            {
+                return Err(invalid("NUL or bare CR in decoded text"));
+            }
             let charset = self.media.parameter("charset").unwrap_or("utf-8");
             if charset.eq_ignore_ascii_case("us-ascii") {
                 if !content.is_ascii() {
@@ -487,13 +588,10 @@ impl<'a> MimeValue<'a> {
     fn with_parameters(&self) -> String {
         let mut value = self.kind.clone();
         for &(name, parameter) in &self.parameters {
-            // Empty quoted attributes carry no value in the signed MIME metadata.
-            if !parameter.is_empty() {
-                value.push_str("; ");
-                value.push_str(&name.to_ascii_lowercase());
-                value.push('=');
-                value.push_str(parameter);
-            }
+            value.push_str("; ");
+            value.push_str(&name.to_ascii_lowercase());
+            value.push('=');
+            value.push_str(parameter);
         }
         value
     }
@@ -558,12 +656,14 @@ fn plain_mime_parameters<'a>(
         } else {
             token(&mut rest)?
         };
-        if value.contains('\\')
+        // The legacy reader drops an empty parameter from the signed metadata.
+        if value.is_empty()
+            || value.contains('\\')
             || value.contains("=?")
             || (!value.is_ascii() && !name.eq_ignore_ascii_case(unicode_name))
         {
             return Err(invalid(
-                "escaped, encoded or non-ASCII structural MIME parameter",
+                "empty, escaped, encoded or non-ASCII structural MIME parameter",
             ));
         }
         parameters.push((name, value));
@@ -599,10 +699,11 @@ fn decode_body(body: &[u8], encoding: &str) -> Result<Vec<u8>, EmailError> {
     }
 }
 
-/// RFC 2045 quoted-printable. A hard line break decodes to the line ending
-/// it is written with, as `mail-parser` decodes it: CRLF in CRLF mail, LF in
-/// mail whose line endings were converted to LF. A body mixing the two (which
-/// `mail-parser` decodes by the first CR it has seen) is refused.
+/// RFC 2045 quoted-printable, whose escapes use uppercase hex digits only
+/// (§6.7), as strict decoders read them. A hard line break decodes to the
+/// line ending it is written with, as `mail-parser` decodes it: CRLF in CRLF
+/// mail, LF in mail whose line endings were converted to LF. A body mixing the
+/// two (which `mail-parser` decodes by the first CR it has seen) is refused.
 fn decode_quoted_printable(mut input: &[u8]) -> Result<Vec<u8>, EmailError> {
     // The framing check refuses a CR without LF, so every CR starts a CRLF.
     let crlf = input.contains(&b'\r');
@@ -627,7 +728,11 @@ fn decode_quoted_printable(mut input: &[u8]) -> Result<Vec<u8>, EmailError> {
                 {
                     input = rest;
                 } else {
-                    let hex = |b: u8| (b as char).to_digit(16).map(|n| n as u8);
+                    let hex = |b: u8| match b {
+                        b'0'..=b'9' => Some(b - b'0'),
+                        b'A'..=b'F' => Some(b - b'A' + 10),
+                        _ => None,
+                    };
                     let Some([hi, lo, ..]) = input.get(..2) else {
                         return Err(invalid("invalid quoted-printable escape"));
                     };
@@ -702,6 +807,16 @@ pub(super) mod tests {
             ("quoted-printable", b"one\r\ntwo\nthree"),
             ("quoted-printable", b"x \n"),
             ("quoted-printable", b"x="),
+            // RFC 2045 §6.7: strict decoders leave lowercase hex undecoded.
+            ("quoted-printable", b"two=3d"),
+            ("quoted-printable", b"=c3=bc"),
+            // Decoded text holds no NUL or bare CR, as the raw message does not.
+            ("quoted-printable", b"one=0D\r\ntwo"),
+            ("quoted-printable", b"one=0Dtwo"),
+            ("quoted-printable", b"one=00two"),
+            ("base64", b"b25lAHR3bw=="),
+            ("base64", b"b25lDXR3bw=="),
+            ("base64", b"b25lDQ=="),
             ("base64", b"Y Q=="),
             ("base64", b"Y*=="),
             ("base64", b"YQ==YQ=="),
@@ -712,8 +827,9 @@ pub(super) mod tests {
         }
 
         for (body, decoded) in [
-            (&b"one=\r\ntwo=3d=C3=BC\r\nend"[..], "onetwo=ü\r\nend"),
-            (b"one=\ntwo=3d=C3=BC\nend", "onetwo=ü\nend"),
+            (&b"one=\r\ntwo=3D=C3=BC\r\nend"[..], "onetwo=ü\r\nend"),
+            (b"one=\ntwo=3D=C3=BC\nend", "onetwo=ü\nend"),
+            (b"one=0D=0Atwo", "one\r\ntwo"),
         ] {
             let raw = encoded("quoted-printable", body);
             assert_parser_parity(&raw);
@@ -736,6 +852,14 @@ pub(super) mod tests {
         assert_parser_parity(&base64);
         let parts = extract_v4_email_parts(&base64).unwrap();
         assert_eq!(parts.body_plain.unwrap().content, b"onetwo");
+        // The same decoded-text rule holds for HTML.
+        for body in [&b"PHA+ADwvcD4="[..], b"PHA+DTwvcD4="] {
+            let html = message(
+                "Content-Type: text/html\r\nContent-Transfer-Encoding: base64",
+                body,
+            );
+            assert_refused(&html, &format!("base64 HTML {body:?}"));
+        }
     }
 
     #[test]
@@ -753,6 +877,8 @@ pub(super) mod tests {
             "Content-Disposition: form-data",
             "Content-Disposition: inline; x=\"für\"",
             "Content-Transfer-Encoding: binary",
+            // Only an attachment's Content-ID is signed.
+            "Content-ID: <plain@example.org>",
         ] {
             assert_refused(&message(&format!("{plain}\r\n{header}"), b"x"), header);
         }
@@ -763,9 +889,20 @@ pub(super) mod tests {
             "Content-Type: text/plain; charset=\r\n utf-8",
             "Content-Type: text/plain; name=\"a\"\r\nContent-Disposition: attachment; filename=\"b\"",
             "Content-Type: multipart/mixed; boundary=x\r\nContent-Transfer-Encoding: base64",
+            // An empty parameter is dropped from the signed metadata.
+            "Content-Type: text/plain; foo=\"\"",
+            "Content-Type: text/plain; charset=utf-8; name=\"\"",
+            // A line of only spaces or tabs may end the header block.
+            "Content-Type: text/plain;\r\n \r\n charset=utf-8",
+            "Content-Type: text/plain\r\n\t\r\nContent-Transfer-Encoding: 8bit",
+            "Content-Type: text/html; charset=utf-8\r\n \r\nContent-Transfer-Encoding: quoted-printable",
         ] {
             assert_refused(&message(header, b"x"), header);
         }
+        assert_refused(
+            &message("X-Transit: one\r\n \r\nContent-Type: text/plain", b"x"),
+            "whitespace-only fold in a root header",
+        );
         for (case, raw) in [
             (
                 "missing MIME-Version",
@@ -869,7 +1006,7 @@ pub(super) mod tests {
     fn classification_preserves_extra_leaves_and_signature_attachments() {
         let body = concat!(
             "--parts\r\nContent-Type: text/plain\r\n\r\nfirst\r\n",
-            "--parts\r\nContent-Type: text/plain\r\nContent-ID: <extra@example.org>\r\n\r\nsecond\r\n",
+            "--parts\r\nContent-Type: text/plain\r\n\r\nsecond\r\n",
             "--parts\r\nContent-Type: application/json; name=prior.jacs.json\r\n\r\n{}\r\n",
             "--parts\r\nContent-Type: application/json\r\nContent-Disposition: attachment; filename=jacs-signature-original.json\r\n\r\n{}\r\n",
             "--parts--\r\n"
@@ -957,11 +1094,308 @@ pub(super) mod tests {
         let mut child = String::from("Content-Type: text/plain\r\n\r\nx\r\n");
         for i in 0..12 {
             child = format!(
-                "Content-Type: multipart/related; boundary=b{i:02}\r\n\r\n\
+                "Content-Type: multipart/mixed; boundary=b{i:02}\r\n\r\n\
                  --b{i:02}\r\n{child}--b{i:02}--\r\n"
             );
         }
         let nested = format!("--root\r\n{child}--root--\r\n");
         assert_refused(&message(mixed, nested.as_bytes()), "nesting depth");
+    }
+
+    /// The composer layouts V4 reads: an alternative whose HTML is related to
+    /// its pictures, optionally inside a mixed with files, and a related whose
+    /// root is the alternative.
+    const LAYOUT_TEXT: &str = "Content-Type: text/plain; charset=utf-8\r\n\r\nText\r\n";
+    const LAYOUT_HTML: &str =
+        "Content-Type: text/html; charset=utf-8\r\n\r\n<img src=\"cid:logo@example.org\">\r\n";
+    const LAYOUT_PICTURE: &str = concat!(
+        "Content-Type: image/png; name=\"logo.png\"\r\n",
+        "Content-ID: <logo@example.org>\r\n",
+        "Content-Disposition: inline; filename=\"logo.png\"\r\n",
+        "Content-Transfer-Encoding: base64\r\n\r\nAA==\r\n"
+    );
+    const LAYOUT_FILE: &str = concat!(
+        "Content-Type: application/pdf; name=\"course.pdf\"\r\n",
+        "Content-Disposition: attachment; filename=\"course.pdf\"\r\n",
+        "Content-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjc=\r\n"
+    );
+
+    /// A multipart's headers and body, from its children's headers and bodies.
+    fn container(kind: &str, boundary: &str, children: &[&str]) -> String {
+        let mut part = format!("Content-Type: multipart/{kind}; boundary={boundary}\r\n\r\n");
+        for child in children {
+            part.push_str(&format!("--{boundary}\r\n{child}"));
+        }
+        part.push_str(&format!("--{boundary}--\r\n"));
+        part
+    }
+
+    fn layout(root: &str) -> Vec<u8> {
+        format!("From: reader@example.org\r\nMIME-Version: 1.0\r\n{root}").into_bytes()
+    }
+
+    #[test]
+    fn containers_show_the_parts_as_signed() {
+        let related = container("related", "rel", &[LAYOUT_HTML, LAYOUT_PICTURE]);
+        let alternative = container("alternative", "alt", &[LAYOUT_TEXT, &related]);
+        for (case, root) in [
+            ("alternative", alternative.clone()),
+            (
+                "mixed",
+                container("mixed", "mix", &[&alternative, LAYOUT_FILE]),
+            ),
+            (
+                "related around the alternative",
+                container(
+                    "related",
+                    "rel",
+                    &[
+                        &container("alternative", "alt", &[LAYOUT_TEXT, LAYOUT_HTML]),
+                        LAYOUT_PICTURE,
+                    ],
+                ),
+            ),
+            (
+                "HTML alone",
+                container("alternative", "alt", &[LAYOUT_HTML]),
+            ),
+        ] {
+            let raw = layout(&root);
+            assert_parser_parity(&raw);
+            let parts = extract_v4_email_parts(&raw).unwrap_or_else(|e| panic!("{case}: {e:?}"));
+            assert!(parts.body_html.is_some(), "{case}");
+        }
+
+        let html_picture = |id: &str| LAYOUT_PICTURE.replace("logo@example.org", id);
+        for (case, root) in [
+            (
+                "flattened, the picture shown last",
+                container(
+                    "alternative",
+                    "alt",
+                    &[LAYOUT_HTML, LAYOUT_TEXT, LAYOUT_PICTURE],
+                ),
+            ),
+            (
+                "flattened, text first",
+                container(
+                    "alternative",
+                    "alt",
+                    &[LAYOUT_TEXT, LAYOUT_HTML, LAYOUT_PICTURE],
+                ),
+            ),
+            (
+                "HTML before text",
+                container("alternative", "alt", &[LAYOUT_HTML, LAYOUT_TEXT]),
+            ),
+            (
+                "related before text",
+                container("alternative", "alt", &[&related, LAYOUT_TEXT]),
+            ),
+            (
+                "two texts",
+                container(
+                    "alternative",
+                    "alt",
+                    &[LAYOUT_TEXT, LAYOUT_TEXT, LAYOUT_HTML],
+                ),
+            ),
+            (
+                "two HTML parts",
+                container(
+                    "alternative",
+                    "alt",
+                    &[LAYOUT_TEXT, LAYOUT_HTML, LAYOUT_HTML],
+                ),
+            ),
+            (
+                "file in the alternative",
+                container("alternative", "alt", &[LAYOUT_TEXT, &related, LAYOUT_FILE]),
+            ),
+            (
+                "attached text in the alternative",
+                container(
+                    "alternative",
+                    "alt",
+                    &[
+                        &LAYOUT_TEXT
+                            .replace("\r\n\r\n", "\r\nContent-Disposition: attachment\r\n\r\n"),
+                        LAYOUT_HTML,
+                    ],
+                ),
+            ),
+            (
+                "mixed in the alternative",
+                container(
+                    "alternative",
+                    "alt",
+                    &[LAYOUT_TEXT, &container("mixed", "mix", &[LAYOUT_HTML])],
+                ),
+            ),
+            (
+                "mixed relabelled as alternative",
+                container("alternative", "mix", &[&alternative, LAYOUT_FILE]),
+            ),
+            (
+                "file in the related",
+                container(
+                    "related",
+                    "rel",
+                    &[LAYOUT_HTML, LAYOUT_PICTURE, LAYOUT_FILE],
+                ),
+            ),
+            (
+                "picture as the related root",
+                container("related", "rel", &[LAYOUT_PICTURE, LAYOUT_HTML]),
+            ),
+            (
+                "second HTML in the related",
+                container("related", "rel", &[LAYOUT_HTML, LAYOUT_HTML]),
+            ),
+            (
+                "resource without a Content-ID",
+                container(
+                    "related",
+                    "rel",
+                    &[
+                        LAYOUT_HTML,
+                        &LAYOUT_PICTURE.replace("Content-ID: <logo@example.org>\r\n", ""),
+                    ],
+                ),
+            ),
+            (
+                "multipart resource",
+                container(
+                    "related",
+                    "rel",
+                    &[
+                        LAYOUT_HTML,
+                        &container("mixed", "mix", &[&html_picture("other@example.org")]),
+                    ],
+                ),
+            ),
+            (
+                "attached picture in the related",
+                container(
+                    "related",
+                    "rel",
+                    &[
+                        LAYOUT_HTML,
+                        &LAYOUT_PICTURE.replace("inline;", "attachment;"),
+                    ],
+                ),
+            ),
+        ] {
+            assert_refused(&layout(&root), case);
+        }
+    }
+
+    #[test]
+    fn content_ids_bind_one_signed_part() {
+        let related = container("related", "rel", &[LAYOUT_HTML, LAYOUT_PICTURE]);
+        let with_header =
+            |part: &str, header: &str| part.replacen("\r\n", &format!("\r\n{header}\r\n"), 1);
+        let second_picture = LAYOUT_PICTURE.replace("logo.png", "badge.png");
+        for (case, root) in [
+            (
+                "Content-ID on the text",
+                container(
+                    "alternative",
+                    "alt",
+                    &[
+                        &with_header(LAYOUT_TEXT, "Content-ID: <text@example.org>"),
+                        &related,
+                    ],
+                ),
+            ),
+            (
+                "the picture's Content-ID on the HTML",
+                container(
+                    "alternative",
+                    "alt",
+                    &[
+                        LAYOUT_TEXT,
+                        &container(
+                            "related",
+                            "rel",
+                            &[
+                                &with_header(LAYOUT_HTML, "Content-ID: <logo@example.org>"),
+                                LAYOUT_PICTURE,
+                            ],
+                        ),
+                    ],
+                ),
+            ),
+            (
+                "two pictures with one Content-ID",
+                container(
+                    "related",
+                    "rel",
+                    &[LAYOUT_HTML, LAYOUT_PICTURE, &second_picture],
+                ),
+            ),
+            (
+                "two pictures with one Content-ID in different case",
+                container(
+                    "related",
+                    "rel",
+                    &[
+                        LAYOUT_HTML,
+                        LAYOUT_PICTURE,
+                        &second_picture.replace("logo@example.org", "LOGO@example.org"),
+                    ],
+                ),
+            ),
+            (
+                "Content-ID on a multipart",
+                container(
+                    "alternative",
+                    "alt",
+                    &[
+                        LAYOUT_TEXT,
+                        &with_header(&related, "Content-ID: <rel@example.org>"),
+                    ],
+                ),
+            ),
+            (
+                "inline disposition on a multipart",
+                container(
+                    "alternative",
+                    "alt",
+                    &[
+                        LAYOUT_TEXT,
+                        &with_header(&related, "Content-Disposition: inline"),
+                    ],
+                ),
+            ),
+            (
+                "name on a multipart",
+                container(
+                    "alternative",
+                    "alt",
+                    &[
+                        LAYOUT_TEXT,
+                        &related.replacen("boundary=rel", "boundary=rel; name=page.html", 1),
+                    ],
+                ),
+            ),
+            (
+                "start on a related",
+                container(
+                    "alternative",
+                    "alt",
+                    &[
+                        LAYOUT_TEXT,
+                        &related.replacen(
+                            "boundary=rel",
+                            "boundary=rel; start=\"<logo@example.org>\"",
+                            1,
+                        ),
+                    ],
+                ),
+            ),
+        ] {
+            assert_refused(&layout(&root), case);
+        }
     }
 }

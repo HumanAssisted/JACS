@@ -28,15 +28,28 @@
   strict RFC 2045/2046 parser (`extract_v4_email_parts`), which accepts only
   the MIME a conformant sender writes, so JACS and a mail client can't read
   one signed V4 email two ways: one `MIME-Version: 1.0`, an explicit
-  `Content-Type` on every part, plain unique parameters (UTF-8 allowed in a
-  quoted `name` or `filename`), whole-line delimiters for mixed, alternative
-  or related multiparts with blank preambles and epilogues, strict 7bit,
-  8bit, base64 and quoted-printable, and UTF-8 text parts. Signing,
+  `Content-Type` on every part, header folds that carry text, plain unique
+  non-empty parameters (UTF-8 allowed in a quoted `name` or `filename`),
+  whole-line delimiters for mixed, alternative or related multiparts with
+  blank preambles and epilogues, strict 7bit, 8bit, base64 and
+  quoted-printable (uppercase hex escapes only), and UTF-8 text parts with
+  no NUL or bare CR once decoded. A `Content-ID` names one attachment, whose
+  signed entry binds it; no other part has one, and no two parts share one.
+  A multipart has no `Content-ID`, `Content-Disposition`, `name` or `start`.
+  A `multipart/alternative` holds at most one `text/plain`, then at most one
+  `text/html` or `multipart/related`, none attached. A `multipart/related`
+  starts with its `text/html`, `text/plain` or `multipart/alternative` root;
+  its other parts are inline resources with a `Content-ID`. Signing,
   transport detection, envelope extraction and verification choose it
   themselves; V4 content verification fails unless its parts came from it
   (`ParsedEmailParts::strict_mime`, which replaces `unbindable_mime`). V4
   compares signed address headers by their canonical hashes. V1 to V3 and
   attachment mode still read MIME with `mail-parser`.
+- Transport detection routes a V4 email the strict reader refuses inline
+  when its HTML holds a V4 envelope and none of its JACS-named files is a
+  signature file, so an ordinary `*.jacs.json` it signs no longer makes it
+  read as an attachment-signed (and, to callers that skip that path,
+  unsigned) email. It fails V4's MIME check.
 - The producer budget for a hidden envelope (`HAI_HIDDEN_ENVELOPE_MAX_BYTES`)
   is 32 KiB, up from 8 KiB. With hybrid ML-DSA-87 and ECDSA P-384 keys a V4
   envelope measured 8,965 bytes, and 18,028 bytes countersigned by a second

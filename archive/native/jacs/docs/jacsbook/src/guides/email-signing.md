@@ -294,6 +294,15 @@ Any difference in the HTML, a part, a Content-ID or a tag fails with
 `CanonicalPreimageHashMismatch` in both Strict and Degraded mode. JACS reads
 V4 MIME with its own strict parser. Signing and verification select it
 automatically. To inspect the parts directly, call `extract_v4_email_parts`.
+The parser refuses MIME a client could show differently from the signed
+reading: lowercase quoted-printable hex, NUL or bare CR in decoded text,
+header folds of only whitespace, empty parameters, a `Content-ID` on a part
+that is not an attachment or on two parts, a `Content-ID`,
+`Content-Disposition`, `name` or `start` on a multipart, a
+`multipart/alternative` other than at most one `text/plain` followed by at
+most one `text/html` or `multipart/related`, and a `multipart/related` whose
+first part is not its `text/html`, `text/plain` or `multipart/alternative`
+root or whose other parts are not inline resources with a `Content-ID`.
 Only this parser sets `ParsedEmailParts::strict_mime`. Giving the content
 verifier parts from `extract_email_parts` fails the V4 `mime_structure` check.
 Earlier inline versions and attachment mode use `mail-parser`.
