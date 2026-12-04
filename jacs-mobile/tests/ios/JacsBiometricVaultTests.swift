@@ -1258,15 +1258,34 @@ final class JacsBiometricVaultTests: XCTestCase {
         XCTAssertEqual(committed, stage.agentJson)
     }
 
+    private static func locateCompositeFixturesDir(filePath: String = #filePath) throws -> URL {
+        var dir = URL(fileURLWithPath: filePath).deletingLastPathComponent()
+        while dir.path != "/" {
+            let candidate = dir.appendingPathComponent(
+                "tests/fixtures/native_compat/wasm_compat",
+                isDirectory: true
+            )
+            let marker = candidate.appendingPathComponent("mldsa87-ecdsa-p384-sha512.public.bin")
+            if FileManager.default.fileExists(atPath: marker.path) {
+                return candidate
+            }
+            let parent = dir.deletingLastPathComponent()
+            if parent.path == dir.path {
+                break
+            }
+            dir = parent
+        }
+        throw NSError(
+            domain: "JacsBiometricVaultTests",
+            code: 260,
+            userInfo: [
+                NSLocalizedDescriptionKey: "Could not locate tests/fixtures/native_compat/wasm_compat above \(filePath)"
+            ]
+        )
+    }
+
     func testStoredCompositeFixtureVerifiesAndDetectsTampering() throws {
-        let testFileURL = URL(fileURLWithPath: #filePath)
-        let repoRoot = testFileURL
-            .deletingLastPathComponent() // ios
-            .deletingLastPathComponent() // tests
-            .deletingLastPathComponent() // jacs-mobile
-            .deletingLastPathComponent() // repo root
-        let fixturesDir = repoRoot
-            .appendingPathComponent("tests/fixtures/native_compat/wasm_compat", isDirectory: true)
+        let fixturesDir = try Self.locateCompositeFixturesDir()
         let publicKey = try Data(contentsOf: fixturesDir.appendingPathComponent("mldsa87-ecdsa-p384-sha512.public.bin"))
         XCTAssertEqual(publicKey.count, 2689)
         let signedDoc = try String(
