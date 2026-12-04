@@ -90,6 +90,10 @@ path = "tests/lib.rs"
 name = "backport_ecdsa"
 path = "tests/backport_ecdsa.rs"
 
+[[test]]
+name = "backport_hmac"
+path = "tests/backport_hmac.rs"
+
 [[bench]]
 name = "jwt"
 path = "benches/jwt.rs"

@@ -4,10 +4,10 @@ The active root lock covers jacs-core, jacs-wasm, jacs-mobile, jacs-mcp and jacs
 
 The 2026-10-27 dependency review updated the vulnerable cryptography helpers to
 `crypto-bigint 0.7.10` and `ctutils 0.4.6`. Root `cargo audit` and all-feature
-cargo-deny advisory/license checks pass. UniFFI 0.32.2's binding generator
+cargo-deny advisory/license checks pass. The current UniFFI 0.33.0 binding generator
 depends on Askama 0.16.1, whose published releases still require the
 unmaintained `basic-toml` (RUSTSEC-2026-0374). `jacs-mobile` therefore uses the
-UniFFI runtime without default features: neither the root lock nor the
+UniFFI runtime without default features and with `macro-scaffolding`: neither the root lock nor the
 published crate resolves the generator, Askama or `basic-toml`. The generator is
 the unpublished `tools/jacs-mobile-bindgen` crate. Its separate lock builds
 Askama's merged replacement with `toml` from upstream commit

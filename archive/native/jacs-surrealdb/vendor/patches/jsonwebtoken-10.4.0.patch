@@ -1801,7 +1801,7 @@
      "ed25519-dalek",
      "hmac",
      "p256",
-@@ -80,6 +86,10 @@
+@@ -80,6 +86,14 @@
  name = "lib"
  path = "tests/lib.rs"
  
@@ -1809,10 +1809,14 @@
 +name = "backport_ecdsa"
 +path = "tests/backport_ecdsa.rs"
 +
++[[test]]
++name = "backport_hmac"
++path = "tests/backport_hmac.rs"
++
  [[bench]]
  name = "jwt"
  path = "benches/jwt.rs"
-@@ -92,27 +102,32 @@
+@@ -92,27 +106,32 @@
  [dependencies.base64]
  version = "0.22"
  
@@ -1850,7 +1854,7 @@
  optional = true
  
  [dependencies.rand]
-@@ -123,6 +138,9 @@
+@@ -123,6 +142,9 @@
  
  [dependencies.rsa]
  version = "0.9.6"
@@ -1860,7 +1864,7 @@
  optional = true
  
  [dependencies.serde]
-@@ -133,7 +151,7 @@
+@@ -133,7 +155,7 @@
  version = "1.0"
  
  [dependencies.sha2]
@@ -1869,7 +1873,7 @@
  features = ["oid"]
  optional = true
  
-@@ -150,7 +168,7 @@
+@@ -150,7 +172,7 @@
  features = ["derive"]
  
  [dev-dependencies.ed25519-dalek]
@@ -1878,7 +1882,7 @@
  features = [
      "pkcs8",
      "rand_core",
-@@ -162,7 +180,7 @@
+@@ -162,7 +184,7 @@
  default-features = false
  
  [dev-dependencies.rand_core]
@@ -1887,7 +1891,7 @@
  
  [dev-dependencies.wasm-bindgen-test]
  version = "0.3.1"
-@@ -183,6 +201,13 @@
+@@ -183,6 +205,13 @@
  
  [target.'cfg(target_arch = "wasm32")'.dependencies.getrandom]
  version = "0.2"
@@ -2220,24 +2224,37 @@
 +}
 --- /dev/null
 +++ b/tests/backport_hmac.rs
-@@ -0,0 +1,42 @@
+@@ -0,0 +1,59 @@
 +//! RFC 4231 section 4.2 vectors for the SHA-2 / HMAC dependency upgrade.
 +//! https://www.rfc-editor.org/rfc/rfc4231.html#section-4.2
 +
-+use jsonwebtoken::{crypto::CryptoProvider, Algorithm, DecodingKey, EncodingKey};
++use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, crypto::CryptoProvider};
 +
 +fn check_vectors(provider: &CryptoProvider) {
 +    for (algorithm, expected) in [
-+        (Algorithm::HS256, "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"),
-+        (Algorithm::HS384, "afd03944d84895626b0825f4ab46907f15f9dadbe4101ec682aa034c7cebc59cfaea9ea9076ede7f4af152e8b2fa9cb6"),
-+        (Algorithm::HS512, "87aa7cdea5ef619d4ff0b4241a1d6cb02379f4e2ce4ec2787ad0b30545e17cdedaa833b7d6b8a702038b274eaea3f4e4be9d914eeb61f1702e696c203a126854"),
++        (
++            Algorithm::HS256,
++            "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7",
++        ),
++        (
++            Algorithm::HS384,
++            "afd03944d84895626b0825f4ab46907f15f9dadbe4101ec682aa034c7cebc59cfaea9ea9076ede7f4af152e8b2fa9cb6",
++        ),
++        (
++            Algorithm::HS512,
++            "87aa7cdea5ef619d4ff0b4241a1d6cb02379f4e2ce4ec2787ad0b30545e17cdedaa833b7d6b8a702038b274eaea3f4e4be9d914eeb61f1702e696c203a126854",
++        ),
 +    ] {
-+        let expected: Vec<u8> = expected.as_bytes().chunks_exact(2)
++        let expected: Vec<u8> = expected
++            .as_bytes()
++            .chunks_exact(2)
 +            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
 +            .collect();
 +        let key = [0x0b; 20];
-+        let signer = (provider.signer_factory)(&algorithm, &EncodingKey::from_secret(&key)).unwrap();
-+        let verifier = (provider.verifier_factory)(&algorithm, &DecodingKey::from_secret(&key)).unwrap();
++        let signer =
++            (provider.signer_factory)(&algorithm, &EncodingKey::from_secret(&key)).unwrap();
++        let verifier =
++            (provider.verifier_factory)(&algorithm, &DecodingKey::from_secret(&key)).unwrap();
 +        // Reusing a provider must not retain message state, including after errors.
 +        for _ in 0..2 {
 +            assert_eq!(signer.try_sign(b"Hi There").unwrap(), expected);
@@ -2246,7 +2263,11 @@
 +            let mut corrupted = expected.clone();
 +            corrupted[0] ^= 1;
 +            assert!(verifier.verify(b"Hi There", &corrupted).is_err());
-+            assert!(verifier.verify(b"Hi There", &expected[..expected.len()-1].to_vec()).is_err());
++            assert!(
++                verifier
++                    .verify(b"Hi There", &expected[..expected.len() - 1].to_vec())
++                    .is_err()
++            );
 +            assert_ne!(signer.try_sign(b"another message").unwrap(), expected);
 +        }
 +    }
