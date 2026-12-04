@@ -3410,6 +3410,45 @@ mod tests {
         );
     }
 
+    /// An attachment signature over an email whose HTML carries V4's marker
+    /// but no envelope is still an attachment signature: the strict reader
+    /// reads it, and without an envelope the JACS signature file decides.
+    #[test]
+    #[serial(jacs_env)]
+    fn attachment_signature_over_v4_marked_html_without_an_envelope_is_an_attachment() {
+        use crate::email::EmailVerificationStatus::Verified;
+
+        let _lock = EMAIL_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let (agent, _tmp, _env_guard) = create_test_agent("v4-marked-attachment");
+        let key = get_pubkey(&agent);
+        let raw = concat!(
+            "From: sender@example.org\r\n",
+            "To: reader@example.org\r\n",
+            "Subject: Marked\r\n",
+            "Date: Fri, 04 Dec 2026 12:00:00 +0000\r\n",
+            "Message-ID: <v4-marked@example.org>\r\n",
+            "MIME-Version: 1.0\r\n",
+            "Content-Type: multipart/alternative; boundary=\"alt\"\r\n\r\n",
+            "--alt\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nStart here\r\n",
+            "--alt\r\nContent-Type: text/html; charset=utf-8\r\n\r\n",
+            "<!doctype html><html lang=\"en\" data-jacs-template-version=\"v4\"><body>",
+            "<p>Start here</p></body></html>\r\n",
+            "--alt--\r\n"
+        );
+        let signed = sign_email(raw.as_bytes(), &agent).unwrap();
+        let parts = extract_v4_email_parts(&signed).expect("the strict reader reads it");
+        assert_eq!(parts.jacs_attachments.len(), 1);
+        assert_eq!(
+            crate::email::detect_signed_email_transport(&signed).unwrap(),
+            SignedEmailTransport::AttachmentJacs
+        );
+        for mode in [VerificationMode::Strict, VerificationMode::Degraded] {
+            let result = verify_signed_email(&signed, &agent, &key, mode).unwrap();
+            assert_eq!(result.transport, SignedEmailTransport::AttachmentJacs);
+            assert_eq!(result.status, Verified, "{mode:?} {result:?}");
+        }
+    }
+
     #[test]
     #[serial(jacs_env)]
     fn inline_v4_binds_jacs_named_attachments() {

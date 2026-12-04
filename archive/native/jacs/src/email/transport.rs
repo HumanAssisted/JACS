@@ -474,7 +474,12 @@ pub(super) fn read_inline_email_parts(raw_email: &[u8]) -> Result<ParsedEmailPar
 pub(super) fn signed_transport_from_parts(
     parts: &ParsedEmailParts,
 ) -> Result<SignedEmailTransport, EmailError> {
-    if parts.strict_mime {
+    // V4 signs a JACS-named file as one of its parts, so an email the strict
+    // reader read is inline when it holds an envelope. Without one, a JACS
+    // signature file makes it an attachment signature, as it was before V4.
+    if parts.strict_mime
+        && (parts.jacs_attachments.is_empty() || inline_envelope_from_parts(parts).is_ok())
+    {
         return Ok(SignedEmailTransport::HtmlInline);
     }
 
