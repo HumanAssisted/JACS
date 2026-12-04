@@ -12,6 +12,14 @@ use std::cell::{Cell, RefCell};
 use super::types::ParsedAttachment;
 
 pub const HAI_JACS_ENVELOPE_MARKER: &str = "data-hai-jacs-envelope";
+/// The `<html>` attribute that names inline template V1 to V3 (published).
+pub const HAI_TEMPLATE_VERSION_ATTR: &str = "data-hai-template-version";
+/// The `<html>` attribute that names inline template V4: `v4` is its only
+/// value. V4's protocol markers carry no sender's name.
+pub const JACS_TEMPLATE_VERSION_ATTR: &str = "data-jacs-template-version";
+/// The attribute (value `v1`) that marks a V4 document's envelope script.
+/// V1 to V3 documents use [`HAI_JACS_ENVELOPE_MARKER`].
+pub const JACS_ENVELOPE_MARKER: &str = "data-jacs-envelope";
 pub const HAI_VERIFY_FOOTER_MARKER: &str = "data-hai-verify-footer";
 pub const HAI_VERIFY_LINK_MARKER: &str = "data-hai-verify-link";
 pub const HAI_LOGO_VERIFY_LINK_MARKER: &str = "data-hai-logo-verify-link";
@@ -267,21 +275,25 @@ impl TokenSink for TemplateVersionSink {
             Token::ParseError(_) => self.invalid.set(true),
             Token::TagToken(tag) if tag.kind == TagKind::StartTag => {
                 for attr in &tag.attrs {
-                    if attr.name.local.as_str() == "data-hai-template-version" {
+                    let name = attr.name.local.as_str();
+                    if name == HAI_TEMPLATE_VERSION_ATTR || name == JACS_TEMPLATE_VERSION_ATTR {
                         self.count.set(self.count.get() + 1);
                         if tag.name.as_str() != "html" {
                             self.invalid.set(true);
                         }
-                        *self.version.borrow_mut() = match attr.value.as_ref() {
-                            "v1" => Some(InlineEmailTemplateVersion::V1),
-                            "v2" => Some(InlineEmailTemplateVersion::V2),
-                            "v3" => Some(InlineEmailTemplateVersion::V3),
-                            "v4" => Some(InlineEmailTemplateVersion::V4),
-                            _ => {
-                                self.invalid.set(true);
-                                None
-                            }
-                        };
+                        // V1 to V3 keep their published marker; V4 has only
+                        // the neutral one. Both on one document count twice.
+                        *self.version.borrow_mut() =
+                            match (name == JACS_TEMPLATE_VERSION_ATTR, attr.value.as_ref()) {
+                                (false, "v1") => Some(InlineEmailTemplateVersion::V1),
+                                (false, "v2") => Some(InlineEmailTemplateVersion::V2),
+                                (false, "v3") => Some(InlineEmailTemplateVersion::V3),
+                                (true, "v4") => Some(InlineEmailTemplateVersion::V4),
+                                _ => {
+                                    self.invalid.set(true);
+                                    None
+                                }
+                            };
                     }
                 }
                 return tokenizer_result_for_start_tag(tag.name.as_str());
@@ -300,7 +312,7 @@ impl TokenSink for TemplateVersionSink {
 /// other members are refused). Any comment, a second envelope script or a
 /// tokenizer parse error returns `None`.
 pub(crate) fn normalize_inline_presentation_html(html: &str) -> Option<String> {
-    normalize_presentation(html).map(|(normalized, _)| normalized)
+    normalize_presentation(html, HAI_JACS_ENVELOPE_MARKER, None).map(|(normalized, _)| normalized)
 }
 
 /// The text a V4 signature covers for an HTML part's decoded bytes: the
@@ -309,7 +321,8 @@ pub(crate) fn normalize_inline_presentation_html(html: &str) -> Option<String> {
 /// trimmed. Signing fills only the envelope, so the text is the same before
 /// and after signing. `None` (refuse to sign, fail to verify) unless the bytes
 /// are UTF-8 with no U+FFFD and the document holds exactly one JACS envelope
-/// script, no comment and no tokenizer parse error. The MIME parser replaces
+/// script (marked [`JACS_ENVELOPE_MARKER`]; a V1 to V3 envelope script is
+/// refused), no comment and no tokenizer parse error. The MIME parser replaces
 /// bytes its charset can't decode with U+FFFD, so refusing U+FFFD keeps two
 /// different byte strings from sharing one signed preimage.
 pub fn inline_signed_html_preimage(html: &[u8]) -> Option<String> {
@@ -317,7 +330,8 @@ pub fn inline_signed_html_preimage(html: &[u8]) -> Option<String> {
     if html.contains('\u{FFFD}') {
         return None;
     }
-    let (normalized, has_envelope) = normalize_presentation(html)?;
+    let (normalized, has_envelope) =
+        normalize_presentation(html, JACS_ENVELOPE_MARKER, Some(HAI_JACS_ENVELOPE_MARKER))?;
     has_envelope.then(|| {
         normalized
             .trim_matches(['\t', '\n', '\x0C', '\r', ' '])
@@ -326,11 +340,21 @@ pub fn inline_signed_html_preimage(html: &[u8]) -> Option<String> {
 }
 
 /// Serialize for comparison; also report whether an envelope script was seen.
-fn normalize_presentation(html: &str) -> Option<(String, bool)> {
+/// `marker` names the envelope script; a script marked `refused` is invalid.
+fn normalize_presentation(
+    html: &str,
+    marker: &'static str,
+    refused: Option<&'static str>,
+) -> Option<(String, bool)> {
     let input = BufferQueue::default();
     input.push_back(StrTendril::from(html));
 
-    let tokenizer = Tokenizer::new(PresentationNormalizeSink::default(), Default::default());
+    let sink = PresentationNormalizeSink {
+        marker,
+        refused,
+        ..Default::default()
+    };
+    let tokenizer = Tokenizer::new(sink, Default::default());
     let _ = tokenizer.feed(&input);
     tokenizer.end();
 
@@ -341,6 +365,8 @@ fn normalize_presentation(html: &str) -> Option<(String, bool)> {
 
 #[derive(Default)]
 struct PresentationNormalizeSink {
+    marker: &'static str,
+    refused: Option<&'static str>,
     output: RefCell<String>,
     seen_envelope: Cell<bool>,
     in_envelope: Cell<bool>,
@@ -360,7 +386,16 @@ impl TokenSink for PresentationNormalizeSink {
                 write_tag(&mut output, &tag);
                 self.in_envelope.set(false);
                 if tag.kind == TagKind::StartTag {
-                    if tag.name.as_str() == "script" && is_jacs_envelope_script(&tag.attrs) {
+                    if tag.name.as_str() == "script"
+                        && self
+                            .refused
+                            .is_some_and(|refused| is_jacs_envelope_script(&tag.attrs, refused))
+                    {
+                        self.invalid.set(true);
+                    }
+                    if tag.name.as_str() == "script"
+                        && is_jacs_envelope_script(&tag.attrs, self.marker)
+                    {
                         if self.seen_envelope.replace(true) {
                             self.invalid.set(true);
                         }
@@ -432,6 +467,7 @@ pub fn detect_signed_email_transport(raw_email: &[u8]) -> Result<SignedEmailTran
     if let Some(html) = parts.body_html {
         let html = String::from_utf8_lossy(&html.content);
         if html.contains(HAI_JACS_ENVELOPE_MARKER)
+            || html.contains(JACS_ENVELOPE_MARKER)
             || html.contains(HAI_VERIFY_FOOTER_MARKER)
             || html.contains(HAI_VERIFY_LINK_MARKER)
             || html.contains(HAI_LOGO_CID)
@@ -614,11 +650,25 @@ fn require_png_logo(bytes: &[u8]) -> Result<(), EmailError> {
     }
 }
 
+/// The envelope script's marker for a document: [`JACS_ENVELOPE_MARKER`] for
+/// V4, [`HAI_JACS_ENVELOPE_MARKER`] for V1 to V3 and anything unmarked.
+pub fn inline_envelope_marker(html: &str) -> &'static str {
+    if inline_email_template_version(html) == Some(InlineEmailTemplateVersion::V4) {
+        JACS_ENVELOPE_MARKER
+    } else {
+        HAI_JACS_ENVELOPE_MARKER
+    }
+}
+
 pub fn extract_topmost_inline_jacs_envelope_from_html(html: &str) -> Option<String> {
     let input = BufferQueue::default();
     input.push_back(StrTendril::from(html));
 
-    let tokenizer = Tokenizer::new(EnvelopeSink::default(), Default::default());
+    let sink = EnvelopeSink {
+        marker: inline_envelope_marker(html),
+        ..Default::default()
+    };
+    let tokenizer = Tokenizer::new(sink, Default::default());
     let _ = tokenizer.feed(&input);
     tokenizer.end();
 
@@ -650,6 +700,7 @@ fn normalize_html(html: &str, strip_artifacts: bool) -> String {
 
 #[derive(Default)]
 struct EnvelopeSink {
+    marker: &'static str,
     in_target_script: Cell<bool>,
     oversize: Cell<bool>,
     current_script: RefCell<String>,
@@ -665,7 +716,7 @@ impl TokenSink for EnvelopeSink {
                 if tag.name.as_str() == "script"
                     && self.captured.borrow().is_none()
                     && !self.oversize.get()
-                    && is_jacs_envelope_script(&tag.attrs)
+                    && is_jacs_envelope_script(&tag.attrs, self.marker)
                 {
                     self.in_target_script.set(true);
                     self.current_script.borrow_mut().clear();
@@ -701,9 +752,8 @@ impl TokenSink for EnvelopeSink {
     }
 }
 
-fn is_jacs_envelope_script(attrs: &[Attribute]) -> bool {
-    has_attr_value(attrs, "type", "application/jacs+json")
-        && has_attr_value(attrs, HAI_JACS_ENVELOPE_MARKER, "v1")
+fn is_jacs_envelope_script(attrs: &[Attribute], marker: &str) -> bool {
+    has_attr_value(attrs, "type", "application/jacs+json") && has_attr_value(attrs, marker, "v1")
 }
 
 fn has_attr_value(attrs: &[Attribute], name: &str, value: &str) -> bool {
@@ -1085,21 +1135,44 @@ mod tests {
         assert_eq!(HAI_BANNER_CONTENT_TYPE, "image/png");
         assert_eq!(HAI_BANNER_CONTENT_DISPOSITION, "inline");
         assert_eq!(HAI_BANNER_ALT, "MediationBench judge");
-        for (marker, expected) in [
-            ("v1", Some(InlineEmailTemplateVersion::V1)),
-            ("v2", Some(InlineEmailTemplateVersion::V2)),
-            ("v3", Some(InlineEmailTemplateVersion::V3)),
-            ("v4", Some(InlineEmailTemplateVersion::V4)),
-            ("v5", None),
+        // V1 to V3 under their published name, V4 under its neutral one only.
+        for (attrs, expected) in [
+            (
+                r#"data-hai-template-version="v1""#,
+                Some(InlineEmailTemplateVersion::V1),
+            ),
+            (
+                r#"data-hai-template-version="v2""#,
+                Some(InlineEmailTemplateVersion::V2),
+            ),
+            (
+                r#"data-hai-template-version="v3""#,
+                Some(InlineEmailTemplateVersion::V3),
+            ),
+            (r#"data-hai-template-version="v4""#, None),
+            (r#"data-hai-template-version="v5""#, None),
+            (
+                r#"data-jacs-template-version="v4""#,
+                Some(InlineEmailTemplateVersion::V4),
+            ),
+            (r#"data-jacs-template-version="v1""#, None),
+            (
+                r#"data-jacs-template-version="v4" data-hai-template-version="v3""#,
+                None,
+            ),
         ] {
-            assert_eq!(
-                inline_email_template_version(&format!(
-                    r#"<html data-hai-template-version="{marker}"><body></body></html>"#
-                )),
-                expected,
-                "{marker}"
-            );
+            let html = format!("<html {attrs}><body></body></html>");
+            assert_eq!(inline_email_template_version(&html), expected, "{attrs}");
         }
+        // The envelope marker follows the version.
+        assert_eq!(
+            inline_envelope_marker(r#"<html data-jacs-template-version="v4"></html>"#),
+            JACS_ENVELOPE_MARKER
+        );
+        assert_eq!(
+            inline_envelope_marker(r#"<html data-hai-template-version="v3"></html>"#),
+            HAI_JACS_ENVELOPE_MARKER
+        );
     }
 
     #[test]

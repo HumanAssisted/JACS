@@ -269,10 +269,14 @@ relabelling another signed image part is not detected. V3 binds
 
 V4 is the sender's own design, and JACS is neutral about it: it renders
 nothing and adds nothing. There is no logo artifact, compact header, footer or
-required wording. The HTML needs only the `data-hai-template-version="v4"`
-marker and one `application/jacs+json` envelope script; the envelope's
-members are `jacsEnvelope` (and, on countersigned mail, `agentEnvelope`). The
-signed payload binds:
+required wording, and no sender's name in its markers. The HTML needs only
+`data-jacs-template-version="v4"` on `<html>` and one
+`<script type="application/jacs+json" data-jacs-envelope="v1">` envelope; the
+envelope's members are `jacsEnvelope` (and, on countersigned mail,
+`agentEnvelope`). V1 to V3 keep their published markers
+(`data-hai-template-version`, `data-hai-jacs-envelope`); `v4` under the
+V1 to V3 name is no version, and a V4 document with a V1 to V3 envelope script
+is refused. The signed payload binds:
 
 - `body_html`: the MIME headers hash of the HTML part, and the hash of
   `inline_signed_html_preimage` (the decoded HTML, normalized, with the
@@ -287,7 +291,11 @@ signed payload binds:
   with no surrounding whitespace or control characters, on `<html>` only.
 
 Any difference in the HTML, a part, a Content-ID or a tag fails with
-`CanonicalPreimageHashMismatch`, in Strict and Degraded mode.
+`CanonicalPreimageHashMismatch`, in Strict and Degraded mode. So does a part
+that gives `Content-Type`, `Content-Transfer-Encoding`, `Content-Disposition`
+or `Content-ID` twice, or one `Content-ID` with several IDs
+(`ParsedEmailParts::ambiguous_mime_headers`): the parser keeps the last value
+and a mail client may use the first, so V4 refuses to sign such an email too.
 
 V2 binds `inline_template_version: "v2"` inside the signed email payload.
 In V1 to V3, the strict verifier rebuilds the whole HTML document from the

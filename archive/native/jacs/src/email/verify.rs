@@ -906,6 +906,26 @@ fn verify_inline_v4_content(
     let signed = without_html.payload.body_html.take();
     let mut result = verify_email_content_binding(&without_html, &parts, true);
 
+    // A part whose MIME headers say two things can show as either.
+    result.field_results.push(FieldResult {
+        field: "mime_headers".to_string(),
+        status: if parts.ambiguous_mime_headers {
+            FieldStatus::Fail
+        } else {
+            FieldStatus::Pass
+        },
+        original_hash: None,
+        current_hash: None,
+        original_value: None,
+        current_value: None,
+    });
+    if parts.ambiguous_mime_headers {
+        result.valid = false;
+        if let Some(signer) = result.chain.first_mut() {
+            signer.valid = false;
+        }
+    }
+
     let received_tags = received
         .as_ref()
         .and_then(|html| std::str::from_utf8(&html.content).ok())
@@ -2962,11 +2982,11 @@ mod tests {
     /// A producer's own V4 design around the V1 fixture's text: a head with
     /// styles, a table layout and the same logo, envelope and footer.
     /// A third party's own V4 design: its brand and template tags and its own
-    /// two pictures. Nothing in it is JACS's or HAI's but the two protocol
-    /// markers (template version and envelope script).
+    /// two pictures. Nothing in it is HAI's: V4's protocol markers (template
+    /// version and envelope script) are JACS's neutral names.
     const INLINE_V4_DESIGN: &str = concat!(
         "<!doctype html>\n",
-        "<html data-hai-template-version=\"v4\" data-jacs-brand=\"Example Co\" ",
+        "<html data-jacs-template-version=\"v4\" data-jacs-brand=\"Example Co\" ",
         "data-jacs-template=\"welcome\" lang=\"en\">\n",
         "<head><meta charset=\"utf-8\"><meta name=\"color-scheme\" content=\"light dark\">\n",
         "<style>.card{background:#ffffff;color:#222222}",
@@ -2980,7 +3000,7 @@ mod tests {
         "<p><a href=\"https://example.com/start\" style=\"background:#3366cc;color:#ffffff\">Start</a></p>\n",
         "<p><img src=\"cid:badge@example.com\" alt=\"Badge\"></p>\n",
         "</td></tr></table>\n",
-        "<script type=\"application/jacs+json\" data-hai-jacs-envelope=\"v1\">{envelope}</script>\n",
+        "<script type=\"application/jacs+json\" data-jacs-envelope=\"v1\">{envelope}</script>\n",
         "</body>\n</html>",
     );
     const INLINE_V4_BANNER: &[u8] = b"example-co banner picture";
@@ -3082,13 +3102,11 @@ mod tests {
         let (agent, _tmp, _env_guard) = create_test_agent("inline-v4-design");
         let key = get_pubkey(&agent);
 
-        // Nothing of JACS's or HAI's is needed: no logo, footer, wording or
-        // domain, only the two protocol markers.
+        // Nothing of HAI's is needed: no logo, footer, wording, domain or
+        // marker name.
         let unsigned = String::from_utf8(inline_v4_fixture("{}", INLINE_V4_DESIGN))
             .unwrap()
-            .to_lowercase()
-            .replace("data-hai-template-version", "")
-            .replace("data-hai-jacs-envelope", "");
+            .to_lowercase();
         assert!(!unsigned.contains("hai"), "{unsigned}");
         assert!(!unsigned.contains("logo") && !unsigned.contains("footer"));
 
@@ -3177,8 +3195,33 @@ mod tests {
             (
                 "relabelled as v2",
                 original.replace(
-                    r#"data-hai-template-version="v4""#,
+                    r#"data-jacs-template-version="v4""#,
                     r#"data-hai-template-version="v2""#,
+                ),
+            ),
+            (
+                "v4 under the V1 to V3 version name",
+                original.replace(
+                    r#"data-jacs-template-version="v4""#,
+                    r#"data-hai-template-version="v4""#,
+                ),
+            ),
+            (
+                "both version names",
+                original.replace(
+                    r#"data-jacs-template-version="v4""#,
+                    r#"data-jacs-template-version="v4" data-hai-template-version="v3""#,
+                ),
+            ),
+            (
+                "envelope under the V1 to V3 marker",
+                original.replace(r#"data-jacs-envelope="v1""#, r#"data-hai-jacs-envelope="v1""#),
+            ),
+            (
+                "a V1 to V3 envelope script added",
+                original.replace(
+                    "</table>\n",
+                    "</table>\n<script type=\"application/jacs+json\" data-hai-jacs-envelope=\"v1\">{}</script>\n",
                 ),
             ),
             ("comment added", original.replace("</h1>", "</h1><!-- x -->")),
@@ -3195,7 +3238,7 @@ mod tests {
                 "second envelope script",
                 original.replace(
                     "</table>\n",
-                    "</table>\n<script type=\"application/jacs+json\" data-hai-jacs-envelope=\"v1\">{}</script>\n",
+                    "</table>\n<script type=\"application/jacs+json\" data-jacs-envelope=\"v1\">{}</script>\n",
                 ),
             ),
             (
@@ -3216,6 +3259,49 @@ mod tests {
                 "a picture's Content-ID stripped",
                 original.replace("Content-ID: <badge@example.com>\r\n", ""),
             ),
+            // The parser keeps a part's last Content-ID; a mail client may
+            // show its first. A part that names two is never bound.
+            (
+                "each picture given the other's Content-ID first",
+                original
+                    .replace(
+                        "Content-ID: <banner@example.com>\r\n",
+                        "Content-ID: <swap>\r\nContent-ID: <banner@example.com>\r\n",
+                    )
+                    .replace(
+                        "Content-ID: <badge@example.com>\r\n",
+                        "Content-ID: <banner@example.com>\r\nContent-ID: <badge@example.com>\r\n",
+                    )
+                    .replace("Content-ID: <swap>", "Content-ID: <badge@example.com>"),
+            ),
+            (
+                "a picture's Content-ID given twice",
+                original.replace(
+                    "Content-ID: <badge@example.com>\r\n",
+                    "Content-ID: <badge@example.com>\r\nContent-ID: <badge@example.com>\r\n",
+                ),
+            ),
+            (
+                "two Content-IDs in one header",
+                original.replace(
+                    "Content-ID: <badge@example.com>\r\n",
+                    "Content-ID: <banner@example.com> <badge@example.com>\r\n",
+                ),
+            ),
+            (
+                "the HTML part's Content-Type given twice",
+                original.replace(
+                    "Content-Type: text/html; charset=utf-8\r\n",
+                    "Content-Type: text/html; charset=windows-1252\r\nContent-Type: text/html; charset=utf-8\r\n",
+                ),
+            ),
+            (
+                "a picture's Content-Disposition given twice",
+                original.replace(
+                    "Content-Disposition: inline; filename=\"badge.png\"\r\n",
+                    "Content-Disposition: attachment; filename=\"badge.png\"\r\nContent-Disposition: inline; filename=\"badge.png\"\r\n",
+                ),
+            ),
             (
                 "a picture's bytes changed",
                 original.replace(&b64(INLINE_V4_BANNER), &b64(b"attacker banner picture")),
@@ -3223,11 +3309,17 @@ mod tests {
         ] {
             assert_ne!(mutated, original, "mutation must change fixture: {name}");
             // An envelope script put before the signed one is the one read:
-            // it holds no signature.
-            let reason = if name == "second envelope script" {
-                EmailVerificationReason::MissingInlineJacsEnvelope
-            } else {
-                EmailVerificationReason::CanonicalPreimageHashMismatch
+            // it holds no signature. A document that isn't V4 under V4's
+            // marker has no envelope JACS reads as its own.
+            let reason = match name {
+                "second envelope script"
+                | "relabelled as v2"
+                | "v4 under the V1 to V3 version name"
+                | "both version names"
+                | "envelope under the V1 to V3 marker" => {
+                    EmailVerificationReason::MissingInlineJacsEnvelope
+                }
+                _ => EmailVerificationReason::CanonicalPreimageHashMismatch,
             };
             for mode in [VerificationMode::Strict, VerificationMode::Degraded] {
                 let result =
@@ -3325,12 +3417,23 @@ mod tests {
             (
                 "no envelope script",
                 INLINE_V4_DESIGN.replace(
-                    "<script type=\"application/jacs+json\" data-hai-jacs-envelope=\"v1\">{envelope}</script>",
+                    "<script type=\"application/jacs+json\" data-jacs-envelope=\"v1\">{envelope}</script>",
                     "",
                 ),
             ),
             (
                 "two envelope scripts",
+                INLINE_V4_DESIGN.replace(
+                    "</table>\n",
+                    "</table>\n<script type=\"application/jacs+json\" data-jacs-envelope=\"v1\">{}</script>\n",
+                ),
+            ),
+            (
+                "the envelope under the V1 to V3 marker",
+                INLINE_V4_DESIGN.replace(r#"data-jacs-envelope="v1""#, r#"data-hai-jacs-envelope="v1""#),
+            ),
+            (
+                "a V1 to V3 envelope script beside V4's",
                 INLINE_V4_DESIGN.replace(
                     "</table>\n",
                     "</table>\n<script type=\"application/jacs+json\" data-hai-jacs-envelope=\"v1\">{}</script>\n",
@@ -3364,6 +3467,46 @@ mod tests {
                 "{name}"
             );
         }
+        // A part whose MIME headers say two things can't be bound to either.
+        for (header, twice) in [
+            (
+                "Content-ID: <badge@example.com>\r\n",
+                "Content-ID: <badge@example.com>\r\nContent-ID: <banner@example.com>\r\n",
+            ),
+            (
+                "Content-ID: <badge@example.com>\r\n",
+                "Content-ID: <banner@example.com> <badge@example.com>\r\n",
+            ),
+            (
+                "Content-Type: text/html; charset=utf-8\r\n",
+                "Content-Type: text/plain\r\nContent-Type: text/html; charset=utf-8\r\n",
+            ),
+            (
+                "Content-Transfer-Encoding: 8bit\r\n\r\n<!doctype",
+                "Content-Transfer-Encoding: 8bit\r\nContent-Transfer-Encoding: 7bit\r\n\r\n<!doctype",
+            ),
+        ] {
+            let raw = String::from_utf8(inline_v4_fixture("{}", INLINE_V4_DESIGN)).unwrap();
+            assert_eq!(raw.matches(header).count(), 1, "{header}");
+            let raw = raw.replace(header, twice);
+            assert!(
+                matches!(
+                    build_html_inline_email_signature_payload(raw.as_bytes()),
+                    Err(EmailError::InvalidEmailFormat(_))
+                ),
+                "{twice}"
+            );
+        }
+        // V4 is named only by the neutral marker: `v4` under V1 to V3's is
+        // no version at all.
+        let old_name = INLINE_V4_DESIGN.replace(
+            r#"data-jacs-template-version="v4""#,
+            r#"data-hai-template-version="v4""#,
+        );
+        assert!(
+            !build_html_inline_email_signature_payload(&inline_v4_fixture("{}", &old_name))
+                .is_ok_and(|payload| payload.inline_template_version.as_deref() == Some("v4"))
+        );
         // No tags at all is fine: a sender need not name a brand.
         let untagged = INLINE_V4_DESIGN
             .replace(r#" data-jacs-brand="Example Co""#, "")

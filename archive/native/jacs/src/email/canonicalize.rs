@@ -10,6 +10,27 @@ use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
 
 use super::error::EmailError;
+
+/// Whether a part's MIME headers say two things: `Content-Type`,
+/// `Content-Transfer-Encoding`, `Content-Disposition` or `Content-ID` given
+/// twice, or one `Content-ID` holding several IDs. The parser keeps the last;
+/// a mail client may use the first, so no one value can be said to be the
+/// part's.
+fn mime_headers_are_ambiguous(headers: &[mail_parser::Header<'_>]) -> bool {
+    use mail_parser::{HeaderName, HeaderValue};
+    let names = [
+        HeaderName::ContentType,
+        HeaderName::ContentTransferEncoding,
+        HeaderName::ContentDisposition,
+        HeaderName::ContentId,
+    ];
+    names
+        .iter()
+        .any(|name| headers.iter().filter(|header| &header.name == name).count() > 1)
+        || headers.iter().any(|header| {
+            header.name == HeaderName::ContentId && matches!(header.value, HeaderValue::TextList(_))
+        })
+}
 use super::types::{ParsedAttachment, ParsedBodyPart, ParsedEmailParts, UnsignedPart};
 
 /// Parse raw RFC 5322 email bytes into structured parts.
@@ -143,6 +164,11 @@ pub fn extract_email_parts(raw_email: &[u8]) -> Result<ParsedEmailParts, EmailEr
         })
         .collect();
 
+    let ambiguous_mime_headers = message
+        .parts
+        .iter()
+        .any(|part| mime_headers_are_ambiguous(&part.headers));
+
     Ok(ParsedEmailParts {
         headers,
         body_plain,
@@ -150,6 +176,7 @@ pub fn extract_email_parts(raw_email: &[u8]) -> Result<ParsedEmailParts, EmailEr
         attachments,
         jacs_attachments,
         unsigned_parts,
+        ambiguous_mime_headers,
     })
 }
 

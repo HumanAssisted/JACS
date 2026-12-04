@@ -18,6 +18,17 @@
   `AttachmentEntry`, `ParsedAttachment` and `EmailSignaturePayload` gain
   optional fields for this, omitted when empty, so earlier documents
   serialize as before.
+- V4's markers name no sender: `data-jacs-template-version="v4"` on `<html>`
+  and an envelope script marked `data-jacs-envelope="v1"`
+  (`JACS_TEMPLATE_VERSION_ATTR`, `JACS_ENVELOPE_MARKER`,
+  `inline_envelope_marker`). V1 to V3 keep `data-hai-template-version` and
+  `data-hai-jacs-envelope` exactly as published; `v4` under the old name is no
+  version, and a V4 document with an old-style envelope script is refused.
+- V4 refuses to sign, and fails to verify, an email in which a part gives
+  `Content-Type`, `Content-Transfer-Encoding`, `Content-Disposition` or
+  `Content-ID` twice, or one `Content-ID` holds several IDs. The parser keeps
+  the last value and a mail client may use the first
+  (`ParsedEmailParts::ambiguous_mime_headers`).
 - Presentation normalization now keeps a doctype's public and system
   identifiers and its quirks flag, so a doctype that changes layout no longer
   matches `<!doctype html>`.

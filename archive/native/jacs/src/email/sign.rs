@@ -163,6 +163,13 @@ pub fn build_html_inline_email_signature_payload(
             )));
         }
     }
+    if v4 && parts.ambiguous_mime_headers {
+        return Err(EmailError::InvalidEmailFormat(
+            "inline V4 email gives a part's Content-Type, Content-Transfer-Encoding, \
+             Content-Disposition or Content-ID twice"
+                .into(),
+        ));
+    }
     let mut payload = build_email_signature_payload(&parts, None, false, false, !v4, v4)?;
     if version != super::transport::InlineEmailTemplateVersion::V1 {
         payload.inline_template_version = Some(version.as_str().into());
