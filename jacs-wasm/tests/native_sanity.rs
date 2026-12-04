@@ -55,6 +55,66 @@ fn create_ephemeral_pq2025_signs_and_verifies_via_handle() {
 }
 
 #[test]
+fn create_ephemeral_composite_mldsa87_p384_signs_verifies_and_exports_via_handle() {
+    use base64::Engine as _;
+
+    let handle = create_ephemeral("mldsa87-ecdsa-p384-sha512").expect("create ephemeral composite");
+    let key_b64 = handle.get_public_key_base64().unwrap();
+    let key = base64::engine::general_purpose::STANDARD
+        .decode(&key_b64)
+        .unwrap();
+    assert_eq!(
+        key.len(),
+        jacs_core::composite::COMPOSITE_MLDSA87_P384_PUBLIC_KEY_SIZE
+    );
+    let pem = handle.get_public_key_pem().unwrap();
+    assert!(pem.starts_with("-----BEGIN PUBLIC KEY-----\n"));
+
+    let signed = handle
+        .sign_message_json(r#"{"purpose":"rfc10073-wasm-test"}"#)
+        .expect("sign");
+    let verified = handle.verify_json(&signed).expect("verify");
+    let outcome: Value = serde_json::from_str(&verified).expect("verify json parse");
+    assert_eq!(outcome["valid"], Value::Bool(true));
+
+    let verifier = create_verifier(&key_b64, "mldsa87-ecdsa-p384-sha512").unwrap();
+    let verified_ext = verifier.verify_json(&signed).expect("external verify");
+    let ext_outcome: Value = serde_json::from_str(&verified_ext).unwrap();
+    assert_eq!(ext_outcome["valid"], Value::Bool(true));
+
+    let encrypted = handle
+        .export_encrypted_agent("Wasm-Composite-Pass-2026!".to_string())
+        .unwrap();
+    assert!(validate_encrypted_material_shape(&encrypted).is_ok());
+    let restored = import_encrypted_agent(&encrypted, "Wasm-Composite-Pass-2026!").unwrap();
+    assert_eq!(restored.get_public_key_base64().unwrap(), key_b64);
+}
+
+#[test]
+fn stored_composite_fixture_verifies_and_rejects_tampering() {
+    use base64::Engine as _;
+
+    let raw_pk: &[u8] = include_bytes!(
+        "../../tests/fixtures/native_compat/wasm_compat/mldsa87-ecdsa-p384-sha512.public.bin"
+    );
+    let signed_doc_str: &str = include_str!(
+        "../../tests/fixtures/native_compat/wasm_compat/mldsa87-ecdsa-p384-sha512.document.json"
+    );
+    let pk_b64 = base64::engine::general_purpose::STANDARD.encode(raw_pk);
+    let verifier = create_verifier(&pk_b64, "mldsa87-ecdsa-p384-sha512").unwrap();
+
+    let verified: Value =
+        serde_json::from_str(&verifier.verify_json(signed_doc_str).unwrap()).unwrap();
+    assert_eq!(verified["valid"], Value::Bool(true));
+
+    let mut tampered: Value = serde_json::from_str(signed_doc_str).unwrap();
+    tampered["content"]["purpose"] = json!("tampered-wasm-fixture");
+    let rejected: Value =
+        serde_json::from_str(&verifier.verify_json(&tampered.to_string()).unwrap()).unwrap();
+    assert_eq!(rejected["valid"], Value::Bool(false));
+}
+
+#[test]
 fn es256_identity_update_raw_sign_and_pinned_transfer_round_trip() {
     use base64::Engine as _;
     use jacs_core::{CoreAgent, SigningAlgorithm};

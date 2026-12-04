@@ -735,6 +735,21 @@ fn build_signer(
         SigningAlgorithm::Pq2025 => Ok(Box::new(Pq2025Signer::from_private_bytes(
             private_key_bytes,
         )?)),
+        SigningAlgorithm::CompositeMldsa87P384 => {
+            if private_key_bytes.len() == crate::composite::COMPOSITE_MLDSA87_P384_PKCS8_DER_SIZE {
+                Ok(Box::new(
+                    crate::composite::CompositeMldsa87P384Signer::from_pkcs8_der(
+                        private_key_bytes,
+                    )?,
+                ))
+            } else {
+                Ok(Box::new(
+                    crate::composite::CompositeMldsa87P384Signer::from_private_bytes(
+                        private_key_bytes,
+                    )?,
+                ))
+            }
+        }
     }
 }
 

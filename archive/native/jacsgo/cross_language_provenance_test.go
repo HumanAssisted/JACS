@@ -164,6 +164,11 @@ type provenanceMetadata struct {
 		Algorithm         string `json:"algorithm"`
 		PublicKeyFilename string `json:"public_key_filename"`
 	} `json:"agent_pq2025"`
+	AgentComposite struct {
+		AgentID           string `json:"agent_id"`
+		Algorithm         string `json:"algorithm"`
+		PublicKeyFilename string `json:"public_key_filename"`
+	} `json:"agent_composite"`
 }
 
 func loadProvenanceMetadata(t *testing.T) provenanceMetadata {
@@ -253,6 +258,35 @@ func TestProvenanceVerifyRustSignedPq2025Markdown(t *testing.T) {
 	}
 	if sig.SignerID != meta.AgentPq2025.AgentID {
 		t.Fatalf("signer_id=%q, want %q", sig.SignerID, meta.AgentPq2025.AgentID)
+	}
+}
+
+func TestProvenanceVerifyRustSignedCompositeMarkdown(t *testing.T) {
+	skipIfFixturesMissing(t)
+	meta := loadProvenanceMetadata(t)
+
+	agent := newEphemeralAgent(t, "ed25519")
+
+	target := filepath.Join(provenanceFixturesDir(t), "rust_signed_mldsa87_ecdsa_p384_sha512.md")
+	result, err := agent.VerifyText(target, &VerifyTextOpts{KeyDir: provenanceKeysDir(t)})
+	if err != nil {
+		t.Fatalf("VerifyText: %v", err)
+	}
+	if result.Status != "signed" {
+		t.Fatalf("status=%q, want signed", result.Status)
+	}
+	if len(result.Signatures) != 1 {
+		t.Fatalf("got %d sigs, want 1", len(result.Signatures))
+	}
+	sig := result.Signatures[0]
+	if sig.Status != "valid" {
+		t.Fatalf("sig status=%q, want valid", sig.Status)
+	}
+	if sig.Algorithm != "mldsa87-ecdsa-p384-sha512" {
+		t.Fatalf("algorithm=%q, want mldsa87-ecdsa-p384-sha512", sig.Algorithm)
+	}
+	if sig.SignerID != meta.AgentComposite.AgentID {
+		t.Fatalf("signer_id=%q, want %q", sig.SignerID, meta.AgentComposite.AgentID)
 	}
 }
 

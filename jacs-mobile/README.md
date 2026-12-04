@@ -9,13 +9,17 @@ base64 JSON fields and V2 envelope as `jacs-wasm`.
 **New portable identities use `pq2025` (ML-DSA-87).**
 `MobileAgent.createDefault()` generates an exportable post-quantum signing key
 and propagates any error. There is no silent fallback to Ed25519 or ES256.
-The explicit `create(algorithm)` constructor remains available for compatibility.
+The explicit `create(algorithm)` constructor supports opt-in IETF RFC 10073
+hybrid signing (`MobileAlgorithm.CompositeMldsa87P384` /
+`mldsa87-ecdsa-p384-sha512`, current source) alongside explicit Ed25519 and
+ES256 compatibility.
 
 ## Custody modes
 
 | Mode | Protection | Transfer |
 | --- | --- | --- |
 | Default: transferable ML-DSA-87 (`pq2025`) software key | Core encrypts the key; a random envelope password is protected by biometric Keychain/Keystore | Export encrypted material with a fresh generated transfer code |
+| Opt-in hybrid: transferable RFC 10073 composite (`CompositeMldsa87P384` / `mldsa87-ecdsa-p384-sha512`, current source) software key | Same encrypted wrapping flow via explicit `JacsBiometricVault` PQ overloads; `PlatformSigner` rejects composite (no OS hardware atomic composite signing) | Export encrypted material with a fresh generated transfer code; pin `CompositeMldsa87P384` explicitly on receive |
 | Explicit compatibility: Ed25519/ES256 software key | Same encrypted wrapping flow, selected explicitly when an existing integration requires it | Same encrypted material transfer |
 | Explicit compatibility: native hardware ES256 signer | Secure Enclave or AndroidKeyStore signs through `PlatformSigner` | Export returns `NotExportable`; adding another device needs a new key plus delegation/rotation |
 
@@ -33,7 +37,11 @@ never selected automatically if post-quantum creation or unlocking fails.
 Use `JacsBiometricVault` for new native integrations. The Android vault owns the
 activity prompt, encrypted atomic record, worker and unlocked session; the iOS
 vault owns the biometric Keychain record and returns an invalidatable session.
-Both create only PQ2025 identities, require biometric authorization, and reject
+Both default to `PQ2025`, accept opt-in `CompositeMldsa87P384`
+(`mldsa87-ecdsa-p384-sha512`) through explicit algorithm-pinned overloads
+(`create(algorithm, ...)`, `receive(..., expectedAlgorithm, ...)`,
+`receiveRecovery(..., expectedAlgorithm, ...)`), reject classical
+(`Ed25519`/`Es256`) material, require biometric authorization, and reject
 late results after cancellation, backgrounding or logout. Neither exposes its
 local wrapping password or an unlocked handle that can outlive its session.
 
@@ -47,8 +55,10 @@ The lower-level `MobileAgent`, `JacsKeystore` and `JacsKeychain` APIs remain for
 explicit compatibility integrations. Such integrations must own their prompts,
 persistence and lifecycle clearing. Their availability does not make an ordinary
 software handle biometric-protected. Low-level imports retain and verify their
-declared algorithm; the default vaults reject non-PQ material. Pin PQ2025 in the
-trusted registration when the deployment requires post-quantum identities.
+declared algorithm; the default vaults reject classical non-PQ material and keep
+legacy unpinned transfer/recovery overloads strictly pinned to `PQ2025`. Pin
+`PQ2025` (or `CompositeMldsa87P384` for opt-in hybrid vaults) in the trusted
+registration when the deployment requires post-quantum identities.
 
 ## Build and generate Kotlin/Swift
 
@@ -286,7 +296,8 @@ deferred; these libraries do not enable production linking by themselves.
 
 ## Verification scope
 
-Rust integration tests cover all three algorithms, exact core/material JSON
+Rust integration tests cover all four algorithms (`Ed25519`, `Pq2025`, `Es256`,
+`CompositeMldsa87P384`), exact core/material JSON
 interoperation, registered-key pinning, wrong passwords, rewrapping, relocking,
 non-exportable callback signers, failed biometric callbacks, atomic identity
 updates and strict JSON parsing. Generating Swift/Kotlin code is distinct from

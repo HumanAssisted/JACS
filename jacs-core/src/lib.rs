@@ -10,6 +10,7 @@
 pub mod agent;
 pub mod agreements;
 pub mod canonical;
+pub mod composite;
 pub mod dns_pubkey;
 pub mod envelope;
 pub mod errors;
@@ -35,6 +36,7 @@ pub mod verification_registry;
 pub mod verify;
 
 pub use agent::CoreAgent;
+pub use composite::CompositeMldsa87P384Signer;
 pub use errors::CoreError;
 pub use material::{AgentMaterial, UnlockSecret};
 pub use rotation::{PreparedKeyRotation, verify_key_rotation};

@@ -217,10 +217,10 @@ the module, so applications can call <code>createEphemeral</code>,
 directly.</p>
 <h2 id="public-api"><a class="header" href="#public-api">Public API</a></h2>
 <p>Constructors:</p>
-<pre><code class="language-ts">createEphemeral(algorithm?: "ed25519" | "pq2025" | "es256"): Promise&lt;CoreAgentHandle&gt;
+<pre><code class="language-ts">createEphemeral(algorithm?: "ed25519" | "pq2025" | "es256" | "mldsa87-ecdsa-p384-sha512"): Promise&lt;CoreAgentHandle&gt;
 importEncryptedAgent(materialJson: string, password: string): Promise&lt;CoreAgentHandle&gt;
 importEncryptedAgentFiles(files: EncryptedAgentFiles, password: string): Promise&lt;CoreAgentHandle&gt;
-createVerifier(publicKeyBase64: string, algorithm: "ed25519" | "pq2025" | "es256"): Promise&lt;CoreAgentHandle&gt;
+createVerifier(publicKeyBase64: string, algorithm: "ed25519" | "pq2025" | "es256" | "mldsa87-ecdsa-p384-sha512"): Promise&lt;CoreAgentHandle&gt;
 </code></pre>
 <p><code>importEncryptedAgentFiles</code> is shaped for browser file pickers:</p>
 <pre><code class="language-ts">type EncryptedAgentFiles = {
@@ -231,7 +231,8 @@ createVerifier(publicKeyBase64: string, algorithm: "ed25519" | "pq2025" | "es256
 };
 </code></pre>
 <p>The wrapper infers the algorithm from the raw public key length: 32 bytes
-for <code>ed25519</code>, 2592 bytes for <code>pq2025</code>, and 65-byte uncompressed SEC1 for
+for <code>ed25519</code>, 2592 bytes for <code>pq2025</code>, 2689 bytes for opt-in RFC 10073
+<code>mldsa87-ecdsa-p384-sha512</code> (current source), and 65-byte uncompressed SEC1 for
 explicit ES256 compatibility. New identities default to <code>pq2025</code>.</p>
 <p>Core handle methods:</p>
 <pre><code class="language-ts">agent.signMessageJson(dataJson: string): string
@@ -239,11 +240,11 @@ agent.verifyJson(signedJson: string): string
 agent.verifyWithKeyJson(
   signedJson: string,
   publicKeyBase64: string,
-  algorithm: "ed25519" | "pq2025" | "es256",
+  algorithm: "ed25519" | "pq2025" | "es256" | "mldsa87-ecdsa-p384-sha512",
 ): string
 agent.exportAgent(): string
 agent.getPublicKeyBase64(): string
-agent.algorithm(): "ed25519" | "pq2025" | "es256"
+agent.algorithm(): "ed25519" | "pq2025" | "es256" | "mldsa87-ecdsa-p384-sha512"
 agent.isUnlocked(): boolean
 agent.clearSecrets(): void
 agent.metrics(): string

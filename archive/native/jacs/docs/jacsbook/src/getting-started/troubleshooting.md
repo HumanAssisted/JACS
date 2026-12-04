@@ -44,9 +44,9 @@ Wrong or missing password. Check `JACS_PRIVATE_KEY_PASSWORD`. For `jacs-compat`,
 ### Algorithm detection failed
 
 Set `jacs_agent_key_algorithm` in the config, or pass the algorithm explicitly
-to `quickstart(...)` / `create(...)`. User-facing values are `pq2025` and
-`ed25519`; the legacy input alias and canonical Ed25519 wire label are
-`ring-Ed25519`.
+to `quickstart(...)` / `create(...)`. User-facing values are `pq2025`, opt-in
+RFC 10073 `mldsa87-ecdsa-p384-sha512` (current source), and `ed25519`; the
+legacy input alias and canonical Ed25519 wire label are `ring-Ed25519`.
 
 ## Runtime Issues
 

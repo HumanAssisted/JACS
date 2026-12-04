@@ -37,6 +37,33 @@ class JacsEncryptedRecovery(val code: String, val materialJson: String)
 enum class JacsVaultRecordState { ABSENT, PRESENT_LOCKED, UNREADABLE }
 data class JacsVaultInspection(val state: JacsVaultRecordState, val identity: MobilePublicIdentity?)
 
+/** Post-quantum algorithms allowed inside biometric vault custody. Classical
+ * algorithms (Ed25519/ES256) remain rejected in vault storage and transfers. */
+internal fun isVaultPQAlgorithm(algorithm: MobileAlgorithm): Boolean =
+    algorithm == MobileAlgorithm.PQ2025 || algorithm == MobileAlgorithm.COMPOSITE_MLDSA87_P384
+
+/** Validates an expected vault algorithm pin and untrusted material algorithm before prompting. */
+internal fun validatePinnedVaultAlgorithm(
+    materialAlgorithm: MobileAlgorithm,
+    expectedAlgorithm: MobileAlgorithm,
+) {
+    if (!isVaultPQAlgorithm(expectedAlgorithm) || !isVaultPQAlgorithm(materialAlgorithm))
+        throw JacsVaultException(JacsVaultException.Code.UNSUPPORTED_ALGORITHM)
+    if (materialAlgorithm != expectedAlgorithm)
+        throw JacsVaultException(JacsVaultException.Code.IDENTITY_MISMATCH)
+}
+
+/** Validates active vs. staged rotation record algorithm continuity. */
+internal fun validateRotationAlgorithmContinuity(
+    activeAlgorithm: MobileAlgorithm,
+    stagedAlgorithm: MobileAlgorithm,
+) {
+    if (!isVaultPQAlgorithm(activeAlgorithm) || !isVaultPQAlgorithm(stagedAlgorithm))
+        throw JacsVaultException(JacsVaultException.Code.UNSUPPORTED_ALGORITHM)
+    if (stagedAlgorithm != activeAlgorithm)
+        throw JacsVaultException(JacsVaultException.Code.IDENTITY_MISMATCH)
+}
+
 /** Owns the unlocked Rust handle; callers never receive an escapable private-key
  * handle. Construct on the main thread, normally from Activity.onCreate, and call
  * create/unlock/sign/export from the main thread. Results arrive on that thread.
@@ -79,50 +106,96 @@ class JacsBiometricVault(
 
     fun isUnlocked(): Boolean = state.isUnlocked()
 
-    /** Creates ML-DSA-87 only. Existing records are never silently replaced. */
+    /** Creates ML-DSA-87 (pq2025) by default. Existing records are never silently replaced. */
     fun create(title: String, callback: JacsVaultCallback<JacsVaultIdentity>): JacsVaultRequest =
-        provision(title, callback) { MobileAgent.create(MobileAlgorithm.PQ2025) }
+        provision(title, MobileAlgorithm.PQ2025, callback) { MobileAgent.create(MobileAlgorithm.PQ2025) }
+
+    /** Creates an explicit post-quantum identity (`PQ2025` or RFC 10073 hybrid
+     * `COMPOSITE_MLDSA87_P384`). Classical algorithms are rejected before prompting. */
+    fun create(algorithm: MobileAlgorithm, title: String, callback: JacsVaultCallback<JacsVaultIdentity>): JacsVaultRequest =
+        provision(title, algorithm, callback, preflight = {
+            if (!isVaultPQAlgorithm(algorithm))
+                throw JacsVaultException(JacsVaultException.Code.UNSUPPORTED_ALGORITHM)
+        }) { MobileAgent.create(algorithm) }
 
     /** Creates a human first version using ML-DSA-87, within owned custody. */
     fun createHuman(title: String, callback: JacsVaultCallback<JacsVaultIdentity>): JacsVaultRequest =
-        provision(title, callback) { MobileAgent.createHuman() }
+        provision(title, MobileAlgorithm.PQ2025, callback) { MobileAgent.createHuman() }
 
-    /** Receive an encrypted transfer after obtaining its expected identity/key
-     * from authenticated registration. Classical material is rejected. */
+    /** Receive an encrypted `PQ2025` transfer after obtaining its expected identity/key
+     * from authenticated registration. For hybrid (`COMPOSITE_MLDSA87_P384`) transfers,
+     * pass an independently trusted `expectedAlgorithm` via the explicit overload. */
     fun receive(
         materialJson: String, transferCode: String, expectedAgentId: String,
         expectedPublicKey: ByteArray, title: String, callback: JacsVaultCallback<JacsVaultIdentity>,
+    ): JacsVaultRequest = receive(
+        materialJson, transferCode, expectedAgentId, expectedPublicKey,
+        MobileAlgorithm.PQ2025, title, callback,
+    )
+
+    /** Receive an encrypted PQ transfer with an explicit independently trusted
+     * algorithm pin (`PQ2025` or `COMPOSITE_MLDSA87_P384`). Validates material
+     * and algorithm pin before presenting a biometric prompt. */
+    fun receive(
+        materialJson: String, transferCode: String, expectedAgentId: String,
+        expectedPublicKey: ByteArray, expectedAlgorithm: MobileAlgorithm,
+        title: String, callback: JacsVaultCallback<JacsVaultIdentity>,
     ): JacsVaultRequest {
         val expectedKey = expectedPublicKey.copyOf()
-        return provision(title, callback) {
+        return provision(title, expectedAlgorithm, callback, preflight = {
+            if (!isVaultPQAlgorithm(expectedAlgorithm))
+                throw JacsVaultException(JacsVaultException.Code.UNSUPPORTED_ALGORITHM)
+            val preflightMaterial = materialFromJson(materialJson)
+            validatePinnedVaultAlgorithm(preflightMaterial.algorithm, expectedAlgorithm)
+        }) {
             val material = materialFromJson(materialJson)
-            if (material.algorithm != MobileAlgorithm.PQ2025)
-                throw JacsVaultException(JacsVaultException.Code.INVALID_RECORD)
-            MobileAgent.importPinned(material, transferCode, expectedAgentId, expectedKey, MobileAlgorithm.PQ2025)
+            validatePinnedVaultAlgorithm(material.algorithm, expectedAlgorithm)
+            MobileAgent.importPinned(material, transferCode, expectedAgentId, expectedKey, expectedAlgorithm)
         }
     }
 
-    /** Durable recovery; pins must come from authenticated registration.
-     * Never overwrites an existing record, including on malformed or wrong input. */
+    /** Durable `PQ2025` recovery; pins must come from authenticated registration.
+     * For hybrid (`COMPOSITE_MLDSA87_P384`) backups, pass an independently trusted
+     * `expectedAlgorithm` via the explicit overload. */
     fun receiveRecovery(
         materialJson: String, code: String, expectedAgentId: String,
         expectedPublicKey: ByteArray, title: String, callback: JacsVaultCallback<JacsVaultIdentity>,
+    ): JacsVaultRequest = receiveRecovery(
+        materialJson, code, expectedAgentId, expectedPublicKey,
+        MobileAlgorithm.PQ2025, title, callback,
+    )
+
+    /** Durable recovery with an explicit independently trusted algorithm pin
+     * (`PQ2025` or `COMPOSITE_MLDSA87_P384`). Validates material, algorithm pin,
+     * and recovery code format before presenting a biometric prompt. */
+    fun receiveRecovery(
+        materialJson: String, code: String, expectedAgentId: String,
+        expectedPublicKey: ByteArray, expectedAlgorithm: MobileAlgorithm,
+        title: String, callback: JacsVaultCallback<JacsVaultIdentity>,
     ): JacsVaultRequest {
         val expectedKey = expectedPublicKey.copyOf()
-        return provision(title, callback, preflight = { normalizeRecoveryCode(code) }) {
+        return provision(title, expectedAlgorithm, callback, preflight = {
+            if (!isVaultPQAlgorithm(expectedAlgorithm))
+                throw JacsVaultException(JacsVaultException.Code.UNSUPPORTED_ALGORITHM)
+            val preflightMaterial = materialFromJson(materialJson)
+            validatePinnedVaultAlgorithm(preflightMaterial.algorithm, expectedAlgorithm)
+            normalizeRecoveryCode(code)
+        }) {
             val material = materialFromJson(materialJson)
-            if (material.algorithm != MobileAlgorithm.PQ2025)
-                throw JacsVaultException(JacsVaultException.Code.IDENTITY_MISMATCH)
-            MobileAgent.importRecovery(material, code, expectedAgentId, expectedKey, MobileAlgorithm.PQ2025)
+            validatePinnedVaultAlgorithm(material.algorithm, expectedAlgorithm)
+            MobileAgent.importRecovery(material, code, expectedAgentId, expectedKey, expectedAlgorithm)
         }
     }
 
     private fun provision(
-        title: String, callback: JacsVaultCallback<JacsVaultIdentity>, preflight: () -> Unit = {},
+        title: String, expectedAlgorithm: MobileAlgorithm,
+        callback: JacsVaultCallback<JacsVaultIdentity>, preflight: () -> Unit = {},
         createAgent: () -> MobileAgent,
     ): JacsVaultRequest = begin(false, true, callback, preflight) { ticket ->
         worker.execute {
             try {
+                if (!isVaultPQAlgorithm(expectedAlgorithm))
+                    throw JacsVaultException(JacsVaultException.Code.UNSUPPORTED_ALGORITHM)
                 if (records.exists()) throw JacsVaultException(JacsVaultException.Code.ALREADY_EXISTS)
                 val auth = keystore.prepareProvision()
                 main.post { promptAgent(ticket, title, auth, callback) {
@@ -134,6 +207,7 @@ class JacsBiometricVault(
                         try {
                             if (!state.current(ticket)) throw JacsVaultException(JacsVaultException.Code.CANCELLED)
                             identity = agent.describe()
+                            validatePinnedVaultAlgorithm(identity.algorithm, expectedAlgorithm)
                             publicKey = agent.publicKey()
                             wrapped = JacsKeystore.WrappedMaterial(materialToJson(agent.exportEncryptedAgent(password)), auth.descriptor())
                             state.mutate(ticket) { records.writeNew(wrapped) }
@@ -145,7 +219,7 @@ class JacsBiometricVault(
                         auth.requireDescriptor(readback.wrappedSecret)
                         if (!state.current(ticket)) throw JacsVaultException(JacsVaultException.Code.CANCELLED)
                         MobileAgent.importPinned(materialFromJson(readback.materialJson), password,
-                            org.json.JSONObject(identity.agentJson).getString("jacsId"), publicKey, MobileAlgorithm.PQ2025)
+                            org.json.JSONObject(identity.agentJson).getString("jacsId"), publicKey, expectedAlgorithm)
                     }
                 } }
             } catch (error: Exception) { fail(ticket, callback, error) }
@@ -186,15 +260,29 @@ class JacsBiometricVault(
             main.post { complete(ticket, callback, result) }
         } }
 
-    /** Read-back only: no prompt, storage mutation or escaping unlocked handle. */
+    /** Read-back only for `PQ2025` backups: no prompt, storage mutation or
+     * escaping unlocked handle. Use the explicit `expectedAlgorithm` overload
+     * for hybrid (`COMPOSITE_MLDSA87_P384`) backups. */
     fun verifyRecovery(materialJson: String, code: String, expectedAgentId: String,
-        expectedPublicKey: ByteArray, callback: JacsVaultCallback<String>): JacsVaultRequest {
+        expectedPublicKey: ByteArray, callback: JacsVaultCallback<String>): JacsVaultRequest =
+        verifyRecovery(materialJson, code, expectedAgentId, expectedPublicKey,
+            MobileAlgorithm.PQ2025, callback)
+
+    /** Read-back only with an explicit algorithm pin (`PQ2025` or
+     * `COMPOSITE_MLDSA87_P384`). No prompt, storage mutation or unlocked handle. */
+    fun verifyRecovery(materialJson: String, code: String, expectedAgentId: String,
+        expectedPublicKey: ByteArray, expectedAlgorithm: MobileAlgorithm,
+        callback: JacsVaultCallback<String>): JacsVaultRequest {
         val key = expectedPublicKey.copyOf()
         return begin(false, false, callback) { ticket -> worker.execute {
             try {
                 if (!state.current(ticket)) return@execute
-                val identity = ai.hai.jacs.verifyRecovery(materialFromJson(materialJson), code,
-                    expectedAgentId, key, MobileAlgorithm.PQ2025)
+                if (!isVaultPQAlgorithm(expectedAlgorithm))
+                    throw JacsVaultException(JacsVaultException.Code.UNSUPPORTED_ALGORITHM)
+                val material = materialFromJson(materialJson)
+                validatePinnedVaultAlgorithm(material.algorithm, expectedAlgorithm)
+                val identity = ai.hai.jacs.verifyRecovery(material, code,
+                    expectedAgentId, key, expectedAlgorithm)
                 main.post { complete(ticket, callback, identity) }
             } catch (error: Exception) { fail(ticket, callback, error) }
         } }
@@ -273,8 +361,11 @@ class JacsBiometricVault(
         callback: JacsVaultCallback<String>): JacsVaultRequest {
         val key = acceptedPublicKey.copyOf()
         return rotationOperation(title, callback) { wrapped, agent, password ->
+            val active = materialFromJson(wrapped.materialJson)
             val material = materialFromJson(wrapped.pendingMaterialJson ?: wrapped.materialJson)
+            validateRotationAlgorithmContinuity(active.algorithm, material.algorithm)
             val identity = agent.commitKeyRotation(material, password, acceptedIdentityJson, key)
+            validateRotationAlgorithmContinuity(active.algorithm, agent.describe().algorithm)
             Pair(wrapped.copy(materialJson = materialToJson(material), pendingMaterialJson = null), identity)
         }
     }
@@ -287,8 +378,10 @@ class JacsBiometricVault(
     }
 
     private fun rotationMaterial(wrapped: JacsKeystore.WrappedMaterial, version: String): EncryptedAgentMaterial {
+        val active = materialFromJson(wrapped.materialJson)
         val material = wrapped.pendingMaterialJson?.let { materialFromJson(it) }
             ?: throw JacsVaultException(JacsVaultException.Code.INVALID_RECORD)
+        validateRotationAlgorithmContinuity(active.algorithm, material.algorithm)
         if (org.json.JSONObject(material.agentJson).getString("jacsVersion") != version)
             throw JacsVaultException(JacsVaultException.Code.IDENTITY_MISMATCH)
         return material
@@ -512,6 +605,7 @@ class JacsBiometricVault(
             is MobileException.Core -> JacsVaultException(when (error.code) {
                 "InvalidPassword", "InvalidPasswordFormat" -> JacsVaultException.Code.INVALID_RECOVERY_CODE
                 "MalformedKey", "AlgorithmMismatch" -> JacsVaultException.Code.IDENTITY_MISMATCH
+                "UnsupportedAlgorithm" -> JacsVaultException.Code.UNSUPPORTED_ALGORITHM
                 "MalformedEnvelope", "MalformedDocument", "SignatureInvalid", "SchemaInvalid" -> JacsVaultException.Code.MALFORMED_MATERIAL
                 "Locked" -> JacsVaultException.Code.LOCKED
                 else -> JacsVaultException.Code.CRYPTO
@@ -598,7 +692,12 @@ internal class EncryptedRecordStore(directory: File, alias: String) : AutoClosea
                 } else null
                 require(input.read() == -1)
                 val json = String(material, Charsets.UTF_8)
-                require(materialFromJson(json).algorithm == MobileAlgorithm.PQ2025)
+                val activeAlgorithm = materialFromJson(json).algorithm
+                require(isVaultPQAlgorithm(activeAlgorithm))
+                if (pending != null) {
+                    val pendingAlgorithm = materialFromJson(pending).algorithm
+                    require(isVaultPQAlgorithm(pendingAlgorithm) && pendingAlgorithm == activeAlgorithm)
+                }
                 return JacsKeystore.WrappedMaterial(json, secret, pending)
             }
         } catch (error: EOFException) { throw JacsVaultException(JacsVaultException.Code.INVALID_RECORD) }

@@ -512,7 +512,10 @@ fn create_jacs_agent_descriptor(agent: &Agent) -> Result<Value, JacsError> {
             "verification": true,
             "verificationAlgorithms": supported_verification_algorithms(),
             "postQuantum": key_algorithm
-                .map(|alg| alg.contains("pq2025"))
+                .map(|alg| {
+                    alg.contains("pq2025")
+                        || jacs_core::composite::is_composite_mldsa87_p384_algorithm(alg)
+                })
                 .unwrap_or(false),
         },
         "schemas": {

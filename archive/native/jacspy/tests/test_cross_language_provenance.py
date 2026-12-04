@@ -107,6 +107,18 @@ def test_python_verifies_rust_signed_md_pq2025(verifier, fixture_metadata):
     assert entry.signer_id == fixture_metadata["agent_pq2025"]["agent_id"]
 
 
+def test_python_verifies_rust_signed_md_composite(verifier, fixture_metadata):
+    path = FIXTURES_DIR / "rust_signed_mldsa87_ecdsa_p384_sha512.md"
+    assert path.exists()
+    result = verifier.verify_text(str(path), key_dir=str(KEYS_DIR))
+    assert result.status == "signed"
+    assert len(result.signatures) == 1
+    entry = result.signatures[0]
+    assert entry.status == "valid"
+    assert entry.algorithm == "mldsa87-ecdsa-p384-sha512"
+    assert entry.signer_id == fixture_metadata["agent_composite"]["agent_id"]
+
+
 def test_python_verifies_rust_signed_md_multi_algo(verifier, fixture_metadata):
     """The headline cross-language assertion: an unordered, mixed-algorithm
     file produced by Rust verifies fully in Python."""
@@ -259,17 +271,29 @@ def test_python_signs_rust_verifies(verifier, tmp_path):
     encoded = signer_id.replace("..", "%2E%2E").replace(":", "%3A")
     (key_dir / f"{encoded}.public.pem").write_text(pem)
 
-    # Build the CLI invocation. Use `cargo run -q --bin jacs` from the workspace
-    # root for a hermetic test run.
+    # Build the CLI invocation. Prefer an explicit JACS_CLI_BIN or prebuilt
+    # jacs-compat binary; fall back to `cargo run -q -p jacs-cli-compat --bin jacs-compat`.
     workspace_root = pathlib.Path(__file__).parent.parent.parent
+    exe_suffix = ".exe" if os.name == "nt" else ""
+    prebuilt_env = os.environ.get("JACS_CLI_BIN")
+    prebuilt_compat = workspace_root / "target" / "debug" / f"jacs-compat{exe_suffix}"
+    prebuilt_legacy = workspace_root / "target" / "debug" / f"jacs{exe_suffix}"
 
-    if cli == "cargo":
+    if prebuilt_env and pathlib.Path(prebuilt_env).is_file():
+        cmd = [prebuilt_env, "verify-text", str(target), "--key-dir", str(key_dir), "--json"]
+    elif prebuilt_compat.is_file():
+        cmd = [str(prebuilt_compat), "verify-text", str(target), "--key-dir", str(key_dir), "--json"]
+    elif prebuilt_legacy.is_file():
+        cmd = [str(prebuilt_legacy), "verify-text", str(target), "--key-dir", str(key_dir), "--json"]
+    elif cli == "cargo":
         cmd = [
             "cargo",
             "run",
             "-q",
+            "-p",
+            "jacs-cli-compat",
             "--bin",
-            "jacs",
+            "jacs-compat",
             "--",
             "verify-text",
             str(target),

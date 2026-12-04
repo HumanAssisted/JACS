@@ -37,7 +37,13 @@ use super::types::{
 /// - `"Ring-Ed25519"` → `"ed25519"`
 /// - `"PQ2025"` → `"pq2025"`
 pub fn normalize_algorithm(algorithm: &str) -> String {
-    let mut s = algorithm.to_lowercase();
+    let mut s = algorithm.trim().to_lowercase();
+    if matches!(
+        s.as_str(),
+        "mldsa87-ecdsa-p384-sha512" | "id-mldsa87-ecdsa-p384-sha512"
+    ) {
+        return "mldsa87-ecdsa-p384-sha512".to_string();
+    }
     if let Some(rest) = s.strip_prefix("ring-") {
         s = rest.to_string();
     }
@@ -3566,6 +3572,22 @@ mod tests {
         assert!(
             result.is_err(),
             "verify_email_html should fail when attachment is JSON, not HTML"
+        );
+    }
+
+    #[test]
+    fn normalize_algorithm_preserves_rfc10073_composite_suffix() {
+        assert_eq!(
+            normalize_algorithm("mldsa87-ecdsa-p384-sha512"),
+            "mldsa87-ecdsa-p384-sha512"
+        );
+        assert_eq!(
+            normalize_algorithm("id-MLDSA87-ECDSA-P384-SHA512"),
+            "mldsa87-ecdsa-p384-sha512"
+        );
+        assert_eq!(
+            normalize_algorithm("MLDSA87-ECDSA-P384-SHA512"),
+            "mldsa87-ecdsa-p384-sha512"
         );
     }
 }

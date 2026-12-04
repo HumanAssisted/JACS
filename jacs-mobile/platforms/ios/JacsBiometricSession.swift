@@ -31,6 +31,7 @@ internal func mapMobileError(_ error: Error) -> JacsBiometricError {
         switch code {
         case "InvalidPassword", "InvalidPasswordFormat": return .invalidRecoveryCode
         case "MalformedKey", "AlgorithmMismatch": return .identityMismatch
+        case "UnsupportedAlgorithm": return .unsupportedAlgorithm
         case "MalformedDocument", "MalformedEnvelope", "SignatureInvalid", "SchemaInvalid": return .malformedMaterial
         case "Locked": return .locked
         default: return .cryptographyFailed

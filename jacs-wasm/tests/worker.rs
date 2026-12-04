@@ -158,4 +158,50 @@ mod web {
             serde_json::Value::String("UnsupportedAlgorithm".into())
         );
     }
+
+    #[wasm_bindgen_test]
+    fn worker_creates_signs_and_verifies_composite_mldsa87_p384() {
+        init_jacs_wasm();
+        let create_reply = parse_reply(
+            worker_handle_message(js_request(
+                100,
+                "createEphemeral",
+                serde_json::json!({ "algorithm": "mldsa87-ecdsa-p384-sha512" }),
+            ))
+            .expect("dispatch create"),
+        );
+        assert_eq!(create_reply["ok"], serde_json::Value::Bool(true));
+        assert_eq!(
+            create_reply["result"]["algorithm"],
+            serde_json::Value::String("mldsa87-ecdsa-p384-sha512".into())
+        );
+        let handle_id = create_reply["result"]["handleId"].as_u64().unwrap();
+
+        let sign_reply = parse_reply(
+            worker_handle_message(js_request(
+                101,
+                "signMessage",
+                serde_json::json!({ "handleId": handle_id, "dataJson": r#"{"hybrid":true}"# }),
+            ))
+            .expect("dispatch sign"),
+        );
+        assert_eq!(sign_reply["ok"], serde_json::Value::Bool(true));
+        let signed = sign_reply["result"]["signedJson"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let verify_reply = parse_reply(
+            worker_handle_message(js_request(
+                102,
+                "verify",
+                serde_json::json!({ "handleId": handle_id, "signedJson": signed }),
+            ))
+            .expect("dispatch verify"),
+        );
+        assert_eq!(verify_reply["ok"], serde_json::Value::Bool(true));
+        let outcome: serde_json::Value =
+            serde_json::from_str(verify_reply["result"]["outcomeJson"].as_str().unwrap()).unwrap();
+        assert_eq!(outcome["valid"], serde_json::Value::Bool(true));
+    }
 }

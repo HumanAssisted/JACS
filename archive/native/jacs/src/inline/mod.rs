@@ -294,28 +294,80 @@ pub fn sign_inline_typed(
     let content_hash_raw = sha256_bytes(normalised.as_bytes());
     let content_hash_b64 = base64url_nopad(&content_hash_raw);
 
-    // Duplicate-signer check: if existing_blocks contains a valid block whose
-    // (signer, signed_content_hash) matches what we are about to produce, the
-    // operation is a no-op — return input unchanged.
+    // Duplicate-signer check: only treat the document as already validly signed
+    // (no-op) when there is EXACLY ONE footer claiming `agent_id`, it is already
+    // a FullJacs footer matching the active agent's algorithm, version, key, and
+    // content hash, and it cryptographically verifies. Any extra/stale/forged
+    // same-signer footer or Legacy footer forces stripping all same-signer
+    // footers and re-signing cleanly. Forged/unverified FullJacs blocks are
+    // NEVER adopted into `same_signer_full_doc`.
     let agent_id = agent.get_agent_id()?;
+    let active_key = agent.get_public_key()?;
+    let active_algo = agent
+        .get_key_algorithm()
+        .and_then(|alg| algorithm_tag_from_config(&alg))?;
+    let active_version = agent
+        .export_agent()
+        .and_then(|raw| {
+            serde_json::from_str::<Value>(&raw).map_err(|e| JacsError::Internal {
+                message: format!("failed to parse active agent JSON: {e}"),
+            })
+        })?
+        .get("jacsVersion")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| JacsError::Internal {
+            message: "active agent document missing jacsVersion".to_string(),
+        })?;
+
+    let verify_full_jacs_block = |value: &Value| -> bool {
+        let block_algo = value
+            .pointer("/jacsSignature/signingAlgorithm")
+            .and_then(Value::as_str)
+            .and_then(|alg| algorithm_tag_from_config(alg).ok());
+        let block_version = value
+            .pointer("/jacsSignature/agentVersion")
+            .and_then(Value::as_str);
+        block_algo.as_deref() == Some(active_algo.as_str())
+            && block_version == Some(active_version.as_str())
+            && serde_json::to_string(value).ok().is_some_and(|json| {
+                crate::verification::NonSigningVerifier::new()
+                    .and_then(|v| v.verify_with_key(&json, &active_key, &active_algo, None))
+                    .is_ok_and(|r| r.integrity_valid)
+            })
+    };
+
+    let mut same_signer_count: usize = 0;
+    let mut single_noop_valid = false;
     let mut same_signer_full_doc: Option<Value> = None;
     for block in &blocks {
         let Some(parsed) = &block.parsed else {
             continue;
         };
         let signer = block_signer(parsed);
+        if signer.as_deref() != Some(agent_id.as_str()) {
+            continue;
+        }
+        same_signer_count += 1;
         let signed_hash = block_signed_content_hash(parsed);
-        if signer.as_deref() == Some(agent_id.as_str())
-            && signed_hash.as_deref() == Some(content_hash_b64.as_str())
-        {
-            // Already signed this exact content — return unchanged.
-            return Ok(content.to_string());
+        if let ParsedSignatureBlock::FullJacs(value) = parsed {
+            let verified_doc = verify_full_jacs_block(value);
+            if verified_doc {
+                if signed_hash.as_deref() == Some(content_hash_b64.as_str()) {
+                    single_noop_valid = true;
+                }
+                // Only reuse a verified prior FullJacs document to preserve `jacsId`
+                // on content updates; never adopt a forged/unverified envelope.
+                same_signer_full_doc = Some(value.clone());
+            }
         }
-        if signer.as_deref() == Some(agent_id.as_str())
-            && let ParsedSignatureBlock::FullJacs(value) = parsed
-        {
-            same_signer_full_doc = Some(value.clone());
-        }
+    }
+    if same_signer_count == 1 && single_noop_valid {
+        return Ok(content.to_string());
+    }
+    if same_signer_count > 1 {
+        // Multi-footer same-signer conflict: never reuse a prior doc; emit fresh canonical footer.
+        same_signer_full_doc = None;
     }
 
     let signed_doc = if let Some(existing) = same_signer_full_doc.as_ref() {
@@ -537,6 +589,9 @@ fn algorithm_tag_from_config(configured: &str) -> Result<String, JacsError> {
     match configured.trim() {
         "ring-Ed25519" | "ed25519" | "Ed25519" => Ok("ed25519".to_string()),
         "pq2025" => Ok("pq2025".to_string()),
+        "mldsa87-ecdsa-p384-sha512"
+        | "id-MLDSA87-ECDSA-P384-SHA512"
+        | "MLDSA87-ECDSA-P384-SHA512" => Ok("mldsa87-ecdsa-p384-sha512".to_string()),
         other => Err(JacsError::ValidationError(format!(
             "unsupported signing algorithm for inline-text: {other}"
         ))),
@@ -795,6 +850,11 @@ fn verify_legacy_block(
             &signature_compact,
         ),
         "pq2025" => crate::crypt::pq2025::verify_string(
+            resolved.public_key_pem.clone(),
+            &preimage,
+            &signature_compact,
+        ),
+        "mldsa87-ecdsa-p384-sha512" => crate::crypt::composite::verify_string(
             resolved.public_key_pem.clone(),
             &preimage,
             &signature_compact,

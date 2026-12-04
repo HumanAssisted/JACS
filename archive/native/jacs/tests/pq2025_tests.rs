@@ -267,8 +267,8 @@ fn test_supported_algorithms_exclude_legacy_dilithium() {
     );
     assert_eq!(
         pq_supported,
-        vec!["pq2025"],
-        "Expected only pq2025 in supported post-quantum algorithms"
+        vec!["pq2025", "mldsa87-ecdsa-p384-sha512"],
+        "Expected pq2025 and RFC 10073 composite in supported post-quantum algorithms"
     );
 }
 

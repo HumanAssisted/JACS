@@ -393,7 +393,7 @@ All other JACS settings are **configuration file fields** that have sensible def
 
 - `jacs_data_directory` - Where agent/document data is stored (default: `./jacs_data`)
 - `jacs_key_directory` - Where cryptographic keys are stored (default: `./jacs_keys`)
-- `jacs_agent_key_algorithm` - The agent's native signing algorithm (default: `pq2025`). New creation honors `pq2025`, `ed25519`, or the legacy input alias `ring-Ed25519`, then records the canonical value actually minted (`pq2025` or `ring-Ed25519`). Rotation preserves this value unless an Ed25519 identity explicitly upgrades to `pq2025`; PQ-to-Ed25519 downgrade is rejected.
+- `jacs_agent_key_algorithm` - The agent's native signing algorithm (default: `pq2025`). New creation honors `pq2025`, opt-in RFC 10073 `mldsa87-ecdsa-p384-sha512` (current source; aliases `id-MLDSA87-ECDSA-P384-SHA512` / `MLDSA87-ECDSA-P384-SHA512`), `ed25519`, or the legacy input alias `ring-Ed25519`, then records the canonical value actually minted (`pq2025`, `mldsa87-ecdsa-p384-sha512`, or `ring-Ed25519`). Rotation preserves this value unless an identity explicitly upgrades (`ed25519` → `pq2025`/`mldsa87-ecdsa-p384-sha512`, `pq2025` → `mldsa87-ecdsa-p384-sha512`); downgrades from PQ or composite are rejected.
 - `jacs_default_storage` - Storage backend (default: `fs`)
 - `jacs_keychain_backend` - OS keychain backend for password storage (default: `"auto"`). See below.
 - `jacs_use_security` / `JACS_ENABLE_FILESYSTEM_QUARANTINE` - Enable filesystem quarantine of executable files (default: `false`). The env var `JACS_USE_SECURITY` is deprecated; use `JACS_ENABLE_FILESYSTEM_QUARANTINE` instead.

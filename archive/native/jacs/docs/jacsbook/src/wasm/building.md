@@ -57,10 +57,10 @@ directly.
 Constructors:
 
 ```ts
-createEphemeral(algorithm?: "ed25519" | "pq2025" | "es256"): Promise<CoreAgentHandle>
+createEphemeral(algorithm?: "ed25519" | "pq2025" | "es256" | "mldsa87-ecdsa-p384-sha512"): Promise<CoreAgentHandle>
 importEncryptedAgent(materialJson: string, password: string): Promise<CoreAgentHandle>
 importEncryptedAgentFiles(files: EncryptedAgentFiles, password: string): Promise<CoreAgentHandle>
-createVerifier(publicKeyBase64: string, algorithm: "ed25519" | "pq2025" | "es256"): Promise<CoreAgentHandle>
+createVerifier(publicKeyBase64: string, algorithm: "ed25519" | "pq2025" | "es256" | "mldsa87-ecdsa-p384-sha512"): Promise<CoreAgentHandle>
 ```
 
 `importEncryptedAgentFiles` is shaped for browser file pickers:
@@ -75,7 +75,8 @@ type EncryptedAgentFiles = {
 ```
 
 The wrapper infers the algorithm from the raw public key length: 32 bytes
-for `ed25519`, 2592 bytes for `pq2025`, and 65-byte uncompressed SEC1 for
+for `ed25519`, 2592 bytes for `pq2025`, 2689 bytes for opt-in RFC 10073
+`mldsa87-ecdsa-p384-sha512` (current source), and 65-byte uncompressed SEC1 for
 explicit ES256 compatibility. New identities default to `pq2025`.
 
 Core handle methods:
@@ -86,11 +87,11 @@ agent.verifyJson(signedJson: string): string
 agent.verifyWithKeyJson(
   signedJson: string,
   publicKeyBase64: string,
-  algorithm: "ed25519" | "pq2025" | "es256",
+  algorithm: "ed25519" | "pq2025" | "es256" | "mldsa87-ecdsa-p384-sha512",
 ): string
 agent.exportAgent(): string
 agent.getPublicKeyBase64(): string
-agent.algorithm(): "ed25519" | "pq2025" | "es256"
+agent.algorithm(): "ed25519" | "pq2025" | "es256" | "mldsa87-ecdsa-p384-sha512"
 agent.isUnlocked(): boolean
 agent.clearSecrets(): void
 agent.metrics(): string

@@ -102,6 +102,17 @@ describe('cross-language provenance fixtures (Node verifies Rust-signed)', funct
     expect(sig.signer_id || sig.signerId).to.equal(metadata.agent_pq2025.agent_id);
   });
 
+  it('verifies rust_signed_mldsa87_ecdsa_p384_sha512.md', async function () {
+    const target = path.join(FIXTURES_DIR, 'rust_signed_mldsa87_ecdsa_p384_sha512.md');
+    const result = await agent.verifyText(target, { keyDir: KEYS_DIR });
+    expect(result.status).to.equal('signed');
+    expect(result.signatures).to.have.lengthOf(1);
+    const sig = result.signatures[0];
+    expect(sig.status).to.equal('valid');
+    expect(sig.algorithm).to.equal('mldsa87-ecdsa-p384-sha512');
+    expect(sig.signer_id || sig.signerId).to.equal(metadata.agent_composite.agent_id);
+  });
+
   it('verifies rust_signed_multi_algo.md (mixed-algorithm, unordered)', async function () {
     const target = path.join(FIXTURES_DIR, 'rust_signed_multi_algo.md');
     const result = await agent.verifyText(target, { keyDir: KEYS_DIR });
@@ -250,16 +261,24 @@ describe('cross-language provenance fixtures (Node verifies Rust-signed)', funct
       // before the suite). `cargo run --bin jacs` at the workspace root can
       // resolve a different feature set and rebuild past the test timeout, so
       // it is only the fallback for checkouts without a built binary.
-      const prebuilt = path.join(
+      const prebuiltCompat = path.join(
+        workspaceRoot,
+        'target',
+        'debug',
+        process.platform === 'win32' ? 'jacs-compat.exe' : 'jacs-compat',
+      );
+      const prebuiltLegacy = path.join(
         workspaceRoot,
         'target',
         'debug',
         process.platform === 'win32' ? 'jacs.exe' : 'jacs',
       );
+      const prebuilt = process.env.JACS_CLI_BIN
+        || (fs.existsSync(prebuiltCompat) ? prebuiltCompat : prebuiltLegacy);
       const verifyArgs = ['verify-text', target, '--key-dir', keyDir, '--json'];
       const [command, commandArgs] = fs.existsSync(prebuilt)
         ? [prebuilt, verifyArgs]
-        : ['cargo', ['run', '-q', '--bin', 'jacs', '--', ...verifyArgs]];
+        : ['cargo', ['run', '-q', '-p', 'jacs-cli-compat', '--bin', 'jacs-compat', '--', ...verifyArgs]];
       const result = spawnSync(
         command,
         commandArgs,

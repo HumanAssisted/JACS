@@ -71,7 +71,7 @@ func main() {
 | Function | Description |
 |----------|-------------|
 | `Load(configPath)` | Load agent from config |
-| `Create(name, opts)` | Create new agent with keys |
+| `Create(name, opts)` | Create new agent with keys (`pq2025` default; opt-in `mldsa87-ecdsa-p384-sha512` in current source, or `ed25519`) |
 | `SignMessage(data)` | Sign any JSON data |
 | `SignFile(path, embed)` | Sign a file |
 | `Verify(doc)` | Verify signed document |

@@ -463,16 +463,22 @@ aws s3 sync ./jacs_data/ s3://my-jacs-bucket/data/
 </li>
 </ol>
 <h2 id="migrating-cryptographic-algorithms"><a class="header" href="#migrating-cryptographic-algorithms">Migrating Cryptographic Algorithms</a></h2>
-<h3 id="ed25519-to-post-quantum"><a class="header" href="#ed25519-to-post-quantum">Ed25519 to Post-Quantum</a></h3>
-<p>Native JACS signing defaults to <code>pq2025</code> (ML-DSA-87 / FIPS-204). Explicit
-<code>ed25519</code> creation remains supported; agents using it continue to load and
-sign with the canonical <code>ring-Ed25519</code> label until they rotate.</p>
-<p><strong>Key rotation is the designated migration path.</strong> Rotation without an override preserves the current algorithm. Explicit
-Ed25519-to-<code>pq2025</code> upgrades are supported; PQ-to-Ed25519 downgrades are rejected.</p>
+<h3 id="ed25519-to-post-quantum-or-rfc-10073-composite"><a class="header" href="#ed25519-to-post-quantum-or-rfc-10073-composite">Ed25519 to Post-Quantum or RFC 10073 Composite</a></h3>
+<p>Native JACS signing defaults to <code>pq2025</code> (ML-DSA-87 / FIPS-204). Opt-in IETF
+RFC 10073 hybrid signing (<code>mldsa87-ecdsa-p384-sha512</code>, current source) and
+explicit <code>ed25519</code> creation remain supported; agents using Ed25519 continue to
+load and sign with the canonical <code>ring-Ed25519</code> label until they rotate.</p>
+<p><strong>Key rotation is the designated migration path.</strong> Rotation without an override
+preserves the current algorithm. Explicit upgrades (<code>ed25519</code> → <code>pq2025</code> or
+<code>mldsa87-ecdsa-p384-sha512</code>, and <code>pq2025</code> → <code>mldsa87-ecdsa-p384-sha512</code>) are
+supported; downgrades from <code>pq2025</code> to Ed25519 or from
+<code>mldsa87-ecdsa-p384-sha512</code> to non-composite are rejected.</p>
 <ol>
 <li>
 <p><strong>Rotate Keys:</strong></p>
 <pre><code class="language-bash">jacs-compat agent rotate-keys --algorithm pq2025
+# Or upgrade to opt-in RFC 10073 hybrid (current source):
+jacs-compat agent rotate-keys --algorithm mldsa87-ecdsa-p384-sha512
 </code></pre>
 </li>
 <li>

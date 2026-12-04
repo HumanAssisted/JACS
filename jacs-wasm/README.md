@@ -19,8 +19,10 @@ Treat inspection results separately from consent or permission to execute.
 **New identities use post-quantum ML-DSA-87 (`pq2025`) by default**, in both
 the main-thread and worker APIs. Use `createEphemeral()` or
 `createEphemeralInWorker()`; neither falls back to a classical algorithm.
-Ed25519 and ES256 remain explicit compatibility choices for existing identities
-or platform integrations. Imports retain and verify their declared algorithm.
+Opt-in IETF RFC 10073 hybrid signing (`mldsa87-ecdsa-p384-sha512`, current
+source) and classical compatibility choices (`ed25519`, `es256`) require an
+explicit algorithm parameter. Imports retain and verify their declared
+algorithm.
 
 ## Install
 
@@ -53,7 +55,7 @@ console.log(result.valid); // true
 
 ### Constructors
 
-- `createEphemeral(algorithm?: "pq2025" | "ed25519" | "es256"): Promise<CoreAgentHandle>` —
+- `createEphemeral(algorithm?: "pq2025" | "mldsa87-ecdsa-p384-sha512" | "ed25519" | "es256"): Promise<CoreAgentHandle>` —
   generate a fresh keypair and a self-signed agent document; defaults to
   `pq2025`. The raw wasm-bindgen constructor requires an explicit algorithm.
 - `importEncryptedAgent(materialJson: string, password: string): Promise<CoreAgentHandle>` —
@@ -62,8 +64,10 @@ console.log(result.valid); // true
   `localStore.loadEncryptedAgent`.
 - `importEncryptedAgentFiles(args, password): Promise<CoreAgentHandle>` —
   same as `importEncryptedAgent` but takes the four constituent files
-  separately (matches the shape browser file pickers hand you).
-- `createVerifier(publicKeyBase64: string, algorithm: "ed25519" | "pq2025" | "es256"): Promise<CoreAgentHandle>` —
+  separately (matches the shape browser file pickers hand you); raw public-key
+  length inference maps 32 B → `"ed25519"`, 2,592 B → `"pq2025"`, 65 B →
+  `"es256"`, and 2,689 B → `"mldsa87-ecdsa-p384-sha512"`.
+- `createVerifier(publicKeyBase64: string, algorithm: "ed25519" | "pq2025" | "es256" | "mldsa87-ecdsa-p384-sha512"): Promise<CoreAgentHandle>` —
   build a verify-only handle. Sign attempts return `{ code: "Locked" }`.
 
 ### Instance methods on `CoreAgentHandle`
@@ -101,9 +105,12 @@ console.log(result.valid); // true
 - `getPublicKeyBase64(): string` — raw public-key bytes, base64-encoded.
 - `getPublicKeyHash(): string` — SHA-256 of raw public-key bytes, lowercase hex.
 - `getPublicKeyPem(): string` / `getPublicKeyPemBase64(): string` —
-  native-compatible public PEM or base64 of its UTF-8 bytes for HAI registration.
-- `algorithm(): "ed25519" | "pq2025" | "es256"` — algorithm tag. ES256 uses a
-  65-byte uncompressed SEC1 public key and a 64-byte low-S P1363 signature.
+  native-compatible public PEM (including RFC 10073 X.509 SPKI PEM for
+  `mldsa87-ecdsa-p384-sha512`) or base64 of its UTF-8 bytes for HAI registration.
+- `algorithm(): "ed25519" | "pq2025" | "es256" | "mldsa87-ecdsa-p384-sha512"` —
+  algorithm tag. ES256 uses a 65-byte uncompressed SEC1 public key and a 64-byte
+  low-S P1363 signature; `mldsa87-ecdsa-p384-sha512` uses a 2,689-byte raw
+  public key and 4,635–4,731-byte RFC 10073 composite signature.
 - `isUnlocked(): boolean` — whether the handle still holds a private key.
 - `clearSecrets(): void` — zero the in-memory private key. Subsequent
   `signMessageJson` calls throw `{ code: "Locked" }`; verify methods
@@ -167,7 +174,7 @@ object; read its `code` directly, without parsing `message` as JSON.
 | `InvalidPassword` | Password did not unlock the encrypted private key. |
 | `Locked` | `clearSecrets()` was called or this is a verifier-only handle. Sign refused. |
 | `AlgorithmMismatch` | The document was signed under a different algorithm than this handle's. |
-| `UnsupportedAlgorithm` | Requested algorithm is not `"ed25519"`, `"pq2025"`, or `"es256"`. |
+| `UnsupportedAlgorithm` | Requested algorithm is not `"ed25519"`, `"pq2025"`, `"es256"`, or `"mldsa87-ecdsa-p384-sha512"`. |
 | `MalformedDocument` | The signed payload is structurally invalid. |
 | `MalformedKey` | The supplied public/private key is the wrong length or format. |
 | `MalformedEnvelope` | The encrypted key envelope is short, missing fields, or has wrong magic. |
@@ -232,9 +239,9 @@ events around sign, verify and lock operations; logging is off by default.
 
 ## Workers (`@hai.ai/jacs-wasm/worker`)
 
-Long-running ops like pq2025 key generation block the main thread for
-hundreds of milliseconds. The worker subpath lets you push them
-off-thread:
+Long-running ops like `pq2025` or `mldsa87-ecdsa-p384-sha512` key generation
+block the main thread for hundreds of milliseconds. The worker subpath lets you
+push them off-thread:
 
 ```ts
 import { createEphemeralInWorker } from "@hai.ai/jacs-wasm/worker";

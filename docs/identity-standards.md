@@ -172,6 +172,9 @@ agree. DID document method IDs and `authentication` references may be absolute
 local DID URLs or `#fragment` references, with matching controller and no
 ambiguous IDs. The proof itself must name an absolute local DID URL. ES256
 compatibility methods are not supported by this request-proof protocol.
+Opt-in RFC 10073 composite (`mldsa87-ecdsa-p384-sha512`, current source) is
+accepted in legacy `publicKeyBase64` verification methods, whereas RFC 9964 AKP
+JWK/JWKS and A2A 1.0 JWS exports remain `ML-DSA-87` or explicit `ES256`.
 
 A2A's current 1.0 specification also has
 a different Agent Card wire shape from the legacy discovery model here. JACS

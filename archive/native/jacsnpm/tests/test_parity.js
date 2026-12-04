@@ -485,6 +485,7 @@ describe('Parity: cross-algorithm structure consistency', skipUnless(nativeAvail
     ['ed25519', 'ring-Ed25519', 32],
     ['ring-Ed25519', 'ring-Ed25519', 32],
     ['pq2025', 'pq2025', 2592],
+    ['mldsa87-ecdsa-p384-sha512', 'mldsa87-ecdsa-p384-sha512', 2689],
   ]) {
     it(`${requested} config, key, diagnostics, and signature algorithm agree`, () => {
       const directory = fs.realpathSync(

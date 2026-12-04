@@ -18,18 +18,24 @@ Cryptographic algorithms evolve. Key rotation enables:
 - Transition to post-quantum cryptography when needed
 - Algorithm upgrades without breaking existing signatures
 
-### Migrating Ed25519 Agents to pq2025
+### Migrating Agents to `pq2025` or RFC 10073 Composite
 
 Native rotation without `--algorithm` preserves the current algorithm. Upgrade
-an Ed25519 identity explicitly:
+explicitly:
 
 ```bash
 jacs-compat agent rotate-keys --algorithm pq2025
+# Or upgrade to opt-in RFC 10073 hybrid (current source):
+jacs-compat agent rotate-keys --algorithm mldsa87-ecdsa-p384-sha512
 ```
 
 - An Ed25519 identity can replace its key with Ed25519 or explicitly upgrade
-  to `pq2025`; the transition proof is signed by its previous key.
-- A `pq2025` identity cannot downgrade to Ed25519.
+  to `pq2025` or `mldsa87-ecdsa-p384-sha512`; the transition proof is signed by
+  its previous key.
+- A `pq2025` identity can rotate in place or upgrade to
+  `mldsa87-ecdsa-p384-sha512`, and cannot downgrade to Ed25519.
+- A `mldsa87-ecdsa-p384-sha512` composite identity preserves composite when
+  `--algorithm` is omitted and cannot downgrade to `pq2025` or Ed25519.
 - Until it rotates, an Ed25519 agent keeps signing normally with Ed25519.
 - Documents signed by the old Ed25519 key remain verifiable after migration
   (see Cross-Algorithm Verification in the Algorithm Selection Guide).
@@ -203,11 +209,14 @@ For manual recovery: `jacs-compat agent repair`
 
 ### Cross-Algorithm Rotation
 
-An Ed25519 root can explicitly upgrade to `pq2025`. Rotation without an
-override preserves the current algorithm; PQ-to-Ed25519 downgrade is rejected:
+An Ed25519 root can explicitly upgrade to `pq2025` or
+`mldsa87-ecdsa-p384-sha512`, and a `pq2025` root can explicitly upgrade to
+`mldsa87-ecdsa-p384-sha512` (current source). Rotation without an override
+preserves the current algorithm; downgrades from `pq2025` to classical or from
+`mldsa87-ecdsa-p384-sha512` to non-composite are rejected:
 
 ```bash
-# Rotate from Ed25519 to post-quantum
+# Rotate from Ed25519 to post-quantum (or mldsa87-ecdsa-p384-sha512)
 jacs-compat agent rotate-keys --algorithm pq2025
 ```
 

@@ -2,8 +2,10 @@
 
 JACS gives agents a persistent cryptographic identity to sign JSON and verify
 messages, artifacts and identity updates. New identities use `pq2025`
-(ML-DSA-87); classical algorithms (`ed25519`, explicit `es256` compatibility)
-require an explicit choice, with no automatic fallback. RSA keys and signatures
+(ML-DSA-87); opt-in RFC 10073 hybrid PQ+classical signing
+(`mldsa87-ecdsa-p384-sha512`, current source) and classical compatibility
+algorithms (`ed25519`, explicit `es256`) require an explicit choice, with no
+automatic fallback. RSA keys and signatures
 are not supported anywhere in JACS; remaining external compatibility boundaries
 (such as Web PKI TLS certificates and public DNSSEC root anchors) remain intact
 for interoperability and are marked **DEPRECATED** in [SECURITY.md](SECURITY.md)
@@ -98,8 +100,9 @@ consumers. See [developer commands](docs/developer-commands.md),
 [shared Rust cache setup](docs/rust-cache.md), [development](DEVELOPMENT.md)
 and [releases](RELEASING.md).
 
-Default PQ keys are encrypted at rest and software-held while signing.
-Hardware-backed custody does not imply hardware ML-DSA signing. Native private
+Default PQ keys and opt-in RFC 10073 composite keys are encrypted at rest and
+software-held while signing. Hardware-backed custody does not imply hardware
+ML-DSA or native hardware atomic composite signing. Native private
 file operations enforce Unix owner-only permissions and fail closed where the
 required ACL adapter is unavailable. See [security](SECURITY.md) and the
 [platform custody guide](jacs-mobile/README.md).

@@ -2,6 +2,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use secrecy::ExposeSecret;
 use zeroize::Zeroizing;
 pub mod aes_encrypt;
+pub mod composite;
 pub mod constants;
 // Public module, but only for its SANCTIONED verification/encoding helpers
 // (see the module docs in es256.rs). Keygen (`generate_es256_keypair`) and
@@ -51,13 +52,51 @@ fn armor_pem_block(data: &[u8], block_type: &str) -> String {
     pem
 }
 
+/// Decode an RFC 10073 `id-MLDSA87-ECDSA-P384-SHA512` public key from raw 2,689-byte
+/// bytes, 2,710-byte X.509 `SubjectPublicKeyInfo` DER, or a `PUBLIC KEY` PEM block
+/// wrapping either form, and validate its ML-DSA-87 + uncompressed P-384 components.
+pub fn decode_composite_public_key_bytes(public_key: &[u8]) -> Result<Vec<u8>, JacsError> {
+    let bytes = if let Ok(text) = std::str::from_utf8(public_key)
+        && text.trim_start().starts_with("-----BEGIN")
+    {
+        let blocks =
+            pem::parse_many(text.trim()).map_err(|e| JacsError::CryptoError(e.to_string()))?;
+        if blocks.len() != 1 || blocks[0].tag() != "PUBLIC KEY" {
+            return Err(JacsError::CryptoError(
+                "Expected one PUBLIC KEY PEM block for RFC 10073 composite key".into(),
+            ));
+        }
+        blocks[0].contents().to_vec()
+    } else {
+        public_key.to_vec()
+    };
+
+    if bytes.len() == jacs_core::composite::COMPOSITE_MLDSA87_P384_SPKI_DER_SIZE {
+        return jacs_core::composite::CompositeMldsa87P384Signer::decode_spki_der(&bytes)
+            .map_err(JacsError::from);
+    }
+    jacs_core::composite::CompositeMldsa87P384Signer::canonical_public_key(&bytes)?;
+    Ok(bytes)
+}
+
 /// Convert raw public-key bytes into canonical PEM text for external APIs.
 ///
 /// Internally, JACS stores public keys as raw algorithm-specific bytes for
-/// Ed25519 and pq2025. This helper preserves existing PEM blocks and otherwise
-/// ASCII-armors the exact bytes without lossy decoding.
+/// Ed25519, pq2025, and RFC 10073 composite keys. This helper preserves
+/// existing non-composite PEM blocks, canonicalizes RFC 10073 composite keys
+/// (whether raw 2,689-byte bytes, raw-armored PEM, or SPKI PEM) as standard
+/// 2,710-byte X.509 `SubjectPublicKeyInfo` DER inside `PUBLIC KEY` armor
+/// (matching `jacs_core::sign::public_key_pem`), and otherwise ASCII-armors
+/// the exact bytes without lossy decoding.
 #[must_use = "public key PEM must be used"]
 pub fn normalize_public_key_pem(public_key: &[u8]) -> String {
+    if let Ok(raw_composite) = decode_composite_public_key_bytes(public_key)
+        && let Ok(spki) =
+            jacs_core::composite::CompositeMldsa87P384Signer::encode_spki_der(&raw_composite)
+    {
+        return armor_pem_block(&spki, "PUBLIC KEY");
+    }
+
     if let Ok(text) = std::str::from_utf8(public_key) {
         let trimmed = text.trim();
         if trimmed.contains("BEGIN PUBLIC KEY") {
@@ -91,21 +130,32 @@ pub enum CryptoSigningAlgorithm {
     RingEd25519,
     #[strum(serialize = "pq2025")]
     Pq2025, // ML-DSA-87 (FIPS-204)
+    #[strum(
+        to_string = "mldsa87-ecdsa-p384-sha512",
+        serialize = "id-MLDSA87-ECDSA-P384-SHA512",
+        serialize = "MLDSA87-ECDSA-P384-SHA512"
+    )]
+    CompositeMldsa87P384, // RFC 10073 id-MLDSA87-ECDSA-P384-SHA512
 }
 
 /// Returns the list of verification algorithms actually implemented in JACS.
 pub fn supported_verification_algorithms() -> Vec<&'static str> {
-    vec!["ring-Ed25519", "pq2025", "es256"]
+    vec![
+        "ring-Ed25519",
+        "pq2025",
+        "es256",
+        "mldsa87-ecdsa-p384-sha512",
+    ]
 }
 
 /// Returns the list of algorithms still permitted for new private-key use.
 pub fn supported_private_key_algorithms() -> Vec<&'static str> {
-    vec!["ring-Ed25519", "pq2025"]
+    vec!["ring-Ed25519", "pq2025", "mldsa87-ecdsa-p384-sha512"]
 }
 
 /// Returns the list of post-quantum algorithms actually implemented in JACS.
 pub fn supported_pq_algorithms() -> Vec<&'static str> {
-    vec!["pq2025"]
+    vec!["pq2025", "mldsa87-ecdsa-p384-sha512"]
 }
 
 /// Verify a detached JACS signature with an explicitly declared algorithm.
@@ -140,6 +190,9 @@ pub fn verify_string_with_algorithm(
             ringwrapper::verify_string(public_key, data, signature_base64)
         }
         CryptoSigningAlgorithm::Pq2025 => pq2025::verify_string(public_key, data, signature_base64),
+        CryptoSigningAlgorithm::CompositeMldsa87P384 => {
+            composite::verify_string(public_key, data, signature_base64)
+        }
     }
 }
 
@@ -207,8 +260,11 @@ pub fn resolve_new_agent_algorithm(requested: &str) -> Result<String, JacsError>
     match requested {
         "" | "pq2025" => Ok("pq2025".to_string()),
         "ed25519" | "ring-Ed25519" => Ok("ring-Ed25519".to_string()),
+        "mldsa87-ecdsa-p384-sha512"
+        | "id-MLDSA87-ECDSA-P384-SHA512"
+        | "MLDSA87-ECDSA-P384-SHA512" => Ok("mldsa87-ecdsa-p384-sha512".to_string()),
         other => Err(JacsError::ConfigError(format!(
-            "Unsupported algorithm '{}' for new agent creation. Use pq2025 (default) or ed25519.",
+            "Unsupported algorithm '{}' for new agent creation. Use pq2025 (default), mldsa87-ecdsa-p384-sha512, or ed25519.",
             other
         ))),
     }
@@ -228,6 +284,9 @@ pub fn resolve_rotation_algorithm(
         match label {
             "ed25519" | "ring-Ed25519" => Some("ring-Ed25519"),
             "pq2025" => Some("pq2025"),
+            "mldsa87-ecdsa-p384-sha512"
+            | "id-MLDSA87-ECDSA-P384-SHA512"
+            | "MLDSA87-ECDSA-P384-SHA512" => Some("mldsa87-ecdsa-p384-sha512"),
             _ => None,
         }
     }
@@ -262,7 +321,14 @@ pub fn resolve_rotation_algorithm(
 
     if current == "pq2025" && target == "ring-Ed25519" {
         return Err(JacsError::ConfigError(
-            "Refusing post-quantum to Ed25519 key rotation downgrade; keep pq2025.".to_string(),
+            "Refusing post-quantum to Ed25519 key rotation downgrade; keep pq2025 or upgrade to mldsa87-ecdsa-p384-sha512."
+                .to_string(),
+        ));
+    }
+    if current == "mldsa87-ecdsa-p384-sha512" && target != "mldsa87-ecdsa-p384-sha512" {
+        return Err(JacsError::ConfigError(
+            "Refusing composite post-quantum key rotation downgrade; keep mldsa87-ecdsa-p384-sha512."
+                .to_string(),
         ));
     }
 
@@ -307,6 +373,18 @@ pub fn detect_algorithm_from_public_key(
             "Detected ML-DSA-87 from public key format"
         );
         return Ok(CryptoSigningAlgorithm::Pq2025);
+    }
+
+    // RFC 10073 id-MLDSA87-ECDSA-P384-SHA512: raw 2,689-byte key, 2,710-byte SPKI DER,
+    // or PUBLIC KEY PEM wrapping either form.
+    if public_key.len() == jacs_core::composite::COMPOSITE_MLDSA87_P384_PUBLIC_KEY_SIZE
+        || decode_composite_public_key_bytes(public_key).is_ok()
+    {
+        debug!(
+            algorithm = "mldsa87-ecdsa-p384-sha512",
+            "Detected RFC 10073 composite ML-DSA-87 + P-384 from public key format"
+        );
+        return Ok(CryptoSigningAlgorithm::CompositeMldsa87P384);
     }
 
     warn!(

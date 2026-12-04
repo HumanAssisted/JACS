@@ -40,9 +40,11 @@ Every JACS agent has a unique cryptographic identity:
 ```
 
 Native signing defaults to post-quantum `pq2025` (ML-DSA-87 / FIPS-204).
-Explicit `ed25519` creation is supported and emits the canonical
-`ring-Ed25519` label. Routine rotation preserves the current algorithm;
-Ed25519 can explicitly upgrade to `pq2025`, while PQ-to-Ed25519 downgrade is rejected.
+Opt-in IETF RFC 10073 hybrid signing (`mldsa87-ecdsa-p384-sha512`, current
+source) and explicit `ed25519` creation (canonical `ring-Ed25519` label) are
+also supported. Routine rotation preserves the current algorithm; Ed25519 may
+upgrade to `pq2025` or `mldsa87-ecdsa-p384-sha512`, and `pq2025` may upgrade to
+`mldsa87-ecdsa-p384-sha512`, while downgrades from PQ or composite are rejected.
 
 ### 2. Document Integrity
 
@@ -415,8 +417,10 @@ Update agent version to rotate keys:
 4. Update configuration to use new keys
 
 Native rotation preserves the current algorithm unless explicitly overridden.
-Use `jacs-compat agent rotate-keys --algorithm pq2025` to upgrade Ed25519;
-a PQ identity cannot downgrade to Ed25519. Rotation also supersedes the
+Use `jacs-compat agent rotate-keys --algorithm pq2025` (or
+`mldsa87-ecdsa-p384-sha512` in current source) to upgrade; a `pq2025` identity
+cannot downgrade to Ed25519 and a composite identity cannot downgrade to
+non-composite. Rotation also supersedes the
 ES256 compatibility key binding: re-issue it under the new native root
 (`jacs-compat agent issue-compat-binding`) before the next ecosystem export.
 
@@ -622,15 +626,17 @@ host's responsibility.
 
 | Algorithm | Type | Role |
 |-----------|------|------|
-| `pq2025` | Post-Quantum (FIPS-204 ML-DSA-87) | Default native root; cannot rotate down to Ed25519 |
+| `pq2025` | Post-Quantum (FIPS-204 ML-DSA-87) | Default native root; may upgrade to composite, cannot rotate down to Ed25519 |
+| `mldsa87-ecdsa-p384-sha512` | Hybrid PQ+Classical (RFC 10073 ML-DSA-87 + ECDSA P-384 + SHA-512) | Opt-in native root (current source); strict boolean AND verification; cannot rotate down to non-composite |
 | `ring-Ed25519` | Elliptic Curve | Supported native creation, signing, and verification; user-facing input alias: `ed25519` |
 | ES256 | Elliptic Curve (P-256) | Compatibility key for targeted ecosystem exports only — never a valid native `jacsSignature` algorithm |
 
 ### Algorithm Selection
 
-Native JACS signing defaults to `pq2025`; explicit Ed25519 creation is
-supported without substitution. Routine rotation preserves the algorithm;
-an Ed25519-to-PQ upgrade is explicit.
+Native JACS signing defaults to `pq2025`; opt-in `mldsa87-ecdsa-p384-sha512`
+and explicit Ed25519 creation are supported without substitution. Routine
+rotation preserves the algorithm; upgrades are explicit and downgrades are
+rejected.
 
 An ES256 content signature does **not** create native JACS trust:
 classical verification proves possession of the compatibility key only.

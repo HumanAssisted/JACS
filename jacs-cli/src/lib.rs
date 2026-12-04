@@ -61,7 +61,7 @@ enum Operation {
         agent: PathBuf,
         #[arg(long)]
         output: PathBuf,
-        /// Defaults to pq2025. A post-quantum identity cannot be downgraded.
+        /// Preserves mldsa87-ecdsa-p384-sha512 on composite identities; defaults to pq2025 otherwise. Downgrades are refused.
         #[arg(long, value_enum)]
         algorithm: Option<Algorithm>,
     },
@@ -110,6 +110,8 @@ enum Algorithm {
     Pq2025,
     Ed25519,
     Es256,
+    #[value(name = "mldsa87-ecdsa-p384-sha512")]
+    CompositeMldsa87P384,
 }
 
 impl From<Algorithm> for SigningAlgorithm {
@@ -118,6 +120,7 @@ impl From<Algorithm> for SigningAlgorithm {
             Algorithm::Pq2025 => Self::Pq2025,
             Algorithm::Ed25519 => Self::Ed25519,
             Algorithm::Es256 => Self::Es256,
+            Algorithm::CompositeMldsa87P384 => Self::CompositeMldsa87P384,
         }
     }
 }

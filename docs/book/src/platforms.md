@@ -19,7 +19,9 @@ Node module or expose native email/filesystem integrations.
 [Android lifecycle and custody guide](https://github.com/HumanAssisted/JACS/blob/main/jacs-mobile/platforms/android/README.md)
 and [iOS guide](https://github.com/HumanAssisted/JACS/blob/main/jacs-mobile/platforms/ios/README.md).
 
-The hardware-backed platform store protects access to software PQ key
-material; it does not perform native hardware ML-DSA signing. Publishing the
+The hardware-backed platform store protects access to software PQ and opt-in
+RFC 10073 composite (`mldsa87-ecdsa-p384-sha512`, current source) key material;
+it does not perform native hardware ML-DSA signing or native hardware atomic
+composite signing. Publishing the
 Rust crate is separate from assembling host bundles and accepting behavior
 on physical devices.

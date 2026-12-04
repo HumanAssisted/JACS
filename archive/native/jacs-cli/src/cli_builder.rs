@@ -221,8 +221,8 @@ pub fn build_cli() -> Command {
                         .arg(
                             Arg::new("algorithm")
                                 .long("algorithm")
-                                .value_parser(["pq2025"])
-                                .help("Signing algorithm for the new keys (defaults to the current algorithm; Ed25519 may upgrade to pq2025, but pq2025 cannot downgrade)"),
+                                .value_parser(["pq2025", "mldsa87-ecdsa-p384-sha512"])
+                                .help("Signing algorithm for the new keys (defaults to the current algorithm; Ed25519 may upgrade to pq2025 or mldsa87-ecdsa-p384-sha512; pq2025 may upgrade to mldsa87-ecdsa-p384-sha512; downgrades are refused)"),
                         )
                         .arg(
                             Arg::new("config")
@@ -989,8 +989,8 @@ pub fn build_cli() -> Command {
                             Arg::new("algorithm")
                                 .long("algorithm")
                                 .short('a')
-                                .value_parser(["pq2025", "ed25519", "ring-Ed25519"])
-                                .help("Signing algorithm: pq2025 (default) or ed25519; ring-Ed25519 remains accepted as a legacy alias"),
+                                .value_parser(["pq2025", "mldsa87-ecdsa-p384-sha512", "ed25519", "ring-Ed25519"])
+                                .help("Signing algorithm: pq2025 (default), mldsa87-ecdsa-p384-sha512 (RFC 10073 hybrid), or ed25519; ring-Ed25519 remains accepted as a legacy alias"),
                         ),
                 ),
         )
@@ -1197,9 +1197,9 @@ pub fn build_cli() -> Command {
                     Arg::new("algorithm")
                         .long("algorithm")
                         .short('a')
-                        .value_parser(["ed25519", "pq2025", "ring-Ed25519"])
+                        .value_parser(["ed25519", "pq2025", "mldsa87-ecdsa-p384-sha512", "ring-Ed25519"])
                         .default_value("pq2025")
-                        .help("Signing algorithm: pq2025 (default) or ed25519; ring-Ed25519 remains accepted as a legacy alias"),
+                        .help("Signing algorithm: pq2025 (default), mldsa87-ecdsa-p384-sha512 (RFC 10073 hybrid), or ed25519; ring-Ed25519 remains accepted as a legacy alias"),
                 )
                 .arg(
                     Arg::new("sign")

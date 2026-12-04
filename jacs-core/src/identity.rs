@@ -17,6 +17,9 @@ pub fn canonical_algorithm(algorithm: &str) -> Result<&'static str, CoreError> {
         "ed25519" | "Ed25519" | "ring-Ed25519" => Ok("ed25519"),
         "pq2025" | "ML-DSA-87" => Ok("pq2025"),
         "es256" | "ES256" => Ok("es256"),
+        "mldsa87-ecdsa-p384-sha512"
+        | "id-MLDSA87-ECDSA-P384-SHA512"
+        | "MLDSA87-ECDSA-P384-SHA512" => Ok(crate::composite::COMPOSITE_MLDSA87_P384_ALGORITHM),
         "slh-dsa-sha2-128s" | "SLH-DSA-SHA2-128s" => {
             Ok(crate::slh_dsa::SLH_DSA_SHA2_128S_ALGORITHM)
         }
@@ -54,6 +57,9 @@ pub fn canonical_key_id(algorithm: &str, public_key: &[u8]) -> Result<String, Co
         }
         "es256" => {
             crate::sign::P256Signer::canonical_verifying_key(public_key)?;
+        }
+        "mldsa87-ecdsa-p384-sha512" => {
+            crate::composite::CompositeMldsa87P384Signer::canonical_public_key(public_key)?;
         }
         "slh-dsa-sha2-128s" => {
             crate::slh_dsa::SlhDsaSha2_128sSigner::canonical_public_key(public_key)?;
@@ -163,6 +169,16 @@ pub fn verify_signature(
             crate::sign::Pq2025Signer::verify_with_key(&pk, message, signature)
         }
         "es256" => crate::sign::P256Signer::verify(public_key, message, signature),
+        "mldsa87-ecdsa-p384-sha512" => {
+            let pk =
+                crate::composite::CompositeMldsa87P384Signer::canonical_public_key(public_key)?;
+            crate::composite::CompositeMldsa87P384Signer::verify_with_parsed_key_strict_low_s(
+                &pk,
+                message,
+                signature,
+                &[],
+            )
+        }
         "slh-dsa-sha2-128s" => {
             let pk = crate::slh_dsa::SlhDsaSha2_128sSigner::canonical_public_key(public_key)?;
             crate::slh_dsa::SlhDsaSha2_128sSigner::verify_with_key(&pk, message, signature)

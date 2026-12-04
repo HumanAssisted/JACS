@@ -250,8 +250,9 @@ mod tests {
         let pq_strings: Vec<&str> = pq_algs.iter().map(|v| v.as_str().unwrap()).collect();
 
         assert!(pq_strings.contains(&"pq2025"));
+        assert!(pq_strings.contains(&"mldsa87-ecdsa-p384-sha512"));
         assert!(!pq_strings.contains(&"falcon"));
         assert!(!pq_strings.contains(&"sphincs+"));
-        assert_eq!(pq_strings.len(), 1);
+        assert_eq!(pq_strings.len(), 2);
     }
 }

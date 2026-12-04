@@ -122,6 +122,59 @@ fn small_stack_child() {
                 .unwrap();
             human.clear_secrets().unwrap();
             recovered.clear_secrets().unwrap();
+            println!("composite RFC 10073 create, sign, verify, export/import, recovery, rotation");
+            let composite =
+                MobileAgent::create(jacs_mobile::MobileAlgorithm::CompositeMldsa87P384).unwrap();
+            let comp_signed = composite
+                .sign_document_json(r#"{"stack":"composite-rfc10073"}"#.into())
+                .unwrap();
+            assert!(composite.verify_json(comp_signed.clone()).unwrap().valid);
+            let comp_pw = "Native-stack-composite-password!".to_string();
+            let comp_mat = composite.export_encrypted_agent(comp_pw.clone()).unwrap();
+            let comp_restored = MobileAgent::import_encrypted_agent(comp_mat, comp_pw).unwrap();
+            assert!(comp_restored.verify_json(comp_signed).unwrap().valid);
+            let comp_id: serde_json::Value =
+                serde_json::from_str(&composite.export_agent_json().unwrap()).unwrap();
+            let comp_recovery = composite.export_recovery().unwrap();
+            assert_eq!(
+                jacs_mobile::verify_recovery(
+                    comp_recovery.material,
+                    comp_recovery.code,
+                    comp_id["jacsId"].as_str().unwrap().into(),
+                    composite.public_key().unwrap(),
+                    jacs_mobile::MobileAlgorithm::CompositeMldsa87P384,
+                )
+                .unwrap(),
+                composite.export_agent_json().unwrap()
+            );
+            let comp_rot_pw = "Native-stack-composite-rot-pw!".to_string();
+            let comp_stage = composite.prepare_key_rotation(comp_rot_pw.clone()).unwrap();
+            assert_eq!(
+                comp_stage.algorithm,
+                jacs_mobile::MobileAlgorithm::CompositeMldsa87P384
+            );
+            let comp_proof = composite
+                .sign_rotation_document_json(comp_stage.clone(), comp_rot_pw.clone(), "{}".into())
+                .unwrap();
+            assert!(
+                jacs_mobile::verify_with_key(
+                    comp_proof,
+                    comp_stage.public_key.clone(),
+                    jacs_mobile::MobileAlgorithm::CompositeMldsa87P384,
+                )
+                .unwrap()
+                .valid
+            );
+            composite
+                .commit_key_rotation(
+                    comp_stage.clone(),
+                    comp_rot_pw,
+                    comp_stage.agent_json,
+                    comp_stage.public_key,
+                )
+                .unwrap();
+            composite.clear_secrets().unwrap();
+            comp_restored.clear_secrets().unwrap();
             println!("complete");
         })
         .unwrap()

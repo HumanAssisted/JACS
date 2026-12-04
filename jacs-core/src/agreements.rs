@@ -860,7 +860,7 @@ pub mod v2 {
         }
         if let Some(minimum_strength) = policy.get("minimumStrength").and_then(Value::as_str)
             && minimum_strength == "post-quantum"
-            && algorithm != SigningAlgorithm::Pq2025
+            && !algorithm.is_post_quantum()
         {
             return Err(CoreError::AgreementFailed(format!(
                 "signature algorithm '{}' does not satisfy signaturePolicy.minimumStrength '{}'",

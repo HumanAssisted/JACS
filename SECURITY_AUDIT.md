@@ -29,7 +29,7 @@ Historical native audits, exact exception owners/deadlines, lockfiles, and licen
 
 Biometric SDK tests cover cancellation/lifecycle rules, native package assembly and real platform storage policy checks on emulator/simulator. They do not prove physical sensor behavior, secure-hardware enforcement or enrollment changes on a supported device. See each platform README for release acceptance tests.
 
-New agents use ML-DSA-87. Biometrics protect access to device-local software PQ keys; hardware ES256 signing is explicitly separate. The six-word encrypted transfer fallback provides 66 bits of generated-code entropy and must not be described as a 128-bit PQ confidentiality channel.
+New agents use ML-DSA-87 (`pq2025`); opt-in RFC 10073 hybrid keys (`mldsa87-ecdsa-p384-sha512`, current source) follow the same software-custody boundary. Biometrics protect access to device-local software PQ and composite keys; hardware ES256 signing is explicitly separate (OS hardware does not perform native ML-DSA or native atomic composite signing). The six-word encrypted transfer fallback provides 66 bits of generated-code entropy and must not be described as a 128-bit PQ confidentiality channel.
 
 ## RSA removal and deprecated external boundaries
 

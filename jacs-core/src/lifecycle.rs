@@ -705,6 +705,17 @@ fn validate_legacy(
                         "ed25519" => ed25519_dalek::VerifyingKey::from_public_key_der(&decoded)
                             .map(|key| key.to_bytes().to_vec())
                             .map_err(|_| invalid("invalid legacy Ed25519 SPKI"))?,
+                        "es256" => {
+                            use p256::elliptic_curve::sec1::ToSec1Point as _;
+                            use p256::pkcs8::DecodePublicKey as _;
+                            p256::PublicKey::from_public_key_der(&decoded)
+                                .map(|key| key.to_sec1_point(false).as_bytes().to_vec())
+                                .map_err(|_| invalid("invalid legacy ES256 SPKI"))?
+                        }
+                        "mldsa87-ecdsa-p384-sha512" => {
+                            crate::composite::CompositeMldsa87P384Signer::decode_spki_der(&decoded)
+                                .map_err(|_| invalid("invalid legacy RFC 10073 composite SPKI"))?
+                        }
                         _ => {
                             return Err(invalid(
                                 "legacy public material does not decode to canonical key bytes",

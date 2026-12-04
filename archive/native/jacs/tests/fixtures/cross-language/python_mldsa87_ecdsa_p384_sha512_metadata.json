@@ -1,0 +1,11 @@
+{
+  "algorithm": "mldsa87-ecdsa-p384-sha512",
+  "signing_algorithm": "mldsa87-ecdsa-p384-sha512",
+  "agent_id": "202aff28-dfed-4a06-9420-ff7efd701dcb",
+  "document_id": "e6c9f3be-8e0e-47f0-ae3b-b04850169657",
+  "timestamp": "2026-12-04T06:27:19.330184+00:00",
+  "public_key_hash": "7673fc835f715973eb022deed1337f8d6fceb45b4c3e29040b27ab6c89f6d0c4",
+  "generated_by": "python",
+  "jacs_version": "0.11.0",
+  "original_fixture": "mldsa87_ecdsa_p384_sha512"
+}

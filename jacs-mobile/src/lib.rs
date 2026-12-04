@@ -18,6 +18,7 @@ pub enum MobileAlgorithm {
     #[default]
     Pq2025,
     Es256,
+    CompositeMldsa87P384,
 }
 
 impl From<MobileAlgorithm> for SigningAlgorithm {
@@ -26,6 +27,7 @@ impl From<MobileAlgorithm> for SigningAlgorithm {
             MobileAlgorithm::Ed25519 => Self::Ed25519,
             MobileAlgorithm::Pq2025 => Self::Pq2025,
             MobileAlgorithm::Es256 => Self::Es256,
+            MobileAlgorithm::CompositeMldsa87P384 => Self::CompositeMldsa87P384,
         }
     }
 }
@@ -36,6 +38,7 @@ impl From<SigningAlgorithm> for MobileAlgorithm {
             SigningAlgorithm::Ed25519 => Self::Ed25519,
             SigningAlgorithm::Pq2025 => Self::Pq2025,
             SigningAlgorithm::Es256 => Self::Es256,
+            SigningAlgorithm::CompositeMldsa87P384 => Self::CompositeMldsa87P384,
         }
     }
 }
@@ -425,7 +428,13 @@ impl MobileAgent {
         callback: Box<dyn PlatformSigner>,
         agent_json: String,
     ) -> Result<Arc<Self>, MobileError> {
-        let algorithm = callback.algorithm().into();
+        let algorithm: SigningAlgorithm = callback.algorithm().into();
+        if algorithm == SigningAlgorithm::CompositeMldsa87P384 {
+            return Err(CoreError::UnsupportedAlgorithm(
+                "native hardware atomic RFC 10073 composite signing is not supported; use import_encrypted_agent for Secure Enclave/Keystore custody of a software composite key".into(),
+            )
+            .into());
+        }
         let public_key = callback.public_key().map_err(callback_error)?;
         let signer = CallbackSigner {
             callback,
@@ -932,5 +941,70 @@ mod security_tests {
         assert_eq!(agent.export_agent_json().unwrap(), accepted.to_string());
         assert_eq!(agent.public_key().unwrap(), accepted_public_key);
         assert!(!agent.is_unlocked().unwrap());
+    }
+
+    #[test]
+    fn composite_mldsa87_p384_create_sign_verify_restore_and_rotate() {
+        let agent = MobileAgent::create(MobileAlgorithm::CompositeMldsa87P384).unwrap();
+        let identity = agent.describe().unwrap();
+        assert_eq!(identity.algorithm, MobileAlgorithm::CompositeMldsa87P384);
+        assert!(
+            identity
+                .public_key_pem
+                .starts_with("-----BEGIN PUBLIC KEY-----\n")
+        );
+        assert_eq!(
+            agent.public_key().unwrap().len(),
+            jacs_core::composite::COMPOSITE_MLDSA87_P384_PUBLIC_KEY_SIZE
+        );
+
+        let signed = agent
+            .sign_message_json(r#"{"kind":"mobile-hybrid-test"}"#.into())
+            .unwrap();
+        let parsed = parse_json(&signed).unwrap();
+        assert_eq!(
+            parsed["jacsSignature"]["signingAlgorithm"],
+            "mldsa87-ecdsa-p384-sha512"
+        );
+        let outcome = CoreAgent::verify_with_key(
+            &parsed,
+            &agent.public_key().unwrap(),
+            SigningAlgorithm::CompositeMldsa87P384,
+        )
+        .unwrap();
+        assert!(outcome.valid);
+
+        let password = "mobile-hybrid-recovery-password";
+        let encrypted = agent.export_encrypted_agent(password.into()).unwrap();
+        assert_eq!(encrypted.algorithm, MobileAlgorithm::CompositeMldsa87P384);
+
+        let restored = MobileAgent::import_encrypted_agent(encrypted, password.into()).unwrap();
+        assert_eq!(restored.public_key().unwrap(), agent.public_key().unwrap());
+
+        // Rotation without override preserves CompositeMldsa87P384.
+        let stage = restored.prepare_key_rotation(password.into()).unwrap();
+        assert_eq!(stage.algorithm, MobileAlgorithm::CompositeMldsa87P384);
+
+        // PlatformSigner rejects composite until native OS atomic composite signing exists.
+        struct DummyCompositePlatform(Vec<u8>);
+        impl PlatformSigner for DummyCompositePlatform {
+            fn algorithm(&self) -> MobileAlgorithm {
+                MobileAlgorithm::CompositeMldsa87P384
+            }
+            fn public_key(&self) -> Result<Vec<u8>, PlatformSignerError> {
+                Ok(self.0.clone())
+            }
+            fn sign(&self, _message: Vec<u8>) -> Result<Vec<u8>, PlatformSignerError> {
+                Ok(vec![])
+            }
+            fn clear_secrets(&self) {}
+        }
+        assert!(matches!(
+            MobileAgent::from_platform_signer(
+                Box::new(DummyCompositePlatform(agent.public_key().unwrap())),
+                agent.export_agent_json().unwrap(),
+            ),
+            Err(MobileError::Core { ref code, .. }) if code == "UnsupportedAlgorithm"
+        ));
     }
 }

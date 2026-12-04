@@ -1,4 +1,9 @@
 {
+  "agent_composite": {
+    "agent_id": "834ecb18-b795-45ac-b4da-0a5c9567e601",
+    "algorithm": "mldsa87-ecdsa-p384-sha512",
+    "public_key_filename": "834ecb18-b795-45ac-b4da-0a5c9567e601.public.pem"
+  },
   "agent_ed25519": {
     "agent_id": "f162c86a-b331-4a93-b2b9-b7e3501fa0d0",
     "algorithm": "ed25519",
@@ -10,6 +15,7 @@
     "public_key_filename": "0ceaeb4e-b6bb-4958-9fb1-c35bd487ad3b.public.pem"
   },
   "files": {
+    "rust_signed_composite_text": "rust_signed_mldsa87_ecdsa_p384_sha512.md",
     "rust_signed_ed25519_jpeg": "rust_signed_ed25519.jpg",
     "rust_signed_ed25519_png": "rust_signed_ed25519.png",
     "rust_signed_ed25519_text": "rust_signed_ed25519.md",

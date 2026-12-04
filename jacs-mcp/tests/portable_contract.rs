@@ -324,3 +324,58 @@ async fn mcp_rejects_all_rsa_algorithms_for_verify_document() {
         );
     }
 }
+
+#[tokio::test]
+#[cfg(unix)]
+async fn mcp_signs_verifies_and_preserves_rfc10073_composite_algorithm() {
+    let directory = private_dir();
+    let path = directory.path().join("composite-identity.json");
+    let password = "synthetic-composite-password";
+    let material =
+        vault::create_material(SigningAlgorithm::CompositeMldsa87P384, password).unwrap();
+    vault::write_material(&path, &material).unwrap();
+
+    let server =
+        JacsMcpServer::local_sign(path.clone(), Zeroizing::new(password.into()), None).unwrap();
+    let signed = server
+        .execute(
+            "jacs_sign_document",
+            json!({"document":"{\"hybrid\":true}"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(signed["algorithm"], "mldsa87-ecdsa-p384-sha512");
+
+    let verifier = JacsMcpServer::verify_only();
+    let verified = verifier
+        .execute(
+            "jacs_verify_document",
+            json!({
+                "document": signed["document"].to_string(),
+                "public_key": STANDARD.encode(&material.public_key),
+                "algorithm": "mldsa87-ecdsa-p384-sha512"
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(verified["valid"], true);
+
+    // Algorithm confusion (declaring pq2025 for a composite signature) must fail.
+    assert!(
+        verifier
+            .execute(
+                "jacs_verify_document",
+                json!({
+                    "document": signed["document"].to_string(),
+                    "public_key": STANDARD.encode(&material.public_key),
+                    "algorithm": "pq2025"
+                }),
+            )
+            .await
+            .is_err()
+    );
+
+    // MCP key rotation on a composite vault preserves composite (never downgrades to pq2025).
+    let rotated = server.execute("jacs_rotate_keys", json!({})).await.unwrap();
+    assert_eq!(rotated["algorithm"], "mldsa87-ecdsa-p384-sha512");
+}

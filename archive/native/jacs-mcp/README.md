@@ -95,7 +95,7 @@ payload itself, and do not assume every tool has a `valid` field.
 | Tool | Fields in the parsed JACS payload | Meaning |
 |------|----------------------------------|---------|
 | `jacs_sign_document` | `success`, `signed_document`, optional `error` | Signing completed and returned a signed JSON string; this is agent-key provenance, not human approval. |
-| `jacs_verify_document` | `success`, `valid`, optional `error` | Execution and supplied-key document integrity, respectively; neither establishes identity or authority. |
+| `jacs_verify_document` | `success`, `valid`, optional `error` | Execution and supplied-key document integrity (`pq2025`, `ed25519`, and in current source opt-in RFC 10073 `mldsa87-ecdsa-p384-sha512`); neither establishes identity or authority. |
 | Agreement-v2 create/apply/sign/merge/resolve tools | `success`, `agreement`, optional `error` | A document operation completed; its output is not a policy verdict. |
 | `jacs_verify_agreement_v2` | `success`, `valid`, `result`, optional `error` | `success` means inspection executed. `valid` stays **false**. Mathematical coverage is `result.cryptographicResult` (`"valid"` or `"invalid"`) and the per-proof entries in `result.partyProofs`. |
 | `jacs_detect_agreement_v2_branch_conflict` | `success`, `result`, optional `error` | Branch analysis, not consent or authorization. |

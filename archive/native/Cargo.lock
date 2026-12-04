@@ -3291,6 +3291,7 @@ dependencies = [
  "hex",
  "jsonschema",
  "p256",
+ "p384",
  "pbkdf2",
  "phf",
  "rand 0.10.4",

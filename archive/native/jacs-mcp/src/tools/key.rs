@@ -68,9 +68,9 @@ pub struct ReencryptKeyResult {
 /// Parameters for rotating the agent's cryptographic keys.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct RotateKeysParams {
-    /// Signing algorithm for the new keys. Rotation always resolves to pq2025.
+    /// Signing algorithm for the new keys.
     #[schemars(
-        description = "Signing algorithm for the new keys. Omit to preserve the current algorithm; Ed25519 may upgrade to pq2025, but pq2025 cannot downgrade."
+        description = "Signing algorithm for the new keys. Omit to preserve the current algorithm (composite stays composite); Ed25519 may upgrade to pq2025 or mldsa87-ecdsa-p384-sha512, pq2025 may upgrade to mldsa87-ecdsa-p384-sha512, and downgrades are rejected."
     )]
     pub algorithm: Option<String>,
 }
@@ -203,10 +203,11 @@ pub fn tools() -> Vec<Tool> {
         ),
         Tool::new(
             "jacs_rotate_keys",
-            "Rotate the agent's cryptographic keys to pq2025. Generates a new keypair, \
+            "Rotate the agent's cryptographic keys monotonically. Generates a new keypair, \
              signs a transition proof with the old key, and re-signs the agent document \
-             and config with the new key. Omit algorithm or pass pq2025; Ed25519 and \
-             unknown targets are rejected.",
+             and config with the new key. Omit algorithm to preserve current PQ/composite \
+             algorithm or pass pq2025 / mldsa87-ecdsa-p384-sha512; downgrades and unknown \
+             targets are rejected.",
             schema_map::<RotateKeysParams>(),
         ),
         Tool::new(

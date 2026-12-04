@@ -1,7 +1,9 @@
 # Android biometric vault
 
 `JacsBiometricVault` is the ready-to-use Android library boundary for transferable
-PQ2025 (ML-DSA-87) identities. It owns the unlocked Rust agent, prompts with the
+PQ2025 (ML-DSA-87) identities, with explicit opt-in support for IETF RFC 10073
+hybrid (`MobileAlgorithm.COMPOSITE_MLDSA87_P384` / `mldsa87-ecdsa-p384-sha512`,
+current source). It owns the unlocked Rust agent, prompts with the
 platform `BiometricPrompt`, and stores an atomic encrypted record in the app's
 `noBackupFilesDir`. Neither a raw private key nor the local wrapping password is
 returned to the app. Android API 30 or later and enrolled **strong** biometrics
@@ -29,12 +31,17 @@ val request = vault.create("Create your private identity", object : JacsVaultCal
 ```
 
 - `create(title, callback)` authenticates one exact HMAC `CryptoObject`, creates
-  a PQ key, persists encrypted material, clears the original signer, reads the
+  a `PQ2025` key, persists encrypted material, clears the original signer, reads the
   exact persisted record back and imports it with the original public identity
   pinned. Only that independently reopened session is returned. Existing records
   are never replaced.
+- `create(algorithm: MobileAlgorithm, title, callback)` selects either
+  `MobileAlgorithm.PQ2025` or opt-in `MobileAlgorithm.COMPOSITE_MLDSA87_P384`
+  (classical algorithms fail closed with `UNSUPPORTED_ALGORITHM` before
+  prompting; OS hardware does not perform native atomic composite signing).
 - `unlock(title, callback)` reloads the record, validates its existing root key's
-  full authentication policy, prompts, then imports the encrypted PQ identity.
+  full authentication policy, prompts, then imports the encrypted PQ or
+  composite identity.
 - `signMessageJson(...)` and `buildRequestAuthHeader(...)` use the owned session.
   No method exposes an unlocked `MobileAgent` that can escape lifecycle locking.
 - `createTransfer(callback)` generates the six-word transfer code in Rust,
@@ -55,8 +62,12 @@ val request = vault.create("Create your private identity", object : JacsVaultCal
   session as they do by default. Java callers keep the one-argument methods,
   which relock.
 - `receive(materialJson, transferCode, expectedAgentId, expectedPublicKey, title,
-  callback)` verifies the authenticated registration's identity/key pin, rejects
-  non-PQ material, and stores it behind a fresh biometric-protected local secret.
+  callback)` verifies the authenticated registration's identity/key pin strictly
+  against `PQ2025` and stores it behind a fresh biometric-protected local secret.
+  Use the explicit pinned overloads `receive(..., expectedAlgorithm, ...)` and
+  `receiveRecovery(..., expectedAlgorithm, ...)` (and `verifyRecovery(...,
+  expectedAlgorithm, ...)`) with `MobileAlgorithm.COMPOSITE_MLDSA87_P384` for
+  hybrid transfers/recoveries; classical algorithms are rejected.
 - `lock()` is the logout/relock operation. It retains ciphertext for future
   unlocks. `delete(callback)` explicitly erases the encrypted record, then the
   Keystore key its scheme uses or, if no record is readable, this vault's own
@@ -75,7 +86,8 @@ request has no effect on later sessions.
 `JacsVaultException.Code` distinguishes `CANCELLED`, `BACKGROUNDED`, `CLOSED`,
 `BUSY`, `LOCKED`, `UNAVAILABLE`, `NOT_ENROLLED`, `LOCKOUT`, `PERMANENT_LOCKOUT`,
 `KEY_INVALIDATED`, `KEY_POLICY`, `MISSING_RECORD`, `ALREADY_EXISTS`,
-`INVALID_RECORD`, `INTEGRITY`, `STORAGE`, and `CRYPTO`. Authentication failures
+`INVALID_RECORD`, `INTEGRITY`, `IDENTITY_MISMATCH`, `UNSUPPORTED_ALGORITHM`,
+`STORAGE`, and `CRYPTO`. Authentication failures
 that the platform permits retrying are nonterminal; lockout and cancellation
 finish the request. Enrollment changes or device lock changes may invalidate
 the wrapping key. Recover from a separately authorized encrypted transfer;

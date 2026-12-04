@@ -40,7 +40,11 @@ const result = await jacs.verify(signed.raw);
 console.log(`Valid: ${result.valid}, Signer: ${result.signerId}`);
 ```
 
-Run this example as an ES module (`.mjs`). Simple signing and I/O methods are
+Run this example as an ES module (`.mjs`). New agents default to `pq2025`
+(ML-DSA-87); current source also supports opt-in IETF RFC 10073 hybrid signing
+(`mldsa87-ecdsa-p384-sha512`, unreleased) across `quickstart`, `JacsSimpleAgent`,
+`JacsClient`, `mcp` (`jacs_verify_document` with 2,689-byte raw public keys),
+and `browser/signing.js`. Simple signing and I/O methods are
 async; selected operations also have a `Sync` variant, such as
 `signMessageSync`. `verifyStandalone`, trust helpers and the low-level
 `JacsSimpleAgent` transport helpers shown below are synchronous.

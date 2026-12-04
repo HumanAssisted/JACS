@@ -31,7 +31,9 @@ import/export encrypted material within that vault.
 
 The grant applies to the process. Applications that need human approval for
 each signature must enforce it in their own host flow. New identities use
-`pq2025` (ML-DSA-87), and an error never triggers an algorithm downgrade.
+`pq2025` (ML-DSA-87), opt-in RFC 10073 hybrid identities
+(`mldsa87-ecdsa-p384-sha512`, current source) preserve their composite algorithm
+across rotations, and an error never triggers an algorithm downgrade.
 
 See the [MCP configuration guide](https://github.com/HumanAssisted/JACS/blob/main/docs/mcp-quickstart.md)
 and [portable tool contract](https://github.com/HumanAssisted/JACS/blob/main/jacs-mcp/README.md).

@@ -196,7 +196,11 @@ class TestParitySignVerifyRoundtrip:
 class TestNewAgentAlgorithmPolicy:
     @pytest.mark.parametrize(
         ("requested", "expected", "public_key_size"),
-        [("ed25519", "ring-Ed25519", 32), ("pq2025", "pq2025", 2592)],
+        [
+            ("ed25519", "ring-Ed25519", 32),
+            ("pq2025", "pq2025", 2592),
+            ("mldsa87-ecdsa-p384-sha512", "mldsa87-ecdsa-p384-sha512", 2689),
+        ],
     )
     def test_requested_algorithm_matches_key_and_signature(
         self, requested: str, expected: str, public_key_size: int

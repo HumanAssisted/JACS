@@ -399,6 +399,50 @@ fn public_verification_is_available_without_private_storage() {
 }
 
 #[test]
+fn stored_composite_public_verification_fixture_verifies_and_rejects_tampering() {
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/composite_public_verification.json")).unwrap();
+    assert_eq!(
+        fixture["public_identity"]["algorithm"],
+        "mldsa87-ecdsa-p384-sha512"
+    );
+
+    let temp = private_directory();
+    let public_path = temp.path().join("composite_public.json");
+    fs::write(&public_path, fixture["public_identity"].to_string()).unwrap();
+
+    let verified = success(run(
+        &[
+            "verify",
+            "--public-identity",
+            text(&public_path),
+            "--input",
+            "-",
+        ],
+        None,
+        None,
+        Some(&fixture["signed_document"].to_string()),
+    ));
+    assert_eq!(verified["valid"], true);
+
+    let mut tampered = fixture["signed_document"].clone();
+    tampered["content"]["purpose"] = json!("tampered-cli-fixture");
+    let rejected = run(
+        &[
+            "verify",
+            "--public-identity",
+            text(&public_path),
+            "--input",
+            "-",
+        ],
+        None,
+        None,
+        Some(&tampered.to_string()),
+    );
+    assert!(!rejected.status.success());
+}
+
+#[test]
 fn cli_rejects_all_rsa_algorithms_for_create_and_verify() {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     let temp = private_directory();
@@ -444,5 +488,77 @@ fn cli_rejects_all_rsa_algorithms_for_create_and_verify() {
             !verify_out.status.success(),
             "jacs verify with RSA public identity '{alg}' must fail"
         );
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn cli_supports_rfc10073_composite_create_sign_verify_and_refuses_downgrade() {
+    let temp = private_directory();
+    let source = temp.path().join("composite-agent.json");
+    let rotated_path = temp.path().join("composite-rotated.json");
+    let denied_pq = temp.path().join("composite-downgrade-pq.json");
+    let denied_ed = temp.path().join("composite-downgrade-ed.json");
+
+    let created = create(&source, Some("mldsa87-ecdsa-p384-sha512"));
+    assert_eq!(created["algorithm"], "mldsa87-ecdsa-p384-sha512");
+
+    let signed = success(run(
+        &["sign", "--agent", text(&source), "--input", "-"],
+        Some(OLD),
+        None,
+        Some(r#"{"msg":"cli-rfc10073-composite"}"#),
+    ));
+    assert_eq!(
+        signed["jacsSignature"]["signingAlgorithm"],
+        "mldsa87-ecdsa-p384-sha512"
+    );
+
+    let verified = success(run(
+        &["verify", "--agent", text(&source), "--input", "-"],
+        None,
+        None,
+        Some(&signed.to_string()),
+    ));
+    assert_eq!(verified["valid"], true);
+
+    // Rotation without --algorithm preserves composite (never downgrades to pq2025).
+    success(run(
+        &[
+            "rotate",
+            "--agent",
+            text(&source),
+            "--output",
+            text(&rotated_path),
+        ],
+        Some(OLD),
+        Some(NEW),
+        None,
+    ));
+    let rotated = material(&rotated_path);
+    assert_eq!(rotated.algorithm, SigningAlgorithm::CompositeMldsa87P384);
+
+    // Hot-key downgrade to pq2025 or ed25519 must be rejected.
+    for (alg, out_path) in [("pq2025", &denied_pq), ("ed25519", &denied_ed)] {
+        let output = run(
+            &[
+                "rotate",
+                "--agent",
+                text(&rotated_path),
+                "--output",
+                text(out_path),
+                "--algorithm",
+                alg,
+            ],
+            Some(NEW),
+            Some(OLD),
+            None,
+        );
+        assert!(
+            !output.status.success(),
+            "downgrade from composite to {alg} must fail"
+        );
+        assert!(!out_path.exists());
+        assert_no_secret(&output);
     }
 }

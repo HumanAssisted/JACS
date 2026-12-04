@@ -40,7 +40,10 @@ result = jacs.verify(signed.raw)
 print(f"Valid: {result.valid}, Signer: {result.signer_id}")
 ```
 
-`quickstart()` creates a persistent agent with encrypted keys on disk. If
+`quickstart()` creates a persistent agent with encrypted keys on disk
+(defaulting to `pq2025` / ML-DSA-87; current source also supports opt-in IETF
+RFC 10073 hybrid `mldsa87-ecdsa-p384-sha512` across `quickstart`, `SimpleAgent`,
+`JacsClient`, and `verify_standalone`, unreleased). If
 `jacs.config.json` exists, it loads it. Preserve the password through your host
 secret source or keychain for later processes; an automatically generated
 password is otherwise retained only in-process. See the

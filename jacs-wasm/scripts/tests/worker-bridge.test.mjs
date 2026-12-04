@@ -260,4 +260,25 @@ await (async function top_level_results_belong_to_their_worker() {
   console.log("worker-bridge.test: top_level_results_belong_to_their_worker OK");
 })();
 
+await (async function composite_rfc10073_algorithm_forwards_through_worker_bridge() {
+  const promise = bridge.createEphemeralInWorker("mldsa87-ecdsa-p384-sha512");
+  await Promise.resolve();
+  const request = lastWorker.posted.at(-1);
+  assert.equal(request.op, "createEphemeral");
+  assert.equal(request.args.algorithm, "mldsa87-ecdsa-p384-sha512");
+  lastWorker.emitMessage({
+    id: request.id,
+    ok: true,
+    result: {
+      handleId: 12,
+      publicKeyBase64: "AAA=",
+      algorithm: "mldsa87-ecdsa-p384-sha512",
+    },
+  });
+  const handle = await promise;
+  assert.equal(handle.algorithm, "mldsa87-ecdsa-p384-sha512");
+  bridge.terminateWorker();
+  console.log("worker-bridge.test: composite_rfc10073_algorithm_forwards_through_worker_bridge OK");
+})();
+
 console.log("worker-bridge.test: PASS");

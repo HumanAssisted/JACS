@@ -40,7 +40,8 @@
               "type": "string",
               "enum": [
                 "ring-Ed25519",
-                "pq2025"
+                "pq2025",
+                "mldsa87-ecdsa-p384-sha512"
               ]
             },
             "kid": {

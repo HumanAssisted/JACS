@@ -463,33 +463,53 @@ pub fn trust_agent_with_key(
     let public_key_bytes: Vec<u8> = match public_key_pem {
         Some(pem) => {
             let text_bytes = pem.as_bytes().to_vec();
-            if hash_public_key(&text_bytes) == public_key_hash {
+            if let Ok(raw_composite) = crate::crypt::decode_composite_public_key_bytes(&text_bytes)
+            {
+                raw_composite
+            } else if hash_public_key(&text_bytes) == public_key_hash {
                 text_bytes
             } else if pem.trim().starts_with("-----BEGIN") {
-                // PEM-armored binary key — decode base64 to get raw bytes.
-                let body: String = pem
-                    .trim()
-                    .lines()
-                    .filter(|l| !l.starts_with("-----"))
-                    .collect::<Vec<_>>()
-                    .join("");
-                use base64::Engine;
-                base64::engine::general_purpose::STANDARD
-                    .decode(&body)
-                    .unwrap_or(text_bytes)
+                // PEM-armored binary key — enforce strict PUBLIC KEY PEM parsing
+                // (never silently fall back to raw PEM ASCII on corrupt base64 or
+                // non-public PEM tags such as PRIVATE KEY / CERTIFICATE).
+                let block = pem::parse(pem.trim()).map_err(|e| {
+                    JacsError::TrustError(format!(
+                        "Malformed public key PEM for agent '{agent_id}': {e}"
+                    ))
+                })?;
+                if block.tag() != "PUBLIC KEY" {
+                    return Err(JacsError::TrustError(format!(
+                        "Unsupported PEM block tag '{}' for agent '{agent_id}' (expected PUBLIC KEY)",
+                        block.tag()
+                    )));
+                }
+                let decoded = block.into_contents();
+                if decoded.len() == jacs_core::composite::COMPOSITE_MLDSA87_P384_SPKI_DER_SIZE {
+                    jacs_core::composite::CompositeMldsa87P384Signer::decode_spki_der(&decoded)
+                        .map_err(JacsError::from)?
+                } else {
+                    decoded
+                }
             } else {
                 text_bytes
             }
         }
         None => {
             // Try to load from trust store key cache
-            load_public_key_from_cache(&public_key_hash)?
+            let cached = load_public_key_from_cache(&public_key_hash)?;
+            if let Ok(raw_composite) = crate::crypt::decode_composite_public_key_bytes(&cached) {
+                raw_composite
+            } else {
+                cached
+            }
         }
     };
 
-    // Verify the public key hash matches
+    // Verify the public key hash matches (supporting both native legacy
+    // normalization hash and portable canonical raw SHA-256 hash).
     let computed_hash = hash_public_key(&public_key_bytes);
-    if computed_hash != public_key_hash {
+    let raw_hash = jacs_core::verify::sha256_hex(&public_key_bytes);
+    if computed_hash != public_key_hash && raw_hash != public_key_hash {
         return Err(JacsError::SignatureVerificationFailed {
             reason: format!(
                 "Public key hash mismatch for agent '{}': the provided public key (hash: '{}') \
@@ -788,14 +808,21 @@ pub fn get_trusted_public_key_hash(agent_id: &str) -> Result<String, JacsError> 
 pub fn get_trusted_public_key(agent_id: &str) -> Result<Vec<u8>, JacsError> {
     let expected_hash = get_trusted_public_key_hash(agent_id)?;
     let public_key = load_public_key_from_cache(&expected_hash)?;
-    let actual_hash = hash_public_key(&public_key);
-    if actual_hash != expected_hash {
+    let canonical = crate::crypt::decode_composite_public_key_bytes(&public_key)
+        .unwrap_or_else(|_| public_key.clone());
+    let actual_hash = hash_public_key(&canonical);
+    let raw_hash = jacs_core::verify::sha256_hex(&canonical);
+    if actual_hash != expected_hash
+        && raw_hash != expected_hash
+        && hash_public_key(&public_key) != expected_hash
+        && jacs_core::verify::sha256_hex(&public_key) != expected_hash
+    {
         return Err(JacsError::TrustError(format!(
             "Trusted key cache integrity failure for agent '{agent_id}': expected hash \
              '{expected_hash}', got '{actual_hash}'"
         )));
     }
-    Ok(public_key)
+    Ok(canonical)
 }
 
 /// Outcome of pinning (trust-on-first-use) an A2A verifying-key hash.
@@ -1410,6 +1437,11 @@ fn verify_agent_self_signature(
                 &signature_b64,
             ),
             CryptoSigningAlgorithm::Pq2025 => crate::crypt::pq2025::verify_string(
+                public_key_bytes.to_vec(),
+                payload,
+                &signature_b64,
+            ),
+            CryptoSigningAlgorithm::CompositeMldsa87P384 => crate::crypt::composite::verify_string(
                 public_key_bytes.to_vec(),
                 payload,
                 &signature_b64,

@@ -107,7 +107,9 @@ export supplies `agentId`, `agentVersion`, `algorithm`, `publicKey` and
 requested document. A custom URI must return the supported native discovery
 JSON or key-service JSON (`public_key`, `algorithm`, `public_key_hash`).
 Keys may be standard Base64 raw bytes or a single `PUBLIC KEY` PEM block;
-Ed25519, ML-DSA-87 and ES256 SPKI wrappers are decoded to their raw public keys.
+Ed25519, ML-DSA-87, ES256, and RFC 10073 composite (`mldsa87-ecdsa-p384-sha512`,
+2,710-byte SPKI DER with OID `1.3.6.1.5.5.7.6.49` → 2,689-byte raw public key)
+SPKI wrappers are decoded to their raw public keys.
 
 Use `jacs-compat agent dns --domain agent.example.com --encoding hex` to generate
 the configured identity's fingerprint record. The command prints publication

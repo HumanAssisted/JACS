@@ -57,7 +57,8 @@
                 "ring-Ed25519",
                 "ed25519",
                 "pq2025",
-                "es256"
+                "es256",
+                "mldsa87-ecdsa-p384-sha512"
               ]
             },
             "oldPublicKeyHash": {

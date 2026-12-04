@@ -422,6 +422,11 @@ fn native_algorithm(agent: &Agent) -> Result<SigningAlgorithm, JacsError> {
     match agent.get_key_algorithm().map(String::as_str) {
         Some("ed25519" | "ring-Ed25519") => Ok(SigningAlgorithm::Ed25519),
         Some("pq2025") => Ok(SigningAlgorithm::Pq2025),
+        Some(
+            "mldsa87-ecdsa-p384-sha512"
+            | "id-MLDSA87-ECDSA-P384-SHA512"
+            | "MLDSA87-ECDSA-P384-SHA512",
+        ) => Ok(SigningAlgorithm::CompositeMldsa87P384),
         Some(other) => Err(JacsError::SigningFailed {
             reason: format!("unsupported local signing algorithm '{other}'"),
         }),

@@ -67,7 +67,7 @@ New agents hold two key roles:
 
 | Role | Algorithm | Purpose |
 |------|-----------|---------|
-| `native_root` | `pq2025` (default) or `ring-Ed25519` | Signs native JACS documents. Creation honors explicit Ed25519 selection. Rotation preserves the current algorithm unless Ed25519 explicitly upgrades to `pq2025`; downgrade is rejected. |
+| `native_root` | `pq2025` (default), opt-in `mldsa87-ecdsa-p384-sha512` (current source), or `ring-Ed25519` | Signs native JACS documents. Creation honors explicit algorithm selection. Rotation preserves the current algorithm unless explicitly upgraded (`ed25519` → `pq2025`/`mldsa87-ecdsa-p384-sha512`, `pq2025` → `mldsa87-ecdsa-p384-sha512`); downgrades are rejected. |
 | `ecosystem_signing` | `ES256` (ECDSA P-256) | Compatibility credential for ecosystems that require classical signatures (JWKS/DID/A2A). Never signs native documents. |
 
 Use `ed25519` as the user-facing creation label; configuration and signed

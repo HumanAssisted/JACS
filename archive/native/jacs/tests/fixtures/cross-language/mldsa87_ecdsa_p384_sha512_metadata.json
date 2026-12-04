@@ -1,0 +1,10 @@
+{
+  "agent_id": "57a1b758-d3bf-433e-8029-61f1eddc81a8",
+  "algorithm": "mldsa87-ecdsa-p384-sha512",
+  "document_id": "4b91a343-25e1-4bac-b1cd-7c568ea0b3b2",
+  "generated_by": "rust",
+  "jacs_version": "0.16.1",
+  "public_key_hash": "f6713b68d7d6d2da4919bc08a58207756d5fc69a81064cfb5cf3f7211cbf0c71",
+  "signing_algorithm": "mldsa87-ecdsa-p384-sha512",
+  "timestamp": "2026-12-04T01:43:11.243480+00:00"
+}

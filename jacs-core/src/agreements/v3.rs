@@ -91,6 +91,8 @@ pub enum AgreementAlgorithmV3 {
     Ed25519,
     Pq2025,
     Es256,
+    #[serde(rename = "mldsa87-ecdsa-p384-sha512")]
+    CompositeMldsa87P384,
 }
 
 impl AgreementAlgorithmV3 {
@@ -99,6 +101,7 @@ impl AgreementAlgorithmV3 {
             Self::Ed25519 => "ed25519",
             Self::Pq2025 => "pq2025",
             Self::Es256 => "es256",
+            Self::CompositeMldsa87P384 => crate::composite::COMPOSITE_MLDSA87_P384_ALGORITHM,
         }
     }
 }
@@ -109,6 +112,7 @@ impl From<SigningAlgorithm> for AgreementAlgorithmV3 {
             SigningAlgorithm::Ed25519 => Self::Ed25519,
             SigningAlgorithm::Pq2025 => Self::Pq2025,
             SigningAlgorithm::Es256 => Self::Es256,
+            SigningAlgorithm::CompositeMldsa87P384 => Self::CompositeMldsa87P384,
         }
     }
 }

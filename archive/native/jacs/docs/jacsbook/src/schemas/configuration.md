@@ -52,7 +52,8 @@ Specifies the cryptographic algorithm for signing:
 | Value | Description |
 |-------|-------------|
 | `ring-Ed25519` | Ed25519 signatures (explicit compatibility) |
-| `pq2025` | FIPS-204 ML-DSA-87 post-quantum signatures |
+| `pq2025` | FIPS-204 ML-DSA-87 post-quantum signatures (default) |
+| `mldsa87-ecdsa-p384-sha512` | Opt-in IETF RFC 10073 hybrid ML-DSA-87 + ECDSA P-384 + SHA-512 signatures (current source) |
 
 ```json
 {

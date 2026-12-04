@@ -1,9 +1,13 @@
 # JACS CLI
 
 `jacs` is a thin command line over `jacs-core` and the encrypted-file vault shared
-with `jacs-mcp`. New agents and key rotations default to `pq2025` (ML-DSA-87).
-Explicit `--algorithm ed25519` or `--algorithm es256` supports compatible systems;
-rotation cannot downgrade an existing post-quantum identity.
+with `jacs-mcp`. New agents default to `pq2025` (ML-DSA-87); key rotation
+preserves `mldsa87-ecdsa-p384-sha512` on composite identities and defaults to
+`pq2025` otherwise. Explicit `--algorithm mldsa87-ecdsa-p384-sha512` selects
+opt-in IETF RFC 10073 hybrid signing (ML-DSA-87 + ECDSA P-384 + SHA-512,
+current source), and `--algorithm ed25519` or `--algorithm es256` supports
+compatible systems; rotation cannot downgrade an existing post-quantum or
+composite identity.
 
 ```sh
 cargo install jacs-cli
@@ -21,11 +25,11 @@ password or passphrase; an encrypted envelope does not make a weak password safe
 
 | Command | Purpose |
 | --- | --- |
-| `create --output FILE` | Create and encrypt an agent; stdout contains public identity metadata. |
+| `create --output FILE [--algorithm ALG]` | Create and encrypt an agent (`pq2025` default; opt-in `mldsa87-ecdsa-p384-sha512`, `ed25519`, `es256`); stdout contains public identity metadata. |
 | `sign --agent FILE --input FILE\|- [--output FILE]` | Unlock for one operation, sign JSON, then clear the signer. |
 | `verify --public-identity FILE --input FILE\|-` | Verify against a separately trusted public key and agent ID. |
 | `verify --agent FILE --input FILE\|-` | Verify using the bundle's public identity without unlocking. |
-| `rotate --agent FILE --output NEWFILE [--algorithm ALG]` | Create a new key and identity version with a proof signed by the old key. |
+| `rotate --agent FILE --output NEWFILE [--algorithm ALG]` | Create a new key and identity version with a proof signed by the old key (preserves composite when omitted; refuses downgrades). |
 | `reencrypt --agent FILE --output NEWFILE` | Change the wrapping password; preserve key and identity. |
 | `export --agent FILE --output TRANSFERFILE` | Rewrap for transfer under a different password. |
 | `import --input TRANSFERFILE --output LOCALFILE` | Authenticate and rewrap under the receiving device's password. |

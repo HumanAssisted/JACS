@@ -56,7 +56,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use jacs::crypt::aes_encrypt::{
     decrypt_private_key_secure_with_password, encrypt_private_key_with_password,
 };
-use jacs::crypt::{pq2025, ringwrapper};
+use jacs::crypt::{composite, pq2025, ringwrapper};
 use jacs::protocol::canonicalize_json;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -162,6 +162,90 @@ fn pq2025_fixture_verify_only() {
     let sig_b64 = signed["signature_b64"].as_str().expect("signature_b64");
 
     pq2025::verify_string(public_key, canonical, sig_b64).expect("pq2025 verify_string");
+}
+
+#[test]
+fn composite_fixture_verify_and_runtime_sign_roundtrip() {
+    let public_key = read_fixture("mldsa87-ecdsa-p384-sha512.public.bin");
+    assert_eq!(
+        public_key.len(),
+        jacs_core::composite::COMPOSITE_MLDSA87_P384_PUBLIC_KEY_SIZE
+    );
+    let public_pem = String::from_utf8(read_fixture("mldsa87-ecdsa-p384-sha512.public.pem"))
+        .expect("utf8 SPKI PEM");
+    let parsed_pem = pem::parse(&public_pem).expect("parse RFC 10073 SPKI PEM");
+    assert_eq!(parsed_pem.tag(), "PUBLIC KEY");
+    let parsed_pk =
+        jacs_core::composite::CompositeMldsa87P384Signer::decode_spki_der(parsed_pem.contents())
+            .expect("decode RFC 10073 SPKI DER");
+    assert_eq!(parsed_pk.as_slice(), public_key.as_slice());
+
+    let signed: Value = read_fixture_json("mldsa87-ecdsa-p384-sha512.signed.json");
+    let canonical = signed["canonical"].as_str().expect("canonical string");
+    let sig_b64 = signed["signature_b64"].as_str().expect("signature_b64");
+    composite::verify_string(public_key.clone(), canonical, sig_b64)
+        .expect("composite detached signature oracle verifies");
+
+    let doc_raw = String::from_utf8(read_fixture("mldsa87-ecdsa-p384-sha512.document.json"))
+        .expect("utf8 signed document");
+    let verifier = jacs::verification::NonSigningVerifier::new().expect("verifier");
+    let report = verifier
+        .verify_with_key(&doc_raw, &public_key, "mldsa87-ecdsa-p384-sha512", None)
+        .expect("native verifier verifies stored composite document");
+    assert!(
+        report.integrity_valid,
+        "stored composite document must verify: {:?}",
+        report.errors
+    );
+
+    let (fresh_sk, fresh_pk) = composite::generate_keys_zeroizing().expect("fresh composite key");
+    let fresh_sig =
+        B64.encode(composite::sign_bytes(&fresh_sk, canonical.as_bytes()).expect("sign"));
+    composite::verify_string(fresh_pk, canonical, &fresh_sig).expect("fresh verify");
+}
+
+#[test]
+fn composite_argon2id_v2_envelope_fixture_decrypts_and_matches_public_key() {
+    use jacs_core::composite::CompositeMldsa87P384Signer;
+    use jacs_core::sign::DetachedSigner;
+
+    let envelope = read_fixture("mldsa87-ecdsa-p384-sha512.argon2id.encrypted.json");
+    let decrypted = decrypt_private_key_secure_with_password(&envelope, FIXTURE_PASSWORD)
+        .expect("decrypt composite v2 envelope");
+    let signer = CompositeMldsa87P384Signer::from_private_bytes(decrypted.as_slice())
+        .expect("parse decrypted 96-byte composite private key");
+    assert_eq!(
+        signer.public_key(),
+        read_fixture("mldsa87-ecdsa-p384-sha512.public.bin").as_slice()
+    );
+}
+
+#[test]
+fn composite_stored_keys_fixture_decrypts_and_matches_public_key() {
+    use jacs_core::composite::CompositeMldsa87P384Signer;
+    use jacs_core::sign::DetachedSigner;
+
+    let keys_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("keys");
+    let enc = std::fs::read(keys_dir.join("jacs.private.composite.pem.enc"))
+        .expect("read encrypted composite key fixture");
+    let raw_pk = std::fs::read(keys_dir.join("jacs.public.composite.pub"))
+        .expect("read raw composite public key fixture");
+    let pem_pk = std::fs::read_to_string(keys_dir.join("test-composite-public.pem"))
+        .expect("read SPKI PEM composite public key fixture");
+
+    let decrypted = decrypt_private_key_secure_with_password(&enc, "testpassword")
+        .expect("decrypt stored keys/jacs.private.composite.pem.enc");
+    let signer = CompositeMldsa87P384Signer::from_private_bytes(decrypted.as_slice())
+        .expect("parse stored composite private key");
+    assert_eq!(signer.public_key(), raw_pk.as_slice());
+    let parsed_pem = pem::parse(&pem_pk).expect("parse pem");
+    assert_eq!(parsed_pem.tag(), "PUBLIC KEY");
+    let decoded_pem = CompositeMldsa87P384Signer::decode_spki_der(parsed_pem.contents())
+        .expect("decode spki der");
+    assert_eq!(decoded_pem.as_slice(), raw_pk.as_slice());
 }
 
 #[test]
@@ -542,6 +626,129 @@ mod regen {
         write_json(
             super::fixture_path("agreement.signers.json"),
             &Value::Array(signers),
+        );
+    }
+
+    /// Additively generate the RFC 10073 composite (`mldsa87-ecdsa-p384-sha512`)
+    /// compatibility fixtures, stored encrypted test keys, and CLI public
+    /// verification fixture without disturbing historical Ed25519/pq2025 files.
+    #[test]
+    #[ignore]
+    fn generate_composite_compat_and_key_fixtures() {
+        use jacs_core::composite::CompositeMldsa87P384Signer;
+        use jacs_core::sign::{DetachedSigner, SigningAlgorithm};
+
+        assert_eq!(
+            std::env::var("UPDATE_WASM_COMPAT_FIXTURES").ok().as_deref(),
+            Some("1"),
+            "Refusing to regenerate composite fixtures without UPDATE_WASM_COMPAT_FIXTURES=1."
+        );
+
+        let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("..");
+        let portable_wasm_compat = repo_root
+            .join("tests")
+            .join("fixtures")
+            .join("native_compat")
+            .join("wasm_compat");
+        let native_wasm_compat = super::fixtures_dir().clone();
+        let native_keys = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("keys");
+        let cli_fixtures = repo_root.join("jacs-cli").join("tests").join("fixtures");
+
+        // 1. Disposable composite identity for wasm_compat + portable tests.
+        let agent = jacs_core::CoreAgent::ephemeral(SigningAlgorithm::CompositeMldsa87P384)
+            .expect("ephemeral composite CoreAgent");
+        let raw_pk = agent.public_key().to_vec();
+        let spki_pem = agent.public_key_pem().expect("composite SPKI PEM");
+        let exported = agent
+            .export_encrypted_material(super::FIXTURE_PASSWORD)
+            .expect("export encrypted composite agent");
+        let private_envelope_bytes = exported.encrypted_private_key;
+
+        let payload =
+            json!({"fixture": "wasm_compat::mldsa87-ecdsa-p384-sha512", "ts": "2026-12-03"});
+        let canonical = canonicalize_json(&payload);
+        let raw_sig = agent
+            .sign_raw_bytes(canonical.as_bytes())
+            .expect("sign canonical");
+        let signed_detached = json!({
+            "payload": payload,
+            "canonical": canonical,
+            "signature_b64": B64.encode(&raw_sig),
+        });
+
+        let signed_doc = agent
+            .sign_document(&json!({
+                "purpose": "jacs.rfc10073-composite.cross-language-fixture.v1",
+                "algorithm": "mldsa87-ecdsa-p384-sha512",
+                "test_only": true,
+            }))
+            .expect("sign composite JACS document");
+
+        for dir in [&native_wasm_compat, &portable_wasm_compat] {
+            std::fs::create_dir_all(dir).expect("mkdir wasm_compat");
+            std::fs::write(dir.join("mldsa87-ecdsa-p384-sha512.public.bin"), &raw_pk)
+                .expect("write composite public.bin");
+            std::fs::write(
+                dir.join("mldsa87-ecdsa-p384-sha512.public.pem"),
+                spki_pem.as_bytes(),
+            )
+            .expect("write composite public.pem");
+            write_json(
+                dir.join("mldsa87-ecdsa-p384-sha512.signed.json"),
+                &signed_detached,
+            );
+            write_json(
+                dir.join("mldsa87-ecdsa-p384-sha512.document.json"),
+                &signed_doc,
+            );
+            std::fs::write(
+                dir.join("mldsa87-ecdsa-p384-sha512.argon2id.encrypted.json"),
+                &private_envelope_bytes,
+            )
+            .expect("write composite argon2id envelope");
+        }
+
+        // 2. Stored encrypted test key fixture under archive/native/jacs/tests/fixtures/keys/.
+        let (keys_sk, keys_pk) =
+            composite::generate_keys_zeroizing().expect("generate composite fixture key");
+        let keys_signer =
+            CompositeMldsa87P384Signer::from_private_bytes(&keys_sk).expect("parse composite sk");
+        assert_eq!(keys_signer.public_key(), keys_pk.as_slice());
+        let keys_pem = jacs::crypt::normalize_public_key_pem(&keys_pk);
+        let keys_enc = encrypt_private_key_with_password(&keys_sk, "testpassword")
+            .expect("encrypt composite key with testpassword");
+        std::fs::write(
+            native_keys.join("jacs.private.composite.pem.enc"),
+            &keys_enc,
+        )
+        .expect("write jacs.private.composite.pem.enc");
+        std::fs::write(native_keys.join("jacs.public.composite.pub"), &keys_pk)
+            .expect("write jacs.public.composite.pub");
+        std::fs::write(
+            native_keys.join("test-composite-public.pem"),
+            keys_pem.as_bytes(),
+        )
+        .expect("write test-composite-public.pem");
+
+        // 3. CLI public verification fixture matching pq_public_verification.json.
+        let cli_fixture = json!({
+            "public_identity": {
+                "agent_id": exported.agent["jacsId"].as_str().expect("jacsId"),
+                "agent_version": exported.agent["jacsVersion"].as_str().expect("jacsVersion"),
+                "algorithm": "mldsa87-ecdsa-p384-sha512",
+                "public_key": B64.encode(&raw_pk),
+            },
+            "signed_document": signed_doc,
+        });
+        write_json(
+            cli_fixtures.join("composite_public_verification.json"),
+            &cli_fixture,
         );
     }
 }

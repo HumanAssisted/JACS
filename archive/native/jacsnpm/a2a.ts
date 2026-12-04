@@ -38,6 +38,7 @@ export const JACS_EXTENSION_URI = 'urn:jacs:provenance-v1';
 export const JACS_ALGORITHMS: readonly string[] = [
   'ring-Ed25519',
   'pq2025',
+  'mldsa87-ecdsa-p384-sha512',
 ] as const;
 
 export const TRUST_POLICIES = {
@@ -682,7 +683,7 @@ export class JACSA2AIntegration {
         },
         postQuantumCrypto: {
           description: 'Support for quantum-resistant signatures',
-          algorithms: ['pq2025'],
+          algorithms: ['pq2025', 'mldsa87-ecdsa-p384-sha512'],
         },
       },
       endpoints: {

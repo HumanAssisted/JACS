@@ -210,9 +210,11 @@ while repeated array elements remain valid.</li>
 }
 </code></pre>
 <p>Native signing defaults to post-quantum <code>pq2025</code> (ML-DSA-87 / FIPS-204).
-Explicit <code>ed25519</code> creation is supported and emits the canonical
-<code>ring-Ed25519</code> label. Routine rotation preserves the current algorithm;
-Ed25519 can explicitly upgrade to <code>pq2025</code>, while PQ-to-Ed25519 downgrade is rejected.</p>
+Opt-in IETF RFC 10073 hybrid signing (<code>mldsa87-ecdsa-p384-sha512</code>, current
+source) and explicit <code>ed25519</code> creation (canonical <code>ring-Ed25519</code> label) are
+also supported. Routine rotation preserves the current algorithm; Ed25519 may
+upgrade to <code>pq2025</code> or <code>mldsa87-ecdsa-p384-sha512</code>, and <code>pq2025</code> may upgrade to
+<code>mldsa87-ecdsa-p384-sha512</code>, while downgrades from PQ or composite are rejected.</p>
 <h3 id="2-document-integrity"><a class="header" href="#2-document-integrity">2. Document Integrity</a></h3>
 <p>Signatures and hashes protect the signed bytes under the selected public key.
 Version IDs do not establish a complete history, and signer-supplied timestamps
@@ -517,8 +519,10 @@ chmod 600 ./jacs_keys/private.pem
 <li>Update configuration to use new keys</li>
 </ol>
 <p>Native rotation preserves the current algorithm unless explicitly overridden.
-Use <code>jacs-compat agent rotate-keys --algorithm pq2025</code> to upgrade Ed25519;
-a PQ identity cannot downgrade to Ed25519. Rotation also supersedes the
+Use <code>jacs-compat agent rotate-keys --algorithm pq2025</code> (or
+<code>mldsa87-ecdsa-p384-sha512</code> in current source) to upgrade; a <code>pq2025</code> identity
+cannot downgrade to Ed25519 and a composite identity cannot downgrade to
+non-composite. Rotation also supersedes the
 ES256 compatibility key binding: re-issue it under the new native root
 (<code>jacs-compat agent issue-compat-binding</code>) before the next ecosystem export.</p>
 <h2 id="tls-certificate-validation"><a class="header" href="#tls-certificate-validation">TLS Certificate Validation</a></h2>
@@ -673,15 +677,17 @@ host's responsibility.</p>
 <h2 id="algorithm-security"><a class="header" href="#algorithm-security">Algorithm Security</a></h2>
 <h3 id="supported-algorithms"><a class="header" href="#supported-algorithms">Supported Algorithms</a></h3>
 <div class="table-wrapper"><table><thead><tr><th>Algorithm</th><th>Type</th><th>Role</th></tr></thead><tbody>
-<tr><td><code>pq2025</code></td><td>Post-Quantum (FIPS-204 ML-DSA-87)</td><td>Default native root; cannot rotate down to Ed25519</td></tr>
+<tr><td><code>pq2025</code></td><td>Post-Quantum (FIPS-204 ML-DSA-87)</td><td>Default native root; may upgrade to composite, cannot rotate down to Ed25519</td></tr>
+<tr><td><code>mldsa87-ecdsa-p384-sha512</code></td><td>Hybrid PQ+Classical (RFC 10073 ML-DSA-87 + ECDSA P-384 + SHA-512)</td><td>Opt-in native root (current source); strict boolean AND verification; cannot rotate down to non-composite</td></tr>
 <tr><td><code>ring-Ed25519</code></td><td>Elliptic Curve</td><td>Supported native creation, signing, and verification; user-facing input alias: <code>ed25519</code></td></tr>
 <tr><td>ES256</td><td>Elliptic Curve (P-256)</td><td>Compatibility key for targeted ecosystem exports only — never a valid native <code>jacsSignature</code> algorithm</td></tr>
 </tbody></table>
 </div>
 <h3 id="algorithm-selection"><a class="header" href="#algorithm-selection">Algorithm Selection</a></h3>
-<p>Native JACS signing defaults to <code>pq2025</code>; explicit Ed25519 creation is
-supported without substitution. Routine rotation preserves the algorithm;
-an Ed25519-to-PQ upgrade is explicit.</p>
+<p>Native JACS signing defaults to <code>pq2025</code>; opt-in <code>mldsa87-ecdsa-p384-sha512</code>
+and explicit Ed25519 creation are supported without substitution. Routine
+rotation preserves the algorithm; upgrades are explicit and downgrades are
+rejected.</p>
 <p>An ES256 content signature does <strong>not</strong> create native JACS trust:
 classical verification proves possession of the compatibility key only.
 The native-root-signed compatibility key binding is what ties that key to

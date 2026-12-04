@@ -1003,7 +1003,14 @@ fn resolved_from_pem_or_raw(pem_bytes: &[u8]) -> Option<crate::inline::ResolvedK
     // Try to extract the inner key bytes from the PEM block. For Ed25519 and
     // pq2025, the PEM body IS the raw bytes after base64 decode.
     let inner = match pem::parse(pem_bytes) {
-        Ok(block) => block.into_contents(),
+        Ok(block) => {
+            let contents = block.into_contents();
+            if contents.len() == jacs_core::composite::COMPOSITE_MLDSA87_P384_SPKI_DER_SIZE {
+                jacs_core::composite::CompositeMldsa87P384Signer::decode_spki_der(&contents).ok()?
+            } else {
+                contents
+            }
+        }
         Err(_) => pem_bytes.to_vec(),
     };
     let algorithm = crate::crypt::detect_algorithm_from_public_key(&inner)
@@ -1023,6 +1030,9 @@ fn inline_algorithm_tag<T: std::fmt::Display>(algo: T) -> String {
     match s.as_str() {
         "ring-Ed25519" | "ed25519" | "Ed25519" => "ed25519".to_string(),
         "pq2025" | "ML-DSA-87" | "ml-dsa-87" => "pq2025".to_string(),
+        "mldsa87-ecdsa-p384-sha512"
+        | "id-MLDSA87-ECDSA-P384-SHA512"
+        | "MLDSA87-ECDSA-P384-SHA512" => "mldsa87-ecdsa-p384-sha512".to_string(),
         _ => s.to_lowercase(),
     }
 }

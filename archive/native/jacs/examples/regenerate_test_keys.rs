@@ -14,6 +14,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for (name, password) in [
         ("agent-ed25519.private.pem.enc", "secretpassord"),
         ("jacs.private.pq.pem.enc", "testpassword"),
+        ("jacs.private.composite.pem.enc", "testpassword"),
         ("test-ring-Ed25519-private.pem.enc", "testpassword"),
     ] {
         let path = fixtures.join(name);

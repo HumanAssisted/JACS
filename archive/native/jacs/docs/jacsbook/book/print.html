@@ -535,8 +535,9 @@ See the <a href="getting-started/multi-agent-agreement.html">agreement guide</a>
 <p>JACS signs canonical JSON bytes. Verification checks the content hash, signature fields, signer identity, algorithm, and public key.</p>
 <p>Supported algorithms:</p>
 <div class="table-wrapper"><table><thead><tr><th>Algorithm</th><th>Description</th></tr></thead><tbody>
+<tr><td><code>pq2025</code></td><td>Post-quantum ML-DSA-87 signatures (default)</td></tr>
+<tr><td><code>mldsa87-ecdsa-p384-sha512</code></td><td>Opt-in RFC 10073 hybrid ML-DSA-87 + ECDSA P-384 + SHA-512 signatures (current source)</td></tr>
 <tr><td><code>ring-Ed25519</code></td><td>Fast elliptic curve signatures</td></tr>
-<tr><td><code>pq2025</code></td><td>Post-quantum ML-DSA-87 signatures</td></tr>
 </tbody></table>
 </div><div style="break-before: page; page-break-before: always;"></div><h1 id="quick-start-guide"><a class="header" href="#quick-start-guide">Quick Start Guide</a></h1>
 <p>Get a persistent agent identity, sign data, and verify it.</p>
@@ -625,9 +626,11 @@ use the OS keychain; see <a href="getting-started/../reference/cli-commands.html
 <p>Python and Node quickstart can generate a password in-process. Retain it through
 your host secret source for later processes; see the language quickstart guide.</p>
 <h2 id="algorithm"><a class="header" href="#algorithm">Algorithm</a></h2>
-<p>The default signing algorithm is <code>pq2025</code> (ML-DSA-87 / FIPS-204). Use the
-user-facing <code>ed25519</code> choice if you need a smaller classical signature. JACS
-stores and emits the canonical Ed25519 wire label as <code>ring-Ed25519</code>:</p>
+<p>The default signing algorithm is <code>pq2025</code> (ML-DSA-87 / FIPS-204). Current
+source also supports opt-in IETF RFC 10073 hybrid signing
+(<code>--algorithm mldsa87-ecdsa-p384-sha512</code>). Use the user-facing <code>ed25519</code> choice
+if you need a smaller classical signature. JACS stores and emits the canonical
+Ed25519 wire label as <code>ring-Ed25519</code>:</p>
 <pre><code class="language-bash">jacs-compat quickstart --name my-agent --domain my-agent.example.com --algorithm ed25519
 </code></pre>
 <h2 id="next-steps-1"><a class="header" href="#next-steps-1">Next steps</a></h2>
@@ -1089,8 +1092,9 @@ artifact is ABI-compatible. Browser-only runtimes require the published <code>@h
 supply key passwords through the deployment platform's secret mechanism. Do
 not bake passwords or private keys into an image.</p>
 <h2 id="browserwasm-capability-limits"><a class="header" href="#browserwasm-capability-limits">Browser/WASM capability limits</a></h2>
-<p>The WASM surface defaults to <code>pq2025</code> identities, with explicit Ed25519 and
-ES256 compatibility, and can
+<p>The WASM surface defaults to <code>pq2025</code> identities, with opt-in RFC 10073 hybrid
+<code>mldsa87-ecdsa-p384-sha512</code> (current source) and explicit Ed25519 and ES256
+compatibility, and can
 sign and verify JSON, and use encrypted browser persistence. It does not expose
 native filesystem storage, DNS resolution, MCP, or the native CLI. Browser
 WebAssembly memory is JavaScript-visible; source compatibility is not a claim
@@ -1146,9 +1150,9 @@ and libc; see <a href="getting-started/deployment.html">deployment compatibility
 <p>Wrong or missing password. Check <code>JACS_PRIVATE_KEY_PASSWORD</code>. For <code>jacs-compat</code>, you may also set <code>JACS_PASSWORD_FILE</code> to a file that contains only the password, or use <code>jacs-compat keychain set</code> to store the password in the OS keychain. Set exactly one explicit source; if both env var and password file are set, CLI fails by design. The OS keychain is only consulted when neither env var nor password file is present.</p>
 <h3 id="algorithm-detection-failed"><a class="header" href="#algorithm-detection-failed">Algorithm detection failed</a></h3>
 <p>Set <code>jacs_agent_key_algorithm</code> in the config, or pass the algorithm explicitly
-to <code>quickstart(...)</code> / <code>create(...)</code>. User-facing values are <code>pq2025</code> and
-<code>ed25519</code>; the legacy input alias and canonical Ed25519 wire label are
-<code>ring-Ed25519</code>.</p>
+to <code>quickstart(...)</code> / <code>create(...)</code>. User-facing values are <code>pq2025</code>, opt-in
+RFC 10073 <code>mldsa87-ecdsa-p384-sha512</code> (current source), and <code>ed25519</code>; the
+legacy input alias and canonical Ed25519 wire label are <code>ring-Ed25519</code>.</p>
 <h2 id="runtime-issues"><a class="header" href="#runtime-issues">Runtime Issues</a></h2>
 <h3 id="agent-creation-fails"><a class="header" href="#agent-creation-fails">Agent creation fails</a></h3>
 <p>Ensure the data and key directories exist and are writable. By default these are <code>./jacs_data</code> and <code>./jacs_keys</code>.</p>
@@ -1548,7 +1552,7 @@ jacs-compat agent create --create-keys true
 <h2 id="cryptographic-keys"><a class="header" href="#cryptographic-keys">Cryptographic Keys</a></h2>
 <p>New agents hold two key roles:</p>
 <div class="table-wrapper"><table><thead><tr><th>Role</th><th>Algorithm</th><th>Purpose</th></tr></thead><tbody>
-<tr><td><code>native_root</code></td><td><code>pq2025</code> (default) or <code>ring-Ed25519</code></td><td>Signs native JACS documents. Creation honors explicit Ed25519 selection. Rotation preserves the current algorithm unless Ed25519 explicitly upgrades to <code>pq2025</code>; downgrade is rejected.</td></tr>
+<tr><td><code>native_root</code></td><td><code>pq2025</code> (default), opt-in <code>mldsa87-ecdsa-p384-sha512</code> (current source), or <code>ring-Ed25519</code></td><td>Signs native JACS documents. Creation honors explicit algorithm selection. Rotation preserves the current algorithm unless explicitly upgraded (<code>ed25519</code> → <code>pq2025</code>/<code>mldsa87-ecdsa-p384-sha512</code>, <code>pq2025</code> → <code>mldsa87-ecdsa-p384-sha512</code>); downgrades are rejected.</td></tr>
 <tr><td><code>ecosystem_signing</code></td><td><code>ES256</code> (ECDSA P-256)</td><td>Compatibility credential for ecosystems that require classical signatures (JWKS/DID/A2A). Never signs native documents.</td></tr>
 </tbody></table>
 </div>
@@ -4986,10 +4990,10 @@ the module, so applications can call <code>createEphemeral</code>,
 directly.</p>
 <h2 id="public-api"><a class="header" href="#public-api">Public API</a></h2>
 <p>Constructors:</p>
-<pre><code class="language-ts">createEphemeral(algorithm?: "ed25519" | "pq2025" | "es256"): Promise&lt;CoreAgentHandle&gt;
+<pre><code class="language-ts">createEphemeral(algorithm?: "ed25519" | "pq2025" | "es256" | "mldsa87-ecdsa-p384-sha512"): Promise&lt;CoreAgentHandle&gt;
 importEncryptedAgent(materialJson: string, password: string): Promise&lt;CoreAgentHandle&gt;
 importEncryptedAgentFiles(files: EncryptedAgentFiles, password: string): Promise&lt;CoreAgentHandle&gt;
-createVerifier(publicKeyBase64: string, algorithm: "ed25519" | "pq2025" | "es256"): Promise&lt;CoreAgentHandle&gt;
+createVerifier(publicKeyBase64: string, algorithm: "ed25519" | "pq2025" | "es256" | "mldsa87-ecdsa-p384-sha512"): Promise&lt;CoreAgentHandle&gt;
 </code></pre>
 <p><code>importEncryptedAgentFiles</code> is shaped for browser file pickers:</p>
 <pre><code class="language-ts">type EncryptedAgentFiles = {
@@ -5000,7 +5004,8 @@ createVerifier(publicKeyBase64: string, algorithm: "ed25519" | "pq2025" | "es256
 };
 </code></pre>
 <p>The wrapper infers the algorithm from the raw public key length: 32 bytes
-for <code>ed25519</code>, 2592 bytes for <code>pq2025</code>, and 65-byte uncompressed SEC1 for
+for <code>ed25519</code>, 2592 bytes for <code>pq2025</code>, 2689 bytes for opt-in RFC 10073
+<code>mldsa87-ecdsa-p384-sha512</code> (current source), and 65-byte uncompressed SEC1 for
 explicit ES256 compatibility. New identities default to <code>pq2025</code>.</p>
 <p>Core handle methods:</p>
 <pre><code class="language-ts">agent.signMessageJson(dataJson: string): string
@@ -5008,11 +5013,11 @@ agent.verifyJson(signedJson: string): string
 agent.verifyWithKeyJson(
   signedJson: string,
   publicKeyBase64: string,
-  algorithm: "ed25519" | "pq2025" | "es256",
+  algorithm: "ed25519" | "pq2025" | "es256" | "mldsa87-ecdsa-p384-sha512",
 ): string
 agent.exportAgent(): string
 agent.getPublicKeyBase64(): string
-agent.algorithm(): "ed25519" | "pq2025" | "es256"
+agent.algorithm(): "ed25519" | "pq2025" | "es256" | "mldsa87-ecdsa-p384-sha512"
 agent.isUnlocked(): boolean
 agent.clearSecrets(): void
 agent.metrics(): string
@@ -6498,7 +6503,8 @@ do not reconstruct them by editing this template.</p>
 <p>Specifies the cryptographic algorithm for signing:</p>
 <div class="table-wrapper"><table><thead><tr><th>Value</th><th>Description</th></tr></thead><tbody>
 <tr><td><code>ring-Ed25519</code></td><td>Ed25519 signatures (explicit compatibility)</td></tr>
-<tr><td><code>pq2025</code></td><td>FIPS-204 ML-DSA-87 post-quantum signatures</td></tr>
+<tr><td><code>pq2025</code></td><td>FIPS-204 ML-DSA-87 post-quantum signatures (default)</td></tr>
+<tr><td><code>mldsa87-ecdsa-p384-sha512</code></td><td>Opt-in IETF RFC 10073 hybrid ML-DSA-87 + ECDSA P-384 + SHA-512 signatures (current source)</td></tr>
 </tbody></table>
 </div>
 <pre><code class="language-json">{
@@ -6743,9 +6749,11 @@ while repeated array elements remain valid.</li>
 }
 </code></pre>
 <p>Native signing defaults to post-quantum <code>pq2025</code> (ML-DSA-87 / FIPS-204).
-Explicit <code>ed25519</code> creation is supported and emits the canonical
-<code>ring-Ed25519</code> label. Routine rotation preserves the current algorithm;
-Ed25519 can explicitly upgrade to <code>pq2025</code>, while PQ-to-Ed25519 downgrade is rejected.</p>
+Opt-in IETF RFC 10073 hybrid signing (<code>mldsa87-ecdsa-p384-sha512</code>, current
+source) and explicit <code>ed25519</code> creation (canonical <code>ring-Ed25519</code> label) are
+also supported. Routine rotation preserves the current algorithm; Ed25519 may
+upgrade to <code>pq2025</code> or <code>mldsa87-ecdsa-p384-sha512</code>, and <code>pq2025</code> may upgrade to
+<code>mldsa87-ecdsa-p384-sha512</code>, while downgrades from PQ or composite are rejected.</p>
 <h3 id="2-document-integrity"><a class="header" href="#2-document-integrity">2. Document Integrity</a></h3>
 <p>Signatures and hashes protect the signed bytes under the selected public key.
 Version IDs do not establish a complete history, and signer-supplied timestamps
@@ -7050,8 +7058,10 @@ chmod 600 ./jacs_keys/private.pem
 <li>Update configuration to use new keys</li>
 </ol>
 <p>Native rotation preserves the current algorithm unless explicitly overridden.
-Use <code>jacs-compat agent rotate-keys --algorithm pq2025</code> to upgrade Ed25519;
-a PQ identity cannot downgrade to Ed25519. Rotation also supersedes the
+Use <code>jacs-compat agent rotate-keys --algorithm pq2025</code> (or
+<code>mldsa87-ecdsa-p384-sha512</code> in current source) to upgrade; a <code>pq2025</code> identity
+cannot downgrade to Ed25519 and a composite identity cannot downgrade to
+non-composite. Rotation also supersedes the
 ES256 compatibility key binding: re-issue it under the new native root
 (<code>jacs-compat agent issue-compat-binding</code>) before the next ecosystem export.</p>
 <h2 id="tls-certificate-validation"><a class="header" href="#tls-certificate-validation">TLS Certificate Validation</a></h2>
@@ -7206,15 +7216,17 @@ host's responsibility.</p>
 <h2 id="algorithm-security"><a class="header" href="#algorithm-security">Algorithm Security</a></h2>
 <h3 id="supported-algorithms"><a class="header" href="#supported-algorithms">Supported Algorithms</a></h3>
 <div class="table-wrapper"><table><thead><tr><th>Algorithm</th><th>Type</th><th>Role</th></tr></thead><tbody>
-<tr><td><code>pq2025</code></td><td>Post-Quantum (FIPS-204 ML-DSA-87)</td><td>Default native root; cannot rotate down to Ed25519</td></tr>
+<tr><td><code>pq2025</code></td><td>Post-Quantum (FIPS-204 ML-DSA-87)</td><td>Default native root; may upgrade to composite, cannot rotate down to Ed25519</td></tr>
+<tr><td><code>mldsa87-ecdsa-p384-sha512</code></td><td>Hybrid PQ+Classical (RFC 10073 ML-DSA-87 + ECDSA P-384 + SHA-512)</td><td>Opt-in native root (current source); strict boolean AND verification; cannot rotate down to non-composite</td></tr>
 <tr><td><code>ring-Ed25519</code></td><td>Elliptic Curve</td><td>Supported native creation, signing, and verification; user-facing input alias: <code>ed25519</code></td></tr>
 <tr><td>ES256</td><td>Elliptic Curve (P-256)</td><td>Compatibility key for targeted ecosystem exports only — never a valid native <code>jacsSignature</code> algorithm</td></tr>
 </tbody></table>
 </div>
 <h3 id="algorithm-selection"><a class="header" href="#algorithm-selection">Algorithm Selection</a></h3>
-<p>Native JACS signing defaults to <code>pq2025</code>; explicit Ed25519 creation is
-supported without substitution. Routine rotation preserves the algorithm;
-an Ed25519-to-PQ upgrade is explicit.</p>
+<p>Native JACS signing defaults to <code>pq2025</code>; opt-in <code>mldsa87-ecdsa-p384-sha512</code>
+and explicit Ed25519 creation are supported without substitution. Routine
+rotation preserves the algorithm; upgrades are explicit and downgrades are
+rejected.</p>
 <p>An ES256 content signature does <strong>not</strong> create native JACS trust:
 classical verification proves possession of the compatibility key only.
 The native-root-signed compatibility key binding is what ties that key to
@@ -7442,15 +7454,21 @@ jacs-compat agent verify
 <li>Transition to post-quantum cryptography when needed</li>
 <li>Algorithm upgrades without breaking existing signatures</li>
 </ul>
-<h3 id="migrating-ed25519-agents-to-pq2025"><a class="header" href="#migrating-ed25519-agents-to-pq2025">Migrating Ed25519 Agents to pq2025</a></h3>
+<h3 id="migrating-agents-to-pq2025-or-rfc-10073-composite"><a class="header" href="#migrating-agents-to-pq2025-or-rfc-10073-composite">Migrating Agents to <code>pq2025</code> or RFC 10073 Composite</a></h3>
 <p>Native rotation without <code>--algorithm</code> preserves the current algorithm. Upgrade
-an Ed25519 identity explicitly:</p>
+explicitly:</p>
 <pre><code class="language-bash">jacs-compat agent rotate-keys --algorithm pq2025
+# Or upgrade to opt-in RFC 10073 hybrid (current source):
+jacs-compat agent rotate-keys --algorithm mldsa87-ecdsa-p384-sha512
 </code></pre>
 <ul>
 <li>An Ed25519 identity can replace its key with Ed25519 or explicitly upgrade
-to <code>pq2025</code>; the transition proof is signed by its previous key.</li>
-<li>A <code>pq2025</code> identity cannot downgrade to Ed25519.</li>
+to <code>pq2025</code> or <code>mldsa87-ecdsa-p384-sha512</code>; the transition proof is signed by
+its previous key.</li>
+<li>A <code>pq2025</code> identity can rotate in place or upgrade to
+<code>mldsa87-ecdsa-p384-sha512</code>, and cannot downgrade to Ed25519.</li>
+<li>A <code>mldsa87-ecdsa-p384-sha512</code> composite identity preserves composite when
+<code>--algorithm</code> is omitted and cannot downgrade to <code>pq2025</code> or Ed25519.</li>
 <li>Until it rotates, an Ed25519 agent keeps signing normally with Ed25519.</li>
 <li>Documents signed by the old Ed25519 key remain verifiable after migration
 (see Cross-Algorithm Verification in the Algorithm Selection Guide).</li>
@@ -7594,9 +7612,12 @@ and exact candidate new key, preventing proof transplantation.</p>
 <p>If the process crashes mid-rotation, the next agent load detects the journal and automatically repairs the config by re-signing it with the current key. No manual intervention is required for the common case.</p>
 <p>For manual recovery: <code>jacs-compat agent repair</code></p>
 <h3 id="cross-algorithm-rotation"><a class="header" href="#cross-algorithm-rotation">Cross-Algorithm Rotation</a></h3>
-<p>An Ed25519 root can explicitly upgrade to <code>pq2025</code>. Rotation without an
-override preserves the current algorithm; PQ-to-Ed25519 downgrade is rejected:</p>
-<pre><code class="language-bash"># Rotate from Ed25519 to post-quantum
+<p>An Ed25519 root can explicitly upgrade to <code>pq2025</code> or
+<code>mldsa87-ecdsa-p384-sha512</code>, and a <code>pq2025</code> root can explicitly upgrade to
+<code>mldsa87-ecdsa-p384-sha512</code> (current source). Rotation without an override
+preserves the current algorithm; downgrades from <code>pq2025</code> to classical or from
+<code>mldsa87-ecdsa-p384-sha512</code> to non-composite are rejected:</p>
+<pre><code class="language-bash"># Rotate from Ed25519 to post-quantum (or mldsa87-ecdsa-p384-sha512)
 jacs-compat agent rotate-keys --algorithm pq2025
 </code></pre>
 <pre><pre class="playground"><code class="language-rust"><span class="boring">#![allow(unused)]
@@ -7694,7 +7715,9 @@ Re-issue the compatibility key binding (<code>jacs-compat agent issue-compat-bin
 </ul>
 <div style="break-before: page; page-break-before: always;"></div><h1 id="cryptographic-algorithms"><a class="header" href="#cryptographic-algorithms">Cryptographic Algorithms</a></h1>
 <p>JACS supports multiple cryptographic algorithms for digital signatures, providing flexibility for different security requirements and future-proofing against quantum computing threats.</p>
-<p><strong><code>pq2025</code> (ML-DSA-87 / FIPS-204) is the native default.</strong> Explicit
+<p><strong><code>pq2025</code> (ML-DSA-87 / FIPS-204) is the native default.</strong> Opt-in IETF RFC 10073
+hybrid signing (<code>mldsa87-ecdsa-p384-sha512</code>, current source) combines ML-DSA-87
+and ECDSA P-384 with SHA-512 under strict boolean AND verification. Explicit
 <code>ed25519</code> selection creates genuine Ed25519 keys and emits the canonical
 <code>ring-Ed25519</code> wire label; JACS never silently substitutes one supported
 algorithm for another. Native rotation preserves the current algorithm unless explicitly upgraded.
@@ -7705,6 +7728,7 @@ compatibility key for targeted exports; it is never a native
 <h2 id="supported-algorithms-1"><a class="header" href="#supported-algorithms-1">Supported Algorithms</a></h2>
 <div class="table-wrapper"><table><thead><tr><th>Algorithm</th><th>Config Value</th><th>Type</th><th>Key Size</th><th>Signature Size</th><th>Role</th></tr></thead><tbody>
 <tr><td>PQ2025</td><td><code>pq2025</code></td><td>ML-DSA-87</td><td>2,592 bytes</td><td>4,627 bytes</td><td>Native root default; post-quantum</td></tr>
+<tr><td>RFC 10073 Composite</td><td><code>mldsa87-ecdsa-p384-sha512</code></td><td>ML-DSA-87 + ECDSA P-384 + SHA-512</td><td>2,689 bytes raw / 2,710 bytes SPKI DER</td><td>4,635–4,731 bytes</td><td>Opt-in hybrid PQ+classical (current source)</td></tr>
 <tr><td>Ed25519</td><td><code>ring-Ed25519</code> (input: <code>ed25519</code>)</td><td>Elliptic Curve</td><td>32 bytes</td><td>64 bytes</td><td>Supported native creation, signing, and verification</td></tr>
 </tbody></table>
 </div>
@@ -7770,12 +7794,30 @@ assert json.loads(signed["raw"])["jacsSignature"]["signingAlgorithm"] == "ring-E
 <li>Use for compliance or long-lived signatures where post-quantum readiness matters</li>
 <li>May be required for future compliance</li>
 </ul>
+<h2 id="composite-hybrid-mldsa87-ecdsa-p384-sha512--ietf-rfc-10073"><a class="header" href="#composite-hybrid-mldsa87-ecdsa-p384-sha512--ietf-rfc-10073">Composite Hybrid (<code>mldsa87-ecdsa-p384-sha512</code> / IETF RFC 10073)</a></h2>
+<p><em>Current source (unreleased).</em></p>
+<h3 id="overview-5"><a class="header" href="#overview-5">Overview</a></h3>
+<p><code>mldsa87-ecdsa-p384-sha512</code> implements IETF RFC 10073
+<code>id-MLDSA87-ECDSA-P384-SHA512</code> (OID <code>1.3.6.1.5.5.7.6.49</code>), combining FIPS 204
+ML-DSA-87 and ECDSA P-384 (<code>secp384r1</code>) over a domain-separated SHA-512
+composite pre-hash. Input aliases <code>id-MLDSA87-ECDSA-P384-SHA512</code> and
+<code>MLDSA87-ECDSA-P384-SHA512</code> are also accepted in Rust.</p>
+<h3 id="characteristics-2"><a class="header" href="#characteristics-2">Characteristics</a></h3>
+<ul>
+<li><strong>Verification</strong>: Strict boolean AND — both ML-DSA-87 and ECDSA P-384 signatures must verify; errors never fall back to a single component.</li>
+<li><strong>Public Key</strong>: 2,689 bytes raw (<code>2,592 B</code> ML-DSA-87 <code>||</code> <code>97 B</code> uncompressed SEC1 P-384); 2,710 bytes X.509 SPKI DER (<code>PUBLIC KEY</code> PEM with OID <code>1.3.6.1.5.5.7.6.49</code> and absent parameters).</li>
+<li><strong>Private Key</strong>: 96 bytes raw (<code>32 B</code> ML-DSA-87 seed <code>||</code> <code>64 B</code> RFC 5915 P-384 DER), or 115 bytes PKCS#8 v0 DER (always encrypted at rest).</li>
+<li><strong>Signature</strong>: 4,635–4,731 bytes (<code>4,627 B</code> ML-DSA-87 <code>||</code> <code>8–104 B</code> canonical DER <code>Ecdsa-Sig-Value</code>, low-S normalized on sign).</li>
+<li><strong>Security Notes (RFC 10073 §3.1, §9.2, §9.3)</strong>: Provides EUF-CMA security if at least one component algorithm plus SHA-512 holds (explicitly not quantum SUF-CMA). Standalone keys must never be reused inside a composite keypair.</li>
+</ul>
 <h2 id="es256-compatibility-key--never-native"><a class="header" href="#es256-compatibility-key--never-native">ES256 (Compatibility Key — Never Native)</a></h2>
 <p>ES256 (ECDSA P-256) appears in JACS only as the <strong>ecosystem compatibility
 key</strong> used by the targeted exporters (JWKS, DID/W3C identity, A2A agent
 card, AP2 mandate, Agreement-v2 Verifiable Credential). It is never a
-valid native <code>jacsSignature</code> algorithm: the signature schema permits only
-<code>ring-Ed25519</code> and <code>pq2025</code>, and native verification rejects <code>ES256</code>.</p>
+valid native <code>jacsSignature</code> algorithm: native signing permits only
+<code>ring-Ed25519</code>, <code>pq2025</code>, and opt-in <code>mldsa87-ecdsa-p384-sha512</code>, and native
+verification rejects <code>ES256</code> (while <code>jacs-core</code> schemas also include <code>ed25519</code>
+and <code>es256</code> for explicit portable compatibility verification).</p>
 <p>An ES256 signature on an exported artifact proves possession of the
 compatibility key, nothing more — it does not by itself establish native
 JACS trust. The native-root-signed <strong>compatibility key binding</strong> is what ties
@@ -7789,6 +7831,7 @@ out of scope in P2.</p>
 <h3 id="decision-matrix"><a class="header" href="#decision-matrix">Decision Matrix</a></h3>
 <div class="table-wrapper"><table><thead><tr><th>Requirement</th><th>Algorithm</th></tr></thead><tbody>
 <tr><td>New agent requiring post-quantum assurance</td><td><code>pq2025</code> (default)</td></tr>
+<tr><td>New agent requiring hybrid PQ+classical hedge (RFC 10073)</td><td><code>mldsa87-ecdsa-p384-sha512</code> (opt-in, current source)</td></tr>
 <tr><td>New agent prioritizing small keys/signatures</td><td><code>ed25519</code> (stored/emitted as <code>ring-Ed25519</code>)</td></tr>
 <tr><td>Verifying Ed25519 documents</td><td><code>ring-Ed25519</code> (verification is automatic)</td></tr>
 <tr><td>JOSE/W3C ecosystem interop (JWKS, AP2, VC)</td><td>ES256 compatibility key — export-only, never native</td></tr>
@@ -7835,6 +7878,7 @@ jacs_keys/
 <div class="table-wrapper"><table><thead><tr><th>Algorithm</th><th>Private Key Format</th><th>Public Key Format</th></tr></thead><tbody>
 <tr><td>ring-Ed25519</td><td>PEM (PKCS#8)</td><td>PEM (SPKI)</td></tr>
 <tr><td>pq2025</td><td>Raw ML-DSA-87 bytes</td><td>Raw ML-DSA-87 bytes</td></tr>
+<tr><td>mldsa87-ecdsa-p384-sha512</td><td>Encrypted 96 B raw (<code>32 B</code> seed `</td><td></td></tr>
 </tbody></table>
 </div>
 <h2 id="signature-structure-1"><a class="header" href="#signature-structure-1">Signature Structure</a></h2>
@@ -7851,7 +7895,7 @@ jacs_keys/
   }
 }
 </code></pre>
-<p>The <code>signingAlgorithm</code> field enables verifiers to use the correct verification method. The native signature schema permits only <code>ring-Ed25519</code> and <code>pq2025</code>; a native document whose <code>signingAlgorithm</code> is anything else (for example <code>ES256</code>) fails verification.</p>
+<p>The <code>signingAlgorithm</code> field enables verifiers to use the correct verification method. Native signing permits <code>ring-Ed25519</code>, <code>pq2025</code>, and opt-in <code>mldsa87-ecdsa-p384-sha512</code> (current source); native document verification rejects <code>ES256</code> and any unsupported algorithm.</p>
 <h2 id="hashing"><a class="header" href="#hashing">Hashing</a></h2>
 <p>JACS uses SHA-256 for all hash operations:</p>
 <ul>
@@ -7864,9 +7908,11 @@ jacs_keys/
 }
 </code></pre>
 <h2 id="algorithm-migration"><a class="header" href="#algorithm-migration">Algorithm Migration</a></h2>
-<p><strong>Key rotation is the designated Ed25519 → <code>pq2025</code> migration path.</strong>
-Rotation without an override preserves the current algorithm. Explicit
-Ed25519-to-<code>pq2025</code> upgrades are supported; PQ-to-Ed25519 downgrades are rejected.</p>
+<p><strong>Key rotation is the designated migration path (<code>ed25519</code> → <code>pq2025</code> or <code>mldsa87-ecdsa-p384-sha512</code>, and <code>pq2025</code> → <code>mldsa87-ecdsa-p384-sha512</code>).</strong>
+Rotation without an override preserves the current algorithm. Explicit upgrades
+to <code>pq2025</code> or <code>mldsa87-ecdsa-p384-sha512</code> are supported; downgrades from
+<code>pq2025</code> to Ed25519 or from <code>mldsa87-ecdsa-p384-sha512</code> to any non-composite
+algorithm are rejected.</p>
 <ol>
 <li>
 <p><strong>Rotate Keys</strong></p>
@@ -7927,28 +7973,43 @@ error until a new binding is signed by the current native root:</p>
 <div style="break-before: page; page-break-before: always;"></div><h1 id="algorithm-selection-guide-1"><a class="header" href="#algorithm-selection-guide-1">Algorithm Selection Guide</a></h1>
 <p>Choosing the right signing algorithm affects key size, signature size, verification speed, and compliance posture. This guide helps you pick the right one.</p>
 <h2 id="new-agent-selection"><a class="header" href="#new-agent-selection">New-Agent Selection</a></h2>
-<p><strong><code>pq2025</code> (ML-DSA-87 / FIPS-204) is the secure default.</strong> Pass <code>ed25519</code>
-explicitly when its smaller keys and signatures are required. JACS returns the
-canonical wire label <code>ring-Ed25519</code>; the requested label, generated key shape,
-persisted configuration, and emitted signature algorithm always agree.
-<code>ring-Ed25519</code> remains accepted as a legacy input alias. ES256 is an ecosystem
+<p><strong><code>pq2025</code> (ML-DSA-87 / FIPS-204) is the secure default.</strong> Opt-in IETF RFC 10073
+hybrid PQ+classical signing (<code>mldsa87-ecdsa-p384-sha512</code>, OID
+<code>1.3.6.1.5.5.7.6.49</code>, current source) combines ML-DSA-87 + ECDSA P-384 with a
+SHA-512 composite pre-hash under strict boolean AND verification (no fallback).
+Pass <code>ed25519</code> explicitly when its smaller keys and signatures are required.
+JACS returns the canonical wire label <code>ring-Ed25519</code>; the requested label,
+generated key shape, persisted configuration, and emitted signature algorithm
+always agree. <code>ring-Ed25519</code> remains accepted as a legacy input alias, and
+<code>id-MLDSA87-ECDSA-P384-SHA512</code> / <code>MLDSA87-ECDSA-P384-SHA512</code> are accepted as
+input aliases for <code>mldsa87-ecdsa-p384-sha512</code>. ES256 is an ecosystem
 compatibility key, never a native <code>jacsSignature</code> algorithm.</p>
-<p>Native rotation preserves the current algorithm unless an Ed25519 identity
-explicitly upgrades to <code>pq2025</code>; PQ-to-Ed25519 downgrade is rejected. See
+<p>Native rotation preserves the current algorithm unless an identity explicitly
+upgrades along the monotonic partial order: Ed25519 may upgrade to <code>pq2025</code> or
+<code>mldsa87-ecdsa-p384-sha512</code>, and <code>pq2025</code> may upgrade to
+<code>mldsa87-ecdsa-p384-sha512</code>. Downgrades from <code>pq2025</code> to Ed25519 or from
+<code>mldsa87-ecdsa-p384-sha512</code> to any non-composite algorithm are rejected. See
 <a href="advanced/key-rotation.html">Key Rotation</a>.</p>
 <h2 id="supported-algorithms-2"><a class="header" href="#supported-algorithms-2">Supported Algorithms</a></h2>
 <div class="table-wrapper"><table><thead><tr><th>Algorithm</th><th>Config Value</th><th>Public Key</th><th>Signature</th><th>Status</th></tr></thead><tbody>
 <tr><td>ML-DSA-87</td><td><code>pq2025</code></td><td>2,592 bytes</td><td>4,627 bytes</td><td>Default; post-quantum (FIPS-204)</td></tr>
+<tr><td>ML-DSA-87 + ECDSA-P384 (RFC 10073)</td><td><code>mldsa87-ecdsa-p384-sha512</code></td><td>2,689 bytes (raw) / 2,710 bytes (SPKI DER)</td><td>4,635–4,731 bytes</td><td>Opt-in hybrid PQ+classical (FIPS-204 + P-384 + SHA-512; current source)</td></tr>
 <tr><td>Ed25519</td><td><code>ring-Ed25519</code> (input alias: <code>ed25519</code>)</td><td>32 bytes</td><td>64 bytes</td><td>Supported for creation, signing, and verification</td></tr>
 </tbody></table>
 </div>
-<h2 id="when-to-choose-post-quantum"><a class="header" href="#when-to-choose-post-quantum">When to Choose Post-Quantum</a></h2>
+<h2 id="when-to-choose-post-quantum-vs-rfc-10073-hybrid"><a class="header" href="#when-to-choose-post-quantum-vs-rfc-10073-hybrid">When to Choose Post-Quantum vs. RFC 10073 Hybrid</a></h2>
 <p>Choose <code>pq2025</code> (ML-DSA-87, FIPS-204) when:</p>
 <ul>
 <li>Your compliance team asks about quantum readiness</li>
 <li>Government or defense contracts require FIPS-204</li>
 <li>You need long-lived signatures that must remain valid for 10+ years</li>
 <li>You want to avoid a future algorithm migration</li>
+</ul>
+<p>Choose opt-in <code>mldsa87-ecdsa-p384-sha512</code> (IETF RFC 10073 <code>id-MLDSA87-ECDSA-P384-SHA512</code>) when:</p>
+<ul>
+<li>Policy requires a composite PQ+classical hedge so existential unforgeability (EUF-CMA) holds as long as at least one of ML-DSA-87 or ECDSA P-384 (plus SHA-512) remains unbroken</li>
+<li>Both component signatures must verify simultaneously with strict boolean AND semantics (no fallback to a single component)</li>
+<li>Note per RFC 10073 §9.2–§9.3: composite signatures guarantee EUF-CMA (not quantum SUF-CMA), and standalone keys must never be reused inside a composite keypair.</li>
 </ul>
 <p>JACS supports ML-DSA-87 (FIPS-204) for post-quantum digital signatures. When your compliance team asks about quantum readiness, JACS already has the answer.</p>
 <p>The tradeoff is size: ML-DSA-87 public keys are 2,592 bytes and signatures are 4,627 bytes -- roughly 80x larger than Ed25519. For most applications this is negligible, but if you're signing millions of small messages and bandwidth matters, consider Ed25519.</p>
@@ -7964,9 +8025,10 @@ explicitly upgrades to <code>pq2025</code>; PQ-to-Ed25519 downgrade is rejected.
 <p>Or via environment variable:</p>
 <pre><code class="language-bash">export JACS_AGENT_KEY_ALGORITHM=pq2025
 </code></pre>
-<p>User-facing values for new keys: <code>ed25519</code>, <code>pq2025</code>. The historical
-<code>ring-Ed25519</code> input remains accepted and is the canonical signature/config
-label emitted for Ed25519.</p>
+<p>User-facing values for new keys: <code>pq2025</code> (default),
+<code>mldsa87-ecdsa-p384-sha512</code> (opt-in RFC 10073 hybrid, current source), and
+<code>ed25519</code>. The historical <code>ring-Ed25519</code> input remains accepted and is the
+canonical signature/config label emitted for Ed25519.</p>
 <p>In Python and Node.js, pass the algorithm to <code>quickstart(...)</code>:</p>
 <pre><code class="language-python">from jacs.client import JacsClient
 client = JacsClient.quickstart(
@@ -8095,7 +8157,7 @@ export AWS_REGION="us-west-2"
 </ol>
 <div style="break-before: page; page-break-before: always;"></div><h1 id="custom-schemas"><a class="header" href="#custom-schemas">Custom Schemas</a></h1>
 <p>JACS allows you to define custom document schemas that extend the base header schema, enabling type-safe, validated documents for your specific use cases.</p>
-<h2 id="overview-5"><a class="header" href="#overview-5">Overview</a></h2>
+<h2 id="overview-6"><a class="header" href="#overview-6">Overview</a></h2>
 <p>Custom schemas:</p>
 <ul>
 <li>Inherit all JACS header fields (jacsId, jacsVersion, jacsSignature, etc.)</li>
@@ -9360,7 +9422,9 @@ match. A supplied DID document is not, by itself, trusted identity evidence or
 permission to act. Apply trusted resolution and current authorization policy at
 the receiving application boundary.</p>
 <p>The request-proof verifier infers ML-DSA-87 or Ed25519 from a standard public
-JWK. An optional <code>jacsSigningAlgorithm</code> must agree with that key. DID document
+JWK (and legacy <code>publicKeyBase64</code> verification methods also accept opt-in RFC
+10073 <code>mldsa87-ecdsa-p384-sha512</code> in current source). An optional
+<code>jacsSigningAlgorithm</code> must agree with that key. DID document
 method IDs and authentication references may use absolute local DID URLs or
 <code>#fragment</code> references, with matching controller and no ambiguous IDs. The
 proof itself must name an absolute local DID URL. Scoped ES256 entries are not
@@ -9851,7 +9915,8 @@ console.log(`Parents valid: ${result.parentSignaturesValid}`);
 <h2 id="native-signing-vs-compatibility-exports"><a class="header" href="#native-signing-vs-compatibility-exports">Native Signing vs. Compatibility Exports</a></h2>
 <p>Every API above signs <strong>natively</strong>: the output carries a JACS
 <code>jacsSignature</code> from the agent's selected native root (<code>pq2025</code> by default,
-or <code>ring-Ed25519</code> when explicitly selected). Separately, the CLI offers
+opt-in RFC 10073 <code>mldsa87-ecdsa-p384-sha512</code> in current source, or
+<code>ring-Ed25519</code> when explicitly selected). Separately, the CLI offers
 <strong>targeted ecosystem exporters</strong>
 (<code>jacs-compat agent export-jwks</code>, <code>jacs-compat ap2 export-mandate</code>,
 <code>jacs-compat agreement-v2 export-vc</code>, the A2A agent card) that sign derived
@@ -12001,7 +12066,7 @@ jacs-compat quickstart --name my-agent --domain my-agent.example.com --sign --fi
 <ul>
 <li><code>--name &lt;name&gt;</code> - Agent name used for first-time quickstart creation (required)</li>
 <li><code>--domain &lt;domain&gt;</code> - Agent domain used for DNS/public-key verification workflows (required)</li>
-<li><code>--algorithm &lt;algo&gt;</code> - Signing algorithm: <code>pq2025</code> (default) or <code>ed25519</code>; the legacy input alias <code>ring-Ed25519</code> is also accepted and the canonical Ed25519 wire label remains <code>ring-Ed25519</code></li>
+<li><code>--algorithm &lt;algo&gt;</code> - Signing algorithm: <code>pq2025</code> (default), opt-in RFC 10073 <code>mldsa87-ecdsa-p384-sha512</code> (current source), or <code>ed25519</code>; the legacy input alias <code>ring-Ed25519</code> is also accepted and the canonical Ed25519 wire label remains <code>ring-Ed25519</code></li>
 <li><code>--sign</code> - Sign input (from stdin or <code>--file</code>) instead of printing info</li>
 <li><code>--file &lt;path&gt;</code> - Read JSON input from file instead of stdin (requires <code>--sign</code>)</li>
 </ul>
@@ -12412,7 +12477,7 @@ acceptance.</p>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div><h1 id="configuration-reference"><a class="header" href="#configuration-reference">Configuration Reference</a></h1>
 <p>This is the comprehensive configuration guide covering zero-config quickstart, storage backends, observability, and environment variables. For the raw schema field list, see <a href="reference/../schemas/configuration.html">Config File Schema</a>.</p>
-<h2 id="overview-6"><a class="header" href="#overview-6">Overview</a></h2>
+<h2 id="overview-7"><a class="header" href="#overview-7">Overview</a></h2>
 <h3 id="key-resolution-for-verifiers"><a class="header" href="#key-resolution-for-verifiers">Key resolution for verifiers</a></h3>
 <p><code>JACS_KEY_RESOLUTION</code> is an environment-only comma-separated source list.
 The default is <code>local,registry</code>: local public-key cache/trust data, then the
@@ -12730,7 +12795,7 @@ do not reconstruct them by editing this template.</p>
 <ul>
 <li><code>jacs_data_directory</code> - Where agent/document data is stored (default: <code>./jacs_data</code>)</li>
 <li><code>jacs_key_directory</code> - Where cryptographic keys are stored (default: <code>./jacs_keys</code>)</li>
-<li><code>jacs_agent_key_algorithm</code> - The agent's native signing algorithm (default: <code>pq2025</code>). New creation honors <code>pq2025</code>, <code>ed25519</code>, or the legacy input alias <code>ring-Ed25519</code>, then records the canonical value actually minted (<code>pq2025</code> or <code>ring-Ed25519</code>). Rotation preserves this value unless an Ed25519 identity explicitly upgrades to <code>pq2025</code>; PQ-to-Ed25519 downgrade is rejected.</li>
+<li><code>jacs_agent_key_algorithm</code> - The agent's native signing algorithm (default: <code>pq2025</code>). New creation honors <code>pq2025</code>, opt-in RFC 10073 <code>mldsa87-ecdsa-p384-sha512</code> (current source; aliases <code>id-MLDSA87-ECDSA-P384-SHA512</code> / <code>MLDSA87-ECDSA-P384-SHA512</code>), <code>ed25519</code>, or the legacy input alias <code>ring-Ed25519</code>, then records the canonical value actually minted (<code>pq2025</code>, <code>mldsa87-ecdsa-p384-sha512</code>, or <code>ring-Ed25519</code>). Rotation preserves this value unless an identity explicitly upgrades (<code>ed25519</code> → <code>pq2025</code>/<code>mldsa87-ecdsa-p384-sha512</code>, <code>pq2025</code> → <code>mldsa87-ecdsa-p384-sha512</code>); downgrades from PQ or composite are rejected.</li>
 <li><code>jacs_default_storage</code> - Storage backend (default: <code>fs</code>)</li>
 <li><code>jacs_keychain_backend</code> - OS keychain backend for password storage (default: <code>"auto"</code>). See below.</li>
 <li><code>jacs_use_security</code> / <code>JACS_ENABLE_FILESYSTEM_QUARANTINE</code> - Enable filesystem quarantine of executable files (default: <code>false</code>). The env var <code>JACS_USE_SECURITY</code> is deprecated; use <code>JACS_ENABLE_FILESYSTEM_QUARANTINE</code> instead.</li>
@@ -12982,8 +13047,9 @@ jacs-compat document create -f unsigned-doc.json
 <p><strong>Cause:</strong> Document was signed with an unsupported algorithm.</p>
 <p><strong>Solution:</strong></p>
 <ul>
-<li>Use a supported user-facing algorithm for new keys: <code>ed25519</code>, <code>pq2025</code>
-(<code>ring-Ed25519</code> remains a legacy input and canonical wire label)</li>
+<li>Use a supported user-facing algorithm for new keys: <code>pq2025</code>,
+<code>mldsa87-ecdsa-p384-sha512</code> (opt-in RFC 10073 hybrid, current source), or
+<code>ed25519</code> (<code>ring-Ed25519</code> remains a legacy input and canonical wire label)</li>
 </ul>
 <h2 id="dns-verification-errors"><a class="header" href="#dns-verification-errors">DNS Verification Errors</a></h2>
 <h3 id="dnssec-validation-failed"><a class="header" href="#dnssec-validation-failed">DNSSEC Validation Failed</a></h3>
@@ -13750,16 +13816,22 @@ aws s3 sync ./jacs_data/ s3://my-jacs-bucket/data/
 </li>
 </ol>
 <h2 id="migrating-cryptographic-algorithms"><a class="header" href="#migrating-cryptographic-algorithms">Migrating Cryptographic Algorithms</a></h2>
-<h3 id="ed25519-to-post-quantum"><a class="header" href="#ed25519-to-post-quantum">Ed25519 to Post-Quantum</a></h3>
-<p>Native JACS signing defaults to <code>pq2025</code> (ML-DSA-87 / FIPS-204). Explicit
-<code>ed25519</code> creation remains supported; agents using it continue to load and
-sign with the canonical <code>ring-Ed25519</code> label until they rotate.</p>
-<p><strong>Key rotation is the designated migration path.</strong> Rotation without an override preserves the current algorithm. Explicit
-Ed25519-to-<code>pq2025</code> upgrades are supported; PQ-to-Ed25519 downgrades are rejected.</p>
+<h3 id="ed25519-to-post-quantum-or-rfc-10073-composite"><a class="header" href="#ed25519-to-post-quantum-or-rfc-10073-composite">Ed25519 to Post-Quantum or RFC 10073 Composite</a></h3>
+<p>Native JACS signing defaults to <code>pq2025</code> (ML-DSA-87 / FIPS-204). Opt-in IETF
+RFC 10073 hybrid signing (<code>mldsa87-ecdsa-p384-sha512</code>, current source) and
+explicit <code>ed25519</code> creation remain supported; agents using Ed25519 continue to
+load and sign with the canonical <code>ring-Ed25519</code> label until they rotate.</p>
+<p><strong>Key rotation is the designated migration path.</strong> Rotation without an override
+preserves the current algorithm. Explicit upgrades (<code>ed25519</code> → <code>pq2025</code> or
+<code>mldsa87-ecdsa-p384-sha512</code>, and <code>pq2025</code> → <code>mldsa87-ecdsa-p384-sha512</code>) are
+supported; downgrades from <code>pq2025</code> to Ed25519 or from
+<code>mldsa87-ecdsa-p384-sha512</code> to non-composite are rejected.</p>
 <ol>
 <li>
 <p><strong>Rotate Keys:</strong></p>
 <pre><code class="language-bash">jacs-compat agent rotate-keys --algorithm pq2025
+# Or upgrade to opt-in RFC 10073 hybrid (current source):
+jacs-compat agent rotate-keys --algorithm mldsa87-ecdsa-p384-sha512
 </code></pre>
 </li>
 <li>

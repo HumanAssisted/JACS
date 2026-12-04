@@ -28,7 +28,7 @@ jacs-compat quickstart --name my-agent --domain my-agent.example.com --sign --fi
 **Options:**
 - `--name <name>` - Agent name used for first-time quickstart creation (required)
 - `--domain <domain>` - Agent domain used for DNS/public-key verification workflows (required)
-- `--algorithm <algo>` - Signing algorithm: `pq2025` (default) or `ed25519`; the legacy input alias `ring-Ed25519` is also accepted and the canonical Ed25519 wire label remains `ring-Ed25519`
+- `--algorithm <algo>` - Signing algorithm: `pq2025` (default), opt-in RFC 10073 `mldsa87-ecdsa-p384-sha512` (current source), or `ed25519`; the legacy input alias `ring-Ed25519` is also accepted and the canonical Ed25519 wire label remains `ring-Ed25519`
 - `--sign` - Sign input (from stdin or `--file`) instead of printing info
 - `--file <path>` - Read JSON input from file instead of stdin (requires `--sign`)
 

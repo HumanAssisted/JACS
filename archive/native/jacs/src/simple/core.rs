@@ -624,6 +624,23 @@ impl SimpleAgent {
             }
         };
 
+        // Refuse conflicting algorithm templates before generating any keys so
+        // creation never writes a config whose algorithm disagrees with its keys.
+        if let Some(existing_algo) = preflight_existing_config
+            .as_ref()
+            .and_then(|config| config.get("jacs_agent_key_algorithm"))
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+        {
+            let existing_canonical = resolve_new_agent_algorithm(existing_algo)?;
+            if existing_canonical != algorithm {
+                return Err(JacsError::ConfigError(format!(
+                    "Existing config '{}' declares jacs_agent_key_algorithm='{}', which conflicts with requested algorithm '{}'.",
+                    params.config_path, existing_algo, algorithm
+                )));
+            }
+        }
+
         // Directory settings are interpreted relative to the config file, not
         // process CWD. If an authenticated existing config is being reused,
         // its retained values are authoritative over the creation parameters.

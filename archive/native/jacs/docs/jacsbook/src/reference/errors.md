@@ -166,8 +166,9 @@ jacs-compat document create -f unsigned-doc.json
 **Cause:** Document was signed with an unsupported algorithm.
 
 **Solution:**
-- Use a supported user-facing algorithm for new keys: `ed25519`, `pq2025`
-  (`ring-Ed25519` remains a legacy input and canonical wire label)
+- Use a supported user-facing algorithm for new keys: `pq2025`,
+  `mldsa87-ecdsa-p384-sha512` (opt-in RFC 10073 hybrid, current source), or
+  `ed25519` (`ring-Ed25519` remains a legacy input and canonical wire label)
 
 ## DNS Verification Errors
 

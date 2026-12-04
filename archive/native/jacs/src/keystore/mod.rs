@@ -398,17 +398,29 @@ impl KeyStore for FsEncryptedStore {
         let algo = match spec.algorithm.as_str() {
             "ring-Ed25519" => CryptoSigningAlgorithm::RingEd25519,
             "pq2025" => CryptoSigningAlgorithm::Pq2025,
+            a if jacs_core::composite::is_composite_mldsa87_p384_algorithm(a) => {
+                CryptoSigningAlgorithm::CompositeMldsa87P384
+            }
             other => {
                 return Err(JacsError::CryptoError(format!(
-                    "Unsupported key algorithm: '{}'. Supported algorithms are: 'ring-Ed25519', 'pq2025'. \
+                    "Unsupported key algorithm: '{}'. Supported algorithms are: 'ring-Ed25519', 'pq2025', 'mldsa87-ecdsa-p384-sha512'. \
                 Check your JACS_AGENT_KEY_ALGORITHM environment variable or config file.",
                     other
                 )));
             }
         };
         let (priv_key, pub_key) = match algo {
-            CryptoSigningAlgorithm::RingEd25519 => crypt::ringwrapper::generate_keys()?,
-            CryptoSigningAlgorithm::Pq2025 => crypt::pq2025::generate_keys()?,
+            CryptoSigningAlgorithm::RingEd25519 => {
+                let (sk, pk) = crypt::ringwrapper::generate_keys()?;
+                (zeroize::Zeroizing::new(sk), pk)
+            }
+            CryptoSigningAlgorithm::Pq2025 => {
+                let (sk, pk) = crypt::pq2025::generate_keys()?;
+                (zeroize::Zeroizing::new(sk), pk)
+            }
+            CryptoSigningAlgorithm::CompositeMldsa87P384 => {
+                crypt::composite::generate_keys_zeroizing()?
+            }
         };
         debug!(
             priv_len = priv_key.len(),
@@ -462,7 +474,7 @@ impl KeyStore for FsEncryptedStore {
         let key_dir_path = std::path::Path::new(key_dir.trim_start_matches("./"));
         crate::simple::core::write_key_directory_ignore_files(key_dir_path);
 
-        Ok((priv_key, pub_key))
+        Ok((priv_key.to_vec(), pub_key))
     }
 
     fn load_private(&self) -> Result<LockedVec, JacsError> {
@@ -533,6 +545,9 @@ impl KeyStore for FsEncryptedStore {
         let algo = match algorithm {
             "ring-Ed25519" => CryptoSigningAlgorithm::RingEd25519,
             "pq2025" => CryptoSigningAlgorithm::Pq2025,
+            a if jacs_core::composite::is_composite_mldsa87_p384_algorithm(a) => {
+                CryptoSigningAlgorithm::CompositeMldsa87P384
+            }
             other => {
                 return Err(JacsError::CryptoError(format!(
                     "Unsupported algorithm: {}",
@@ -540,6 +555,9 @@ impl KeyStore for FsEncryptedStore {
                 )));
             }
         };
+        if matches!(algo, CryptoSigningAlgorithm::CompositeMldsa87P384) {
+            return crypt::composite::sign_bytes(private_key, message);
+        }
         // SECURITY: Reject non-UTF8 messages instead of silently signing empty string
         let data = std::str::from_utf8(message).map_err(|e| {
             format!(
@@ -557,6 +575,7 @@ impl KeyStore for FsEncryptedStore {
             CryptoSigningAlgorithm::Pq2025 => {
                 crypt::pq2025::sign_string(private_key.to_vec(), &data.to_string())?
             }
+            CryptoSigningAlgorithm::CompositeMldsa87P384 => unreachable!(),
         };
         STANDARD
             .decode(sig_b64)
@@ -570,9 +589,11 @@ impl KeyStore for FsEncryptedStore {
             "FsEncryptedStore::rotate called"
         );
         crate::crypt::ensure_private_key_operation_allowed(&spec.algorithm, "key rotation")?;
-        if !matches!(spec.algorithm.as_str(), "ring-Ed25519" | "pq2025") {
+        if !matches!(spec.algorithm.as_str(), "ring-Ed25519" | "pq2025")
+            && !jacs_core::composite::is_composite_mldsa87_p384_algorithm(&spec.algorithm)
+        {
             return Err(JacsError::CryptoError(format!(
-                "Unsupported key rotation algorithm: '{}'. Supported algorithms are: 'ring-Ed25519', 'pq2025'.",
+                "Unsupported key rotation algorithm: '{}'. Supported algorithms are: 'ring-Ed25519', 'pq2025', 'mldsa87-ecdsa-p384-sha512'.",
                 spec.algorithm
             )));
         }
@@ -745,26 +766,38 @@ impl KeyStore for InMemoryKeyStore {
         let algo = match spec.algorithm.as_str() {
             "ring-Ed25519" => CryptoSigningAlgorithm::RingEd25519,
             "pq2025" => CryptoSigningAlgorithm::Pq2025,
+            a if jacs_core::composite::is_composite_mldsa87_p384_algorithm(a) => {
+                CryptoSigningAlgorithm::CompositeMldsa87P384
+            }
             other => {
                 return Err(JacsError::CryptoError(format!(
-                    "Unsupported key algorithm: '{}'. Supported: 'ring-Ed25519', 'pq2025'.",
+                    "Unsupported key algorithm: '{}'. Supported: 'ring-Ed25519', 'pq2025', 'mldsa87-ecdsa-p384-sha512'.",
                     other
                 )));
             }
         };
         let (priv_key, pub_key) = match algo {
-            CryptoSigningAlgorithm::RingEd25519 => crypt::ringwrapper::generate_keys()?,
-            CryptoSigningAlgorithm::Pq2025 => crypt::pq2025::generate_keys()?,
+            CryptoSigningAlgorithm::RingEd25519 => {
+                let (sk, pk) = crypt::ringwrapper::generate_keys()?;
+                (zeroize::Zeroizing::new(sk), pk)
+            }
+            CryptoSigningAlgorithm::Pq2025 => {
+                let (sk, pk) = crypt::pq2025::generate_keys()?;
+                (zeroize::Zeroizing::new(sk), pk)
+            }
+            CryptoSigningAlgorithm::CompositeMldsa87P384 => {
+                crypt::composite::generate_keys_zeroizing()?
+            }
         };
         // Store copies in memory — no disk, no encryption.
         // Private key is wrapped in LockedVec for mlock + zeroize-on-drop protection.
         *self.private_key.lock().map_err(|e| {
             JacsError::CryptoError(format!("KeyStore private_key mutex poisoned: {e}"))
-        })? = Some(LockedVec::new(priv_key.clone()));
+        })? = Some(LockedVec::new(priv_key.to_vec()));
         *self.public_key.lock().map_err(|e| {
             JacsError::CryptoError(format!("KeyStore public_key mutex poisoned: {e}"))
         })? = Some(pub_key.clone());
-        Ok((priv_key, pub_key))
+        Ok((priv_key.to_vec(), pub_key))
     }
 
     fn load_private(&self) -> Result<LockedVec, JacsError> {
@@ -800,6 +833,9 @@ impl KeyStore for InMemoryKeyStore {
         let algo = match algorithm {
             "ring-Ed25519" => CryptoSigningAlgorithm::RingEd25519,
             "pq2025" => CryptoSigningAlgorithm::Pq2025,
+            a if jacs_core::composite::is_composite_mldsa87_p384_algorithm(a) => {
+                CryptoSigningAlgorithm::CompositeMldsa87P384
+            }
             other => {
                 return Err(JacsError::CryptoError(format!(
                     "Unsupported algorithm: {}",
@@ -807,6 +843,9 @@ impl KeyStore for InMemoryKeyStore {
                 )));
             }
         };
+        if matches!(algo, CryptoSigningAlgorithm::CompositeMldsa87P384) {
+            return crypt::composite::sign_bytes(private_key, message);
+        }
         // SECURITY: Reject non-UTF8 messages instead of silently signing empty string
         let data = std::str::from_utf8(message).map_err(|e| {
             format!(
@@ -824,6 +863,7 @@ impl KeyStore for InMemoryKeyStore {
             CryptoSigningAlgorithm::Pq2025 => {
                 crypt::pq2025::sign_string(private_key.to_vec(), &data.to_string())?
             }
+            CryptoSigningAlgorithm::CompositeMldsa87P384 => unreachable!(),
         };
         STANDARD
             .decode(sig_b64)

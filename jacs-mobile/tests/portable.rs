@@ -14,6 +14,7 @@ fn portable_material_roundtrip_and_locked_lifecycle() {
         MobileAlgorithm::Ed25519,
         MobileAlgorithm::Pq2025,
         MobileAlgorithm::Es256,
+        MobileAlgorithm::CompositeMldsa87P384,
     ] {
         let sender = MobileAgent::create(algorithm).unwrap();
         let code = generate_transfer_code().unwrap();
@@ -660,4 +661,175 @@ fn staged_rotation_reopens_ciphertext_and_checks_public_acceptance() {
             .public_key_pem
             .starts_with("-----BEGIN PUBLIC KEY-----")
     );
+}
+
+#[test]
+fn composite_staged_rotation_preserves_algorithm_and_emits_rfc10073_spki_pem() {
+    let agent = MobileAgent::create(MobileAlgorithm::CompositeMldsa87P384).unwrap();
+    let old = agent.export_agent_json().unwrap();
+    let password = "Composite-mobile-rotation-pw-1!".to_string();
+    let stage = agent.prepare_key_rotation(password.clone()).unwrap();
+    assert_eq!(stage.algorithm, MobileAlgorithm::CompositeMldsa87P384);
+    assert_eq!(stage.public_key.len(), 2689);
+    assert_eq!(
+        agent
+            .validate_key_rotation(stage.clone(), password.clone())
+            .unwrap(),
+        stage.agent_json
+    );
+    let proof = agent
+        .sign_rotation_document_json(
+            stage.clone(),
+            password.clone(),
+            r#"{"challenge":"hybrid"}"#.into(),
+        )
+        .unwrap();
+    assert!(
+        jacs_mobile::verify_with_key(
+            proof,
+            stage.public_key.clone(),
+            MobileAlgorithm::CompositeMldsa87P384
+        )
+        .unwrap()
+        .valid
+    );
+    let recovery = agent
+        .export_rotation_recovery(stage.clone(), password.clone())
+        .unwrap();
+    let identity: serde_json::Value = serde_json::from_str(&stage.agent_json).unwrap();
+    assert_eq!(
+        jacs_mobile::verify_recovery(
+            recovery.material,
+            recovery.code,
+            identity["jacsId"].as_str().unwrap().into(),
+            stage.public_key.clone(),
+            MobileAlgorithm::CompositeMldsa87P384
+        )
+        .unwrap(),
+        stage.agent_json
+    );
+    assert_eq!(agent.export_agent_json().unwrap(), old);
+    agent
+        .commit_key_rotation(
+            stage.clone(),
+            password,
+            stage.agent_json.clone(),
+            stage.public_key.clone(),
+        )
+        .unwrap();
+    let metadata = agent.describe().unwrap();
+    assert_eq!(metadata.algorithm, MobileAlgorithm::CompositeMldsa87P384);
+    assert_eq!(metadata.agent_json, stage.agent_json);
+    assert_eq!(
+        metadata.public_key_pem,
+        jacs_core::sign::public_key_pem(&stage.public_key, SigningAlgorithm::CompositeMldsa87P384)
+            .unwrap()
+    );
+
+    // Cross-PQ algorithm mismatch & partial hybrid signature corruption regressions:
+    let signed = agent
+        .sign_document_json(r#"{"check":"hybrid-mobile"}"#.into())
+        .unwrap();
+    let pk = agent.public_key().unwrap();
+    let id_json: serde_json::Value =
+        serde_json::from_str(&agent.export_agent_json().unwrap()).unwrap();
+    let jacs_id = id_json["jacsId"].as_str().unwrap().to_string();
+
+    // Cross-PQ mismatch: composite material cannot verify or import as Pq2025.
+    let rec = agent.export_recovery().unwrap();
+    assert!(
+        jacs_mobile::verify_recovery(
+            rec.material.clone(),
+            rec.code.clone(),
+            jacs_id.clone(),
+            pk.clone(),
+            MobileAlgorithm::Pq2025,
+        )
+        .is_err()
+    );
+    assert!(
+        MobileAgent::import_recovery(
+            rec.material,
+            rec.code,
+            jacs_id,
+            pk.clone(),
+            MobileAlgorithm::Pq2025,
+        )
+        .is_err()
+    );
+
+    // Partial corruption of ONLY the ML-DSA-87 component OR ONLY the ECDSA P-384
+    // component of a signed document MUST fail verification.
+    let mut doc_mldsa: serde_json::Value = serde_json::from_str(&signed).unwrap();
+    let sig_b64 = doc_mldsa["jacsSignature"]["signature"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let mut sig_mldsa = STANDARD.decode(&sig_b64).unwrap();
+    sig_mldsa[0] ^= 0x01; // flip 1 bit in ML-DSA-87 component only
+    doc_mldsa["jacsSignature"]["signature"] = serde_json::json!(STANDARD.encode(&sig_mldsa));
+    assert!(
+        !jacs_mobile::verify_with_key(
+            doc_mldsa.to_string(),
+            pk.clone(),
+            MobileAlgorithm::CompositeMldsa87P384,
+        )
+        .unwrap()
+        .valid
+    );
+
+    let mut doc_p384: serde_json::Value = serde_json::from_str(&signed).unwrap();
+    let mut sig_p384 = STANDARD.decode(&sig_b64).unwrap();
+    let last = sig_p384.len() - 1;
+    sig_p384[last] ^= 0x01; // flip 1 bit in ECDSA P-384 component only
+    doc_p384["jacsSignature"]["signature"] = serde_json::json!(STANDARD.encode(&sig_p384));
+    assert!(
+        !jacs_mobile::verify_with_key(
+            doc_p384.to_string(),
+            pk,
+            MobileAlgorithm::CompositeMldsa87P384,
+        )
+        .unwrap()
+        .valid
+    );
+}
+
+#[test]
+fn stored_composite_fixture_verifies_and_decrypts_in_mobile_core() {
+    let raw_pk: &[u8] = include_bytes!(
+        "../../tests/fixtures/native_compat/wasm_compat/mldsa87-ecdsa-p384-sha512.public.bin"
+    );
+    let signed_doc_str: &str = include_str!(
+        "../../tests/fixtures/native_compat/wasm_compat/mldsa87-ecdsa-p384-sha512.document.json"
+    );
+    let encrypted_key: &[u8] = include_bytes!(
+        "../../tests/fixtures/native_compat/wasm_compat/mldsa87-ecdsa-p384-sha512.argon2id.encrypted.json"
+    );
+
+    let ok = jacs_mobile::verify_with_key(
+        signed_doc_str.to_string(),
+        raw_pk.to_vec(),
+        MobileAlgorithm::CompositeMldsa87P384,
+    )
+    .unwrap();
+    assert!(ok.valid, "mobile core must verify stored composite fixture");
+
+    let mut tampered: serde_json::Value = serde_json::from_str(signed_doc_str).unwrap();
+    tampered["content"]["purpose"] = serde_json::json!("tampered-mobile-fixture");
+    let bad = jacs_mobile::verify_with_key(
+        tampered.to_string(),
+        raw_pk.to_vec(),
+        MobileAlgorithm::CompositeMldsa87P384,
+    )
+    .unwrap();
+    assert!(!bad.valid);
+
+    let decrypted = jacs_core::envelope::decrypt_private_key(encrypted_key, "Test#Password!2026")
+        .expect("stored composite Argon2id envelope decrypts");
+    let signer =
+        jacs_core::composite::CompositeMldsa87P384Signer::from_private_bytes(decrypted.as_slice())
+            .expect("parse decrypted composite key");
+    use jacs_core::sign::DetachedSigner as _;
+    assert_eq!(signer.public_key(), raw_pk);
 }

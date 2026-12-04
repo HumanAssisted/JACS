@@ -492,7 +492,10 @@ pub fn verify_remote_a2a_binding(
              signature algorithm '{signature_algorithm}'"
         )));
     }
-    if !matches!(root_algorithm, "pq2025" | "ring-Ed25519") {
+    if !matches!(
+        root_algorithm,
+        "pq2025" | "ring-Ed25519" | "mldsa87-ecdsa-p384-sha512"
+    ) {
         return Err(remote_binding_error(format!(
             "unsupported compatibility binding root algorithm '{root_algorithm}'"
         )));

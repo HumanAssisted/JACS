@@ -943,6 +943,9 @@ func TestParityEphemeralAgentInfo(t *testing.T) {
 			if algo == "ed25519" || algo == "ring-Ed25519" {
 				expectedAlgorithm = "ring-Ed25519"
 				expectedKeySize = 32
+			} else if algo == "mldsa87-ecdsa-p384-sha512" {
+				expectedAlgorithm = "mldsa87-ecdsa-p384-sha512"
+				expectedKeySize = 2689
 			}
 			if info.Algorithm != expectedAlgorithm {
 				t.Fatalf("requested %q, metadata algorithm = %q; want %q", algo, info.Algorithm, expectedAlgorithm)

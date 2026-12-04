@@ -571,7 +571,12 @@ impl VerificationPolicy {
             trust_source_anchor: None,
             security_profile_registry_digest,
             schema_registry_digest: None,
-            allowed_algorithms: vec!["ed25519".into(), "es256".into(), "pq2025".into()],
+            allowed_algorithms: vec![
+                "ed25519".into(),
+                "es256".into(),
+                "mldsa87-ecdsa-p384-sha512".into(),
+                "pq2025".into(),
+            ],
             algorithm_rule: AlgorithmRule::ExactAllowlist,
             minimum_algorithm_rule: MinimumAlgorithmRule::AnyAllowed,
             numeric_profile: NumericProfile::Rfc8785Binary64V1,
@@ -1462,7 +1467,7 @@ fn evaluate_document_operation_and_signature(
             .iter()
             .any(|allowed| allowed == algorithm)
         && (policy.minimum_algorithm_rule == MinimumAlgorithmRule::AnyAllowed
-            || algorithm == "pq2025");
+            || requested_algorithm.is_post_quantum());
     report.set(
         ReportField::AlgorithmPolicyValid,
         FieldResult::predicate_or(algorithm_allowed, ReasonCode::PolicyMismatch),
@@ -1695,6 +1700,12 @@ pub(crate) fn missing_proof_integrity_report(
     Ok(report)
 }
 
+fn is_post_quantum_algorithm_name(canonical: &str) -> bool {
+    crate::sign::SigningAlgorithm::from_wire_str(canonical)
+        .is_some_and(crate::sign::SigningAlgorithm::is_post_quantum)
+        || matches!(canonical, "slh-dsa-sha2-128s" | "slh-dsa-sha2-256s")
+}
+
 /// Build the full immutable TP-26 report for one profile-owned proof. This
 /// mathematical-evidence adapter never grants lifecycle or policy authority.
 pub(crate) fn detached_proof_integrity_report(
@@ -1760,10 +1771,13 @@ pub(crate) fn detached_proof_integrity_report(
                 ReportField::SignatureValid,
                 FieldResult::predicate_or(result.is_ok(), ReasonCode::CryptographicFailure),
             );
+            let meets_minimum = policy.minimum_algorithm_rule == MinimumAlgorithmRule::AnyAllowed
+                || is_post_quantum_algorithm_name(algorithm);
             let allowed = policy
                 .allowed_algorithms
                 .iter()
-                .any(|allowed| allowed == algorithm);
+                .any(|allowed| canonical_algorithm(allowed).ok() == Some(algorithm))
+                && meets_minimum;
             report.set(
                 ReportField::AlgorithmPolicyValid,
                 FieldResult::predicate_or(allowed, ReasonCode::PolicyMismatch),

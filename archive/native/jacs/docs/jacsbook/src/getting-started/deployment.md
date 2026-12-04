@@ -71,8 +71,9 @@ not bake passwords or private keys into an image.
 
 ## Browser/WASM capability limits
 
-The WASM surface defaults to `pq2025` identities, with explicit Ed25519 and
-ES256 compatibility, and can
+The WASM surface defaults to `pq2025` identities, with opt-in RFC 10073 hybrid
+`mldsa87-ecdsa-p384-sha512` (current source) and explicit Ed25519 and ES256
+compatibility, and can
 sign and verify JSON, and use encrypted browser persistence. It does not expose
 native filesystem storage, DNS resolution, MCP, or the native CLI. Browser
 WebAssembly memory is JavaScript-visible; source compatibility is not a claim

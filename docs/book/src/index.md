@@ -19,7 +19,9 @@ application decisions. Diagnostics go to stderr and stdout carries only MCP.
 
 Explicit local signing provides create, sign, verify, rotate, re-encrypt and
 encrypted import/export operations for one selected vault. New identities use
-`pq2025` (ML-DSA-87), without automatic classical fallback. Passwords belong in
+`pq2025` (ML-DSA-87), with opt-in RFC 10073 hybrid signing
+(`mldsa87-ecdsa-p384-sha512`, current source) and no automatic classical
+fallback. Passwords belong in
 the host's prompt or designated environment variable, never in MCP parameters.
 
 See the [complete MCP contract and configuration guide](https://github.com/HumanAssisted/JACS/blob/main/jacs-mcp/README.md)

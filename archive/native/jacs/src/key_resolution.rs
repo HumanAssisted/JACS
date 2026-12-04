@@ -641,6 +641,12 @@ pub(crate) fn decode_key_representation(
         "pq2025" if bytes.len() == pq_spki.len() + 2592 && bytes.starts_with(&pq_spki) => {
             bytes[pq_spki.len()..].to_vec()
         }
+        "mldsa87-ecdsa-p384-sha512"
+            if bytes.len() == jacs_core::composite::COMPOSITE_MLDSA87_P384_SPKI_DER_SIZE
+                && bytes.starts_with(&jacs_core::composite::COMPOSITE_MLDSA87_P384_SPKI_PREFIX) =>
+        {
+            jacs_core::composite::CompositeMldsa87P384Signer::decode_spki_der(&bytes)?
+        }
         "es256" if bytes.len() != 65 => {
             use p256::elliptic_curve::sec1::ToSec1Point;
             use p256::pkcs8::DecodePublicKey;
@@ -1061,6 +1067,55 @@ mod tests {
             assert_eq!(decode_key_representation(&pem, "pq2025").unwrap(), raw);
             assert!(decode_key_representation(&pem, "ed25519").is_err());
         }
+    }
+
+    #[test]
+    fn composite_rfc10073_spki_and_raw_armor_decode_to_same_exact_key_and_dns_hash() {
+        use jacs_core::composite::CompositeMldsa87P384Signer;
+        use jacs_core::sign::DetachedSigner;
+
+        let signer = CompositeMldsa87P384Signer::generate().unwrap();
+        let raw = signer.public_key().to_vec();
+        let spki = CompositeMldsa87P384Signer::encode_spki_der(&raw).unwrap();
+        let spki_pem = pem::encode(&pem::Pem::new("PUBLIC KEY", spki.clone()));
+
+        for bytes in [raw.clone(), spki] {
+            let pem = pem::encode(&pem::Pem::new("PUBLIC KEY", bytes));
+            let decoded = decode_key_representation(&pem, "mldsa87-ecdsa-p384-sha512").unwrap();
+            assert_eq!(decoded, raw);
+            // Cross-algorithm confusion must fail closed.
+            assert!(decode_key_representation(&pem, "pq2025").is_err());
+            assert!(decode_key_representation(&pem, "ed25519").is_err());
+        }
+
+        // End-to-end DNSSEC hash-pin -> HTTPS .well-known/jacs-pubkey.json (SPKI PEM)
+        // discovery resolves the exact 2,689-byte raw composite public key!
+        let doc = serde_json::json!({"jacsSignature": {
+            "agentID": ID,
+            "agentVersion": VERSION,
+            "signingAlgorithm": "mldsa87-ecdsa-p384-sha512",
+            "publicKeyHash": hash_bytes(&raw),
+            "signatureContentVersion": jacs_core::verify::SIGNATURE_CONTENT_VERSION_V2,
+            "agentDomain": "publisher.example"
+        }});
+        let request = Request::new(&doc).unwrap();
+        let mut mock = transport(vec![record(ID, &raw)]);
+        mock.value = serde_json::json!({
+            "agentId": ID,
+            "agentVersion": VERSION,
+            "algorithm": "mldsa87-ecdsa-p384-sha512",
+            "publicKey": spki_pem,
+            "publicKeyHash": hash_public_key(&raw),
+        });
+        let resolved =
+            resolve_with_transport(&verifier(), &request, &[KeyResolutionSource::Dns], &mock)
+                .expect("DNSSEC hash-pin + HTTPS RFC 10073 SPKI discovery must succeed");
+        assert_eq!(resolved.public_key, raw);
+        assert_eq!(resolved.algorithm, "mldsa87-ecdsa-p384-sha512");
+        assert_eq!(
+            *mock.requests.borrow(),
+            ["https://publisher.example/.well-known/jacs-pubkey.json"]
+        );
     }
 
     #[test]

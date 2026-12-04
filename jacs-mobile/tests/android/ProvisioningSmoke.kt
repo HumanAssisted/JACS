@@ -71,6 +71,77 @@ fun main() {
     for (other in listOf("EC", "HmacSHA512", "aes", null)) {
         check(!JacsKeystore.ownsKey("v", "v", other) && !JacsKeystore.ownsKey("v", "v.hmac-v2", other))
     }
+    check(isVaultPQAlgorithm(ai.hai.jacs.MobileAlgorithm.PQ2025))
+    check(isVaultPQAlgorithm(ai.hai.jacs.MobileAlgorithm.COMPOSITE_MLDSA87_P384))
+    check(!isVaultPQAlgorithm(ai.hai.jacs.MobileAlgorithm.ED25519))
+    check(!isVaultPQAlgorithm(ai.hai.jacs.MobileAlgorithm.ES256))
+    validatePinnedVaultAlgorithm(ai.hai.jacs.MobileAlgorithm.PQ2025, ai.hai.jacs.MobileAlgorithm.PQ2025)
+    validatePinnedVaultAlgorithm(
+        ai.hai.jacs.MobileAlgorithm.COMPOSITE_MLDSA87_P384,
+        ai.hai.jacs.MobileAlgorithm.COMPOSITE_MLDSA87_P384,
+    )
+    rejects(JacsVaultException.Code.IDENTITY_MISMATCH) {
+        validatePinnedVaultAlgorithm(
+            ai.hai.jacs.MobileAlgorithm.COMPOSITE_MLDSA87_P384,
+            ai.hai.jacs.MobileAlgorithm.PQ2025,
+        )
+    }
+    rejects(JacsVaultException.Code.UNSUPPORTED_ALGORITHM) {
+        validatePinnedVaultAlgorithm(
+            ai.hai.jacs.MobileAlgorithm.ED25519,
+            ai.hai.jacs.MobileAlgorithm.PQ2025,
+        )
+    }
+    rejects(JacsVaultException.Code.UNSUPPORTED_ALGORITHM) {
+        validatePinnedVaultAlgorithm(
+            ai.hai.jacs.MobileAlgorithm.PQ2025,
+            ai.hai.jacs.MobileAlgorithm.ES256,
+        )
+    }
+    validateRotationAlgorithmContinuity(
+        ai.hai.jacs.MobileAlgorithm.COMPOSITE_MLDSA87_P384,
+        ai.hai.jacs.MobileAlgorithm.COMPOSITE_MLDSA87_P384,
+    )
+    rejects(JacsVaultException.Code.IDENTITY_MISMATCH) {
+        validateRotationAlgorithmContinuity(
+            ai.hai.jacs.MobileAlgorithm.COMPOSITE_MLDSA87_P384,
+            ai.hai.jacs.MobileAlgorithm.PQ2025,
+        )
+    }
+    rejects(JacsVaultException.Code.UNSUPPORTED_ALGORITHM) {
+        validateRotationAlgorithmContinuity(
+            ai.hai.jacs.MobileAlgorithm.COMPOSITE_MLDSA87_P384,
+            ai.hai.jacs.MobileAlgorithm.ED25519,
+        )
+    }
+    check(
+        JacsBiometricVault.mapError(
+            ai.hai.jacs.MobileException.Core("UnsupportedAlgorithm", "detail")
+        ).code == JacsVaultException.Code.UNSUPPORTED_ALGORITHM
+    )
+
+    // Verify stored RFC 10073 composite compatibility fixture & encrypted test key envelope shape.
+    val compatDir = java.io.File("tests/fixtures/native_compat/wasm_compat")
+    if (compatDir.isDirectory) {
+        val pubBytes = java.io.File(compatDir, "mldsa87-ecdsa-p384-sha512.public.bin").readBytes()
+        check(pubBytes.size == 2689) { "composite public key fixture must be 2689 bytes" }
+        val pubPem = java.io.File(compatDir, "mldsa87-ecdsa-p384-sha512.public.pem").readText()
+        check(pubPem.startsWith("-----BEGIN PUBLIC KEY-----\n")) { "composite PEM fixture must be PUBLIC KEY SPKI" }
+        val docText = java.io.File(compatDir, "mldsa87-ecdsa-p384-sha512.document.json").readText()
+        check(docText.contains("\"signingAlgorithm\": \"mldsa87-ecdsa-p384-sha512\"") ||
+            docText.contains("\"signingAlgorithm\":\"mldsa87-ecdsa-p384-sha512\"")) {
+            "composite document fixture must declare mldsa87-ecdsa-p384-sha512"
+        }
+        val encEnvelope = java.io.File(compatDir, "mldsa87-ecdsa-p384-sha512.argon2id.encrypted.json").readText()
+        check(
+            encEnvelope.contains("\"jacsEncryptedPrivateKeyVersion\":2") &&
+                encEnvelope.contains("\"Argon2id\"") &&
+                !encEnvelope.contains("BEGIN PRIVATE KEY"),
+        ) {
+            "composite encrypted test key fixture must be Argon2id V2 encrypted JSON without plaintext PEM"
+        }
+    }
+
     println("PASS: provisioning descriptor isolation, persisted readback corruption, MAC callback ownership, " +
-        "and $ownership Keystore ownership cases across .hmac-v2 alias chains")
+        "vault PQ algorithm policy, and $ownership Keystore ownership cases across .hmac-v2 alias chains")
 }
