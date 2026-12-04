@@ -3410,9 +3410,9 @@ mod tests {
         );
     }
 
-    /// An attachment signature over an email whose HTML carries V4's marker
-    /// but no envelope is still an attachment signature: the strict reader
-    /// reads it, and without an envelope the JACS signature file decides.
+    /// An email whose HTML carries V4's marker but no envelope is detected as
+    /// before V4's strict reader: unsigned, it has no signature; signed with
+    /// an attachment, it is an attachment signature.
     #[test]
     #[serial(jacs_env)]
     fn attachment_signature_over_v4_marked_html_without_an_envelope_is_an_attachment() {
@@ -3435,6 +3435,16 @@ mod tests {
             "<p>Start here</p></body></html>\r\n",
             "--alt--\r\n"
         );
+        assert!(extract_v4_email_parts(raw.as_bytes()).unwrap().strict_mime);
+        assert!(matches!(
+            crate::email::detect_signed_email_transport(raw.as_bytes()),
+            Err(EmailError::MissingJacsSignature)
+        ));
+        assert!(matches!(
+            verify_signed_email(raw.as_bytes(), &agent, &key, VerificationMode::Strict),
+            Err(EmailError::MissingJacsSignature)
+        ));
+
         let signed = sign_email(raw.as_bytes(), &agent).unwrap();
         let parts = extract_v4_email_parts(&signed).expect("the strict reader reads it");
         assert_eq!(parts.jacs_attachments.len(), 1);
