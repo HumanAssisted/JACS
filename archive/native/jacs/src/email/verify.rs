@@ -906,10 +906,10 @@ fn verify_inline_v4_content(
     let signed = without_html.payload.body_html.take();
     let mut result = verify_email_content_binding(&without_html, &parts, true);
 
-    // A part whose MIME headers a mail client may read differently.
+    // MIME structure a mail client may read differently.
     result.field_results.push(FieldResult {
-        field: "mime_headers".to_string(),
-        status: if parts.unbindable_mime_headers {
+        field: "mime_structure".to_string(),
+        status: if parts.unbindable_mime {
             FieldStatus::Fail
         } else {
             FieldStatus::Pass
@@ -919,7 +919,7 @@ fn verify_inline_v4_content(
         original_value: None,
         current_value: None,
     });
-    if parts.unbindable_mime_headers {
+    if parts.unbindable_mime {
         result.valid = false;
         if let Some(signer) = result.chain.first_mut() {
             signer.valid = false;
@@ -3373,6 +3373,34 @@ mod tests {
                 ),
             ),
             (
+                "a mid-line close delimiter before a forged part",
+                original.replace(
+                    "--v4-alt--\r\n",
+                    "x--v4-alt--\r\n--v4-alt\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<h1>Forged</h1>\r\n--v4-alt--\r\n",
+                ),
+            ),
+            (
+                "a picture's filename merged from a continuation",
+                original.replace(
+                    "Content-Disposition: inline; filename=\"badge.png\"\r\n",
+                    "Content-Disposition: inline; filename=\"bad\"; filename*1=\"ge.png\"\r\n",
+                ),
+            ),
+            (
+                "a picture's empty second filename",
+                original.replace(
+                    "Content-Disposition: inline; filename=\"badge.png\"\r\n",
+                    "Content-Disposition: inline; filename=\"badge.png\"; filename=\"\"\r\n",
+                ),
+            ),
+            (
+                "a picture's Content-Disposition given a subtype",
+                original.replace(
+                    "Content-Disposition: inline; filename=\"badge.png\"\r\n",
+                    "Content-Disposition: inline/evil; filename=\"badge.png\"\r\n",
+                ),
+            ),
+            (
                 "a picture's bytes changed",
                 original.replace(&b64(INLINE_V4_BANNER), &b64(b"attacker banner picture")),
             ),
@@ -3397,6 +3425,68 @@ mod tests {
                 assert_eq!(result.status, Failed, "{name} {mode:?}");
                 assert_eq!(result.reasons, vec![reason], "{name} {mode:?}");
             }
+        }
+
+        // A bare CR inside a header value is not a fold: a client may end the
+        // header there. Whatever the parser makes of it, it never verifies.
+        for (name, header, bare) in [
+            (
+                "a bare CR in the root's boundary",
+                "Content-Type: multipart/alternative; boundary=\"v4-alt\"\r\n",
+                "Content-Type: multipart/alternative; boundary=\"v4-\ralt\"\r\n",
+            ),
+            (
+                "a bare CR in the HTML part's transfer encoding",
+                "Content-Transfer-Encoding: 8bit\r\n\r\n<!doctype",
+                "Content-Transfer-Encoding: 8\rbit\r\n\r\n<!doctype",
+            ),
+            (
+                "a bare CR in a picture's Content-ID",
+                "Content-ID: <badge@example.com>\r\n",
+                "Content-ID: <badge@\rexample.com>\r\n",
+            ),
+            (
+                "a bare CR before the root's boundary parameter",
+                "Content-Type: multipart/alternative; boundary=\"v4-alt\"\r\n",
+                "Content-Type: multipart/alternative;\rboundary=\"v4-alt\"\r\n",
+            ),
+            (
+                "a bare CR opening the root's boundary",
+                "Content-Type: multipart/alternative; boundary=\"v4-alt\"\r\n",
+                "Content-Type: multipart/alternative; boundary=\"\rv4-alt\"\r\n",
+            ),
+            (
+                "a bare CR before the HTML part's transfer encoding",
+                "Content-Transfer-Encoding: 8bit\r\n\r\n<!doctype",
+                "Content-Transfer-Encoding: \r8bit\r\n\r\n<!doctype",
+            ),
+            (
+                "a bare CR opening a picture's Content-ID",
+                "Content-ID: <badge@example.com>\r\n",
+                "Content-ID: <\rbadge@example.com>\r\n",
+            ),
+            (
+                "a form feed before a picture's Content-ID",
+                "Content-ID: <badge@example.com>\r\n",
+                "Content-ID: \x0c<badge@example.com>\r\n",
+            ),
+        ] {
+            assert_eq!(original.matches(header).count(), 1, "{name}");
+            let mutated = original.replace(header, bare);
+            for mode in [VerificationMode::Strict, VerificationMode::Degraded] {
+                let result = verify_signed_email(mutated.as_bytes(), &agent, &key, mode);
+                assert!(
+                    !matches!(&result, Ok(result) if result.status == Verified),
+                    "{name} {mode:?}: {result:?}"
+                );
+            }
+            let unsigned = String::from_utf8(inline_v4_fixture("{}", INLINE_V4_DESIGN))
+                .unwrap()
+                .replace(header, bare);
+            assert!(
+                build_html_inline_email_signature_payload(unsigned.as_bytes()).is_err(),
+                "{name}"
+            );
         }
 
         // Removing the signed hash or the version from the payload never
@@ -3599,6 +3689,26 @@ mod tests {
                 "Content-Disposition: inline; filename=\"badge.png\"\r\n",
                 "Content-Disposition: inline; filename=\"badge.png\"; filename*=UTF-8''banner.png\r\n",
             ),
+            (
+                "--v4-alt--\r\n",
+                "x--v4-alt--\r\n--v4-alt\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<h1>Forged</h1>\r\n--v4-alt--\r\n",
+            ),
+            (
+                "Content-Disposition: inline; filename=\"badge.png\"\r\n",
+                "Content-Disposition: inline; filename=\"bad\"; filename*1=\"ge.png\"\r\n",
+            ),
+            (
+                "Content-Disposition: inline; filename=\"badge.png\"\r\n",
+                "Content-Disposition: inline; filename=\"badge.png\"; filename=\"\"\r\n",
+            ),
+            (
+                "Content-Disposition: inline; filename=\"badge.png\"\r\n",
+                "Content-Disposition: inline; filename*=\"UTF-8''badge.png\"\r\n",
+            ),
+            (
+                "Content-Disposition: inline; filename=\"badge.png\"\r\n",
+                "Content-Disposition: inline/evil; filename=\"badge.png\"\r\n",
+            ),
         ] {
             let raw = String::from_utf8(inline_v4_fixture("{}", INLINE_V4_DESIGN)).unwrap();
             assert_eq!(raw.matches(header).count(), 1, "{header}");
@@ -3611,8 +3721,24 @@ mod tests {
                 "{twice}"
             );
         }
-        // A folded Content-ID is still one `<id>`, and a name given in a
-        // plain and an RFC 2231 form that agree is one name.
+        // Too many parameters to compare, and a control byte in a boundary,
+        // are refused.
+        let raw = String::from_utf8(inline_v4_fixture("{}", INLINE_V4_DESIGN)).unwrap();
+        let many: String = (0..33).map(|i| format!("; p{i}=x")).collect();
+        for refused in [
+            raw.replacen(
+                "Content-Disposition: inline; filename=\"badge.png\"\r\n",
+                &format!("Content-Disposition: inline; filename=\"badge.png\"{many}\r\n"),
+                1,
+            ),
+            raw.replace("v4-alt", "v4\u{0}alt"),
+        ] {
+            assert_ne!(refused, raw);
+            assert!(build_html_inline_email_signature_payload(refused.as_bytes()).is_err());
+        }
+        // A folded Content-ID is still one `<id>`, a name given in a plain
+        // and an RFC 2231 form that agree is one name, and so is a set of
+        // RFC 2231 continuations alone.
         for (header, plain) in [
             (
                 "Content-ID: <badge@example.com>\r\n",
@@ -3621,6 +3747,10 @@ mod tests {
             (
                 "Content-Disposition: inline; filename=\"badge.png\"\r\n",
                 "Content-Disposition: inline; filename=\"badge.png\"; filename*=UTF-8''badge.png\r\n",
+            ),
+            (
+                "Content-Disposition: inline; filename=\"badge.png\"\r\n",
+                "Content-Disposition: inline; filename*0=\"bad\"; filename*1=\"ge.png\"\r\n",
             ),
         ] {
             let raw = String::from_utf8(inline_v4_fixture("{}", INLINE_V4_DESIGN))

@@ -163,11 +163,12 @@ pub fn build_html_inline_email_signature_payload(
             )));
         }
     }
-    if v4 && parts.unbindable_mime_headers {
+    if v4 && parts.unbindable_mime {
         return Err(EmailError::InvalidEmailFormat(
-            "inline V4 email has a part whose MIME headers a signature can't pin to one meaning \
-             (a header or parameter given twice, a Content-ID that is not one <id>, or a \
-             Content-Location)"
+            "inline V4 email has MIME structure a mail client may read differently from \
+             JACS's parser (a header or parameter given twice or not written plainly, a line \
+             break that is not a fold, a Content-ID that is not one <id>, a Content-Location, \
+             or a boundary that is not a whole line)"
                 .into(),
         ));
     }

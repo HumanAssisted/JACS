@@ -291,25 +291,37 @@ is refused. The signed payload binds:
   with no surrounding whitespace or control characters, on `<html>` only.
 
 Any difference in the HTML, a part, a Content-ID or a tag fails with
-`CanonicalPreimageHashMismatch`, in Strict and Degraded mode. So does a part
-whose MIME headers a mail client could read differently from JACS's parser
-(`ParsedEmailParts::unbindable_mime_headers`), and V4 refuses to sign such an
-email too. JACS reads these from the part's raw bytes, because its parser
-merges or decodes forms a mail client may read literally:
+`CanonicalPreimageHashMismatch`, in Strict and Degraded mode. So does an email
+whose MIME structure a mail client could read differently from JACS's
+parser (`ParsedEmailParts::unbindable_mime`), and V4 refuses to sign such an
+email too. JACS reads these from the raw bytes, because its parser merges,
+decodes or skips forms a mail client may read literally:
 
 - `Content-Type`, `Content-Transfer-Encoding`, `Content-Disposition` or
   `Content-ID` given twice, or with a name not written plainly
   (`Content -Type`);
+- a line break in a header value that is not a fold (a bare CR), or another
+  control byte;
 - a transfer encoding that is not one plain token;
+- a Content-Type without a subtype, a Content-Disposition with one, or more
+  than 32 parameters;
 - a `boundary`, `charset` or other structural parameter given twice, split
   or encoded by RFC 2231 (`boundary*1=`), escaped (`"v4\-alt"`), holding an
-  encoded word, or not byte for byte what the parser read;
-- a `name` or `filename` whose forms give different names. A plain form and
-  an RFC 2231 form that agree (`filename="a.pdf"; filename*=UTF-8''a.pdf`)
-  are fine;
-- a `Content-ID` that is not exactly one `<id>`, or a comment beside it;
+  encoded word or a byte that isn't ASCII, or not byte for byte what the
+  parser read;
+- a `name` or `filename` given other than as one plain form, one unquoted
+  RFC 2231 form, both, or one set of continuations alone, or whose forms
+  give different names. A plain and an RFC 2231 form that agree
+  (`filename="a.pdf"; filename*=UTF-8''a.pdf`) are fine;
+- a `Content-ID` that is not exactly one `<id>` of printable ASCII, or a
+  comment beside it;
 - a `Content-Location` or `Content-Base`, since V4 binds pictures by
-  Content-ID only.
+  Content-ID only;
+- a multipart boundary delimiter that is not a whole line (`--boundary` or
+  `--boundary--`, then only spaces or tabs) at the start of a line, a
+  boundary that starts another, more than 32 multipart parts, or delimiters
+  that don't open and close each multipart once as the parser nested them.
+  The parser also matches a boundary mid-line, where a client does not.
 
 V2 binds `inline_template_version: "v2"` inside the signed email payload.
 In V1 to V3, the strict verifier rebuilds the whole HTML document from the

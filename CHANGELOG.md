@@ -24,18 +24,24 @@
   `inline_envelope_marker`). V1 to V3 keep `data-hai-template-version` and
   `data-hai-jacs-envelope` exactly as published; `v4` under the old name is no
   version, and a V4 document with an old-style envelope script is refused.
-- V4 refuses to sign, and fails to verify, an email with a part whose MIME
-  headers a mail client could read differently from JACS's parser
-  (`ParsedEmailParts::unbindable_mime_headers`), checked on the part's raw
-  bytes: `Content-Type`, `Content-Transfer-Encoding`, `Content-Disposition`
-  or `Content-ID` given twice or with a name not written plainly
-  (`Content -Type`); a transfer encoding that is not one plain token; a
-  `boundary`, `charset` or other structural parameter that is given twice,
-  split or encoded by RFC 2231, escaped, holds an encoded word, or is not
-  byte for byte what the parser read; a `name` or `filename` whose plain and
-  RFC 2231 forms give different names; a `Content-ID` that is not exactly
-  one `<id>`; or a `Content-Location` or `Content-Base`, since V4 binds
-  pictures by Content-ID only.
+- V4 refuses to sign, and fails to verify, an email whose MIME structure a
+  mail client could read differently from JACS's parser
+  (`ParsedEmailParts::unbindable_mime`), read from the raw bytes:
+  `Content-Type`, `Content-Transfer-Encoding`, `Content-Disposition` or
+  `Content-ID` given twice or with a name not written plainly
+  (`Content -Type`); a line break that is not a fold, or another control
+  byte; a transfer encoding that is not one plain token; a Content-Type
+  without a subtype or a Content-Disposition with one; more than 32
+  parameters; a `boundary`, `charset` or other structural parameter given
+  twice, split or encoded by RFC 2231, escaped, holding an encoded word or a
+  byte that isn't ASCII, or not byte for byte what the parser read; a `name`
+  or `filename` whose forms the parser merges, drops or reads as different
+  names; a `Content-ID` that is not exactly one `<id>`; a
+  `Content-Location` or `Content-Base`, since V4 binds pictures by
+  Content-ID only; and a multipart boundary that is not a whole line where
+  the parser's part tree puts it (more than 32 multiparts, a boundary that
+  starts another, a delimiter mid-line or with text after it, or delimiters
+  out of order).
 - Presentation normalization now keeps a doctype's public and system
   identifiers and its quirks flag, so a doctype that changes layout no longer
   matches `<!doctype html>`.
