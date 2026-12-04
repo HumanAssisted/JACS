@@ -121,9 +121,11 @@ your host secret source for later processes; see the language quickstart guide.
 
 ## Algorithm
 
-The default signing algorithm is `pq2025` (ML-DSA-87 / FIPS-204). Use the
-user-facing `ed25519` choice if you need a smaller classical signature. JACS
-stores and emits the canonical Ed25519 wire label as `ring-Ed25519`:
+The default signing algorithm is `pq2025` (ML-DSA-87 / FIPS-204). Current
+source also supports opt-in IETF RFC 10073 hybrid signing
+(`--algorithm mldsa87-ecdsa-p384-sha512`). Use the user-facing `ed25519` choice
+if you need a smaller classical signature. JACS stores and emits the canonical
+Ed25519 wire label as `ring-Ed25519`:
 
 ```bash
 jacs-compat quickstart --name my-agent --domain my-agent.example.com --algorithm ed25519

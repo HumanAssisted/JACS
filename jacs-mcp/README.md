@@ -18,8 +18,11 @@ Published versions and their verification are recorded in
 attestation, media, or network integration.
 
 The default `verify-only` profile exposes `jacs_verify_document`. Supply the
-signed JSON string, an independently trusted standard-base64 raw public key,
-and its algorithm. A valid signature checks integrity under that key. It does
+signed JSON string, an independently trusted standard-base64 raw public key
+(2,592 B for `pq2025`, 2,689 B for `mldsa87-ecdsa-p384-sha512`, 32 B for
+`ed25519`, 65 B for `es256`), and its algorithm (`pq2025`,
+`mldsa87-ecdsa-p384-sha512`, `ed25519`, or `es256`; composite is current
+source). A valid signature checks integrity under that key. It does
 not establish identity, registry trust, authorization, human approval, truth,
 freshness or revocation. Caller-provided approval and visibility claims remain
 signed data; they do not grant permission to act, share or publish.
@@ -42,8 +45,8 @@ An explicitly configured `local-sign` profile exposes seven tools:
 
 - `jacs_create_agent`: create a new ML-DSA-87 (`pq2025`) identity.
 - `jacs_sign_document`: sign JSON with the selected identity's algorithm.
-- `jacs_verify_document`: verify explicit public evidence.
-- `jacs_rotate_keys`: advance the same identity to a new PQ key with a signed transition proof.
+- `jacs_verify_document`: verify explicit public evidence (`pq2025`, `mldsa87-ecdsa-p384-sha512`, `ed25519`, `es256`).
+- `jacs_rotate_keys`: advance the same identity to a new key with a signed transition proof (preserves `mldsa87-ecdsa-p384-sha512` on composite vaults; selects `pq2025` otherwise).
 - `jacs_reencrypt_key`: replace the envelope password without changing identity.
 - `jacs_import_encrypted_agent`: authenticate encrypted material into an empty vault.
 - `jacs_export_encrypted_agent`: export encrypted material only.

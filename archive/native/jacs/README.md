@@ -169,7 +169,7 @@ authenticating participant policy.
 - Algorithm identification embedded in signatures with downgrade prevention
 - DNSSEC-aware identity verification paths
 - Stdio-only MCP server; no network listener
-- `pq2025` / ML-DSA-87 is the default native algorithm; explicit `ed25519` creation is supported. The ES256 compatibility key is bound to the selected native root and never signs native documents
+- `pq2025` / ML-DSA-87 is the default native algorithm; opt-in IETF RFC 10073 hybrid signing (`mldsa87-ecdsa-p384-sha512`, current source) and explicit `ed25519` creation are supported. The ES256 compatibility key is bound to the selected native root and never signs native documents
 
 Report vulnerabilities to security@hai.ai.
 

@@ -66,7 +66,9 @@ permission to act. Apply trusted resolution and current authorization policy at
 the receiving application boundary.
 
 The request-proof verifier infers ML-DSA-87 or Ed25519 from a standard public
-JWK. An optional `jacsSigningAlgorithm` must agree with that key. DID document
+JWK (and legacy `publicKeyBase64` verification methods also accept opt-in RFC
+10073 `mldsa87-ecdsa-p384-sha512` in current source). An optional
+`jacsSigningAlgorithm` must agree with that key. DID document
 method IDs and authentication references may use absolute local DID URLs or
 `#fragment` references, with matching controller and no ambiguous IDs. The
 proof itself must name an absolute local DID URL. Scoped ES256 entries are not

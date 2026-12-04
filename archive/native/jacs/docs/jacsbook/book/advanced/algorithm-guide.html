@@ -177,28 +177,43 @@
                         <h1 id="algorithm-selection-guide"><a class="header" href="#algorithm-selection-guide">Algorithm Selection Guide</a></h1>
 <p>Choosing the right signing algorithm affects key size, signature size, verification speed, and compliance posture. This guide helps you pick the right one.</p>
 <h2 id="new-agent-selection"><a class="header" href="#new-agent-selection">New-Agent Selection</a></h2>
-<p><strong><code>pq2025</code> (ML-DSA-87 / FIPS-204) is the secure default.</strong> Pass <code>ed25519</code>
-explicitly when its smaller keys and signatures are required. JACS returns the
-canonical wire label <code>ring-Ed25519</code>; the requested label, generated key shape,
-persisted configuration, and emitted signature algorithm always agree.
-<code>ring-Ed25519</code> remains accepted as a legacy input alias. ES256 is an ecosystem
+<p><strong><code>pq2025</code> (ML-DSA-87 / FIPS-204) is the secure default.</strong> Opt-in IETF RFC 10073
+hybrid PQ+classical signing (<code>mldsa87-ecdsa-p384-sha512</code>, OID
+<code>1.3.6.1.5.5.7.6.49</code>, current source) combines ML-DSA-87 + ECDSA P-384 with a
+SHA-512 composite pre-hash under strict boolean AND verification (no fallback).
+Pass <code>ed25519</code> explicitly when its smaller keys and signatures are required.
+JACS returns the canonical wire label <code>ring-Ed25519</code>; the requested label,
+generated key shape, persisted configuration, and emitted signature algorithm
+always agree. <code>ring-Ed25519</code> remains accepted as a legacy input alias, and
+<code>id-MLDSA87-ECDSA-P384-SHA512</code> / <code>MLDSA87-ECDSA-P384-SHA512</code> are accepted as
+input aliases for <code>mldsa87-ecdsa-p384-sha512</code>. ES256 is an ecosystem
 compatibility key, never a native <code>jacsSignature</code> algorithm.</p>
-<p>Native rotation preserves the current algorithm unless an Ed25519 identity
-explicitly upgrades to <code>pq2025</code>; PQ-to-Ed25519 downgrade is rejected. See
+<p>Native rotation preserves the current algorithm unless an identity explicitly
+upgrades along the monotonic partial order: Ed25519 may upgrade to <code>pq2025</code> or
+<code>mldsa87-ecdsa-p384-sha512</code>, and <code>pq2025</code> may upgrade to
+<code>mldsa87-ecdsa-p384-sha512</code>. Downgrades from <code>pq2025</code> to Ed25519 or from
+<code>mldsa87-ecdsa-p384-sha512</code> to any non-composite algorithm are rejected. See
 <a href="key-rotation.html">Key Rotation</a>.</p>
 <h2 id="supported-algorithms"><a class="header" href="#supported-algorithms">Supported Algorithms</a></h2>
 <div class="table-wrapper"><table><thead><tr><th>Algorithm</th><th>Config Value</th><th>Public Key</th><th>Signature</th><th>Status</th></tr></thead><tbody>
 <tr><td>ML-DSA-87</td><td><code>pq2025</code></td><td>2,592 bytes</td><td>4,627 bytes</td><td>Default; post-quantum (FIPS-204)</td></tr>
+<tr><td>ML-DSA-87 + ECDSA-P384 (RFC 10073)</td><td><code>mldsa87-ecdsa-p384-sha512</code></td><td>2,689 bytes (raw) / 2,710 bytes (SPKI DER)</td><td>4,635–4,731 bytes</td><td>Opt-in hybrid PQ+classical (FIPS-204 + P-384 + SHA-512; current source)</td></tr>
 <tr><td>Ed25519</td><td><code>ring-Ed25519</code> (input alias: <code>ed25519</code>)</td><td>32 bytes</td><td>64 bytes</td><td>Supported for creation, signing, and verification</td></tr>
 </tbody></table>
 </div>
-<h2 id="when-to-choose-post-quantum"><a class="header" href="#when-to-choose-post-quantum">When to Choose Post-Quantum</a></h2>
+<h2 id="when-to-choose-post-quantum-vs-rfc-10073-hybrid"><a class="header" href="#when-to-choose-post-quantum-vs-rfc-10073-hybrid">When to Choose Post-Quantum vs. RFC 10073 Hybrid</a></h2>
 <p>Choose <code>pq2025</code> (ML-DSA-87, FIPS-204) when:</p>
 <ul>
 <li>Your compliance team asks about quantum readiness</li>
 <li>Government or defense contracts require FIPS-204</li>
 <li>You need long-lived signatures that must remain valid for 10+ years</li>
 <li>You want to avoid a future algorithm migration</li>
+</ul>
+<p>Choose opt-in <code>mldsa87-ecdsa-p384-sha512</code> (IETF RFC 10073 <code>id-MLDSA87-ECDSA-P384-SHA512</code>) when:</p>
+<ul>
+<li>Policy requires a composite PQ+classical hedge so existential unforgeability (EUF-CMA) holds as long as at least one of ML-DSA-87 or ECDSA P-384 (plus SHA-512) remains unbroken</li>
+<li>Both component signatures must verify simultaneously with strict boolean AND semantics (no fallback to a single component)</li>
+<li>Note per RFC 10073 §9.2–§9.3: composite signatures guarantee EUF-CMA (not quantum SUF-CMA), and standalone keys must never be reused inside a composite keypair.</li>
 </ul>
 <p>JACS supports ML-DSA-87 (FIPS-204) for post-quantum digital signatures. When your compliance team asks about quantum readiness, JACS already has the answer.</p>
 <p>The tradeoff is size: ML-DSA-87 public keys are 2,592 bytes and signatures are 4,627 bytes -- roughly 80x larger than Ed25519. For most applications this is negligible, but if you're signing millions of small messages and bandwidth matters, consider Ed25519.</p>
@@ -214,9 +229,10 @@ explicitly upgrades to <code>pq2025</code>; PQ-to-Ed25519 downgrade is rejected.
 <p>Or via environment variable:</p>
 <pre><code class="language-bash">export JACS_AGENT_KEY_ALGORITHM=pq2025
 </code></pre>
-<p>User-facing values for new keys: <code>ed25519</code>, <code>pq2025</code>. The historical
-<code>ring-Ed25519</code> input remains accepted and is the canonical signature/config
-label emitted for Ed25519.</p>
+<p>User-facing values for new keys: <code>pq2025</code> (default),
+<code>mldsa87-ecdsa-p384-sha512</code> (opt-in RFC 10073 hybrid, current source), and
+<code>ed25519</code>. The historical <code>ring-Ed25519</code> input remains accepted and is the
+canonical signature/config label emitted for Ed25519.</p>
 <p>In Python and Node.js, pass the algorithm to <code>quickstart(...)</code>:</p>
 <pre><code class="language-python">from jacs.client import JacsClient
 client = JacsClient.quickstart(

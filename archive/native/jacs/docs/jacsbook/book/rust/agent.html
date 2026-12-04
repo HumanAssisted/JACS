@@ -222,7 +222,7 @@ jacs-compat agent create --create-keys true
 <h2 id="cryptographic-keys"><a class="header" href="#cryptographic-keys">Cryptographic Keys</a></h2>
 <p>New agents hold two key roles:</p>
 <div class="table-wrapper"><table><thead><tr><th>Role</th><th>Algorithm</th><th>Purpose</th></tr></thead><tbody>
-<tr><td><code>native_root</code></td><td><code>pq2025</code> (default) or <code>ring-Ed25519</code></td><td>Signs native JACS documents. Creation honors explicit Ed25519 selection. Rotation preserves the current algorithm unless Ed25519 explicitly upgrades to <code>pq2025</code>; downgrade is rejected.</td></tr>
+<tr><td><code>native_root</code></td><td><code>pq2025</code> (default), opt-in <code>mldsa87-ecdsa-p384-sha512</code> (current source), or <code>ring-Ed25519</code></td><td>Signs native JACS documents. Creation honors explicit algorithm selection. Rotation preserves the current algorithm unless explicitly upgraded (<code>ed25519</code> → <code>pq2025</code>/<code>mldsa87-ecdsa-p384-sha512</code>, <code>pq2025</code> → <code>mldsa87-ecdsa-p384-sha512</code>); downgrades are rejected.</td></tr>
 <tr><td><code>ecosystem_signing</code></td><td><code>ES256</code> (ECDSA P-256)</td><td>Compatibility credential for ecosystems that require classical signatures (JWKS/DID/A2A). Never signs native documents.</td></tr>
 </tbody></table>
 </div>

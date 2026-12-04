@@ -19,6 +19,7 @@ SACRED CRYPTOGRAPHIC COMMITMENT: A signature is a permanent, irreversible crypto
 | Property                                            | Type      | Required | Nullable       | Defined by                                                                                                                                                              |
 | :-------------------------------------------------- | :-------- | :------- | :------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [agentID](#agentid)                                 | `string`  | Required | cannot be null | [Signature](signature-properties-agentid.md "https://hai.ai/schemas/components/signature/v1/signature.schema.json#/properties/agentID")                                 |
+| [agentDomain](#agentdomain)                         | `string`  | Optional | cannot be null | [Signature](signature-properties-agentdomain.md "https://hai.ai/schemas/components/signature/v1/signature.schema.json#/properties/agentDomain")                         |
 | [agentVersion](#agentversion)                       | `string`  | Required | cannot be null | [Signature](signature-properties-agentversion.md "https://hai.ai/schemas/components/signature/v1/signature.schema.json#/properties/agentVersion")                       |
 | [date](#date)                                       | `string`  | Required | cannot be null | [Signature](signature-properties-date.md "https://hai.ai/schemas/components/signature/v1/signature.schema.json#/properties/date")                                       |
 | [iat](#iat)                                         | `integer` | Required | cannot be null | [Signature](signature-properties-iat.md "https://hai.ai/schemas/components/signature/v1/signature.schema.json#/properties/iat")                                         |
@@ -52,6 +53,32 @@ The id of agent that produced signature
 ### agentID Constraints
 
 **UUID**: the string must be a UUID, according to [RFC 4122](https://tools.ietf.org/html/rfc4122 "check the specification")
+
+## agentDomain
+
+Optional bare DNS discovery hostname. Authenticated only by jacs-signature-v2; a discovery hint does not establish an independent identity or trust binding. Legacy signatures do not authenticate this metadata.
+
+`agentDomain`
+
+* is optional
+
+* Type: `string`
+
+* cannot be null
+
+* defined in: [Signature](signature-properties-agentdomain.md "https://hai.ai/schemas/components/signature/v1/signature.schema.json#/properties/agentDomain")
+
+### agentDomain Type
+
+`string`
+
+### agentDomain Constraints
+
+**maximum length**: the maximum number of characters for this string is: `253`
+
+**minimum length**: the minimum number of characters for this string is: `1`
+
+**hostname**: the string must be a hostname, according to [RFC 1123, section 2.1](https://tools.ietf.org/html/rfc1123 "check the specification")
 
 ## agentVersion
 
@@ -199,10 +226,13 @@ The cryptographic algorithm used to create this signature. MUST be verified expl
 
 **enum**: the value of this property must be equal to one of the following values:
 
-| Value            | Explanation |
-| :--------------- | :---------- |
-| `"ring-Ed25519"` |             |
-| `"pq2025"`       |             |
+| Value                         | Explanation |
+| :---------------------------- | :---------- |
+| `"ring-Ed25519"`              |             |
+| `"ed25519"`                   |             |
+| `"pq2025"`                    |             |
+| `"es256"`                     |             |
+| `"mldsa87-ecdsa-p384-sha512"` |             |
 
 ## response
 

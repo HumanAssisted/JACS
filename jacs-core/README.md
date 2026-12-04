@@ -20,7 +20,8 @@ facade can also depend on this core for compatibility.
   mathematical integers outside ±(2^53−1), including exponent spellings;
   repeated array values are valid. Existing parsing keeps RFC 8785 binary64
   rounding for nonintegral decimals.
-- The home of `Ed25519DalekSigner`, `Pq2025Signer`, `P256Signer`, the `DetachedSigner`
+- The home of `Ed25519DalekSigner`, `Pq2025Signer`, `CompositeMldsa87P384Signer`
+  (`jacs_core::composite`), `P256Signer`, the `DetachedSigner`
   trait, `CoreAgent`, the AES-256-GCM + Argon2id encrypted-key envelope,
   the embedded JSON schema set (Draft 7), and the multi-party agreement
   payload logic.
@@ -97,7 +98,10 @@ signs in WASM, Android, and iOS. Ed25519 and ES256 are explicit compatibility
 choices; an ES256 hardware key is not a post-quantum signing key.
 
 `CoreAgent::ephemeral` creates a self-signed identity for `Ed25519`, `Pq2025`
-(ML-DSA-87), or `Es256` (P-256/SHA-256). `update_agent(&metadata)` merges identity
+(ML-DSA-87), `CompositeMldsa87P384` (opt-in IETF RFC 10073 hybrid
+`mldsa87-ecdsa-p384-sha512`, OID `1.3.6.1.5.5.7.6.49`, combining ML-DSA-87 +
+ECDSA P-384 + SHA-512 pre-hash with strict boolean AND verification), or `Es256`
+(P-256/SHA-256). `update_agent(&metadata)` merges identity
 metadata, creates a new UUID version, and signs with the existing key. Identity
 and key fields are protected; denied or failed signatures leave the previous
 identity unchanged.
@@ -114,9 +118,16 @@ ES256 wire encodings are strict: 65-byte uncompressed SEC1 public key, 64-byte
 IEEE-P1363 `r || s` signature with low-S normalization, and a 32-byte big-endian
 private scalar for exportable software keys. Platform adapters must convert
 DER signatures to this canonical form. Signing takes message bytes and hashes
-with SHA-256 once. `public_key_pem` is the native registration presentation:
-Ed25519/ML-DSA raw-key PEM armor, ES256 SPKI PEM. Identity pinning compares raw
-key bytes, never PEM text.
+with SHA-256 once. RFC 10073 composite (`CompositeMldsa87P384` /
+`mldsa87-ecdsa-p384-sha512`) uses a 2,689-byte raw public key (`2,592 B`
+ML-DSA-87 `||` `97 B` uncompressed SEC1 P-384), a 96-byte raw private key
+(`32 B` ML-DSA-87 seed `||` `64 B` RFC 5915 P-384 DER, or 115-byte PKCS#8 v0
+DER), and a 4,635–4,731-byte signature (`4,627 B` ML-DSA-87 `||` `8–104 B`
+canonical DER `Ecdsa-Sig-Value`, low-S normalized on sign). `public_key_pem` is
+the native registration presentation: Ed25519/ML-DSA raw-key PEM armor, ES256
+SPKI PEM, and RFC 10073 composite 2,710-byte X.509 SPKI DER `PUBLIC KEY` PEM
+(`OID 1.3.6.1.5.5.7.6.49`). Identity pinning compares raw key bytes, never PEM
+text.
 
 `from_encrypted_material` requires a valid self-signed identity and checks its
 key, algorithm, ID, version and optional checksum. Signature stripping is an
@@ -138,9 +149,13 @@ secret. ML-DSA signatures do not upgrade TLS, passkeys, or a weak password.
 
 ## Staged key rotation
 
-`CoreAgent::prepare_key_rotation(None)` creates a new PQ2025 key and a signed
-candidate without changing the active identity. An explicit algorithm is
-supported; a PQ2025 identity cannot downgrade to Ed25519 or ES256. The opaque
+`CoreAgent::prepare_key_rotation(None)` preserves `CompositeMldsa87P384` on a
+composite identity and selects `Pq2025` otherwise, producing a signed candidate
+without changing the active identity. An explicit algorithm is supported under a
+monotonic partial order: classical (`Ed25519`/`Es256`) may upgrade to `Pq2025`
+or `CompositeMldsa87P384`, and `Pq2025` may upgrade to `CompositeMldsa87P384`;
+a `Pq2025` identity cannot downgrade to classical and a `CompositeMldsa87P384`
+identity cannot downgrade to any non-composite algorithm. The opaque
 `PreparedKeyRotation` exposes its public identity/proof and password-encrypted
 material. It never exposes a private key. `prepare_key_rotation_with_signer`
 accepts hardware/platform callbacks, including non-exportable keys.

@@ -191,15 +191,21 @@
 <li>Transition to post-quantum cryptography when needed</li>
 <li>Algorithm upgrades without breaking existing signatures</li>
 </ul>
-<h3 id="migrating-ed25519-agents-to-pq2025"><a class="header" href="#migrating-ed25519-agents-to-pq2025">Migrating Ed25519 Agents to pq2025</a></h3>
+<h3 id="migrating-agents-to-pq2025-or-rfc-10073-composite"><a class="header" href="#migrating-agents-to-pq2025-or-rfc-10073-composite">Migrating Agents to <code>pq2025</code> or RFC 10073 Composite</a></h3>
 <p>Native rotation without <code>--algorithm</code> preserves the current algorithm. Upgrade
-an Ed25519 identity explicitly:</p>
+explicitly:</p>
 <pre><code class="language-bash">jacs-compat agent rotate-keys --algorithm pq2025
+# Or upgrade to opt-in RFC 10073 hybrid (current source):
+jacs-compat agent rotate-keys --algorithm mldsa87-ecdsa-p384-sha512
 </code></pre>
 <ul>
 <li>An Ed25519 identity can replace its key with Ed25519 or explicitly upgrade
-to <code>pq2025</code>; the transition proof is signed by its previous key.</li>
-<li>A <code>pq2025</code> identity cannot downgrade to Ed25519.</li>
+to <code>pq2025</code> or <code>mldsa87-ecdsa-p384-sha512</code>; the transition proof is signed by
+its previous key.</li>
+<li>A <code>pq2025</code> identity can rotate in place or upgrade to
+<code>mldsa87-ecdsa-p384-sha512</code>, and cannot downgrade to Ed25519.</li>
+<li>A <code>mldsa87-ecdsa-p384-sha512</code> composite identity preserves composite when
+<code>--algorithm</code> is omitted and cannot downgrade to <code>pq2025</code> or Ed25519.</li>
 <li>Until it rotates, an Ed25519 agent keeps signing normally with Ed25519.</li>
 <li>Documents signed by the old Ed25519 key remain verifiable after migration
 (see Cross-Algorithm Verification in the Algorithm Selection Guide).</li>
@@ -343,9 +349,12 @@ and exact candidate new key, preventing proof transplantation.</p>
 <p>If the process crashes mid-rotation, the next agent load detects the journal and automatically repairs the config by re-signing it with the current key. No manual intervention is required for the common case.</p>
 <p>For manual recovery: <code>jacs-compat agent repair</code></p>
 <h3 id="cross-algorithm-rotation"><a class="header" href="#cross-algorithm-rotation">Cross-Algorithm Rotation</a></h3>
-<p>An Ed25519 root can explicitly upgrade to <code>pq2025</code>. Rotation without an
-override preserves the current algorithm; PQ-to-Ed25519 downgrade is rejected:</p>
-<pre><code class="language-bash"># Rotate from Ed25519 to post-quantum
+<p>An Ed25519 root can explicitly upgrade to <code>pq2025</code> or
+<code>mldsa87-ecdsa-p384-sha512</code>, and a <code>pq2025</code> root can explicitly upgrade to
+<code>mldsa87-ecdsa-p384-sha512</code> (current source). Rotation without an override
+preserves the current algorithm; downgrades from <code>pq2025</code> to classical or from
+<code>mldsa87-ecdsa-p384-sha512</code> to non-composite are rejected:</p>
+<pre><code class="language-bash"># Rotate from Ed25519 to post-quantum (or mldsa87-ecdsa-p384-sha512)
 jacs-compat agent rotate-keys --algorithm pq2025
 </code></pre>
 <pre><pre class="playground"><code class="language-rust"><span class="boring">#![allow(unused)]

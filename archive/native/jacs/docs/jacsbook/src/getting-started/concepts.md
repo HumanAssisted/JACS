@@ -87,5 +87,6 @@ Supported algorithms:
 
 | Algorithm | Description |
 |-----------|-------------|
+| `pq2025` | Post-quantum ML-DSA-87 signatures (default) |
+| `mldsa87-ecdsa-p384-sha512` | Opt-in RFC 10073 hybrid ML-DSA-87 + ECDSA P-384 + SHA-512 signatures (current source) |
 | `ring-Ed25519` | Fast elliptic curve signatures |
-| `pq2025` | Post-quantum ML-DSA-87 signatures |

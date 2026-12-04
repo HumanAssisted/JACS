@@ -229,7 +229,9 @@ match. A supplied DID document is not, by itself, trusted identity evidence or
 permission to act. Apply trusted resolution and current authorization policy at
 the receiving application boundary.</p>
 <p>The request-proof verifier infers ML-DSA-87 or Ed25519 from a standard public
-JWK. An optional <code>jacsSigningAlgorithm</code> must agree with that key. DID document
+JWK (and legacy <code>publicKeyBase64</code> verification methods also accept opt-in RFC
+10073 <code>mldsa87-ecdsa-p384-sha512</code> in current source). An optional
+<code>jacsSigningAlgorithm</code> must agree with that key. DID document
 method IDs and authentication references may use absolute local DID URLs or
 <code>#fragment</code> references, with matching controller and no ambiguous IDs. The
 proof itself must name an absolute local DID URL. Scoped ES256 entries are not

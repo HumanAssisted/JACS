@@ -2,7 +2,9 @@
 
 JACS supports multiple cryptographic algorithms for digital signatures, providing flexibility for different security requirements and future-proofing against quantum computing threats.
 
-**`pq2025` (ML-DSA-87 / FIPS-204) is the native default.** Explicit
+**`pq2025` (ML-DSA-87 / FIPS-204) is the native default.** Opt-in IETF RFC 10073
+hybrid signing (`mldsa87-ecdsa-p384-sha512`, current source) combines ML-DSA-87
+and ECDSA P-384 with SHA-512 under strict boolean AND verification. Explicit
 `ed25519` selection creates genuine Ed25519 keys and emits the canonical
 `ring-Ed25519` wire label; JACS never silently substitutes one supported
 algorithm for another. Native rotation preserves the current algorithm unless explicitly upgraded.
@@ -16,6 +18,7 @@ compatibility key for targeted exports; it is never a native
 | Algorithm | Config Value | Type | Key Size | Signature Size | Role |
 |-----------|--------------|------|----------|----------------|------|
 | PQ2025 | `pq2025` | ML-DSA-87 | 2,592 bytes | 4,627 bytes | Native root default; post-quantum |
+| RFC 10073 Composite | `mldsa87-ecdsa-p384-sha512` | ML-DSA-87 + ECDSA P-384 + SHA-512 | 2,689 bytes raw / 2,710 bytes SPKI DER | 4,635–4,731 bytes | Opt-in hybrid PQ+classical (current source) |
 | Ed25519 | `ring-Ed25519` (input: `ed25519`) | Elliptic Curve | 32 bytes | 64 bytes | Supported native creation, signing, and verification |
 
 ## Ed25519 (ring-Ed25519)
@@ -97,13 +100,35 @@ PQ2025 uses ML-DSA-87, the FIPS-204 post-quantum signature algorithm currently s
 - Use for compliance or long-lived signatures where post-quantum readiness matters
 - May be required for future compliance
 
+## Composite Hybrid (`mldsa87-ecdsa-p384-sha512` / IETF RFC 10073)
+
+*Current source (unreleased).*
+
+### Overview
+
+`mldsa87-ecdsa-p384-sha512` implements IETF RFC 10073
+`id-MLDSA87-ECDSA-P384-SHA512` (OID `1.3.6.1.5.5.7.6.49`), combining FIPS 204
+ML-DSA-87 and ECDSA P-384 (`secp384r1`) over a domain-separated SHA-512
+composite pre-hash. Input aliases `id-MLDSA87-ECDSA-P384-SHA512` and
+`MLDSA87-ECDSA-P384-SHA512` are also accepted in Rust.
+
+### Characteristics
+
+- **Verification**: Strict boolean AND — both ML-DSA-87 and ECDSA P-384 signatures must verify; errors never fall back to a single component.
+- **Public Key**: 2,689 bytes raw (`2,592 B` ML-DSA-87 `||` `97 B` uncompressed SEC1 P-384); 2,710 bytes X.509 SPKI DER (`PUBLIC KEY` PEM with OID `1.3.6.1.5.5.7.6.49` and absent parameters).
+- **Private Key**: 96 bytes raw (`32 B` ML-DSA-87 seed `||` `64 B` RFC 5915 P-384 DER), or 115 bytes PKCS#8 v0 DER (always encrypted at rest).
+- **Signature**: 4,635–4,731 bytes (`4,627 B` ML-DSA-87 `||` `8–104 B` canonical DER `Ecdsa-Sig-Value`, low-S normalized on sign).
+- **Security Notes (RFC 10073 §3.1, §9.2, §9.3)**: Provides EUF-CMA security if at least one component algorithm plus SHA-512 holds (explicitly not quantum SUF-CMA). Standalone keys must never be reused inside a composite keypair.
+
 ## ES256 (Compatibility Key — Never Native)
 
 ES256 (ECDSA P-256) appears in JACS only as the **ecosystem compatibility
 key** used by the targeted exporters (JWKS, DID/W3C identity, A2A agent
 card, AP2 mandate, Agreement-v2 Verifiable Credential). It is never a
-valid native `jacsSignature` algorithm: the signature schema permits only
-`ring-Ed25519` and `pq2025`, and native verification rejects `ES256`.
+valid native `jacsSignature` algorithm: native signing permits only
+`ring-Ed25519`, `pq2025`, and opt-in `mldsa87-ecdsa-p384-sha512`, and native
+verification rejects `ES256` (while `jacs-core` schemas also include `ed25519`
+and `es256` for explicit portable compatibility verification).
 
 An ES256 signature on an exported artifact proves possession of the
 compatibility key, nothing more — it does not by itself establish native
@@ -123,6 +148,7 @@ Choose the native algorithm at agent creation. `pq2025` is the default;
 | Requirement | Algorithm |
 |-------------|-----------|
 | New agent requiring post-quantum assurance | `pq2025` (default) |
+| New agent requiring hybrid PQ+classical hedge (RFC 10073) | `mldsa87-ecdsa-p384-sha512` (opt-in, current source) |
 | New agent prioritizing small keys/signatures | `ed25519` (stored/emitted as `ring-Ed25519`) |
 | Verifying Ed25519 documents | `ring-Ed25519` (verification is automatic) |
 | JOSE/W3C ecosystem interop (JWKS, AP2, VC) | ES256 compatibility key — export-only, never native |
@@ -183,6 +209,7 @@ jacs_keys/
 |-----------|-------------------|-------------------|
 | ring-Ed25519 | PEM (PKCS#8) | PEM (SPKI) |
 | pq2025 | Raw ML-DSA-87 bytes | Raw ML-DSA-87 bytes |
+| mldsa87-ecdsa-p384-sha512 | Encrypted 96 B raw (`32 B` seed `||` `64 B` RFC 5915 P-384 DER) / 115 B PKCS#8 v0 DER | 2,689 B raw / 2,710 B X.509 SPKI DER (`PUBLIC KEY` PEM, OID `1.3.6.1.5.5.7.6.49`) |
 
 ## Signature Structure
 
@@ -202,7 +229,7 @@ Signatures in JACS documents include algorithm metadata:
 }
 ```
 
-The `signingAlgorithm` field enables verifiers to use the correct verification method. The native signature schema permits only `ring-Ed25519` and `pq2025`; a native document whose `signingAlgorithm` is anything else (for example `ES256`) fails verification.
+The `signingAlgorithm` field enables verifiers to use the correct verification method. Native signing permits `ring-Ed25519`, `pq2025`, and opt-in `mldsa87-ecdsa-p384-sha512` (current source); native document verification rejects `ES256` and any unsupported algorithm.
 
 ## Hashing
 
@@ -220,9 +247,11 @@ JACS uses SHA-256 for all hash operations:
 
 ## Algorithm Migration
 
-**Key rotation is the designated Ed25519 → `pq2025` migration path.**
-Rotation without an override preserves the current algorithm. Explicit
-Ed25519-to-`pq2025` upgrades are supported; PQ-to-Ed25519 downgrades are rejected.
+**Key rotation is the designated migration path (`ed25519` → `pq2025` or `mldsa87-ecdsa-p384-sha512`, and `pq2025` → `mldsa87-ecdsa-p384-sha512`).**
+Rotation without an override preserves the current algorithm. Explicit upgrades
+to `pq2025` or `mldsa87-ecdsa-p384-sha512` are supported; downgrades from
+`pq2025` to Ed25519 or from `mldsa87-ecdsa-p384-sha512` to any non-composite
+algorithm are rejected.
 
 
 1. **Rotate Keys**

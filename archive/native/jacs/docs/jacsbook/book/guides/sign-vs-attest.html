@@ -231,7 +231,8 @@
 <h2 id="native-signing-vs-compatibility-exports"><a class="header" href="#native-signing-vs-compatibility-exports">Native Signing vs. Compatibility Exports</a></h2>
 <p>Every API above signs <strong>natively</strong>: the output carries a JACS
 <code>jacsSignature</code> from the agent's selected native root (<code>pq2025</code> by default,
-or <code>ring-Ed25519</code> when explicitly selected). Separately, the CLI offers
+opt-in RFC 10073 <code>mldsa87-ecdsa-p384-sha512</code> in current source, or
+<code>ring-Ed25519</code> when explicitly selected). Separately, the CLI offers
 <strong>targeted ecosystem exporters</strong>
 (<code>jacs-compat agent export-jwks</code>, <code>jacs-compat ap2 export-mandate</code>,
 <code>jacs-compat agreement-v2 export-vc</code>, the A2A agent card) that sign derived

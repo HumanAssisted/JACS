@@ -345,19 +345,25 @@ Module-level functions (e.g., `jacs.load()`, `jacs.sign_request()` in Python; `l
 
 ## Migrating Cryptographic Algorithms
 
-### Ed25519 to Post-Quantum
+### Ed25519 to Post-Quantum or RFC 10073 Composite
 
-Native JACS signing defaults to `pq2025` (ML-DSA-87 / FIPS-204). Explicit
-`ed25519` creation remains supported; agents using it continue to load and
-sign with the canonical `ring-Ed25519` label until they rotate.
+Native JACS signing defaults to `pq2025` (ML-DSA-87 / FIPS-204). Opt-in IETF
+RFC 10073 hybrid signing (`mldsa87-ecdsa-p384-sha512`, current source) and
+explicit `ed25519` creation remain supported; agents using Ed25519 continue to
+load and sign with the canonical `ring-Ed25519` label until they rotate.
 
-**Key rotation is the designated migration path.** Rotation without an override preserves the current algorithm. Explicit
-Ed25519-to-`pq2025` upgrades are supported; PQ-to-Ed25519 downgrades are rejected.
+**Key rotation is the designated migration path.** Rotation without an override
+preserves the current algorithm. Explicit upgrades (`ed25519` → `pq2025` or
+`mldsa87-ecdsa-p384-sha512`, and `pq2025` → `mldsa87-ecdsa-p384-sha512`) are
+supported; downgrades from `pq2025` to Ed25519 or from
+`mldsa87-ecdsa-p384-sha512` to non-composite are rejected.
 
 
 1. **Rotate Keys:**
    ```bash
    jacs-compat agent rotate-keys --algorithm pq2025
+   # Or upgrade to opt-in RFC 10073 hybrid (current source):
+   jacs-compat agent rotate-keys --algorithm mldsa87-ecdsa-p384-sha512
    ```
 
 2. **Re-issue the Compatibility Key Binding (if present):**

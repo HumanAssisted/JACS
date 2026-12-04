@@ -261,9 +261,11 @@ use the OS keychain; see <a href="../reference/cli-commands.html#jacs-compat-key
 <p>Python and Node quickstart can generate a password in-process. Retain it through
 your host secret source for later processes; see the language quickstart guide.</p>
 <h2 id="algorithm"><a class="header" href="#algorithm">Algorithm</a></h2>
-<p>The default signing algorithm is <code>pq2025</code> (ML-DSA-87 / FIPS-204). Use the
-user-facing <code>ed25519</code> choice if you need a smaller classical signature. JACS
-stores and emits the canonical Ed25519 wire label as <code>ring-Ed25519</code>:</p>
+<p>The default signing algorithm is <code>pq2025</code> (ML-DSA-87 / FIPS-204). Current
+source also supports opt-in IETF RFC 10073 hybrid signing
+(<code>--algorithm mldsa87-ecdsa-p384-sha512</code>). Use the user-facing <code>ed25519</code> choice
+if you need a smaller classical signature. JACS stores and emits the canonical
+Ed25519 wire label as <code>ring-Ed25519</code>:</p>
 <pre><code class="language-bash">jacs-compat quickstart --name my-agent --domain my-agent.example.com --algorithm ed25519
 </code></pre>
 <h2 id="next-steps"><a class="header" href="#next-steps">Next steps</a></h2>

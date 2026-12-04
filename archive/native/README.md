@@ -37,9 +37,13 @@ or MCP tool parameters. See the profile guide before enabling file tools.
 
 Native APIs cover persistent identities, signed JSON/files, inline text, images,
 Rust email, agreements, attestations, DNS, A2A and framework adapters. New
-identities default to `pq2025` (ML-DSA-87), without classical fallback. Existing
-Ed25519 identities can rotate in place or explicitly upgrade; PQ-to-Ed25519
-rotation is rejected.
+identities default to `pq2025` (ML-DSA-87), without classical fallback. Current
+source also supports opt-in IETF RFC 10073 hybrid signing
+(`mldsa87-ecdsa-p384-sha512`, ML-DSA-87 + ECDSA P-384 + SHA-512) across Rust,
+`jacs-compat`, `jacs-mcp-compat`, Node.js, Python, and Go (unreleased). Existing
+Ed25519 identities can rotate in place or explicitly upgrade to `pq2025` or
+`mldsa87-ecdsa-p384-sha512`; `pq2025` may upgrade to `mldsa87-ecdsa-p384-sha512`;
+downgrades from PQ or composite are rejected.
 
 The current [identity standards guide](https://github.com/HumanAssisted/JACS/blob/main/docs/identity-standards.md) covers
 native ML-DSA-87 DID/JWK/Agent Card exports and explicit ES256 compatibility.

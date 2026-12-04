@@ -43,10 +43,11 @@ The native root that signs this binding. A binding signed by a rotated-away root
 
 **enum**: the value of this property must be equal to one of the following values:
 
-| Value            | Explanation |
-| :--------------- | :---------- |
-| `"ring-Ed25519"` |             |
-| `"pq2025"`       |             |
+| Value                         | Explanation |
+| :---------------------------- | :---------- |
+| `"ring-Ed25519"`              |             |
+| `"pq2025"`                    |             |
+| `"mldsa87-ecdsa-p384-sha512"` |             |
 
 ## kid
 

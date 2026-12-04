@@ -1,8 +1,11 @@
 # iOS biometric vault
 
 `JacsBiometricVault` is the default custody API for transferable **pq2025**
-identities. It creates and signs with portable Rust. Face ID / Touch ID protects
-a random wrapping password; it does not change the signing algorithm to ES256.
+identities, with explicit opt-in support for IETF RFC 10073 hybrid
+(`.compositeMldsa87P384` / `mldsa87-ecdsa-p384-sha512`, current source). It
+creates and signs with portable Rust. Face ID / Touch ID protects a random
+wrapping password; it does not change the signing algorithm to ES256 or perform
+native hardware atomic composite signing.
 
 ```swift
 import JacsMobile
@@ -25,11 +28,19 @@ let operation = vault.create(account: "primary", reason: "Create your signing id
 // operation.cancel() cancels a pending prompt/result. It is safe on the UI thread.
 ```
 
-Call `unlock(account:reason:completion:)` for an existing identity. Receive an
-encrypted transfer with `receive(material:code:expectedAgentID:expectedPublicKey:account:reason:completion:)`;
-obtain the expected identity/key from an independently trusted source. This pins
+Use `create(algorithm:account:reason:completion:)` with `.pq2025` or opt-in
+`.compositeMldsa87P384` (classical algorithms fail closed with
+`.unsupportedAlgorithm` before prompting). Call
+`unlock(account:reason:completion:)` for an existing identity. Receive an
+encrypted transfer with
+`receive(material:code:expectedAgentID:expectedPublicKey:account:reason:completion:)`
+(strictly pinned to `.pq2025`) or the explicit algorithm-pinned overloads
+`receive(..., expectedAlgorithm:...)`, `receiveRecovery(..., expectedAlgorithm:...)`,
+and `verifyRecovery(..., expectedAlgorithm:...)` when receiving/verifying
+`.compositeMldsa87P384` material; obtain the expected identity/key/algorithm
+from an independently trusted source. This pins
 and imports in Rust only after biometric authorization, then rewraps for the
-device. To save an already imported transferable PQ identity, use
+device. To save an already imported transferable PQ or composite identity, use
 `protect(agent:account:reason:completion:)`.
 **Protect consumes and clears the supplied Rust handle on all paths**; retain
 the returned session, not the supplied handle. Encryption, key generation,

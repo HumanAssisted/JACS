@@ -163,7 +163,7 @@ If specified, only signatures using one of these algorithms are accepted.
 
 ## minimumStrength
 
-Minimum cryptographic strength tier required for signatures. 'classical' accepts any algorithm; 'post-quantum' requires pq2025.
+Minimum cryptographic strength tier required for signatures. 'classical' accepts any algorithm; 'post-quantum' requires pq2025 or mldsa87-ecdsa-p384-sha512.
 
 `minimumStrength`
 

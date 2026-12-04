@@ -1,8 +1,9 @@
 # Identity across MCP, A2A and DID
 
 A persistent JACS identity signs documents with the same key across sessions.
-New identities use ML-DSA-87 (`pq2025`); verification errors never trigger a
-classical fallback. Choose the integration boundary you need:
+New identities use ML-DSA-87 (`pq2025`), with opt-in RFC 10073 hybrid signing
+(`mldsa87-ecdsa-p384-sha512`, current source); verification errors never trigger
+a classical fallback. Choose the integration boundary you need:
 
 | Goal | Start here | What JACS supplies |
 | --- | --- | --- |

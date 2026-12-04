@@ -20,10 +20,12 @@ jacs-compat document create -f mydata.json --output signed-document.json
 jacs-compat verify jacs_data/signed-document.json
 ```
 
-New agents default to `pq2025` (ML-DSA-87); Ed25519 is an explicit compatibility
-choice. Current source exports DID/JWK and signed Agent Cards directly from
-the native PQ identity. ES256 ecosystem exports are explicit and require a
-native-root-signed compatibility binding. See the
+New agents default to `pq2025` (ML-DSA-87); current source also accepts opt-in
+IETF RFC 10073 hybrid signing (`--algorithm mldsa87-ecdsa-p384-sha512`) on
+`quickstart`, `a2a quickstart`, and `rotate-keys` (unreleased), while Ed25519
+remains an explicit compatibility choice. Current source exports DID/JWK and
+signed Agent Cards directly from the native PQ identity. ES256 ecosystem exports
+are explicit and require a native-root-signed compatibility binding. See the
 [identity standards guide](https://github.com/HumanAssisted/JACS/blob/main/docs/identity-standards.md) for commands,
 scopes and peer support. The
 [release inventory](https://github.com/HumanAssisted/JACS/blob/main/docs/release-status.md) records the published versions; 0.16.0 is the first published release with these exports.

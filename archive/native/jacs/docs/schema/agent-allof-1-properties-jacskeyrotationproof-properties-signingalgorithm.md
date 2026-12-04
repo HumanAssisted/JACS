@@ -13,3 +13,15 @@ The cryptographic algorithm used to create the transition signature (the OLD key
 ## signingAlgorithm Type
 
 `string`
+
+## signingAlgorithm Constraints
+
+**enum**: the value of this property must be equal to one of the following values:
+
+| Value                         | Explanation |
+| :---------------------------- | :---------- |
+| `"ring-Ed25519"`              |             |
+| `"ed25519"`                   |             |
+| `"pq2025"`                    |             |
+| `"es256"`                     |             |
+| `"mldsa87-ecdsa-p384-sha512"` |             |
