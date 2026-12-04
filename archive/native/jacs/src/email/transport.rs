@@ -46,12 +46,14 @@ pub const HAI_LOGO_PNG: &[u8] = include_bytes!("hai-jacs-logo.png");
 /// V3 is V2 with one picture above the text: the `HAI_BANNER_CID` inline part,
 /// which the signed payload covers as an ordinary inline attachment.
 ///
-/// V4 is the signer's own presentation. JACS renders nothing for it: the
-/// signed payload carries a hash of the HTML part as
-/// [`inline_signed_html_preimage`] serializes it (the whole document with the
-/// JACS envelope script emptied), so a V4 email verifies only if its HTML is
-/// exactly the HTML that was signed. Pictures it shows are inline parts the
-/// payload covers as attachments.
+/// V4 is the signer's own presentation, and JACS holds none of it: no logo,
+/// footer, wording or brand. The signed payload carries a hash of the HTML
+/// part as [`inline_signed_html_preimage`] serializes it (the whole document
+/// with the JACS envelope script emptied), so a V4 email verifies only if its
+/// HTML is exactly the HTML that was signed. Every other part, the sender's
+/// pictures included, is an ordinary signed attachment, bound with its
+/// `Content-ID`. A sender may tag the email with its own brand and template
+/// ([`INLINE_BRAND_ATTR`], [`INLINE_TEMPLATE_ATTR`]), which the payload signs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InlineEmailTemplateVersion {
     V1,
@@ -146,6 +148,87 @@ pub fn inline_email_template_version(html: &str) -> Option<InlineEmailTemplateVe
     } else {
         let version = *sink.version.borrow();
         version
+    }
+}
+
+/// The `<html>` attribute with which a V4 sender tags its email with its own
+/// brand. The payload signs it as `brand`; JACS names no brand itself.
+pub const INLINE_BRAND_ATTR: &str = "data-jacs-brand";
+/// The `<html>` attribute with which a V4 sender names its own template,
+/// signed as the payload's `template`.
+pub const INLINE_TEMPLATE_ATTR: &str = "data-jacs-template";
+/// The longest brand or template tag, in characters.
+pub const MAX_INLINE_TAG_CHARS: usize = 128;
+
+/// The brand and template a V4 sender tags its email with.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct InlineEmailTags {
+    pub brand: Option<String>,
+    pub template: Option<String>,
+}
+
+/// Read a V4 document's tags from its `<html>` start tag. `None` when a tag
+/// is on another element or given twice, is empty, longer than
+/// [`MAX_INLINE_TAG_CHARS`], has surrounding whitespace or a control
+/// character, or the HTML has a tokenizer parse error. A document with no
+/// tags has empty [`InlineEmailTags`].
+pub fn inline_email_tags(html: &str) -> Option<InlineEmailTags> {
+    let input = BufferQueue::default();
+    input.push_back(StrTendril::from(html));
+    let tokenizer = Tokenizer::new(TagsSink::default(), Default::default());
+    let _ = tokenizer.feed(&input);
+    tokenizer.end();
+    let sink = tokenizer.sink;
+    if sink.invalid.get() {
+        None
+    } else {
+        Some(sink.tags.into_inner())
+    }
+}
+
+fn valid_inline_tag(value: &str) -> bool {
+    (1..=MAX_INLINE_TAG_CHARS).contains(&value.chars().count())
+        && value.trim() == value
+        && !value.chars().any(char::is_control)
+}
+
+#[derive(Default)]
+struct TagsSink {
+    invalid: Cell<bool>,
+    tags: RefCell<InlineEmailTags>,
+}
+
+impl TokenSink for TagsSink {
+    type Handle = ();
+    fn process_token(&self, token: Token, _line: u64) -> TokenSinkResult<()> {
+        match token {
+            Token::ParseError(_) => self.invalid.set(true),
+            Token::TagToken(tag) if tag.kind == TagKind::StartTag => {
+                for attr in &tag.attrs {
+                    let name = attr.name.local.as_str();
+                    if name != INLINE_BRAND_ATTR && name != INLINE_TEMPLATE_ATTR {
+                        continue;
+                    }
+                    let value = attr.value.to_string();
+                    if tag.name.as_str() != "html" || !valid_inline_tag(&value) {
+                        self.invalid.set(true);
+                        continue;
+                    }
+                    let mut tags = self.tags.borrow_mut();
+                    let slot = if name == INLINE_BRAND_ATTR {
+                        &mut tags.brand
+                    } else {
+                        &mut tags.template
+                    };
+                    if slot.replace(value).is_some() {
+                        self.invalid.set(true);
+                    }
+                }
+                return tokenizer_result_for_start_tag(tag.name.as_str());
+            }
+            _ => {}
+        }
+        TokenSinkResult::Continue
     }
 }
 
@@ -828,7 +911,7 @@ fn write_escaped_attr(output: &mut String, text: &str) {
     }
 }
 
-fn normalize_content_id(content_id: &str) -> String {
+pub(crate) fn normalize_content_id(content_id: &str) -> String {
     content_id
         .trim()
         .trim_start_matches('<')
@@ -840,6 +923,63 @@ fn normalize_content_id(content_id: &str) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn inline_email_tags_are_the_senders_own_on_html_only() {
+        let tags = |html: &str| inline_email_tags(html);
+        assert_eq!(
+            tags(
+                r#"<html data-jacs-brand="Example Co" data-jacs-template="welcome"><body>x</body></html>"#
+            ),
+            Some(InlineEmailTags {
+                brand: Some("Example Co".into()),
+                template: Some("welcome".into()),
+            })
+        );
+        assert_eq!(
+            tags(r#"<html data-jacs-brand="A &amp; B"></html>"#)
+                .unwrap()
+                .brand
+                .as_deref(),
+            Some("A & B")
+        );
+        assert_eq!(
+            tags("<html><body>x</body></html>"),
+            Some(InlineEmailTags::default())
+        );
+        let long = "x".repeat(MAX_INLINE_TAG_CHARS + 1);
+        for (name, html) in [
+            (
+                "on body",
+                r#"<html><body data-jacs-brand="X">x</body></html>"#.to_string(),
+            ),
+            (
+                "twice",
+                r#"<html data-jacs-brand="A"><html data-jacs-brand="B"></html>"#.to_string(),
+            ),
+            (
+                "empty",
+                r#"<html data-jacs-template=""></html>"#.to_string(),
+            ),
+            (
+                "padded",
+                r#"<html data-jacs-brand="X "></html>"#.to_string(),
+            ),
+            (
+                "control",
+                "<html data-jacs-brand=\"X\u{1}Y\"></html>".to_string(),
+            ),
+            (
+                "too long",
+                format!(r#"<html data-jacs-brand="{long}"></html>"#),
+            ),
+            (
+                "parse error",
+                r#"<html data-jacs-brand="X" data-jacs-brand="Y"></html>"#.to_string(),
+            ),
+        ] {
+            assert_eq!(tags(&html), None, "{name}");
+        }
+    }
     #[test]
     fn a_doctype_identifier_or_quirks_mode_is_not_the_same_document() {
         let plain = normalize_inline_presentation_html("<!doctype html><p>a</p>").unwrap();

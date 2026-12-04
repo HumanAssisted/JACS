@@ -101,6 +101,9 @@ pub fn extract_email_parts(raw_email: &[u8]) -> Result<ParsedEmailParts, EmailEr
             content,
             content_transfer_encoding: cte,
             content_disposition: cd,
+            content_id: part
+                .content_id()
+                .map(super::transport::normalize_content_id),
         };
         classified[index] = true;
 

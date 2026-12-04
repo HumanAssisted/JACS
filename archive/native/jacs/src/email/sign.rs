@@ -105,7 +105,8 @@ fn sign_email_inner(
     refuse_unsigned_parts(&parts)?;
 
     // Step 2-5: Build the attachment-mode payload.
-    let payload = build_email_signature_payload(&parts, parent_signature_hash, true, true, false)?;
+    let payload =
+        build_email_signature_payload(&parts, parent_signature_hash, true, true, false, false)?;
 
     // Step 6: Create a real JACS document containing the email hash payload
     let jacs_doc_json = build_jacs_email_document(&payload, content_extras, signer)?;
@@ -119,28 +120,23 @@ fn sign_email_inner(
 /// Inline transport signs the same header scope as attachment mode, plus the
 /// text body and user attachments. Generated HTML and inline signature
 /// artifacts are excluded because they are added after the signed content is
-/// authored. A V4 HTML part is the producer's own design and is signed: the
+/// authored.
+///
+/// A V4 email is the producer's own design and JACS adds nothing to it: the
 /// payload's `body_html` hashes [`super::transport::inline_signed_html_preimage`]
-/// (the HTML with its envelope script emptied). Returns [`EmailError::UnsupportedFeature`] for a MIME part that
-/// is neither a body nor an attachment, or for more than one HAI logo part.
+/// (the HTML with its envelope script emptied), every other part is signed
+/// with its `Content-ID` (no logo artifact is set aside), and the brand and
+/// template the `<html>` names ([`super::transport::inline_email_tags`]) are
+/// signed as `brand` and `template`.
+///
+/// Returns [`EmailError::UnsupportedFeature`] for a MIME part that is neither
+/// a body nor an attachment, or, before V4, for more than one logo part.
 pub fn build_html_inline_email_signature_payload(
     raw_email: &[u8],
 ) -> Result<EmailSignaturePayload, EmailError> {
     check_email_size(raw_email)?;
     let parts = extract_email_parts(raw_email)?;
     refuse_unsigned_parts(&parts)?;
-    // The verifier removes exactly one logo artifact; any other logo-shaped
-    // part would be left uncovered, so refuse it here.
-    let logo_parts = parts
-        .attachments
-        .iter()
-        .filter(|att| super::transport::is_inline_logo_attachment_artifact(att))
-        .count();
-    if logo_parts > 1 {
-        return Err(EmailError::UnsupportedFeature(format!(
-            "inline email has {logo_parts} HAI logo parts; the transport adds exactly one"
-        )));
-    }
     // Callers may prepare the signed preimage before generating HTML. Keep
     // that historical plaintext-only helper usage as V1 (no signed field).
     let version = match parts.body_html.as_ref() {
@@ -152,12 +148,27 @@ pub fn build_html_inline_email_signature_payload(
                 })?
         }
     };
-    let mut payload = build_email_signature_payload(&parts, None, false, false, true)?;
+    let v4 = version == super::transport::InlineEmailTemplateVersion::V4;
+    if !v4 {
+        // Before V4 the verifier removes exactly one logo artifact; any other
+        // logo-shaped part would be left uncovered, so refuse it here.
+        let logo_parts = parts
+            .attachments
+            .iter()
+            .filter(|att| super::transport::is_inline_logo_attachment_artifact(att))
+            .count();
+        if logo_parts > 1 {
+            return Err(EmailError::UnsupportedFeature(format!(
+                "inline email has {logo_parts} HAI logo parts; the transport adds exactly one"
+            )));
+        }
+    }
+    let mut payload = build_email_signature_payload(&parts, None, false, false, !v4, v4)?;
     if version != super::transport::InlineEmailTemplateVersion::V1 {
         payload.inline_template_version = Some(version.as_str().into());
     }
     // V4 is the producer's own presentation, so the HTML itself is signed.
-    if version == super::transport::InlineEmailTemplateVersion::V4 {
+    if v4 {
         let entry = parts
             .body_html
             .as_ref()
@@ -170,6 +181,20 @@ pub fn build_html_inline_email_signature_payload(
                 )
             })?;
         payload.body_html = Some(entry);
+        let html = parts
+            .body_html
+            .as_ref()
+            .map(|html| String::from_utf8_lossy(&html.content))
+            .unwrap_or_default();
+        let tags = super::transport::inline_email_tags(&html).ok_or_else(|| {
+            EmailError::InvalidEmailFormat(format!(
+                "inline V4 tags must be on <html>, once each, 1 to {} characters with no \
+                 surrounding whitespace or control characters",
+                super::transport::MAX_INLINE_TAG_CHARS
+            ))
+        })?;
+        payload.brand = tags.brand;
+        payload.template = tags.template;
     }
     Ok(payload)
 }
@@ -210,6 +235,7 @@ fn build_email_signature_payload(
     include_body_html: bool,
     include_jacs_attachments: bool,
     exclude_inline_logo: bool,
+    bind_content_id: bool,
 ) -> Result<EmailSignaturePayload, EmailError> {
     let headers = build_signed_headers(parts)?;
     let body_plain = parts.body_plain.as_ref().map(build_body_part_entry);
@@ -218,8 +244,12 @@ fn build_email_signature_payload(
     } else {
         None
     };
-    let attachments =
-        build_attachment_entries(parts, include_jacs_attachments, exclude_inline_logo);
+    let attachments = build_attachment_entries(
+        parts,
+        include_jacs_attachments,
+        exclude_inline_logo,
+        bind_content_id,
+    );
 
     Ok(EmailSignaturePayload {
         inline_template_version: None,
@@ -228,6 +258,8 @@ fn build_email_signature_payload(
         body_html,
         attachments,
         parent_signature_hash,
+        brand: None,
+        template: None,
     })
 }
 
@@ -249,6 +281,7 @@ fn build_attachment_entries(
     parts: &ParsedEmailParts,
     include_jacs_attachments: bool,
     exclude_inline_logo: bool,
+    bind_content_id: bool,
 ) -> Vec<AttachmentEntry> {
     let mut all_attachments: Vec<_> = parts
         .attachments
@@ -277,10 +310,17 @@ fn build_attachment_entries(
                 content_hash,
                 mime_headers_hash,
                 filename: att.filename.clone(),
+                content_id: att.content_id.clone().filter(|_| bind_content_id),
             }
         })
         .collect();
-    attachment_entries.sort_by(|a, b| a.content_hash.cmp(&b.content_hash));
+    // Without Content-IDs (every version before V4) the order is the content
+    // hash's alone, as it always was.
+    attachment_entries.sort_by(|a, b| {
+        a.content_hash
+            .cmp(&b.content_hash)
+            .then_with(|| a.content_id.cmp(&b.content_id))
+    });
     attachment_entries
 }
 

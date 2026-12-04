@@ -267,8 +267,30 @@ signature that takes the picture's Content-ID fails as an unsigned part, but
 relabelling another signed image part is not detected. V3 binds
 `inline_template_version: "v3"`; verifiers that know only V1 and V2 reject it.
 
+V4 is the sender's own design, and JACS is neutral about it: it renders
+nothing and adds nothing. There is no logo artifact, compact header, footer or
+required wording. The HTML needs only the `data-hai-template-version="v4"`
+marker and one `application/jacs+json` envelope script; the envelope's
+members are `jacsEnvelope` (and, on countersigned mail, `agentEnvelope`). The
+signed payload binds:
+
+- `body_html`: the MIME headers hash of the HTML part, and the hash of
+  `inline_signed_html_preimage` (the decoded HTML, normalized, with the
+  envelope script emptied). The HTML must be UTF-8 with no comment and no
+  tokenizer error.
+- every other part, inline pictures included, with its `Content-ID`
+  (`AttachmentEntry::content_id`), so a picture can't be swapped with another
+  signed part, stripped of its Content-ID, or joined by an unsigned one.
+- `brand` and `template`: the values of `data-jacs-brand` and
+  `data-jacs-template` on `<html>` (`inline_email_tags`), if the sender tags
+  its email. JACS names no brand; a tag is the sender's, 1 to 128 characters
+  with no surrounding whitespace or control characters, on `<html>` only.
+
+Any difference in the HTML, a part, a Content-ID or a tag fails with
+`CanonicalPreimageHashMismatch`, in Strict and Degraded mode.
+
 V2 binds `inline_template_version: "v2"` inside the signed email payload.
-In every version, the strict verifier rebuilds the whole HTML document from the
+In V1 to V3, the strict verifier rebuilds the whole HTML document from the
 signed plaintext and requires exactly one supported template marker matching
 the signed version. The plaintext must end with HAI's footer line: a blank
 line, then `This email is sent from an AI agent. Verify at <URL>`. The expected
@@ -279,7 +301,7 @@ that URL. The logo may take any shape a HAI producer has emitted, each with alt
 text `HAI verification logo`: the picture linked to the same URL, that link
 with `<br><br>` before the picture, or the unlinked picture.
 
-The logo part must show HAI's picture, `HAI_LOGO_PNG`, carrying the compact
+In V1 to V3 the logo part must show HAI's picture, `HAI_LOGO_PNG`, carrying the compact
 header of the signed document: the size and decoded pixels of
 `embed_jacs_header_in_logo_png(HAI_LOGO_PNG, header)`. Dropped metadata and
 re-encoding still verify; another picture, even one carrying the genuine
@@ -320,7 +342,10 @@ HTML-inline helpers include:
 
 - `build_html_inline_email_signature_payload` for the inline signed pre-image.
   It signs the existing email header scope, the text body, and user
-  attachments. Generated HTML and signature artifacts are excluded.
+  attachments. Generated HTML and signature artifacts are excluded, except in
+  V4, which signs the HTML, every part with its Content-ID, and the tags.
+- `inline_email_tags`, `INLINE_BRAND_ATTR` and `INLINE_TEMPLATE_ATTR` for a
+  V4 sender's brand and template.
 - `embed_jacs_header_in_logo_png` and `extract_jacs_header_from_logo_png` for
   the signed inline PNG logo transport, with `HAI_LOGO_PNG` as the picture.
 - `HAI_LOGO_ALT` and `HAI_VERIFY_FOOTER_TEXT_PREFIX`, the logo alt text and the

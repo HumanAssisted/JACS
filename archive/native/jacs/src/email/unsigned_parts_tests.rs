@@ -478,6 +478,16 @@ fn hai_signed_inline(
         .expect("HAI inline countersignature")
         .raw;
     let hai_envelope: serde_json::Value = serde_json::from_str(&hai_doc).unwrap();
+    // V4 has no logo artifact: the picture is an ordinary signed part, sent as
+    // it was signed, and the envelope carries no compact header.
+    if version == InlineEmailTemplateVersion::V4 {
+        let hidden = serde_json::json!({
+            "jacsEnvelope": hai_envelope,
+            "agentEnvelope": agent_envelope,
+        })
+        .to_string();
+        return hai_inline_message(version, &hidden, &base_logo(), calendar);
+    }
     let compact = sha256_label(serde_json::to_string(&hai_envelope).unwrap().as_bytes());
     let hidden = serde_json::json!({
         "compactHeader": compact,

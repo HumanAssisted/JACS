@@ -8,6 +8,16 @@
   (`inline_signed_html_preimage`). Verification fails, in Strict and Degraded
   mode, on any change to that HTML. The HTML must be UTF-8 with exactly one
   envelope script, no comment and no parse error. Versions 1 to 3 are unchanged.
+- V4 is brand-neutral: JACS adds nothing to the email. There is no logo
+  artifact or compact header, and no footer or wording is required. Every
+  other MIME part is signed with its `Content-ID`, so inline pictures can't be
+  swapped, stripped or added. A sender can tag its email with a brand and a
+  template: the `data-jacs-brand` and `data-jacs-template` attributes on
+  `<html>` (`inline_email_tags`) are signed as the payload's `brand` and
+  `template`, and verification fails if they differ from the HTML's.
+  `AttachmentEntry`, `ParsedAttachment` and `EmailSignaturePayload` gain
+  optional fields for this, omitted when empty, so earlier documents
+  serialize as before.
 - Presentation normalization now keeps a doctype's public and system
   identifiers and its quirks flag, so a doctype that changes layout no longer
   matches `<!doctype html>`.

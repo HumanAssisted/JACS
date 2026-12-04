@@ -281,6 +281,9 @@ pub fn verify_signed_email(
                     ));
                 }
             };
+            if inline_envelope_claims_v4(&envelope) {
+                return verify_inline_v4_email(raw_eml, verifier, public_key);
+            }
             let expected_logo_header = match expected_logo_header_from_inline_envelope(&envelope) {
                 Some(header) => header,
                 None => {
@@ -352,6 +355,49 @@ pub fn verify_signed_email(
             ))
         }
     }
+}
+
+/// Whether the envelope's (not yet verified) payload names inline template
+/// V4. The claim only chooses the path: [`verify_inline_v4_email`] checks it
+/// against the verified payload.
+fn inline_envelope_claims_v4(envelope: &str) -> bool {
+    parse_inline_envelope(envelope)
+        .ok()
+        .and_then(|members| {
+            members
+                .get("jacsEnvelope")?
+                .get("content")?
+                .get("inline_template_version")?
+                .as_str()
+                .map(|version| version == InlineEmailTemplateVersion::V4.as_str())
+        })
+        .unwrap_or(false)
+}
+
+/// A V4 email: the sender's own design, which carries nothing of JACS's (no
+/// logo, footer or wording). The signature verifies, the verified payload is
+/// V4, and the HTML, every other part with its Content-ID, and the tags are
+/// the signed ones. Any difference fails, in every mode.
+fn verify_inline_v4_email(
+    raw_eml: &[u8],
+    verifier: &impl super::JacsSigner,
+    public_key: &[u8],
+) -> Result<SignedEmailVerificationResult, EmailError> {
+    let (doc, parts) = verify_html_inline_email_document(raw_eml, verifier, public_key)?;
+    let signed_v4 = doc.payload.inline_template_version.as_deref()
+        == Some(InlineEmailTemplateVersion::V4.as_str());
+    if !signed_v4
+        || !verify_html_inline_email_content(&doc, &parts).valid
+        || !html_inline_presentation_equivalent(&doc, &parts)
+    {
+        return Ok(SignedEmailVerificationResult::failed(
+            SignedEmailTransport::HtmlInline,
+            EmailVerificationReason::CanonicalPreimageHashMismatch,
+        ));
+    }
+    Ok(SignedEmailVerificationResult::verified(
+        SignedEmailTransport::HtmlInline,
+    ))
 }
 
 fn expected_logo_header_from_inline_envelope(envelope: &str) -> Option<String> {
@@ -617,6 +663,16 @@ pub fn verify_email_content(
     doc: &JacsEmailSignatureDocument,
     parts: &ParsedEmailParts,
 ) -> ContentVerificationResult {
+    verify_email_content_binding(doc, parts, false)
+}
+
+/// [`verify_email_content`], also comparing each attachment's Content-ID
+/// when `bind_content_id` (inline template V4).
+fn verify_email_content_binding(
+    doc: &JacsEmailSignatureDocument,
+    parts: &ParsedEmailParts,
+    bind_content_id: bool,
+) -> ContentVerificationResult {
     let mut field_results = Vec::new();
 
     // Verify headers
@@ -752,6 +808,7 @@ pub fn verify_email_content(
     verify_attachments(
         &doc.payload.attachments,
         &all_current_attachments,
+        bind_content_id,
         &mut field_results,
     );
 
@@ -816,6 +873,12 @@ pub fn verify_html_inline_email_content(
     doc: &JacsEmailSignatureDocument,
     parts: &ParsedEmailParts,
 ) -> ContentVerificationResult {
+    // V4 has no logo artifact: every part, whatever it is named, is signed.
+    if doc.payload.inline_template_version.as_deref()
+        == Some(InlineEmailTemplateVersion::V4.as_str())
+    {
+        return verify_inline_v4_content(doc, parts.clone());
+    }
     let mut parts_without_artifacts = parts.clone();
     if let Some(logo) = parts_without_artifacts
         .attachments
@@ -824,20 +887,16 @@ pub fn verify_html_inline_email_content(
     {
         parts_without_artifacts.attachments.remove(logo);
     }
-    if doc.payload.inline_template_version.as_deref()
-        == Some(InlineEmailTemplateVersion::V4.as_str())
-    {
-        return verify_inline_v4_content(doc, parts_without_artifacts);
-    }
     if doc.payload.body_html.is_none() {
         parts_without_artifacts.body_html = None;
     }
     verify_email_content(doc, &parts_without_artifacts)
 }
 
-/// V4 content: everything but the HTML as usual, then the HTML against its
-/// signed preimage entry. Any HTML failure invalidates the result and the
-/// signer's chain entry.
+/// V4 content: everything but the HTML as usual, with each part's
+/// Content-ID, then the HTML against its signed preimage entry and the tags
+/// against the HTML's. Any failure invalidates the result and the signer's
+/// chain entry.
 fn verify_inline_v4_content(
     doc: &JacsEmailSignatureDocument,
     mut parts: ParsedEmailParts,
@@ -845,7 +904,35 @@ fn verify_inline_v4_content(
     let received = parts.body_html.take();
     let mut without_html = doc.clone();
     let signed = without_html.payload.body_html.take();
-    let mut result = verify_email_content(&without_html, &parts);
+    let mut result = verify_email_content_binding(&without_html, &parts, true);
+
+    let received_tags = received
+        .as_ref()
+        .and_then(|html| std::str::from_utf8(&html.content).ok())
+        .and_then(super::transport::inline_email_tags);
+    let signed_tags = super::transport::InlineEmailTags {
+        brand: doc.payload.brand.clone(),
+        template: doc.payload.template.clone(),
+    };
+    let tags_match = received_tags.as_ref() == Some(&signed_tags);
+    result.field_results.push(FieldResult {
+        field: "tags".to_string(),
+        status: if tags_match {
+            FieldStatus::Pass
+        } else {
+            FieldStatus::Fail
+        },
+        original_hash: None,
+        current_hash: None,
+        original_value: Some(format!("{signed_tags:?}")),
+        current_value: received_tags.map(|tags| format!("{tags:?}")),
+    });
+    if !tags_match {
+        result.valid = false;
+        if let Some(signer) = result.chain.first_mut() {
+            signer.valid = false;
+        }
+    }
 
     let current = received
         .as_ref()
@@ -1173,10 +1260,12 @@ fn verify_body_part(
 fn verify_attachments(
     stored: &[super::types::AttachmentEntry],
     current: &[super::types::ParsedAttachment],
+    bind_content_id: bool,
     results: &mut Vec<FieldResult>,
 ) {
-    // Compute current attachment hashes, sorted by content_hash
-    let mut current_entries: Vec<(String, String, String)> = current
+    // Compute current attachment hashes, sorted by content_hash (then by
+    // Content-ID, as signing sorts them when it binds them)
+    let mut current_entries: Vec<(String, String, String, Option<String>)> = current
         .iter()
         .map(|att| {
             let content_hash =
@@ -1186,10 +1275,11 @@ fn verify_attachments(
                 att.content_transfer_encoding.as_deref(),
                 att.content_disposition.as_deref(),
             );
-            (content_hash, mime_hash, att.filename.clone())
+            let content_id = att.content_id.clone().filter(|_| bind_content_id);
+            (content_hash, mime_hash, att.filename.clone(), content_id)
         })
         .collect();
-    current_entries.sort_by(|a, b| a.0.cmp(&b.0));
+    current_entries.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.3.cmp(&b.3)));
 
     // Check count mismatch
     if stored.len() != current_entries.len() {
@@ -1205,13 +1295,14 @@ fn verify_attachments(
     }
 
     // Compare each attachment
-    for (i, (stored_att, (current_hash, current_mime, current_name))) in
+    for (i, (stored_att, (current_hash, current_mime, current_name, current_id))) in
         stored.iter().zip(current_entries.iter()).enumerate()
     {
         let content_match = stored_att.content_hash == *current_hash;
         let mime_match = stored_att.mime_headers_hash == *current_mime;
+        let id_match = !bind_content_id || stored_att.content_id == *current_id;
 
-        let status = if content_match && mime_match {
+        let status = if content_match && mime_match && id_match {
             FieldStatus::Pass
         } else {
             FieldStatus::Fail
@@ -1235,7 +1326,9 @@ mod tests {
     use crate::email::sign::{
         build_html_inline_email_signature_payload, sign_email, sign_email_named,
     };
-    use crate::email::transport::remove_inline_signature_artifacts;
+    use crate::email::transport::{
+        HAI_LOGO_CID, HAI_LOGO_FILENAME, MAX_INLINE_TAG_CHARS, remove_inline_signature_artifacts,
+    };
     use crate::email::types::*;
     use crate::simple::SimpleAgent;
 
@@ -1482,6 +1575,7 @@ mod tests {
                 content: b"extra content".to_vec(),
                 content_transfer_encoding: None,
                 content_disposition: Some("attachment".to_string()),
+                content_id: None,
             });
 
         let result = verify_email_content(&doc, &parts);
@@ -2867,50 +2961,112 @@ mod tests {
 
     /// A producer's own V4 design around the V1 fixture's text: a head with
     /// styles, a table layout and the same logo, envelope and footer.
-    /// A sender's own design: neutral styling and example.com links. Only the
-    /// `data-hai-*` markers and the logo's Content-ID are JACS protocol names.
+    /// A third party's own V4 design: its brand and template tags and its own
+    /// two pictures. Nothing in it is JACS's or HAI's but the two protocol
+    /// markers (template version and envelope script).
     const INLINE_V4_DESIGN: &str = concat!(
         "<!doctype html>\n",
-        "<html data-hai-template-version=\"v4\" lang=\"en\">\n",
+        "<html data-hai-template-version=\"v4\" data-jacs-brand=\"Example Co\" ",
+        "data-jacs-template=\"welcome\" lang=\"en\">\n",
         "<head><meta charset=\"utf-8\"><meta name=\"color-scheme\" content=\"light dark\">\n",
         "<style>.card{background:#ffffff;color:#222222}",
         "@media (prefers-color-scheme: dark){.card{background:#222222;color:#eeeeee}}</style>\n",
         "</head>\n",
         "<body style=\"margin:0;background:#f4f4f4\">\n",
+        "<img src=\"cid:banner@example.com\" alt=\"Example Co\">\n",
         "<table role=\"presentation\" width=\"100%\"><tr><td class=\"card\" style=\"padding:24px\">\n",
         "<h1 style=\"font-size:20px\">A designed message</h1>\n",
         "<p>Hello from a signed agent.</p>\n",
         "<p><a href=\"https://example.com/start\" style=\"background:#3366cc;color:#ffffff\">Start</a></p>\n",
+        "<p><img src=\"cid:badge@example.com\" alt=\"Badge\"></p>\n",
         "</td></tr></table>\n",
-        "<a data-hai-logo-verify-link=\"v1\" href=\"https://example.com/verify/email/test\">",
-        "<img src=\"cid:hai-jacs-logo@hai.ai\" alt=\"Verification logo\"></a>\n",
         "<script type=\"application/jacs+json\" data-hai-jacs-envelope=\"v1\">{envelope}</script>\n",
-        "<footer data-hai-verify-footer=\"v1\">Signed with JACS. Verify at ",
-        "<a data-hai-verify-link=\"v1\" href=\"https://example.com/verify/email/test\">",
-        "https://example.com/verify/email/test</a></footer>\n",
         "</body>\n</html>",
     );
+    const INLINE_V4_BANNER: &[u8] = b"example-co banner picture";
+    const INLINE_V4_BADGE: &[u8] = b"example-co badge picture";
 
-    /// The V1 fixture with its HTML document replaced by `design`, whose
-    /// `{envelope}` is the envelope script's contents.
-    fn inline_v4_fixture(envelope: &str, logo_header: Option<&str>, design: &str) -> Vec<u8> {
-        let raw =
-            String::from_utf8(html_inline_email_with_envelope(envelope, logo_header)).unwrap();
-        let start = raw.find("<html data-hai-template-version=\"v1\">").unwrap();
-        let end = raw.find("</body></html>").unwrap() + "</body></html>".len();
+    /// A third party's V4 email, written from scratch: its text, then its
+    /// design and two pictures in `multipart/related`. `{envelope}` in
+    /// `design` is the envelope script's contents.
+    fn inline_v4_fixture(envelope: &str, design: &str) -> Vec<u8> {
+        use base64::Engine as _;
+        let b64 = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
         format!(
-            "{}{}{}",
-            &raw[..start],
-            design.replace("{envelope}", envelope),
-            &raw[end..]
+            concat!(
+                "From: Example Co <news@example.com>\r\n",
+                "To: Reader <reader@example.org>\r\n",
+                "Subject: Welcome to Example Co\r\n",
+                "Date: Thu, 03 Dec 2026 12:00:00 +0000\r\n",
+                "Message-ID: <welcome-1@example.com>\r\n",
+                "MIME-Version: 1.0\r\n",
+                "Content-Type: multipart/alternative; boundary=\"v4-alt\"\r\n",
+                "\r\n",
+                "--v4-alt\r\n",
+                "Content-Type: text/plain; charset=utf-8\r\n",
+                "Content-Transfer-Encoding: 8bit\r\n",
+                "\r\n",
+                "Hello from a signed agent.\r\n",
+                "\r\n",
+                "--v4-alt\r\n",
+                "Content-Type: multipart/related; boundary=\"v4-related\"\r\n",
+                "\r\n",
+                "--v4-related\r\n",
+                "Content-Type: text/html; charset=utf-8\r\n",
+                "Content-Transfer-Encoding: 8bit\r\n",
+                "\r\n",
+                "{html}\r\n",
+                "--v4-related\r\n",
+                "Content-Type: image/png\r\n",
+                "Content-ID: <banner@example.com>\r\n",
+                "Content-Disposition: inline; filename=\"banner.png\"\r\n",
+                "Content-Transfer-Encoding: base64\r\n",
+                "\r\n",
+                "{banner}\r\n",
+                "--v4-related\r\n",
+                "Content-Type: image/png\r\n",
+                "Content-ID: <badge@example.com>\r\n",
+                "Content-Disposition: inline; filename=\"badge.png\"\r\n",
+                "Content-Transfer-Encoding: base64\r\n",
+                "\r\n",
+                "{badge}\r\n",
+                "--v4-related--\r\n",
+                "\r\n",
+                "--v4-alt--\r\n"
+            ),
+            html = design.replace("{envelope}", envelope),
+            banner = b64(INLINE_V4_BANNER),
+            badge = b64(INLINE_V4_BADGE),
         )
         .into_bytes()
     }
 
+    /// Sign a V4 email as any producer does: the payload of the email with an
+    /// empty envelope, signed, then placed in the envelope script. V4 has no
+    /// logo, so the envelope carries no compact header.
+    fn sign_inline_v4(
+        agent: &SimpleAgent,
+        compose: impl Fn(&str) -> Vec<u8>,
+        edit_payload: impl Fn(&mut EmailSignaturePayload),
+    ) -> Vec<u8> {
+        let mut payload = build_html_inline_email_signature_payload(&compose("{}")).unwrap();
+        edit_payload(&mut payload);
+        let signed = agent
+            .sign_message(&serde_json::to_value(payload).unwrap())
+            .expect("sign V4 payload");
+        let envelope = serde_json::json!({
+            "jacsEnvelope": serde_json::from_str::<serde_json::Value>(&signed.raw).unwrap(),
+        })
+        .to_string();
+        compose(&envelope)
+    }
+
     fn signed_inline_v4_fixture(agent: &SimpleAgent) -> Vec<u8> {
-        let raw = sign_inline_fixture(agent, |envelope, logo_header| {
-            inline_v4_fixture(envelope, logo_header, INLINE_V4_DESIGN)
-        });
+        let raw = sign_inline_v4(
+            agent,
+            |envelope| inline_v4_fixture(envelope, INLINE_V4_DESIGN),
+            |_| {},
+        );
         let payload = build_html_inline_email_signature_payload(&raw).unwrap();
         assert_eq!(payload.inline_template_version.as_deref(), Some("v4"));
         assert!(payload.body_html.is_some(), "V4 signs its HTML");
@@ -2919,14 +3075,24 @@ mod tests {
 
     #[test]
     #[serial(jacs_env)]
-    fn inline_v4_signed_design_verifies_and_binds_every_byte_of_the_html() {
+    fn inline_v4_third_party_design_verifies_and_binds_every_byte() {
         use crate::email::EmailVerificationStatus::{Failed, Verified};
 
         let _lock = EMAIL_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
         let (agent, _tmp, _env_guard) = create_test_agent("inline-v4-design");
         let key = get_pubkey(&agent);
-        let raw = signed_inline_v4_fixture(&agent);
 
+        // Nothing of JACS's or HAI's is needed: no logo, footer, wording or
+        // domain, only the two protocol markers.
+        let unsigned = String::from_utf8(inline_v4_fixture("{}", INLINE_V4_DESIGN))
+            .unwrap()
+            .to_lowercase()
+            .replace("data-hai-template-version", "")
+            .replace("data-hai-jacs-envelope", "");
+        assert!(!unsigned.contains("hai"), "{unsigned}");
+        assert!(!unsigned.contains("logo") && !unsigned.contains("footer"));
+
+        let raw = signed_inline_v4_fixture(&agent);
         for mode in [VerificationMode::Strict, VerificationMode::Degraded] {
             let verified = verify_signed_email(&raw, &agent, &key, mode).unwrap();
             assert_eq!(verified.status, Verified, "{mode:?} {verified:?}");
@@ -2936,6 +3102,25 @@ mod tests {
         assert!(
             !inline_email_presentation_matches(&parts, InlineEmailTemplateVersion::V4),
             "V4 is checked only against its signed hash"
+        );
+
+        // The sender's tags and each picture's Content-ID are signed.
+        let (doc, _) = verify_html_inline_email_document(&raw, &agent, &key).unwrap();
+        assert_eq!(doc.payload.brand.as_deref(), Some("Example Co"));
+        assert_eq!(doc.payload.template.as_deref(), Some("welcome"));
+        let mut ids = doc
+            .payload
+            .attachments
+            .iter()
+            .map(|entry| (entry.filename.as_str(), entry.content_id.as_deref()))
+            .collect::<Vec<_>>();
+        ids.sort_unstable();
+        assert_eq!(
+            ids,
+            [
+                ("badge.png", Some("badge@example.com")),
+                ("banner.png", Some("banner@example.com"))
+            ]
         );
 
         // Line endings and trailing spaces are canonicalized as for any body.
@@ -2949,8 +3134,12 @@ mod tests {
             Verified
         );
 
-        // Any visible change to the HTML is a signed-content failure, in both
-        // modes: never a degraded "partially verified".
+        let b64 = |bytes: &[u8]| {
+            use base64::Engine as _;
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        };
+        // Any change to the HTML, the tags or the pictures is a signed-content
+        // failure, in both modes: never a degraded "partially verified".
         for (name, mutated) in [
             (
                 "text",
@@ -2974,11 +3163,16 @@ mod tests {
                 original.replace("<h1 style", "<h1 hidden style"),
             ),
             (
-                "footer removed",
-                original.replace(
-                    "<footer data-hai-verify-footer=\"v1\">Signed with JACS.",
-                    "<footer data-hai-verify-footer=\"v1\">",
-                ),
+                "picture removed from the HTML",
+                original.replace("<p><img src=\"cid:badge@example.com\" alt=\"Badge\"></p>\n", ""),
+            ),
+            (
+                "brand changed",
+                original.replace(r#"data-jacs-brand="Example Co""#, r#"data-jacs-brand="Other Co""#),
+            ),
+            (
+                "template removed",
+                original.replace(r#" data-jacs-template="welcome""#, ""),
             ),
             (
                 "relabelled as v2",
@@ -3000,8 +3194,8 @@ mod tests {
             (
                 "second envelope script",
                 original.replace(
-                    "</footer>",
-                    "</footer><script type=\"application/jacs+json\" data-hai-jacs-envelope=\"v1\">{}</script>",
+                    "</table>\n",
+                    "</table>\n<script type=\"application/jacs+json\" data-hai-jacs-envelope=\"v1\">{}</script>\n",
                 ),
             ),
             (
@@ -3011,23 +3205,42 @@ mod tests {
                     "Content-Type: text/html; charset=utf-8; format=flowed\r\n",
                 ),
             ),
+            (
+                "pictures' Content-IDs swapped",
+                original
+                    .replace("Content-ID: <banner@example.com>", "Content-ID: <swap>")
+                    .replace("Content-ID: <badge@example.com>", "Content-ID: <banner@example.com>")
+                    .replace("Content-ID: <swap>", "Content-ID: <badge@example.com>"),
+            ),
+            (
+                "a picture's Content-ID stripped",
+                original.replace("Content-ID: <badge@example.com>\r\n", ""),
+            ),
+            (
+                "a picture's bytes changed",
+                original.replace(&b64(INLINE_V4_BANNER), &b64(b"attacker banner picture")),
+            ),
         ] {
             assert_ne!(mutated, original, "mutation must change fixture: {name}");
+            // An envelope script put before the signed one is the one read:
+            // it holds no signature.
+            let reason = if name == "second envelope script" {
+                EmailVerificationReason::MissingInlineJacsEnvelope
+            } else {
+                EmailVerificationReason::CanonicalPreimageHashMismatch
+            };
             for mode in [VerificationMode::Strict, VerificationMode::Degraded] {
                 let result =
                     verify_signed_email(mutated.as_bytes(), &agent, &key, mode).unwrap();
                 assert_eq!(result.status, Failed, "{name} {mode:?}");
-                assert_eq!(
-                    result.reasons,
-                    vec![EmailVerificationReason::CanonicalPreimageHashMismatch],
-                    "{name} {mode:?}"
-                );
+                assert_eq!(result.reasons, vec![reason], "{name} {mode:?}");
             }
         }
 
-        // Removing the signed hash or the version breaks the signature.
+        // Removing the signed hash or the version from the payload never
+        // verifies: the signature breaks.
         let envelope = extract_topmost_inline_jacs_envelope(original.as_bytes()).unwrap();
-        for field in ["body_html", "inline_template_version"] {
+        for field in ["body_html", "inline_template_version", "brand"] {
             let mut value: serde_json::Value = serde_json::from_str(&envelope).unwrap();
             value["jacsEnvelope"]["content"]
                 .as_object_mut()
@@ -3035,20 +3248,78 @@ mod tests {
                 .remove(field);
             let mutated = original.replace(&envelope, &serde_json::to_string(&value).unwrap());
             assert_ne!(mutated, original);
+            let result =
+                verify_signed_email(mutated.as_bytes(), &agent, &key, VerificationMode::Strict);
             assert!(
-                verify_signed_email(mutated.as_bytes(), &agent, &key, VerificationMode::Strict)
-                    .is_err(),
-                "{field}"
+                !matches!(&result, Ok(result) if result.status == Verified),
+                "{field}: {result:?}"
             );
         }
+    }
+
+    /// A signer that signs tags other than the HTML's, or a part named like
+    /// HAI's V1 to V3 logo, gains nothing: the tags must match the HTML, and
+    /// every V4 part is signed as it is.
+    #[test]
+    #[serial(jacs_env)]
+    fn inline_v4_tags_must_match_the_html_and_no_part_is_set_aside() {
+        use crate::email::EmailVerificationStatus::{Failed, Verified};
+
+        let _lock = EMAIL_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let (agent, _tmp, _env_guard) = create_test_agent("inline-v4-tags");
+        let key = get_pubkey(&agent);
+        let compose = |envelope: &str| inline_v4_fixture(envelope, INLINE_V4_DESIGN);
+
+        let forged = sign_inline_v4(&agent, compose, |payload| {
+            payload.brand = Some("Forged Co".into());
+        });
+        let result = verify_signed_email(&forged, &agent, &key, VerificationMode::Strict).unwrap();
+        assert_eq!(result.status, Failed, "{result:?}");
+
+        // A part with the V1 to V3 logo's Content-ID and file name is an
+        // ordinary signed picture in V4.
+        let logo_named = |envelope: &str| {
+            String::from_utf8(inline_v4_fixture(envelope, INLINE_V4_DESIGN))
+                .unwrap()
+                .replace(
+                    "Content-ID: <badge@example.com>\r\nContent-Disposition: inline; filename=\"badge.png\"",
+                    &format!(
+                        "Content-ID: <{HAI_LOGO_CID}>\r\nContent-Disposition: inline; filename=\"{HAI_LOGO_FILENAME}\""
+                    ),
+                )
+                .into_bytes()
+        };
+        let raw = sign_inline_v4(&agent, logo_named, |_| {});
+        let (doc, _) = verify_html_inline_email_document(&raw, &agent, &key).unwrap();
+        assert_eq!(doc.payload.attachments.len(), 2, "both pictures are signed");
+        assert_eq!(
+            verify_signed_email(&raw, &agent, &key, VerificationMode::Strict)
+                .unwrap()
+                .status,
+            Verified
+        );
+        let text = String::from_utf8(raw).unwrap();
+        let badge = {
+            use base64::Engine as _;
+            base64::engine::general_purpose::STANDARD.encode(INLINE_V4_BADGE)
+        };
+        let swapped = text.replace(&badge, "YXR0YWNrZXIgcGljdHVyZQ==");
+        assert_ne!(swapped, text);
+        assert_eq!(
+            verify_signed_email(swapped.as_bytes(), &agent, &key, VerificationMode::Strict)
+                .unwrap()
+                .status,
+            Failed
+        );
     }
 
     #[test]
     fn inline_v4_refuses_to_sign_html_it_cannot_bind() {
         let sign = |design: &str| {
-            build_html_inline_email_signature_payload(&inline_v4_fixture("{}", None, design))
+            build_html_inline_email_signature_payload(&inline_v4_fixture("{}", design))
         };
         assert!(sign(INLINE_V4_DESIGN).is_ok());
+        let long = "x".repeat(MAX_INLINE_TAG_CHARS + 1);
         for (name, design) in [
             ("comment", INLINE_V4_DESIGN.replace("</h1>", "</h1><!-- note -->")),
             (
@@ -3061,11 +3332,31 @@ mod tests {
             (
                 "two envelope scripts",
                 INLINE_V4_DESIGN.replace(
-                    "</footer>",
-                    "</footer><script type=\"application/jacs+json\" data-hai-jacs-envelope=\"v1\">{}</script>",
+                    "</table>\n",
+                    "</table>\n<script type=\"application/jacs+json\" data-hai-jacs-envelope=\"v1\">{}</script>\n",
                 ),
             ),
             ("parse error", INLINE_V4_DESIGN.replace("<h1 style", "<h1 style style")),
+            (
+                "a tag on another element",
+                INLINE_V4_DESIGN.replace("<h1 style", "<h1 data-jacs-brand=\"Other Co\" style"),
+            ),
+            (
+                "an empty tag",
+                INLINE_V4_DESIGN.replace(r#"data-jacs-template="welcome""#, r#"data-jacs-template="""#),
+            ),
+            (
+                "a tag with surrounding space",
+                INLINE_V4_DESIGN.replace(r#"data-jacs-brand="Example Co""#, r#"data-jacs-brand=" Example Co""#),
+            ),
+            (
+                "a tag with a control character",
+                INLINE_V4_DESIGN.replace(r#"data-jacs-brand="Example Co""#, "data-jacs-brand=\"Example\u{7}Co\""),
+            ),
+            (
+                "a tag over the limit",
+                INLINE_V4_DESIGN.replace(r#"data-jacs-brand="Example Co""#, &format!(r#"data-jacs-brand="{long}""#)),
+            ),
         ] {
             assert_ne!(design, INLINE_V4_DESIGN, "{name}");
             assert!(
@@ -3073,7 +3364,13 @@ mod tests {
                 "{name}"
             );
         }
-        let mut not_utf8 = inline_v4_fixture("{}", None, INLINE_V4_DESIGN);
+        // No tags at all is fine: a sender need not name a brand.
+        let untagged = INLINE_V4_DESIGN
+            .replace(r#" data-jacs-brand="Example Co""#, "")
+            .replace(r#" data-jacs-template="welcome""#, "");
+        let payload = sign(&untagged).unwrap();
+        assert!(payload.brand.is_none() && payload.template.is_none());
+        let mut not_utf8 = inline_v4_fixture("{}", INLINE_V4_DESIGN);
         let at = not_utf8
             .windows(9)
             .position(|window| window == b"<p>Hello ")
