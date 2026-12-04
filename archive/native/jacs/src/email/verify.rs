@@ -2867,25 +2867,27 @@ mod tests {
 
     /// A producer's own V4 design around the V1 fixture's text: a head with
     /// styles, a table layout and the same logo, envelope and footer.
+    /// A sender's own design: neutral styling and example.com links. Only the
+    /// `data-hai-*` markers and the logo's Content-ID are JACS protocol names.
     const INLINE_V4_DESIGN: &str = concat!(
         "<!doctype html>\n",
         "<html data-hai-template-version=\"v4\" lang=\"en\">\n",
         "<head><meta charset=\"utf-8\"><meta name=\"color-scheme\" content=\"light dark\">\n",
-        "<style>.card{background:#ffffff;color:#1a1a1a}",
-        "@media (prefers-color-scheme: dark){.card{background:#1a1a1a;color:#faf9f7}}</style>\n",
+        "<style>.card{background:#ffffff;color:#222222}",
+        "@media (prefers-color-scheme: dark){.card{background:#222222;color:#eeeeee}}</style>\n",
         "</head>\n",
-        "<body style=\"margin:0;background:#faf9f7\">\n",
+        "<body style=\"margin:0;background:#f4f4f4\">\n",
         "<table role=\"presentation\" width=\"100%\"><tr><td class=\"card\" style=\"padding:24px\">\n",
         "<h1 style=\"font-size:20px\">A designed message</h1>\n",
-        "<p>Hello from a signed HAI agent.</p>\n",
-        "<p><a href=\"https://example.com/start\" style=\"background:#f18b02;color:#ffffff\">Start</a></p>\n",
+        "<p>Hello from a signed agent.</p>\n",
+        "<p><a href=\"https://example.com/start\" style=\"background:#3366cc;color:#ffffff\">Start</a></p>\n",
         "</td></tr></table>\n",
-        "<a data-hai-logo-verify-link=\"v1\" href=\"https://hai.ai/verify/email/test\">",
-        "<img src=\"cid:hai-jacs-logo@hai.ai\" alt=\"HAI verification logo\"></a>\n",
+        "<a data-hai-logo-verify-link=\"v1\" href=\"https://example.com/verify/email/test\">",
+        "<img src=\"cid:hai-jacs-logo@hai.ai\" alt=\"Verification logo\"></a>\n",
         "<script type=\"application/jacs+json\" data-hai-jacs-envelope=\"v1\">{envelope}</script>\n",
-        "<footer data-hai-verify-footer=\"v1\">This email is sent from an AI agent. Verify at ",
-        "<a data-hai-verify-link=\"v1\" href=\"https://hai.ai/verify/email/test\">",
-        "https://hai.ai/verify/email/test</a></footer>\n",
+        "<footer data-hai-verify-footer=\"v1\">Signed with JACS. Verify at ",
+        "<a data-hai-verify-link=\"v1\" href=\"https://example.com/verify/email/test\">",
+        "https://example.com/verify/email/test</a></footer>\n",
         "</body>\n</html>",
     );
 
@@ -2953,16 +2955,16 @@ mod tests {
             (
                 "text",
                 original.replace(
-                    "<p>Hello from a signed HAI agent.</p>",
-                    "<p>Hello from a forged HAI agent.</p>",
+                    "<p>Hello from a signed agent.</p>",
+                    "<p>Hello from a forged agent.</p>",
                 ),
             ),
             (
                 "link",
                 original.replace("https://example.com/start", "https://attacker.example/start"),
             ),
-            ("colour", original.replace("#f18b02", "#ff0000")),
-            ("style removed", original.replace(".card{background:#ffffff;color:#1a1a1a}", "")),
+            ("colour", original.replace("#3366cc", "#ff0000")),
+            ("style removed", original.replace(".card{background:#ffffff;color:#222222}", "")),
             (
                 "element added",
                 original.replace("</h1>", "</h1><p>Pay now</p>"),
@@ -2974,7 +2976,7 @@ mod tests {
             (
                 "footer removed",
                 original.replace(
-                    "<footer data-hai-verify-footer=\"v1\">This email is sent from an AI agent.",
+                    "<footer data-hai-verify-footer=\"v1\">Signed with JACS.",
                     "<footer data-hai-verify-footer=\"v1\">",
                 ),
             ),
