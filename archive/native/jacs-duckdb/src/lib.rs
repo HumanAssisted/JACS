@@ -52,7 +52,7 @@ use jacs::storage::common::{
 };
 use jacs::storage::database_traits::DatabaseDocumentTraits;
 
-use duckdb::{Connection, params};
+use duckdb::{Config, Connection, params};
 use serde_json::Value;
 use std::error::Error;
 use std::sync::Mutex;
@@ -74,10 +74,15 @@ impl DuckDbStorage {
     ///
     /// * `database_path` - Path to the DuckDB database file (e.g., `"./jacs.duckdb"`)
     pub fn new(database_path: &str) -> Result<Self, JacsError> {
-        let conn = Connection::open(database_path).map_err(|e| JacsError::DatabaseError {
-            operation: "connect".to_string(),
-            reason: e.to_string(),
-        })?;
+        // DuckDB 2 defaults to a file format older readers cannot open. Keep
+        // the previous engine's default format for new files and safe rollback.
+        let conn = Config::default()
+            .with("storage_compatibility_version", "v1.0.0")
+            .and_then(|config| Connection::open_with_flags(database_path, config))
+            .map_err(|e| JacsError::DatabaseError {
+                operation: "connect".to_string(),
+                reason: e.to_string(),
+            })?;
         Ok(Self {
             conn: Mutex::new(conn),
         })

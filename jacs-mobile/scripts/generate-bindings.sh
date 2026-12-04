@@ -16,7 +16,9 @@ case "$(uname -s)" in
     *) echo "Use jacs-mobile-bindgen with your host DLL on this platform" >&2; exit 1 ;;
 esac
 for language in swift kotlin; do
+    # UniFFI 0.33 discovers this crate's uniffi.toml via Cargo metadata. Its
+    # --config flag now takes a global config, not a per-crate bindings file.
     "$bindgen_target/debug/jacs-mobile-bindgen" generate --library "$library" \
-        --language "$language" --config jacs-mobile/uniffi.toml \
+        --language "$language" \
         --out-dir "$generated/$language" --no-format
 done

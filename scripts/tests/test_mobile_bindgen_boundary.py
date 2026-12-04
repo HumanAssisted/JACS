@@ -29,7 +29,7 @@ class MobileBindgenBoundaryTests(unittest.TestCase):
         # UniFFI's default `cargo-metadata` feature names the generator as a weak
         # optional dependency, which Cargo then records in every consumer's lock.
         self.assertIs(uniffi.get("default-features"), False)
-        self.assertNotIn("features", uniffi)
+        self.assertEqual(uniffi.get("features"), ["macro-scaffolding"])
         self.assertNotIn("bindgen", mobile.get("features", {}))
         self.assertNotIn("bin", mobile)
         self.assertFalse((ROOT / "jacs-mobile/src/bin").exists())

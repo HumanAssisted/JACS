@@ -60,7 +60,7 @@ bash jacs-mobile/scripts/generate-bindings.sh
 ```
 
 The script builds the generator from the unpublished `tools/jacs-mobile-bindgen`
-crate, pinned with the runtime to UniFFI 0.32.2. The published `jacs-mobile`
+crate, pinned with the runtime to UniFFI 0.33.0. The published `jacs-mobile`
 crate links only the UniFFI runtime and has no `bindgen` feature. Host generation
 produces `generated/swift/JacsMobile.swift`, its C header/modulemap, and Kotlin
 under `generated/kotlin/ai/hai/jacs`. Include these files in the consuming app.
@@ -138,7 +138,7 @@ and [configuration reference](https://jhugman.github.io/uniffi-bindgen-react-nat
 For the binding files alone, without an app scaffold, run
 `bash jacs-mobile/scripts/generate-rn-bindings.sh` from the repository root.
 The script still pins UBRN 0.31.0-5. Its earlier generation check does not
-qualify compatibility with the current UniFFI 0.32.2 runtime; regenerate and
+qualify compatibility with the current UniFFI 0.33.0 runtime; regenerate and
 validate a consuming app before relying on it. Expected outputs are
 `generated/typescript/jacs_mobile.ts` and `generated/cpp`. Install
 `@ubjs/core@0.31.0-5` in the consuming package. The generated `MobileAgentLike`
