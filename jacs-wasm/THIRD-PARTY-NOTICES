@@ -91,8 +91,8 @@ Used by 42 package(s):
   - bit-vec 0.8.0 (https://github.com/contain-rs/bit-vec)
   - cmov 0.5.4 (https://github.com/RustCrypto/utils)
   - const-oid 0.10.2 (https://github.com/RustCrypto/formats)
-  - crypto-bigint 0.7.10 (https://github.com/RustCrypto/crypto-bigint)
-  - ctutils 0.4.6 (https://github.com/RustCrypto/utils)
+  - crypto-bigint 0.7.11 (https://github.com/RustCrypto/crypto-bigint)
+  - ctutils 0.4.8 (https://github.com/RustCrypto/utils)
   - der 0.8.2 (https://github.com/RustCrypto/formats)
   - ecdsa 0.17.0 (https://github.com/RustCrypto/signatures)
   - ed25519 3.0.0 (https://github.com/RustCrypto/signatures)
@@ -118,7 +118,7 @@ Used by 42 package(s):
   - secrecy 0.10.3 (https://github.com/iqlusioninc/crates/tree/main/secrecy)
   - serdect 0.4.3 (https://github.com/RustCrypto/formats)
   - signature 3.0.0 (https://github.com/RustCrypto/traits)
-  - spki 0.8.0 (https://github.com/RustCrypto/formats)
+  - spki 0.8.1 (https://github.com/RustCrypto/formats)
   - utf8_iter 1.0.4 (https://github.com/hsivonen/utf8_iter)
   - utf8parse 0.2.2 (https://github.com/alacritty/vte)
   - uuid 1.29.3 (https://github.com/uuid-rs/uuid)
@@ -216,7 +216,7 @@ License expression: MIT OR Apache-2.0
 Used by 147 package(s):
 
   - aead 0.6.1 (https://github.com/RustCrypto/traits)
-  - aes 0.9.3 (https://github.com/RustCrypto/block-ciphers)
+  - aes 0.9.4 (https://github.com/RustCrypto/block-ciphers)
   - ahash 0.8.12 (https://github.com/tkaitchuck/ahash)
   - allocator-api2 0.2.21 (https://github.com/zakarumych/allocator-api2)
   - anstream 1.0.0 (https://github.com/rust-cli/anstyle.git)

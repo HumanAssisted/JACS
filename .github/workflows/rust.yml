@@ -63,7 +63,9 @@ jobs:
       - name: Resolve the combined release workspace from reviewed dependency locks
         # Prepare validates sources and resolves offline against the exact
         # vendored union. It does not build, package, or publish a release.
-        run: python3 scripts/rust_release.py prepare --output target/dependency-release-check
+        run: |
+          version="$(python3 -c 'import tomllib; print(tomllib.load(open("jacs-core/Cargo.toml", "rb"))["package"]["version"])')"
+          python3 scripts/rust_release.py prepare --version "$version" --output target/dependency-release-check
 
   archive-compatibility:
     name: Native SDK compatibility
