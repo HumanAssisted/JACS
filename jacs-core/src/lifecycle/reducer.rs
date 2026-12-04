@@ -296,6 +296,22 @@ impl StructuralLifecycleState {
                     prior_current_bindings_digest,
                 )?;
                 require_status_mode(expected, candidate, status_transition_mode)?;
+                for next_binding in new_current_bindings {
+                    if let Some(prev_binding) = expected.current_bindings.iter().find(|prev| {
+                        prev.operation == next_binding.operation
+                            && prev.purpose == next_binding.purpose
+                            && prev.signature_profile == next_binding.signature_profile
+                    }) && prev_binding.canonical_key_id != next_binding.canonical_key_id
+                    {
+                        let prev_algo =
+                            find_key_algorithm(expected, &prev_binding.canonical_key_id);
+                        let next_algo =
+                            find_key_algorithm(expected, &next_binding.canonical_key_id);
+                        if let (Some(old_a), Some(new_a)) = (prev_algo, next_algo) {
+                            ensure_monotonic_operational_rotation(old_a, new_a)?;
+                        }
+                    }
+                }
                 expected.current_bindings = new_current_bindings.clone();
             }
             LifecycleEvent::RotateOperationalKey {
@@ -624,6 +640,18 @@ impl StructuralLifecycleState {
                 "invalid status bootstrap mode or combined status purpose",
             ));
         }
+        // Per-purpose monotonic operational floor: retiring or revoking a key
+        // under a non-Superseded reason cannot be used to authorize a weaker
+        // replacement algorithm for any purpose previously held by a stronger key.
+        for prior in &self.manifest.keys {
+            if prior
+                .purposes
+                .iter()
+                .any(|purpose| key.purposes.contains(purpose))
+            {
+                ensure_monotonic_operational_rotation(&prior.algorithm, &key.algorithm)?;
+            }
+        }
         expected.keys.push(key.clone());
         if let Some(binding) = new_current_binding {
             if binding.canonical_key_id != key.key_id {
@@ -797,31 +825,70 @@ fn remember_bindings(
     Ok(())
 }
 
-fn operational_algorithm_tier(algorithm: &str) -> Result<u8, CoreError> {
-    match identity::canonical_algorithm(algorithm)? {
-        "ed25519" | "es256" => Ok(0),
-        "pq2025" => Ok(1),
-        "mldsa87-ecdsa-p384-sha512" => Ok(2),
-        _ => Err(invalid("unsupported operational rotation algorithm")),
+fn find_key_algorithm<'a>(manifest: &'a IdentityManifest, key_id: &str) -> Option<&'a str> {
+    if manifest.identity_root.key_id == key_id {
+        return Some(&manifest.identity_root.algorithm);
     }
+    manifest
+        .keys
+        .iter()
+        .find(|k| k.key_id == key_id)
+        .map(|k| k.algorithm.as_str())
 }
 
 fn ensure_monotonic_operational_rotation(old: &str, new: &str) -> Result<(), CoreError> {
-    if operational_algorithm_tier(new)? < operational_algorithm_tier(old)? {
+    let old = identity::canonical_algorithm(old)?;
+    let new = identity::canonical_algorithm(new)?;
+    let allowed = match old {
+        "ed25519" => matches!(new, "ed25519" | "pq2025" | "mldsa87-ecdsa-p384-sha512"),
+        "es256" => matches!(new, "es256" | "pq2025" | "mldsa87-ecdsa-p384-sha512"),
+        "pq2025" => matches!(new, "pq2025" | "mldsa87-ecdsa-p384-sha512"),
+        "mldsa87-ecdsa-p384-sha512" => new == "mldsa87-ecdsa-p384-sha512",
+        _ => return Err(invalid("unsupported operational rotation algorithm")),
+    };
+    if !allowed {
         return Err(invalid(
-            "operational key rotation cannot downgrade algorithm strength",
+            "operational key rotation cannot downgrade or cross-switch algorithm family",
         ));
     }
     Ok(())
 }
 
-fn root_algorithm_tier(algorithm: &str) -> Result<u8, CoreError> {
-    match identity::canonical_algorithm(algorithm)? {
-        "ed25519" | "es256" => Ok(0),
-        "pq2025" | "slh-dsa-sha2-128s" => Ok(1),
-        "slh-dsa-sha2-256s" | "mldsa87-ecdsa-p384-sha512" => Ok(2),
-        _ => Err(invalid("unsupported root replacement algorithm")),
+fn ensure_monotonic_root_replacement(old: &str, new: &str) -> Result<(), CoreError> {
+    let old = identity::canonical_algorithm(old)?;
+    let new = identity::canonical_algorithm(new)?;
+    let allowed = match old {
+        "ed25519" => matches!(
+            new,
+            "ed25519"
+                | "pq2025"
+                | "mldsa87-ecdsa-p384-sha512"
+                | "slh-dsa-sha2-128s"
+                | "slh-dsa-sha2-256s"
+        ),
+        "es256" => matches!(
+            new,
+            "es256"
+                | "pq2025"
+                | "mldsa87-ecdsa-p384-sha512"
+                | "slh-dsa-sha2-128s"
+                | "slh-dsa-sha2-256s"
+        ),
+        "pq2025" => matches!(
+            new,
+            "pq2025" | "mldsa87-ecdsa-p384-sha512" | "slh-dsa-sha2-128s" | "slh-dsa-sha2-256s"
+        ),
+        "slh-dsa-sha2-128s" => matches!(new, "slh-dsa-sha2-128s" | "slh-dsa-sha2-256s"),
+        "slh-dsa-sha2-256s" => new == "slh-dsa-sha2-256s",
+        "mldsa87-ecdsa-p384-sha512" => new == "mldsa87-ecdsa-p384-sha512",
+        _ => return Err(invalid("unsupported root replacement algorithm")),
+    };
+    if !allowed {
+        return Err(invalid(
+            "root replacement cannot downgrade or strip cryptographic family guarantees",
+        ));
     }
+    Ok(())
 }
 
 fn validate_root_replacement(
@@ -831,11 +898,7 @@ fn validate_root_replacement(
     at: &JacsTime,
 ) -> Result<(), CoreError> {
     fresh_key(new, seen, at)?;
-    if root_algorithm_tier(&new.algorithm)? < root_algorithm_tier(&old.algorithm)? {
-        return Err(invalid(
-            "root replacement cannot downgrade algorithm strength",
-        ));
-    }
+    ensure_monotonic_root_replacement(&old.algorithm, &new.algorithm)?;
     if !new.purposes.contains(&KeyPurpose::IdentityRoot)
         || new
             .purposes

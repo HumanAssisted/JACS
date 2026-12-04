@@ -409,12 +409,19 @@ impl KeyStore for FsEncryptedStore {
                 )));
             }
         };
-        let (priv_key_raw, pub_key) = match algo {
-            CryptoSigningAlgorithm::RingEd25519 => crypt::ringwrapper::generate_keys()?,
-            CryptoSigningAlgorithm::Pq2025 => crypt::pq2025::generate_keys()?,
-            CryptoSigningAlgorithm::CompositeMldsa87P384 => crypt::composite::generate_keys()?,
+        let (priv_key, pub_key) = match algo {
+            CryptoSigningAlgorithm::RingEd25519 => {
+                let (sk, pk) = crypt::ringwrapper::generate_keys()?;
+                (zeroize::Zeroizing::new(sk), pk)
+            }
+            CryptoSigningAlgorithm::Pq2025 => {
+                let (sk, pk) = crypt::pq2025::generate_keys()?;
+                (zeroize::Zeroizing::new(sk), pk)
+            }
+            CryptoSigningAlgorithm::CompositeMldsa87P384 => {
+                crypt::composite::generate_keys_zeroizing()?
+            }
         };
-        let priv_key = zeroize::Zeroizing::new(priv_key_raw);
         debug!(
             priv_len = priv_key.len(),
             pub_len = pub_key.len(),
@@ -769,12 +776,19 @@ impl KeyStore for InMemoryKeyStore {
                 )));
             }
         };
-        let (priv_key_raw, pub_key) = match algo {
-            CryptoSigningAlgorithm::RingEd25519 => crypt::ringwrapper::generate_keys()?,
-            CryptoSigningAlgorithm::Pq2025 => crypt::pq2025::generate_keys()?,
-            CryptoSigningAlgorithm::CompositeMldsa87P384 => crypt::composite::generate_keys()?,
+        let (priv_key, pub_key) = match algo {
+            CryptoSigningAlgorithm::RingEd25519 => {
+                let (sk, pk) = crypt::ringwrapper::generate_keys()?;
+                (zeroize::Zeroizing::new(sk), pk)
+            }
+            CryptoSigningAlgorithm::Pq2025 => {
+                let (sk, pk) = crypt::pq2025::generate_keys()?;
+                (zeroize::Zeroizing::new(sk), pk)
+            }
+            CryptoSigningAlgorithm::CompositeMldsa87P384 => {
+                crypt::composite::generate_keys_zeroizing()?
+            }
         };
-        let priv_key = zeroize::Zeroizing::new(priv_key_raw);
         // Store copies in memory — no disk, no encryption.
         // Private key is wrapped in LockedVec for mlock + zeroize-on-drop protection.
         *self.private_key.lock().map_err(|e| {

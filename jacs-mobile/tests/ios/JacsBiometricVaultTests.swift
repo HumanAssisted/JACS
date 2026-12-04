@@ -82,17 +82,25 @@ private final class FakeAgent: JacsSessionAgent {
 
 private final class FakeFactory: JacsVaultAgentFactory {
     var created: [FakeAgent] = []
+    var createdAlgorithms: [MobileAlgorithm] = []
     var restored: [FakeAgent] = []
+    var restoredExpectedAlgorithms: [MobileAlgorithm?] = []
     var serializedMaterial = "encrypted-pq-material"
     var restoreError: JacsBiometricError?
     func create() throws -> JacsSessionAgent {
         let agent = FakeAgent(); created.append(agent); return agent
     }
+    func create(algorithm: MobileAlgorithm) throws -> JacsSessionAgent {
+        guard isVaultPQAlgorithm(algorithm) else { throw JacsBiometricError.unsupportedAlgorithm }
+        createdAlgorithms.append(algorithm)
+        let agent = FakeAgent(); created.append(agent); return agent
+    }
     func createHuman() throws -> JacsSessionAgent { try create() }
-    func restore(materialJSON: String, password: String) throws -> JacsSessionAgent {
+    func restore(materialJSON: String, password: String, expectedAlgorithm: MobileAlgorithm?) throws -> JacsSessionAgent {
         if let error = restoreError { throw error }
         XCTAssertEqual(materialJSON, "encrypted-pq-material")
         XCTAssertEqual(Data(base64Encoded: password)?.count, 32)
+        restoredExpectedAlgorithms.append(expectedAlgorithm)
         let agent = FakeAgent(); restored.append(agent); return agent
     }
     func serialize(_ material: EncryptedAgentMaterial) throws -> String { serializedMaterial }
@@ -1164,6 +1172,49 @@ final class JacsBiometricVaultTests: XCTestCase {
         XCTAssertEqual(auth.authentications, 0)
         XCTAssertNil(store.records["hybrid-bad-pin"])
 
+        // Legacy unpinned overloads remain strictly pinned to pq2025 and reject
+        // hybrid material before prompting (callers must pass expectedAlgorithm).
+        let legacyVerifyRejected = expectation(description: "legacy verifyRecovery rejects hybrid")
+        vault.verifyRecovery(material: backup.material, code: backup.code,
+            expectedAgentID: agentID, expectedPublicKey: publicKey) {
+            if case .failure(.identityMismatch) = $0 {} else { XCTFail("legacy verifyRecovery accepted hybrid without explicit pin") }
+            legacyVerifyRejected.fulfill()
+        }
+        wait(for: [legacyVerifyRejected], timeout: 15)
+
+        auth = FakeAuthorization()
+        let legacyReceiveRejected = expectation(description: "legacy receive rejects hybrid before prompt")
+        vault.receive(material: transfer.material, code: transfer.code,
+            expectedAgentID: agentID, expectedPublicKey: publicKey,
+            account: "hybrid-legacy-reject", reason: "Receive") {
+            if case .failure(.identityMismatch) = $0 {} else { XCTFail("legacy receive accepted hybrid without explicit pin") }
+            legacyReceiveRejected.fulfill()
+        }
+        wait(for: [legacyReceiveRejected], timeout: 5)
+        XCTAssertEqual(auth.authentications, 0)
+        XCTAssertNil(store.records["hybrid-legacy-reject"])
+
+        // Pinned receiveRecovery succeeds with explicit composite pin and rejects mismatched pin before prompt.
+        auth = FakeAuthorization()
+        let badRecReceive = expectation(description: "mismatched receiveRecovery pin rejected")
+        vault.receiveRecovery(material: backup.material, code: backup.code,
+            expectedAgentID: agentID, expectedPublicKey: publicKey,
+            expectedAlgorithm: .pq2025, account: "hybrid-rec-bad", reason: "Recover") {
+            if case .failure(.identityMismatch) = $0 {} else { XCTFail("mismatched receiveRecovery accepted") }
+            badRecReceive.fulfill()
+        }
+        wait(for: [badRecReceive], timeout: 5)
+        XCTAssertEqual(auth.authentications, 0)
+        XCTAssertNil(store.records["hybrid-rec-bad"])
+
+        let recoveredSession: JacsBiometricSession = try authenticated {
+            vault.receiveRecovery(material: backup.material, code: backup.code,
+                expectedAgentID: agentID, expectedPublicKey: publicKey,
+                expectedAlgorithm: .compositeMldsa87P384, account: "hybrid-recovered", reason: "Recover", completion: $0)
+        }
+        recoveredSession.close()
+        XCTAssertNotNil(store.records["hybrid-recovered"])
+
         // Pinned receive succeeds with explicit composite algorithm pin and verifies signatures.
         let receivedSession: JacsBiometricSession = try authenticated {
             vault.receive(material: transfer.material, code: transfer.code,
@@ -1172,6 +1223,26 @@ final class JacsBiometricVaultTests: XCTestCase {
         }
         receivedSession.close()
         XCTAssertNotNil(store.records["hybrid-received"])
+
+        // Tampering stored pendingMaterialJSON with a downgraded pq2025 candidate must fail closed.
+        let pqDecoy = try MobileAgent.createDefault()
+        defer { try? pqDecoy.clearSecrets() }
+        let pqDecoyJson = try materialToJson(material: try pqDecoy.exportEncryptedAgent(password: "decoy-rotation-pw-1234!"))
+        if let rawRecord = store.records["hybrid"],
+           var obj = try JSONSerialization.jsonObject(with: rawRecord) as? [String: Any] {
+            obj["pendingMaterialJSON"] = pqDecoyJson
+            store.records["hybrid"] = try JSONSerialization.data(withJSONObject: obj)
+            auth = FakeAuthorization()
+            let downgradeStatus = expectation(description: "downgraded pending rotation rejected")
+            vault.keyRotationStatus(account: "hybrid", reason: "Status") {
+                if case .failure(.identityMismatch) = $0 {} else { XCTFail("downgraded pendingMaterialJSON accepted") }
+                downgradeStatus.fulfill()
+            }
+            auth.succeed()
+            wait(for: [downgradeStatus], timeout: 15)
+            // Restore clean record before continuing staged rotation test.
+            store.records["hybrid"] = rawRecord
+        }
 
         // Staged rotation preserves compositeMldsa87P384 end-to-end.
         let stage: MobilePublicIdentity = try authenticated {

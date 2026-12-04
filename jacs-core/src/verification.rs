@@ -1700,6 +1700,12 @@ pub(crate) fn missing_proof_integrity_report(
     Ok(report)
 }
 
+fn is_post_quantum_algorithm_name(canonical: &str) -> bool {
+    crate::sign::SigningAlgorithm::from_wire_str(canonical)
+        .is_some_and(crate::sign::SigningAlgorithm::is_post_quantum)
+        || matches!(canonical, "slh-dsa-sha2-128s" | "slh-dsa-sha2-256s")
+}
+
 /// Build the full immutable TP-26 report for one profile-owned proof. This
 /// mathematical-evidence adapter never grants lifecycle or policy authority.
 pub(crate) fn detached_proof_integrity_report(
@@ -1766,17 +1772,11 @@ pub(crate) fn detached_proof_integrity_report(
                 FieldResult::predicate_or(result.is_ok(), ReasonCode::CryptographicFailure),
             );
             let meets_minimum = policy.minimum_algorithm_rule == MinimumAlgorithmRule::AnyAllowed
-                || matches!(
-                    algorithm,
-                    "pq2025"
-                        | "mldsa87-ecdsa-p384-sha512"
-                        | "slh-dsa-sha2-128s"
-                        | "slh-dsa-sha2-256s"
-                );
+                || is_post_quantum_algorithm_name(algorithm);
             let allowed = policy
                 .allowed_algorithms
                 .iter()
-                .any(|allowed| allowed == algorithm)
+                .any(|allowed| canonical_algorithm(allowed).ok() == Some(algorithm))
                 && meets_minimum;
             report.set(
                 ReportField::AlgorithmPolicyValid,

@@ -831,18 +831,19 @@ fn public_key_hash_matches(claimed: &str, public_key: &[u8]) -> bool {
         claimed == crate::crypt::hash::hash_public_key(bytes)
             || claimed == jacs_core::verify::sha256_hex(bytes)
     };
-    if matches_key(public_key) {
-        return true;
+    // Composite RFC 10073 keys (raw 2,689 B, SPKI DER 2,710 B, or PUBLIC KEY PEM)
+    // always bind exclusively to the canonical 2,689-byte raw composite public key
+    // digest, preventing non-canonical PEM-text / SPKI-DER hash proliferation.
+    if let Ok(raw_composite) = crate::crypt::decode_composite_public_key_bytes(public_key) {
+        return matches_key(&raw_composite);
     }
-
-    // Registries and SDKs commonly exchange the same native key as PEM (or
-    // standard RFC 10073 SPKI DER) while JACS agents hash its raw bytes.
-    if let Ok(raw_composite) = crate::crypt::decode_composite_public_key_bytes(public_key)
-        && matches_key(&raw_composite)
-    {
-        return true;
+    if let Ok(block) = pem::parse(public_key) {
+        if block.tag() != "PUBLIC KEY" {
+            return false;
+        }
+        return matches_key(block.contents()) || matches_key(public_key);
     }
-    pem::parse(public_key).is_ok_and(|block| matches_key(block.contents()))
+    matches_key(public_key)
 }
 
 fn response_verification_key(public_key: &[u8]) -> Vec<u8> {
@@ -853,8 +854,10 @@ fn response_verification_key(public_key: &[u8]) -> Vec<u8> {
         return raw_composite;
     }
     pem::parse(public_key)
+        .ok()
+        .filter(|block| block.tag() == "PUBLIC KEY")
         .map(|block| block.into_contents())
-        .unwrap_or_else(|_| public_key.to_vec())
+        .unwrap_or_else(|| public_key.to_vec())
 }
 
 /// Verify a v2 response envelope with an explicitly trusted public key.

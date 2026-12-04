@@ -178,15 +178,8 @@ internal protocol JacsVaultAgentFactory {
     func create() throws -> JacsSessionAgent
     func create(algorithm: MobileAlgorithm) throws -> JacsSessionAgent
     func createHuman() throws -> JacsSessionAgent
-    func restore(materialJSON: String, password: String) throws -> JacsSessionAgent
+    func restore(materialJSON: String, password: String, expectedAlgorithm: MobileAlgorithm?) throws -> JacsSessionAgent
     func serialize(_ material: EncryptedAgentMaterial) throws -> String
-}
-
-internal extension JacsVaultAgentFactory {
-    func create(algorithm: MobileAlgorithm) throws -> JacsSessionAgent {
-        guard isVaultPQAlgorithm(algorithm) else { throw JacsBiometricError.unsupportedAlgorithm }
-        return try create()
-    }
 }
 
 internal struct RustVaultAgentFactory: JacsVaultAgentFactory {
@@ -196,9 +189,13 @@ internal struct RustVaultAgentFactory: JacsVaultAgentFactory {
         return RustSessionAgent(try MobileAgent.create(algorithm: algorithm))
     }
     func createHuman() throws -> JacsSessionAgent { RustSessionAgent(try MobileAgent.createHuman()) }
-    func restore(materialJSON: String, password: String) throws -> JacsSessionAgent {
+    func restore(materialJSON: String, password: String, expectedAlgorithm: MobileAlgorithm?) throws -> JacsSessionAgent {
         let material = try materialFromJson(json: materialJSON)
         guard isVaultPQAlgorithm(material.algorithm) else { throw JacsBiometricError.unsupportedAlgorithm }
+        if let expectedAlgorithm {
+            guard isVaultPQAlgorithm(expectedAlgorithm) else { throw JacsBiometricError.unsupportedAlgorithm }
+            guard material.algorithm == expectedAlgorithm else { throw JacsBiometricError.identityMismatch }
+        }
         return RustSessionAgent(try MobileAgent.importEncryptedAgent(material: material, password: password))
     }
     func serialize(_ material: EncryptedAgentMaterial) throws -> String {
@@ -301,7 +298,8 @@ public final class JacsBiometricVault {
     @discardableResult
     public func create(account: String, reason: String,
         completion: @escaping (Result<JacsBiometricSession, JacsBiometricError>) -> Void) -> JacsBiometricOperation {
-        open(account: account, reason: reason, create: { try self.factory.create() }, completion: completion)
+        open(account: account, reason: reason, expectedAlgorithm: .pq2025,
+             create: { try self.factory.create() }, completion: completion)
     }
 
     /// Create an explicit post-quantum identity (`pq2025` or RFC 10073 hybrid
@@ -309,7 +307,7 @@ public final class JacsBiometricVault {
     @discardableResult
     public func create(algorithm: MobileAlgorithm, account: String, reason: String,
         completion: @escaping (Result<JacsBiometricSession, JacsBiometricError>) -> Void) -> JacsBiometricOperation {
-        open(account: account, reason: reason, preflight: {
+        open(account: account, reason: reason, expectedAlgorithm: algorithm, preflight: {
             guard isVaultPQAlgorithm(algorithm) else { throw JacsBiometricError.unsupportedAlgorithm }
         }, create: { try self.factory.create(algorithm: algorithm) }, completion: completion)
     }
@@ -318,7 +316,8 @@ public final class JacsBiometricVault {
     @discardableResult
     public func createHuman(account: String, reason: String,
         completion: @escaping (Result<JacsBiometricSession, JacsBiometricError>) -> Void) -> JacsBiometricOperation {
-        open(account: account, reason: reason, create: { try self.factory.createHuman() }, completion: completion)
+        open(account: account, reason: reason, expectedAlgorithm: .pq2025,
+             create: { try self.factory.createHuman() }, completion: completion)
     }
 
     /// Consumes this handle: it is cleared on success, failure, or cancellation.
@@ -338,23 +337,17 @@ public final class JacsBiometricVault {
         open(account: account, reason: reason, create: nil, completion: completion)
     }
 
-    /// Receive a transferable PQ identity (`pq2025` or RFC 10073 hybrid
-    /// `compositeMldsa87P384`) and immediately rewrap it for this device. Expected
-    /// ID/key must come from an independently trusted source, never from the
-    /// transfer ciphertext or QR payload itself.
+    /// Receive a transferable ML-DSA-87 (`pq2025`) identity and immediately rewrap
+    /// it for this device. For hybrid RFC 10073 (`compositeMldsa87P384`) transfers,
+    /// pass an independently trusted `expectedAlgorithm` via the pinned overload.
     @discardableResult
     public func receive(material: EncryptedAgentMaterial, code: String,
                         expectedAgentID: String, expectedPublicKey: Data,
                         account: String, reason: String,
         completion: @escaping (Result<JacsBiometricSession, JacsBiometricError>) -> Void) -> JacsBiometricOperation {
-        open(account: account, reason: reason, preflight: {
-            guard isVaultPQAlgorithm(material.algorithm) else { throw JacsBiometricError.unsupportedAlgorithm }
-        }, create: {
-            guard isVaultPQAlgorithm(material.algorithm) else { throw JacsBiometricError.unsupportedAlgorithm }
-            return RustSessionAgent(try MobileAgent.importPinned(material: material, code: code,
-                expectedAgentId: expectedAgentID, expectedPublicKey: expectedPublicKey,
-                expectedAlgorithm: material.algorithm))
-        }, completion: completion)
+        receive(material: material, code: code, expectedAgentID: expectedAgentID,
+                expectedPublicKey: expectedPublicKey, expectedAlgorithm: .pq2025,
+                account: account, reason: reason, completion: completion)
     }
 
     /// Receive a transferable PQ identity with an explicit independently trusted
@@ -365,7 +358,7 @@ public final class JacsBiometricVault {
                         expectedAlgorithm: MobileAlgorithm,
                         account: String, reason: String,
         completion: @escaping (Result<JacsBiometricSession, JacsBiometricError>) -> Void) -> JacsBiometricOperation {
-        open(account: account, reason: reason, preflight: {
+        open(account: account, reason: reason, expectedAlgorithm: expectedAlgorithm, preflight: {
             guard isVaultPQAlgorithm(expectedAlgorithm) else { throw JacsBiometricError.unsupportedAlgorithm }
             guard isVaultPQAlgorithm(material.algorithm) else { throw JacsBiometricError.unsupportedAlgorithm }
             guard material.algorithm == expectedAlgorithm else { throw JacsBiometricError.identityMismatch }
@@ -380,22 +373,17 @@ public final class JacsBiometricVault {
         }, completion: completion)
     }
 
-    /// Restore a generated-code backup through owned custody. Existing records
-    /// remain untouched on wrong code, wrong pin, malformed input or cancellation.
+    /// Restore a generated-code `pq2025` backup through owned custody. For hybrid
+    /// (`compositeMldsa87P384`) backups, pass an independently trusted
+    /// `expectedAlgorithm` via the pinned overload.
     @discardableResult
     public func receiveRecovery(material: EncryptedAgentMaterial, code: String,
                         expectedAgentID: String, expectedPublicKey: Data,
                         account: String, reason: String,
         completion: @escaping (Result<JacsBiometricSession, JacsBiometricError>) -> Void) -> JacsBiometricOperation {
-        open(account: account, reason: reason, preflight: {
-            _ = try normalizeRecoveryCode(code: code)
-            guard isVaultPQAlgorithm(material.algorithm) else { throw JacsBiometricError.unsupportedAlgorithm }
-        }, create: {
-            guard isVaultPQAlgorithm(material.algorithm) else { throw JacsBiometricError.unsupportedAlgorithm }
-            return RustSessionAgent(try MobileAgent.importRecovery(material: material, code: code,
-                expectedAgentId: expectedAgentID, expectedPublicKey: expectedPublicKey,
-                expectedAlgorithm: material.algorithm))
-        }, completion: completion)
+        receiveRecovery(material: material, code: code, expectedAgentID: expectedAgentID,
+                        expectedPublicKey: expectedPublicKey, expectedAlgorithm: .pq2025,
+                        account: account, reason: reason, completion: completion)
     }
 
     /// Restore a generated-code backup with an explicit algorithm pin (`pq2025`
@@ -406,11 +394,11 @@ public final class JacsBiometricVault {
                         expectedAlgorithm: MobileAlgorithm,
                         account: String, reason: String,
         completion: @escaping (Result<JacsBiometricSession, JacsBiometricError>) -> Void) -> JacsBiometricOperation {
-        open(account: account, reason: reason, preflight: {
-            _ = try normalizeRecoveryCode(code: code)
+        open(account: account, reason: reason, expectedAlgorithm: expectedAlgorithm, preflight: {
             guard isVaultPQAlgorithm(expectedAlgorithm) else { throw JacsBiometricError.unsupportedAlgorithm }
             guard isVaultPQAlgorithm(material.algorithm) else { throw JacsBiometricError.unsupportedAlgorithm }
             guard material.algorithm == expectedAlgorithm else { throw JacsBiometricError.identityMismatch }
+            _ = try normalizeRecoveryCode(code: code)
         }, create: {
             guard isVaultPQAlgorithm(expectedAlgorithm), isVaultPQAlgorithm(material.algorithm) else {
                 throw JacsBiometricError.unsupportedAlgorithm
@@ -422,16 +410,16 @@ public final class JacsBiometricVault {
         }, completion: completion)
     }
 
-    /// Read-back verification never prompts, persists or releases an unlocked handle.
+    /// Read-back verification for `pq2025` backups. Never prompts, persists or
+    /// releases an unlocked handle. Use the explicit `expectedAlgorithm` overload
+    /// for hybrid (`compositeMldsa87P384`) backups.
     @discardableResult
     public func verifyRecovery(material: EncryptedAgentMaterial, code: String,
         expectedAgentID: String, expectedPublicKey: Data,
         completion: @escaping (Result<String, JacsBiometricError>) -> Void) -> JacsBiometricOperation {
-        ownedOperation({ _ in
-            guard isVaultPQAlgorithm(material.algorithm) else { throw JacsBiometricError.unsupportedAlgorithm }
-            return try JacsMobile.verifyRecovery(material: material, code: code,
-                expectedAgentId: expectedAgentID, expectedPublicKey: expectedPublicKey, expectedAlgorithm: material.algorithm)
-        }, completion: completion)
+        verifyRecovery(material: material, code: code, expectedAgentID: expectedAgentID,
+                       expectedPublicKey: expectedPublicKey, expectedAlgorithm: .pq2025,
+                       completion: completion)
     }
 
     /// Read-back verification with an explicit algorithm pin (`pq2025` or
@@ -497,9 +485,18 @@ public final class JacsBiometricVault {
     public func commitKeyRotation(account: String, reason: String, acceptedIdentityJSON: String, acceptedPublicKey: Data,
         completion: @escaping (Result<String, JacsBiometricError>) -> Void) -> JacsBiometricOperation {
         rotationOperation(account: account, reason: reason, { record, agent in
+            let active = try materialFromJson(json: record.materialJSON)
+            guard isVaultPQAlgorithm(active.algorithm) else { throw JacsBiometricError.unsupportedAlgorithm }
             let material = try materialFromJson(json: record.pendingMaterialJSON ?? record.materialJSON)
+            guard isVaultPQAlgorithm(material.algorithm), material.algorithm == active.algorithm else {
+                throw JacsBiometricError.identityMismatch
+            }
             let identity = try agent.commitRotation(material, password: record.wrappingPassword,
                 identity: acceptedIdentityJSON, key: acceptedPublicKey)
+            let committed = try agent.describe()
+            guard committed.algorithm == active.algorithm else {
+                throw JacsBiometricError.identityMismatch
+            }
             record.materialJSON = try self.factory.serialize(material)
             record.pendingMaterialJSON = nil
             self.closeSessions(account: account)
@@ -520,8 +517,11 @@ public final class JacsBiometricVault {
 
     private func rotationMaterial(_ record: Record, version: String? = nil) throws -> EncryptedAgentMaterial {
         guard let json = record.pendingMaterialJSON else { throw JacsBiometricError.invalidStoredRecord }
+        let active = try materialFromJson(json: record.materialJSON)
+        guard isVaultPQAlgorithm(active.algorithm) else { throw JacsBiometricError.unsupportedAlgorithm }
         let material = try materialFromJson(json: json)
         guard isVaultPQAlgorithm(material.algorithm) else { throw JacsBiometricError.unsupportedAlgorithm }
+        guard material.algorithm == active.algorithm else { throw JacsBiometricError.identityMismatch }
         if let version {
             let identity = try JSONSerialization.jsonObject(with: Data(material.agentJson.utf8)) as? [String: Any]
             guard identity?["jacsVersion"] as? String == version else { throw JacsBiometricError.identityMismatch }
@@ -609,7 +609,8 @@ public final class JacsBiometricVault {
         return operation
     }
 
-    private func open(account: String, reason: String, preflight: () throws -> Void = {}, create: (() throws -> JacsSessionAgent)?,
+    private func open(account: String, reason: String, expectedAlgorithm: MobileAlgorithm? = nil,
+                      preflight: () throws -> Void = {}, create: (() throws -> JacsSessionAgent)?,
                       cleanup: @escaping () -> Void = {},
                       transformRecord: ((inout Record, JacsSessionAgent) throws -> Void)? = nil,
                       completion: @escaping (Result<JacsBiometricSession, JacsBiometricError>) -> Void) -> JacsBiometricOperation {
@@ -667,10 +668,17 @@ public final class JacsBiometricVault {
                         }
                         guard status == errSecSuccess else { throw JacsBiometricError.keychainStatus(status) }
                         let password = random.base64EncodedString()
-                        let materialJSON = try { () throws -> String in
+                        let (materialJSON, pinnedAlgorithm) = try { () throws -> (String, MobileAlgorithm) in
                             let source = try create()
                             defer { source.clear() }
-                            return try factory.serialize(source.export(password))
+                            let exported = try source.export(password)
+                            guard isVaultPQAlgorithm(exported.algorithm) else {
+                                throw JacsBiometricError.unsupportedAlgorithm
+                            }
+                            if let expectedAlgorithm, exported.algorithm != expectedAlgorithm {
+                                throw JacsBiometricError.identityMismatch
+                            }
+                            return (try factory.serialize(exported), expectedAlgorithm ?? exported.algorithm)
                         }()
                         var encoded = try JSONEncoder().encode(Record(version: 1, account: account,
                             biometricDomain: domain, wrappingPassword: password, materialJSON: materialJSON))
@@ -693,7 +701,7 @@ public final class JacsBiometricVault {
                             throw JacsBiometricError.invalidStoredRecord
                         }
                         agent = try factory.restore(materialJSON: record.materialJSON,
-                            password: record.wrappingPassword)
+                            password: record.wrappingPassword, expectedAlgorithm: pinnedAlgorithm)
                     } else {
                         var encoded = try store.read(account: account, authorization: auth)
                         defer { encoded.resetBytes(in: 0..<encoded.count) }
@@ -706,7 +714,8 @@ public final class JacsBiometricVault {
                         guard record.biometricDomain == domain else {
                             throw JacsBiometricError.notFoundOrEnrollmentChanged
                         }
-                        agent = try factory.restore(materialJSON: record.materialJSON, password: record.wrappingPassword)
+                        agent = try factory.restore(materialJSON: record.materialJSON,
+                            password: record.wrappingPassword, expectedAlgorithm: nil)
                         do {
                             let before = record
                             try transformRecord?(&record, agent)

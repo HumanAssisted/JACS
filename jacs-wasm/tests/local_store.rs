@@ -392,16 +392,51 @@ fn composite_encrypted_identity_persists_restores_and_blocks_raw_secret() {
         serde_json::from_str(&original.verify_json(&signed).expect("verify")).expect("json");
     assert_eq!(outcome["valid"], serde_json::Value::Bool(true));
 
-    // Misplaced 96-byte raw composite secret in public_key must be rejected even
-    // when encrypted_private_key is a valid JACS-ENC-V2 envelope.
-    let mut poisoned: serde_json::Value = serde_json::from_str(&material_json).unwrap();
-    poisoned["public_key"] =
-        serde_json::Value::String(base64::engine::general_purpose::STANDARD.encode([0x42u8; 96]));
-    assert!(save_encrypted_agent("poisoned-composite", &poisoned.to_string()).is_err());
-    assert_eq!(
-        load_encrypted_agent("poisoned-composite").expect("load"),
-        None
-    );
+    // Misplaced 96-byte raw composite secret and 115-byte PKCS#8 secret in
+    // `public_key` (standard base64, base64url no-pad, and synthetic 96B) must
+    // be rejected even when `encrypted_private_key` is a valid JACS-ENC-V2 envelope.
+    let leaked_signer = jacs_core::composite::CompositeMldsa87P384Signer::generate().unwrap();
+    let leaked_sk = leaked_signer.export_private_bytes().unwrap();
+    let leaked_pkcs8 = leaked_signer.export_pkcs8_der().unwrap();
+    for (label, bad_pk) in [
+        (
+            "raw-b64",
+            serde_json::Value::String(
+                base64::engine::general_purpose::STANDARD.encode(leaked_sk.as_slice()),
+            ),
+        ),
+        (
+            "raw-b64url",
+            serde_json::Value::String(
+                base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(leaked_sk.as_slice()),
+            ),
+        ),
+        (
+            "pkcs8-b64url",
+            serde_json::Value::String(
+                base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(leaked_pkcs8.as_slice()),
+            ),
+        ),
+        (
+            "synthetic-96",
+            serde_json::Value::String(
+                base64::engine::general_purpose::STANDARD.encode([0x42u8; 96]),
+            ),
+        ),
+    ] {
+        let mut poisoned: serde_json::Value = serde_json::from_str(&material_json).unwrap();
+        poisoned["public_key"] = bad_pk;
+        let storage_key = format!("poisoned-composite-{label}");
+        assert!(
+            save_encrypted_agent(&storage_key, &poisoned.to_string()).is_err(),
+            "{label} must be refused"
+        );
+        assert_eq!(
+            load_encrypted_agent(&storage_key).expect("load"),
+            None,
+            "{label} must not be persisted"
+        );
+    }
 }
 
 use wasm_bindgen::JsValue;

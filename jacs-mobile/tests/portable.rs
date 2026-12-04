@@ -725,4 +725,72 @@ fn composite_staged_rotation_preserves_algorithm_and_emits_rfc10073_spki_pem() {
         jacs_core::sign::public_key_pem(&stage.public_key, SigningAlgorithm::CompositeMldsa87P384)
             .unwrap()
     );
+
+    // Cross-PQ algorithm mismatch & partial hybrid signature corruption regressions:
+    let signed = agent
+        .sign_document_json(r#"{"check":"hybrid-mobile"}"#.into())
+        .unwrap();
+    let pk = agent.public_key().unwrap();
+    let id_json: serde_json::Value =
+        serde_json::from_str(&agent.export_agent_json().unwrap()).unwrap();
+    let jacs_id = id_json["jacsId"].as_str().unwrap().to_string();
+
+    // Cross-PQ mismatch: composite material cannot verify or import as Pq2025.
+    let rec = agent.export_recovery().unwrap();
+    assert!(
+        jacs_mobile::verify_recovery(
+            rec.material.clone(),
+            rec.code.clone(),
+            jacs_id.clone(),
+            pk.clone(),
+            MobileAlgorithm::Pq2025,
+        )
+        .is_err()
+    );
+    assert!(
+        MobileAgent::import_recovery(
+            rec.material,
+            rec.code,
+            jacs_id,
+            pk.clone(),
+            MobileAlgorithm::Pq2025,
+        )
+        .is_err()
+    );
+
+    // Partial corruption of ONLY the ML-DSA-87 component OR ONLY the ECDSA P-384
+    // component of a signed document MUST fail verification.
+    let mut doc_mldsa: serde_json::Value = serde_json::from_str(&signed).unwrap();
+    let sig_b64 = doc_mldsa["jacsSignature"]["signature"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let mut sig_mldsa = STANDARD.decode(&sig_b64).unwrap();
+    sig_mldsa[0] ^= 0x01; // flip 1 bit in ML-DSA-87 component only
+    doc_mldsa["jacsSignature"]["signature"] = serde_json::json!(STANDARD.encode(&sig_mldsa));
+    assert!(
+        !jacs_mobile::verify_with_key(
+            doc_mldsa.to_string(),
+            pk.clone(),
+            MobileAlgorithm::CompositeMldsa87P384,
+        )
+        .unwrap()
+        .valid
+    );
+
+    let mut doc_p384: serde_json::Value = serde_json::from_str(&signed).unwrap();
+    let mut sig_p384 = STANDARD.decode(&sig_b64).unwrap();
+    let last = sig_p384.len() - 1;
+    sig_p384[last] ^= 0x01; // flip 1 bit in ECDSA P-384 component only
+    doc_p384["jacsSignature"]["signature"] = serde_json::json!(STANDARD.encode(&sig_p384));
+    assert!(
+        !jacs_mobile::verify_with_key(
+            doc_p384.to_string(),
+            pk,
+            MobileAlgorithm::CompositeMldsa87P384,
+        )
+        .unwrap()
+        .valid
+    );
 }

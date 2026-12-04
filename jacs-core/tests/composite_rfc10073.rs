@@ -1382,7 +1382,7 @@ fn protocol_control_plane_rejects_high_s_malleability_and_lifecycle_downgrades()
             retired_at: t1.clone(),
             reason_category: ReasonCategory::Superseded,
             binding_replacements: vec![BindingReplacement {
-                old: old_binding,
+                old: old_binding.clone(),
                 new: new_binding,
             }],
             status_transition_mode: StatusTransitionMode::NotApplicable,
@@ -1395,9 +1395,204 @@ fn protocol_control_plane_rejects_high_s_malleability_and_lifecycle_downgrades()
     };
     let m1_input = m1.signature_input().unwrap();
     m1.signatures[0].value = identity::encode_binary(&cold_root.sign(&m1_input).unwrap());
+    let err_direct = state0
+        .advance(m1, &t1, &policy)
+        .expect_err("lifecycle reducer must refuse operational composite -> pq2025 downgrade");
     assert!(
-        state0.advance(m1, &t1, &policy).is_err(),
-        "lifecycle reducer must refuse operational composite -> pq2025 downgrade"
+        err_direct.to_string().contains("downgrade"),
+        "expected operational monotonicity error, got: {err_direct}"
+    );
+
+    // 2. Two-step downgrade bypass attempt: revoke the composite operational key
+    //    under ConfirmedCompromise (non-Superseded), then try AuthorizeOperationalKey
+    //    with a weaker pq2025 or ed25519 key for the same Document purpose -> MUST FAIL!
+    let mut revoked_hot = hot_record.clone();
+    revoked_hot.status = KeyStatus::Revoked;
+    revoked_hot.retirement = Some(None);
+    revoked_hot.revocation = Some(jacs_core::lifecycle::Revocation {
+        reason_category: ReasonCategory::ConfirmedCompromise,
+        semantics: jacs_core::lifecycle::RevocationSemantics::DenyAll,
+        cutoff: None,
+        cutoff_evidence: None,
+        lifecycle_sequence: 1,
+    });
+    let mut m_revoke = IdentityManifest {
+        profile: "jacs-identity-v1".into(),
+        identity: agent_id.into(),
+        sequence: 1,
+        previous_manifest: Some(state0.digest().to_string()),
+        identity_root: state0.manifest().identity_root.clone(),
+        independent_compromise_recovery: true,
+        recovery_authorities: state0.manifest().recovery_authorities.clone(),
+        recovery_threshold: Some(1),
+        current_bindings: vec![],
+        keys: vec![revoked_hot.clone()],
+        issued_at: t1.clone(),
+        event: LifecycleEvent::RevokeOperationalKey {
+            key_id: hot_kid.clone(),
+            prior_key_record_digest: hot_record.digest().unwrap(),
+            reason_category: ReasonCategory::ConfirmedCompromise,
+            semantics: jacs_core::lifecycle::RevocationSemantics::DenyAll,
+            removed_current_bindings: vec![old_binding.clone()],
+            cutoff: None,
+            cutoff_evidence: None,
+        },
+        signatures: vec![LifecycleSignature {
+            key_id: root_kid.clone(),
+            algorithm: COMPOSITE_MLDSA87_P384_ALGORITHM.into(),
+            value: String::new(),
+        }],
+    };
+    let rev_input = m_revoke.signature_input().unwrap();
+    m_revoke.signatures[0].value = identity::encode_binary(&cold_root.sign(&rev_input).unwrap());
+    let state_revoked = state0
+        .advance(m_revoke, &t1, &policy)
+        .expect("revoking compromised composite operational key must succeed");
+
+    let t2 = JacsTime::parse("2026-12-03T00:02:00Z").unwrap();
+    let ed_weak = jacs_core::sign::Ed25519DalekSigner::generate().unwrap();
+    let ed_weak_kid = identity::canonical_key_id("ed25519", ed_weak.public_key()).unwrap();
+    for (label, alg, pk_bytes, kid) in [
+        ("pq2025", "pq2025", weak_pq.public_key(), weak_kid.clone()),
+        ("ed25519", "ed25519", ed_weak.public_key(), ed_weak_kid),
+    ] {
+        let replacement = KeyRecord {
+            key_id: kid.clone(),
+            algorithm: alg.into(),
+            public_key: identity::encode_binary(pk_bytes),
+            purposes: vec![KeyPurpose::Document],
+            legacy_bindings: vec![],
+            status: KeyStatus::Active,
+            not_before: t2.clone(),
+            not_after: None,
+            retirement: None,
+            revocation: None,
+        };
+        let replacement_binding = CurrentBinding {
+            operation: SigningOperation::SignDocument,
+            purpose: KeyPurpose::Document,
+            signature_profile: "jacs-document-v2".into(),
+            canonical_key_id: kid.clone(),
+            jacs_version: None,
+            signer_lookup_id: None,
+        };
+        let mut keys_m2 = vec![revoked_hot.clone(), replacement.clone()];
+        keys_m2.sort_by(|a, b| a.key_id.cmp(&b.key_id));
+        let mut m2 = IdentityManifest {
+            profile: "jacs-identity-v1".into(),
+            identity: agent_id.into(),
+            sequence: 2,
+            previous_manifest: Some(state_revoked.digest().to_string()),
+            identity_root: state_revoked.manifest().identity_root.clone(),
+            independent_compromise_recovery: true,
+            recovery_authorities: state_revoked.manifest().recovery_authorities.clone(),
+            recovery_threshold: Some(1),
+            current_bindings: vec![replacement_binding.clone()],
+            keys: keys_m2,
+            issued_at: t2.clone(),
+            event: LifecycleEvent::AuthorizeOperationalKey {
+                key: replacement,
+                status_bootstrap_mode: jacs_core::lifecycle::StatusBootstrapMode::NotApplicable,
+                new_current_binding: Some(replacement_binding),
+            },
+            signatures: vec![LifecycleSignature {
+                key_id: root_kid.clone(),
+                algorithm: COMPOSITE_MLDSA87_P384_ALGORITHM.into(),
+                value: String::new(),
+            }],
+        };
+        let m2_input = m2.signature_input().unwrap();
+        m2.signatures[0].value = identity::encode_binary(&cold_root.sign(&m2_input).unwrap());
+        let err_two_step = state_revoked.advance(m2, &t2, &policy).expect_err(&format!(
+            "two-step operational downgrade composite -> {label} after revocation must be rejected"
+        ));
+        assert!(
+            err_two_step.to_string().contains("downgrade"),
+            "expected operational monotonicity error for {label}, got: {err_two_step}"
+        );
+    }
+
+    // 3. Cross-family root replacement attempt: composite root -> slh-dsa-sha2-256s
+    //    strips the classical P-384 hybrid component and MUST FAIL!
+    let slh_root =
+        jacs_core::slh_dsa::SlhDsaSha2_256sSigner::from_seed(&[0x11; 32], &[0x22; 32], &[0x33; 32]);
+    let slh_root_kid = identity::canonical_key_id(
+        jacs_core::slh_dsa::SLH_DSA_SHA2_256S_ALGORITHM,
+        slh_root.public_key(),
+    )
+    .unwrap();
+    let mut retired_root = state0.manifest().identity_root.clone();
+    retired_root.status = KeyStatus::Retired;
+    retired_root.retirement = Some(Some(jacs_core::lifecycle::Retirement {
+        declared_at: t1.clone(),
+        reason_category: ReasonCategory::Superseded,
+        lifecycle_sequence: 1,
+    }));
+    let new_slh_root_rec = KeyRecord {
+        key_id: slh_root_kid.clone(),
+        algorithm: jacs_core::slh_dsa::SLH_DSA_SHA2_256S_ALGORITHM.into(),
+        public_key: identity::encode_binary(slh_root.public_key()),
+        purposes: vec![KeyPurpose::IdentityRoot],
+        legacy_bindings: vec![],
+        status: KeyStatus::Active,
+        not_before: t1.clone(),
+        not_after: None,
+        retirement: None,
+        revocation: None,
+    };
+    let mut m_root_swap = IdentityManifest {
+        profile: "jacs-identity-v1".into(),
+        identity: agent_id.into(),
+        sequence: 1,
+        previous_manifest: Some(state0.digest().to_string()),
+        identity_root: new_slh_root_rec.clone(),
+        independent_compromise_recovery: true,
+        recovery_authorities: state0.manifest().recovery_authorities.clone(),
+        recovery_threshold: Some(1),
+        current_bindings: state0.manifest().current_bindings.clone(),
+        keys: state0.manifest().keys.clone(),
+        issued_at: t1.clone(),
+        event: LifecycleEvent::RotateRoot {
+            old_root_key_id: root_kid.clone(),
+            old_root_key_record_digest: state0.manifest().identity_root.digest().unwrap(),
+            retired_old_root: retired_root,
+            new_root: new_slh_root_rec,
+            retired_at: t1.clone(),
+            reason_category: ReasonCategory::Superseded,
+            binding_replacements: vec![],
+        },
+        signatures: vec![
+            LifecycleSignature {
+                key_id: root_kid.clone(),
+                algorithm: COMPOSITE_MLDSA87_P384_ALGORITHM.into(),
+                value: String::new(),
+            },
+            LifecycleSignature {
+                key_id: slh_root_kid.clone(),
+                algorithm: jacs_core::slh_dsa::SLH_DSA_SHA2_256S_ALGORITHM.into(),
+                value: String::new(),
+            },
+        ],
+    };
+    m_root_swap
+        .signatures
+        .sort_by(|a, b| a.key_id.cmp(&b.key_id));
+    let root_swap_input = m_root_swap.signature_input().unwrap();
+    for sig in &mut m_root_swap.signatures {
+        if sig.key_id == root_kid {
+            sig.value = identity::encode_binary(&cold_root.sign(&root_swap_input).unwrap());
+        } else {
+            sig.value = identity::encode_binary(&slh_root.sign(&root_swap_input).unwrap());
+        }
+    }
+    let err_root_swap = state0
+        .advance(m_root_swap, &t1, &policy)
+        .expect_err("root replacement composite -> slh-dsa-sha2-256s must be rejected");
+    assert!(
+        err_root_swap
+            .to_string()
+            .contains("strip cryptographic family guarantees"),
+        "expected root replacement monotonicity error, got: {err_root_swap}"
     );
 }
 

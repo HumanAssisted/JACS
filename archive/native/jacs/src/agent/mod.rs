@@ -2241,13 +2241,29 @@ impl Agent {
             .ok_or_else(|| {
                 JacsError::ConfigError("Transition proof missing signingAlgorithm".into())
             })?;
+        let detected_old_algo = crate::crypt::detect_algorithm_from_public_key(&old_public_key)?;
+        if crate::verification::matching_algorithm(
+            Some(old_algo),
+            Some(detected_old_algo.as_ref()),
+        )?
+        .is_none()
+        {
+            return Err(JacsError::ConfigError(format!(
+                "Transition proof signingAlgorithm '{}' does not match historical key algorithm '{}'.",
+                old_algo,
+                detected_old_algo.as_ref()
+            )));
+        }
         let current_public_key = self.get_public_key().map_err(|e| {
             JacsError::ConfigError(format!(
                 "Failed to read loaded agent key for crash recovery: {e}"
             ))
         })?;
         let new_algo = crate::crypt::detect_algorithm_from_public_key(&current_public_key)?;
-        crate::crypt::resolve_rotation_algorithm(old_algo, Some(new_algo.as_ref()))?;
+        crate::crypt::resolve_rotation_algorithm(
+            detected_old_algo.as_ref(),
+            Some(new_algo.as_ref()),
+        )?;
 
         Ok(old_public_key)
     }
@@ -3715,6 +3731,20 @@ impl Agent {
         let old_algorithm = proof["signingAlgorithm"]
             .as_str()
             .ok_or_else(|| JacsError::ConfigError("proof missing signingAlgorithm".to_string()))?;
+        let detected_old_algo =
+            crate::crypt::detect_algorithm_from_public_key(old_public_key_bytes)?;
+        if crate::verification::matching_algorithm(
+            Some(old_algorithm),
+            Some(detected_old_algo.as_ref()),
+        )?
+        .is_none()
+        {
+            return Err(JacsError::ConfigError(format!(
+                "Transition proof signingAlgorithm '{}' does not match old key algorithm '{}'.",
+                old_algorithm,
+                detected_old_algo.as_ref()
+            )));
+        }
         let new_algo = crate::crypt::detect_algorithm_from_public_key(new_public_key_bytes)?;
         let canonical_new_algo = match new_algo {
             crate::crypt::CryptoSigningAlgorithm::RingEd25519 => "ed25519",
@@ -3732,7 +3762,10 @@ impl Agent {
             new_public_key_bytes.to_vec()
         };
         jacs_core::identity::canonical_key_id(canonical_new_algo, &canonical_new_bytes)?;
-        crate::crypt::resolve_rotation_algorithm(old_algorithm, Some(new_algo.as_ref()))?;
+        crate::crypt::resolve_rotation_algorithm(
+            detected_old_algo.as_ref(),
+            Some(new_algo.as_ref()),
+        )?;
 
         Ok(())
     }

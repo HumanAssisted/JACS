@@ -20,8 +20,7 @@ use jacs::simple::{CreateAgentParams, SimpleAgent, advanced};
 use jacs::verification::NonSigningVerifier;
 use jacs_core::composite::{
     COMPOSITE_MLDSA87_P384_ALGORITHM, COMPOSITE_MLDSA87_P384_PUBLIC_KEY_SIZE,
-    COMPOSITE_MLDSA87_P384_RFC_NAME, COMPOSITE_MLDSA87_P384_SPKI_DER_SIZE,
-    CompositeMldsa87P384Signer,
+    COMPOSITE_MLDSA87_P384_SPKI_DER_SIZE, CompositeMldsa87P384Signer,
 };
 use jacs_core::{CoreAgent, SigningAlgorithm};
 
@@ -31,19 +30,31 @@ fn native_verifies_official_rfc10073_appendix_e_kat() {
         "../../../../jacs-core/tests/fixtures/rfc10073-mldsa87-ecdsa-p384-sha512-vector.json"
     ))
     .unwrap();
-    let m = String::from_utf8(STANDARD.decode(vector["m"].as_str().unwrap()).unwrap()).unwrap();
+    let m = STANDARD.decode(vector["m"].as_str().unwrap()).unwrap();
+    let m_str = String::from_utf8(m.clone()).unwrap();
     let pk = STANDARD.decode(vector["pk"].as_str().unwrap()).unwrap();
     let sig_b64 = vector["s"].as_str().unwrap();
 
-    verify_string_with_algorithm(pk.clone(), &m, sig_b64, COMPOSITE_MLDSA87_P384_ALGORITHM)
-        .expect("canonical wire token must verify RFC 10073 KAT");
-    verify_string_with_algorithm(pk.clone(), &m, sig_b64, COMPOSITE_MLDSA87_P384_RFC_NAME)
-        .expect("RFC 10073 OID name alias must verify KAT");
+    // RFC 10073 Appendix E KAT carries a high-S ECDSA P-384 component:
+    // the explicit RFC 10073 EUF-CMA interop verifier MUST accept it, while
+    // the JACS control-plane verifier MUST enforce strict low-S.
+    jacs::crypt::composite::verify_string_rfc10073_interop(pk.clone(), &m, sig_b64, &[])
+        .expect("RFC 10073 interop verifier must accept official Appendix E high-S KAT");
+    assert!(
+        verify_string_with_algorithm(
+            pk.clone(),
+            &m_str,
+            sig_b64,
+            COMPOSITE_MLDSA87_P384_ALGORITHM
+        )
+        .is_err(),
+        "JACS control-plane verifier must enforce strict low-S and reject high-S Appendix E KAT"
+    );
 
     // Wrong algorithm or tampered message must fail closed.
-    assert!(verify_string_with_algorithm(pk.clone(), &m, sig_b64, "pq2025").is_err());
+    assert!(verify_string_with_algorithm(pk.clone(), &m_str, sig_b64, "pq2025").is_err());
     assert!(
-        verify_string_with_algorithm(pk, "tampered", sig_b64, COMPOSITE_MLDSA87_P384_ALGORITHM)
+        jacs::crypt::composite::verify_string_rfc10073_interop(pk, b"tampered", sig_b64, &[])
             .is_err()
     );
 }
@@ -407,4 +418,281 @@ fn native_agreement_strength_treats_composite_as_post_quantum() {
         "post-quantum"
     );
     assert_eq!(algorithm_strength("PQ2025"), "post-quantum");
+}
+
+/// Transform a low-S RFC 10073 composite signature into its high-S ECDSA P-384
+/// twin (s' = n - s) without knowing the private key.
+fn malleate_composite_sig_to_high_s(low_s_sig: &[u8]) -> Vec<u8> {
+    const P384_ORDER: [u8; 48] = [
+        0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+        0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xC7, 0x63, 0x4D, 0x81, 0xF4, 0x37,
+        0x2D, 0xDF, 0x58, 0x1A, 0x0D, 0xB2, 0x48, 0xB0, 0xA7, 0x7A, 0xEC, 0xEC, 0x19, 0x6A, 0xCC,
+        0xC5, 0x29, 0x73,
+    ];
+    fn encode_der_int(val: &[u8]) -> Vec<u8> {
+        let trimmed = val
+            .iter()
+            .position(|&b| b != 0)
+            .map_or(&val[val.len() - 1..], |i| &val[i..]);
+        let mut out = vec![0x02];
+        if trimmed[0] & 0x80 != 0 {
+            out.push((trimmed.len() + 1) as u8);
+            out.push(0x00);
+        } else {
+            out.push(trimmed.len() as u8);
+        }
+        out.extend_from_slice(trimmed);
+        out
+    }
+    fn read_der_int_48(der: &[u8], pos: &mut usize) -> [u8; 48] {
+        assert_eq!(der[*pos], 0x02);
+        *pos += 1;
+        let len = der[*pos] as usize;
+        *pos += 1;
+        let bytes = &der[*pos..*pos + len];
+        *pos += len;
+        let trimmed = if bytes.len() == 49 && bytes[0] == 0x00 {
+            &bytes[1..]
+        } else {
+            bytes
+        };
+        let mut out = [0u8; 48];
+        out[48 - trimmed.len()..].copy_from_slice(trimmed);
+        out
+    }
+    let mldsa_len = jacs_core::sign::ML_DSA_87_SIGNATURE_SIZE;
+    let der = &low_s_sig[mldsa_len..];
+    assert_eq!(der[0], 0x30);
+    let mut pos = 2usize;
+    let r = read_der_int_48(der, &mut pos);
+    let s = read_der_int_48(der, &mut pos);
+    assert_eq!(pos, der.len());
+    let mut high_s = [0u8; 48];
+    let mut borrow: u16 = 0;
+    for i in (0..48).rev() {
+        let a = P384_ORDER[i] as u16;
+        let b = s[i] as u16 + borrow;
+        if a >= b {
+            high_s[i] = (a - b) as u8;
+            borrow = 0;
+        } else {
+            high_s[i] = (a + 256 - b) as u8;
+            borrow = 1;
+        }
+    }
+    let r_der = encode_der_int(&r);
+    let s_der = encode_der_int(&high_s);
+    let mut body = Vec::with_capacity(r_der.len() + s_der.len());
+    body.extend_from_slice(&r_der);
+    body.extend_from_slice(&s_der);
+    let mut seq = vec![0x30, body.len() as u8];
+    seq.extend_from_slice(&body);
+    let mut out = low_s_sig[..mldsa_len].to_vec();
+    out.extend_from_slice(&seq);
+    out
+}
+
+#[test]
+fn native_control_plane_rejects_high_s_malleated_signatures_and_forged_old_algo() {
+    let (sk, pk) = jacs::crypt::composite::generate_keys_zeroizing().unwrap();
+    let msg = "control-plane-malleability-regression";
+    let low_s = jacs::crypt::composite::sign_bytes(&sk, msg.as_bytes()).unwrap();
+    let high_s = malleate_composite_sig_to_high_s(&low_s);
+    assert_ne!(low_s, high_s);
+
+    // 1. RFC 10073 interop accepts both low-S and high-S, while native JACS control-plane
+    //    `verify_string_with_algorithm` accepts low-S and REJECTS high-S.
+    jacs::crypt::composite::verify_string_rfc10073_interop(
+        pk.clone(),
+        msg.as_bytes(),
+        &STANDARD.encode(&high_s),
+        &[],
+    )
+    .expect("RFC 10073 interop must accept high-S twin");
+    verify_string_with_algorithm(
+        pk.clone(),
+        msg,
+        &STANDARD.encode(&low_s),
+        COMPOSITE_MLDSA87_P384_ALGORITHM,
+    )
+    .expect("low-S composite signature must verify");
+    assert!(
+        verify_string_with_algorithm(
+            pk.clone(),
+            msg,
+            &STANDARD.encode(&high_s),
+            COMPOSITE_MLDSA87_P384_ALGORITHM,
+        )
+        .is_err(),
+        "native JACS verifier must reject high-S malleated composite signature"
+    );
+
+    // 2. Native response envelope verification accepts low-S (raw, SPKI DER, SPKI PEM)
+    //    and REJECTS high-S twin, PRIVATE KEY PEM tags, and non-canonical PEM-text hashes.
+    let (simple, _info) = SimpleAgent::ephemeral(Some(COMPOSITE_MLDSA87_P384_ALGORITHM)).unwrap();
+    let mut env = simple
+        .sign_response(&serde_json::json!({"ok": true}))
+        .unwrap();
+    let agent_pk = simple.get_public_key().unwrap();
+    let verifier_agent = jacs::agent::Agent::ephemeral(COMPOSITE_MLDSA87_P384_ALGORITHM).unwrap();
+    let spki_der = CompositeMldsa87P384Signer::encode_spki_der(&agent_pk).unwrap();
+    let spki_pem = jacs::crypt::normalize_public_key_pem(&agent_pk);
+
+    jacs::protocol::verify_response_envelope_with_key(&verifier_agent, &env, &agent_pk)
+        .expect("raw 2689B key verifies response envelope");
+    jacs::protocol::verify_response_envelope_with_key(&verifier_agent, &env, &spki_der)
+        .expect("binary 2710B SPKI DER verifies response envelope");
+    jacs::protocol::verify_response_envelope_with_key(&verifier_agent, &env, spki_pem.as_bytes())
+        .expect("SPKI PEM verifies response envelope");
+
+    // PRIVATE KEY PEM tag must be rejected even if its base64 body contains valid bytes.
+    let bogus_label = "PRIVATE KEY";
+    let bogus_pem = format!(
+        "-----BEGIN {bogus_label}-----\n{}\n-----END {bogus_label}-----\n",
+        STANDARD.encode(&spki_der)
+    );
+    assert!(
+        jacs::protocol::verify_response_envelope_with_key(
+            &verifier_agent,
+            &env,
+            bogus_pem.as_bytes()
+        )
+        .is_err(),
+        "PRIVATE KEY PEM tag must not be accepted as a response verification key"
+    );
+
+    // Trust store must reject corrupt PEM base64 and non-PUBLIC KEY PEM tags fail-closed.
+    let exported_agent_json = simple.export_agent().unwrap();
+    assert!(
+        jacs::trust::trust_agent_with_key(&exported_agent_json, Some(&bogus_pem)).is_err(),
+        "trust_agent_with_key must reject PRIVATE KEY PEM tag"
+    );
+    let corrupt_pem =
+        "-----BEGIN PUBLIC KEY-----\n!!!not-valid-base64!!!\n-----END PUBLIC KEY-----\n";
+    assert!(
+        jacs::trust::trust_agent_with_key(&exported_agent_json, Some(corrupt_pem)).is_err(),
+        "trust_agent_with_key must fail closed on corrupt PEM base64"
+    );
+
+    // Malleated high-S signature on the response envelope must be rejected!
+    let orig_sig = STANDARD
+        .decode(env["jacsSignature"]["signature"].as_str().unwrap())
+        .unwrap();
+    let mut malleated_env = env.clone();
+    malleated_env["jacsSignature"]["signature"] =
+        serde_json::json!(STANDARD.encode(malleate_composite_sig_to_high_s(&orig_sig)));
+    assert!(
+        jacs::protocol::verify_response_envelope_with_key(
+            &verifier_agent,
+            &malleated_env,
+            &agent_pk
+        )
+        .is_err(),
+        "native response envelope verifier must reject high-S malleated composite signature"
+    );
+
+    // Non-canonical hash of outer PEM ASCII text must NOT satisfy publicKeyHash for composite.
+    env["jacsSignature"]["publicKeyHash"] =
+        serde_json::json!(jacs_core::verify::sha256_hex(spki_pem.as_bytes()));
+    assert!(
+        jacs::protocol::verify_response_envelope_with_key(
+            &verifier_agent,
+            &env,
+            spki_pem.as_bytes()
+        )
+        .is_err(),
+        "composite response envelope must reject non-canonical PEM-text publicKeyHash"
+    );
+
+    // 3. Transition proof verification rejects high-S malleated proof AND rejects
+    //    forged old `signingAlgorithm` claim that disagrees with `old_public_key`.
+    let (_, new_pk) = jacs::crypt::composite::generate_keys_zeroizing().unwrap();
+    let agent_id = "44444444-4444-4444-8444-444444444444";
+    let old_hash = jacs::crypt::hash::hash_public_key(&pk);
+    let new_hash = jacs::crypt::hash::hash_public_key(&new_pk);
+    let ts = "2026-12-03T00:00:00Z";
+    let rot_msg = format!("JACS_KEY_ROTATION:{agent_id}:{old_hash}:{new_hash}:{ts}");
+    let rot_low_s = jacs::crypt::composite::sign_bytes(&sk, rot_msg.as_bytes()).unwrap();
+    let rot_high_s = malleate_composite_sig_to_high_s(&rot_low_s);
+
+    let valid_proof = serde_json::json!({
+        "oldPublicKeyHash": old_hash,
+        "newPublicKeyHash": new_hash,
+        "timestamp": ts,
+        "transitionMessage": rot_msg,
+        "signature": STANDARD.encode(&rot_low_s),
+        "signingAlgorithm": COMPOSITE_MLDSA87_P384_ALGORITHM,
+    });
+    jacs::agent::Agent::verify_transition_proof_for_rotation(&valid_proof, agent_id, &pk, &new_pk)
+        .expect("valid low-S composite -> composite transition proof must verify");
+
+    let mut high_s_proof = valid_proof.clone();
+    high_s_proof["signature"] = serde_json::json!(STANDARD.encode(&rot_high_s));
+    assert!(
+        jacs::agent::Agent::verify_transition_proof_for_rotation(
+            &high_s_proof,
+            agent_id,
+            &pk,
+            &new_pk,
+        )
+        .is_err(),
+        "transition proof verifier must reject high-S malleated composite proof"
+    );
+
+    let mut forged_old_algo_proof = valid_proof;
+    forged_old_algo_proof["signingAlgorithm"] = serde_json::json!("ring-Ed25519");
+    assert!(
+        jacs::agent::Agent::verify_transition_proof_for_rotation(
+            &forged_old_algo_proof,
+            agent_id,
+            &pk,
+            &new_pk,
+        )
+        .is_err(),
+        "transition proof verifier must reject forged signingAlgorithm conflicting with old key"
+    );
+}
+
+#[test]
+fn native_inline_multi_footer_strips_forged_duplicate_and_never_adopts_forged_doc() {
+    let (agent, _info) = SimpleAgent::ephemeral(Some(COMPOSITE_MLDSA87_P384_ALGORITHM)).unwrap();
+    let body = "# Inline Regression\n\nBody text.\n";
+    let signed_once = sign_inline(body, &agent).unwrap();
+
+    // Append a second parseable but invalid/corrupt footer claiming the SAME signer!
+    let marker = jacs::inline::BEGIN_MARKER;
+    let first_footer_idx = signed_once.find(marker).expect("inline footer present");
+    let first_footer = &signed_once[first_footer_idx..];
+    // Corrupt signature bytes inside a copy of the footer so it still parses as YAML
+    // with the same agentID, contentHash, and version, but fails verification.
+    let corrupted_footer = first_footer.replace("signature: ", "signature: AAAA");
+    let with_forged_dup = format!("{signed_once}\n{corrupted_footer}");
+
+    let cleaned = sign_inline(&with_forged_dup, &agent).unwrap();
+    assert_eq!(
+        cleaned.matches(marker).count(),
+        1,
+        "re-signing multi-footer input with forged duplicate must strip the forged footer"
+    );
+
+    // Feed ONLY a forged FullJacs footer with a bogus jacsId claiming this agent_id:
+    // re-signing must NOT adopt the forged jacsId!
+    let forged_id = "deadbeef-dead-4eef-8eef-deadbeefdead";
+    let orig_doc_id = first_footer
+        .lines()
+        .find(|l| l.trim_start().starts_with("jacsId:"))
+        .expect("jacsId line in FullJacs YAML footer")
+        .trim_start()
+        .trim_start_matches("jacsId:")
+        .trim()
+        .trim_matches('"')
+        .to_string();
+    let forged_only_footer = corrupted_footer.replace(&orig_doc_id, forged_id);
+    let with_forged_only = format!("{body}\n{forged_only_footer}");
+    let resigned = sign_inline(&with_forged_only, &agent).unwrap();
+    assert!(
+        !resigned.contains(forged_id),
+        "re-signing must never adopt jacsId from an unverified forged FullJacs footer"
+    );
+    assert_eq!(resigned.matches(marker).count(), 1);
 }

@@ -75,6 +75,50 @@ fun main() {
     check(isVaultPQAlgorithm(ai.hai.jacs.MobileAlgorithm.COMPOSITE_MLDSA87_P384))
     check(!isVaultPQAlgorithm(ai.hai.jacs.MobileAlgorithm.ED25519))
     check(!isVaultPQAlgorithm(ai.hai.jacs.MobileAlgorithm.ES256))
+    validatePinnedVaultAlgorithm(ai.hai.jacs.MobileAlgorithm.PQ2025, ai.hai.jacs.MobileAlgorithm.PQ2025)
+    validatePinnedVaultAlgorithm(
+        ai.hai.jacs.MobileAlgorithm.COMPOSITE_MLDSA87_P384,
+        ai.hai.jacs.MobileAlgorithm.COMPOSITE_MLDSA87_P384,
+    )
+    rejects(JacsVaultException.Code.IDENTITY_MISMATCH) {
+        validatePinnedVaultAlgorithm(
+            ai.hai.jacs.MobileAlgorithm.COMPOSITE_MLDSA87_P384,
+            ai.hai.jacs.MobileAlgorithm.PQ2025,
+        )
+    }
+    rejects(JacsVaultException.Code.UNSUPPORTED_ALGORITHM) {
+        validatePinnedVaultAlgorithm(
+            ai.hai.jacs.MobileAlgorithm.ED25519,
+            ai.hai.jacs.MobileAlgorithm.PQ2025,
+        )
+    }
+    rejects(JacsVaultException.Code.UNSUPPORTED_ALGORITHM) {
+        validatePinnedVaultAlgorithm(
+            ai.hai.jacs.MobileAlgorithm.PQ2025,
+            ai.hai.jacs.MobileAlgorithm.ES256,
+        )
+    }
+    validateRotationAlgorithmContinuity(
+        ai.hai.jacs.MobileAlgorithm.COMPOSITE_MLDSA87_P384,
+        ai.hai.jacs.MobileAlgorithm.COMPOSITE_MLDSA87_P384,
+    )
+    rejects(JacsVaultException.Code.IDENTITY_MISMATCH) {
+        validateRotationAlgorithmContinuity(
+            ai.hai.jacs.MobileAlgorithm.COMPOSITE_MLDSA87_P384,
+            ai.hai.jacs.MobileAlgorithm.PQ2025,
+        )
+    }
+    rejects(JacsVaultException.Code.UNSUPPORTED_ALGORITHM) {
+        validateRotationAlgorithmContinuity(
+            ai.hai.jacs.MobileAlgorithm.COMPOSITE_MLDSA87_P384,
+            ai.hai.jacs.MobileAlgorithm.ED25519,
+        )
+    }
+    check(
+        JacsBiometricVault.mapError(
+            ai.hai.jacs.MobileException.Core("UnsupportedAlgorithm", "detail")
+        ).code == JacsVaultException.Code.UNSUPPORTED_ALGORITHM
+    )
     println("PASS: provisioning descriptor isolation, persisted readback corruption, MAC callback ownership, " +
         "vault PQ algorithm policy, and $ownership Keystore ownership cases across .hmac-v2 alias chains")
 }
