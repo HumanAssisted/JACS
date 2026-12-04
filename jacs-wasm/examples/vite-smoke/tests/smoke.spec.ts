@@ -31,5 +31,5 @@ test("chromium browser uses @hai.ai/jacs-wasm to sign and verify", async (
   expect(text, "smoke output should include successful verification").toContain(
     "verify.valid = true",
   );
-  expect(text).toContain("DEVICE TRANSFER OK (ed25519, es256, pq2025, worker)");
+  expect(text).toContain("DEVICE TRANSFER OK (ed25519, es256, pq2025, mldsa87-ecdsa-p384-sha512, worker)");
 });

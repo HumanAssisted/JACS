@@ -18,7 +18,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-export type Algorithm = "ed25519" | "pq2025" | "es256";
+export type Algorithm = "ed25519" | "pq2025" | "es256" | "mldsa87-ecdsa-p384-sha512";
 
 export interface WorkerCallOptions {
   workerUrl?: URL | string;

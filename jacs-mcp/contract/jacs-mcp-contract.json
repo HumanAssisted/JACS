@@ -70,7 +70,8 @@
             "enum": [
               "pq2025",
               "ed25519",
-              "es256"
+              "es256",
+              "mldsa87-ecdsa-p384-sha512"
             ],
             "type": "string"
           },
@@ -99,7 +100,7 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "description": "Rotate to a new ML-DSA-87 key with an old-key-authorized transition proof, atomically replacing the configured vault.",
+      "description": "Rotate keys with an old-key-authorized transition proof (preserving mldsa87-ecdsa-p384-sha512 on composite vaults and selecting ML-DSA-87 otherwise), atomically replacing the configured vault.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {},

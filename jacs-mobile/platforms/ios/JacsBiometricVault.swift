@@ -170,23 +170,39 @@ internal final class SystemVaultRecordStore: JacsVaultRecordStore {
     }
 }
 
+internal func isVaultPQAlgorithm(_ algorithm: MobileAlgorithm) -> Bool {
+    algorithm == .pq2025 || algorithm == .compositeMldsa87P384
+}
+
 internal protocol JacsVaultAgentFactory {
     func create() throws -> JacsSessionAgent
+    func create(algorithm: MobileAlgorithm) throws -> JacsSessionAgent
     func createHuman() throws -> JacsSessionAgent
     func restore(materialJSON: String, password: String) throws -> JacsSessionAgent
     func serialize(_ material: EncryptedAgentMaterial) throws -> String
 }
 
+internal extension JacsVaultAgentFactory {
+    func create(algorithm: MobileAlgorithm) throws -> JacsSessionAgent {
+        guard isVaultPQAlgorithm(algorithm) else { throw JacsBiometricError.unsupportedAlgorithm }
+        return try create()
+    }
+}
+
 internal struct RustVaultAgentFactory: JacsVaultAgentFactory {
     func create() throws -> JacsSessionAgent { RustSessionAgent(try MobileAgent.createDefault()) }
+    func create(algorithm: MobileAlgorithm) throws -> JacsSessionAgent {
+        guard isVaultPQAlgorithm(algorithm) else { throw JacsBiometricError.unsupportedAlgorithm }
+        return RustSessionAgent(try MobileAgent.create(algorithm: algorithm))
+    }
     func createHuman() throws -> JacsSessionAgent { RustSessionAgent(try MobileAgent.createHuman()) }
     func restore(materialJSON: String, password: String) throws -> JacsSessionAgent {
         let material = try materialFromJson(json: materialJSON)
-        guard material.algorithm == .pq2025 else { throw JacsBiometricError.unsupportedAlgorithm }
+        guard isVaultPQAlgorithm(material.algorithm) else { throw JacsBiometricError.unsupportedAlgorithm }
         return RustSessionAgent(try MobileAgent.importEncryptedAgent(material: material, password: password))
     }
     func serialize(_ material: EncryptedAgentMaterial) throws -> String {
-        guard material.algorithm == .pq2025 else { throw JacsBiometricError.unsupportedAlgorithm }
+        guard isVaultPQAlgorithm(material.algorithm) else { throw JacsBiometricError.unsupportedAlgorithm }
         return try materialToJson(material: material)
     }
 }
@@ -288,6 +304,16 @@ public final class JacsBiometricVault {
         open(account: account, reason: reason, create: { try self.factory.create() }, completion: completion)
     }
 
+    /// Create an explicit post-quantum identity (`pq2025` or RFC 10073 hybrid
+    /// `compositeMldsa87P384`). Classical algorithms are rejected before prompting.
+    @discardableResult
+    public func create(algorithm: MobileAlgorithm, account: String, reason: String,
+        completion: @escaping (Result<JacsBiometricSession, JacsBiometricError>) -> Void) -> JacsBiometricOperation {
+        open(account: account, reason: reason, preflight: {
+            guard isVaultPQAlgorithm(algorithm) else { throw JacsBiometricError.unsupportedAlgorithm }
+        }, create: { try self.factory.create(algorithm: algorithm) }, completion: completion)
+    }
+
     /// Create a human in its first signed version. Never replaces an existing record.
     @discardableResult
     public func createHuman(account: String, reason: String,
@@ -312,19 +338,45 @@ public final class JacsBiometricVault {
         open(account: account, reason: reason, create: nil, completion: completion)
     }
 
-    /// Receive a transferable PQ identity and immediately rewrap it for this
-    /// device. Expected ID/key must come from an independently trusted source,
-    /// never from the transfer ciphertext or QR payload itself.
+    /// Receive a transferable PQ identity (`pq2025` or RFC 10073 hybrid
+    /// `compositeMldsa87P384`) and immediately rewrap it for this device. Expected
+    /// ID/key must come from an independently trusted source, never from the
+    /// transfer ciphertext or QR payload itself.
     @discardableResult
     public func receive(material: EncryptedAgentMaterial, code: String,
                         expectedAgentID: String, expectedPublicKey: Data,
                         account: String, reason: String,
         completion: @escaping (Result<JacsBiometricSession, JacsBiometricError>) -> Void) -> JacsBiometricOperation {
-        open(account: account, reason: reason, create: {
-            guard material.algorithm == .pq2025 else { throw JacsBiometricError.unsupportedAlgorithm }
+        open(account: account, reason: reason, preflight: {
+            guard isVaultPQAlgorithm(material.algorithm) else { throw JacsBiometricError.unsupportedAlgorithm }
+        }, create: {
+            guard isVaultPQAlgorithm(material.algorithm) else { throw JacsBiometricError.unsupportedAlgorithm }
             return RustSessionAgent(try MobileAgent.importPinned(material: material, code: code,
                 expectedAgentId: expectedAgentID, expectedPublicKey: expectedPublicKey,
-                expectedAlgorithm: .pq2025))
+                expectedAlgorithm: material.algorithm))
+        }, completion: completion)
+    }
+
+    /// Receive a transferable PQ identity with an explicit independently trusted
+    /// algorithm pin (`pq2025` or `compositeMldsa87P384`).
+    @discardableResult
+    public func receive(material: EncryptedAgentMaterial, code: String,
+                        expectedAgentID: String, expectedPublicKey: Data,
+                        expectedAlgorithm: MobileAlgorithm,
+                        account: String, reason: String,
+        completion: @escaping (Result<JacsBiometricSession, JacsBiometricError>) -> Void) -> JacsBiometricOperation {
+        open(account: account, reason: reason, preflight: {
+            guard isVaultPQAlgorithm(expectedAlgorithm) else { throw JacsBiometricError.unsupportedAlgorithm }
+            guard isVaultPQAlgorithm(material.algorithm) else { throw JacsBiometricError.unsupportedAlgorithm }
+            guard material.algorithm == expectedAlgorithm else { throw JacsBiometricError.identityMismatch }
+        }, create: {
+            guard isVaultPQAlgorithm(expectedAlgorithm), isVaultPQAlgorithm(material.algorithm) else {
+                throw JacsBiometricError.unsupportedAlgorithm
+            }
+            guard material.algorithm == expectedAlgorithm else { throw JacsBiometricError.identityMismatch }
+            return RustSessionAgent(try MobileAgent.importPinned(material: material, code: code,
+                expectedAgentId: expectedAgentID, expectedPublicKey: expectedPublicKey,
+                expectedAlgorithm: expectedAlgorithm))
         }, completion: completion)
     }
 
@@ -335,11 +387,38 @@ public final class JacsBiometricVault {
                         expectedAgentID: String, expectedPublicKey: Data,
                         account: String, reason: String,
         completion: @escaping (Result<JacsBiometricSession, JacsBiometricError>) -> Void) -> JacsBiometricOperation {
-        open(account: account, reason: reason, preflight: { _ = try normalizeRecoveryCode(code: code) }, create: {
-            guard material.algorithm == .pq2025 else { throw JacsBiometricError.unsupportedAlgorithm }
+        open(account: account, reason: reason, preflight: {
+            _ = try normalizeRecoveryCode(code: code)
+            guard isVaultPQAlgorithm(material.algorithm) else { throw JacsBiometricError.unsupportedAlgorithm }
+        }, create: {
+            guard isVaultPQAlgorithm(material.algorithm) else { throw JacsBiometricError.unsupportedAlgorithm }
             return RustSessionAgent(try MobileAgent.importRecovery(material: material, code: code,
                 expectedAgentId: expectedAgentID, expectedPublicKey: expectedPublicKey,
-                expectedAlgorithm: .pq2025))
+                expectedAlgorithm: material.algorithm))
+        }, completion: completion)
+    }
+
+    /// Restore a generated-code backup with an explicit algorithm pin (`pq2025`
+    /// or `compositeMldsa87P384`).
+    @discardableResult
+    public func receiveRecovery(material: EncryptedAgentMaterial, code: String,
+                        expectedAgentID: String, expectedPublicKey: Data,
+                        expectedAlgorithm: MobileAlgorithm,
+                        account: String, reason: String,
+        completion: @escaping (Result<JacsBiometricSession, JacsBiometricError>) -> Void) -> JacsBiometricOperation {
+        open(account: account, reason: reason, preflight: {
+            _ = try normalizeRecoveryCode(code: code)
+            guard isVaultPQAlgorithm(expectedAlgorithm) else { throw JacsBiometricError.unsupportedAlgorithm }
+            guard isVaultPQAlgorithm(material.algorithm) else { throw JacsBiometricError.unsupportedAlgorithm }
+            guard material.algorithm == expectedAlgorithm else { throw JacsBiometricError.identityMismatch }
+        }, create: {
+            guard isVaultPQAlgorithm(expectedAlgorithm), isVaultPQAlgorithm(material.algorithm) else {
+                throw JacsBiometricError.unsupportedAlgorithm
+            }
+            guard material.algorithm == expectedAlgorithm else { throw JacsBiometricError.identityMismatch }
+            return RustSessionAgent(try MobileAgent.importRecovery(material: material, code: code,
+                expectedAgentId: expectedAgentID, expectedPublicKey: expectedPublicKey,
+                expectedAlgorithm: expectedAlgorithm))
         }, completion: completion)
     }
 
@@ -349,9 +428,26 @@ public final class JacsBiometricVault {
         expectedAgentID: String, expectedPublicKey: Data,
         completion: @escaping (Result<String, JacsBiometricError>) -> Void) -> JacsBiometricOperation {
         ownedOperation({ _ in
-            guard material.algorithm == .pq2025 else { throw JacsBiometricError.unsupportedAlgorithm }
+            guard isVaultPQAlgorithm(material.algorithm) else { throw JacsBiometricError.unsupportedAlgorithm }
             return try JacsMobile.verifyRecovery(material: material, code: code,
-                expectedAgentId: expectedAgentID, expectedPublicKey: expectedPublicKey, expectedAlgorithm: .pq2025)
+                expectedAgentId: expectedAgentID, expectedPublicKey: expectedPublicKey, expectedAlgorithm: material.algorithm)
+        }, completion: completion)
+    }
+
+    /// Read-back verification with an explicit algorithm pin (`pq2025` or
+    /// `compositeMldsa87P384`). Never prompts, persists or releases an unlocked handle.
+    @discardableResult
+    public func verifyRecovery(material: EncryptedAgentMaterial, code: String,
+        expectedAgentID: String, expectedPublicKey: Data,
+        expectedAlgorithm: MobileAlgorithm,
+        completion: @escaping (Result<String, JacsBiometricError>) -> Void) -> JacsBiometricOperation {
+        ownedOperation({ _ in
+            guard isVaultPQAlgorithm(expectedAlgorithm), isVaultPQAlgorithm(material.algorithm) else {
+                throw JacsBiometricError.unsupportedAlgorithm
+            }
+            guard material.algorithm == expectedAlgorithm else { throw JacsBiometricError.identityMismatch }
+            return try JacsMobile.verifyRecovery(material: material, code: code,
+                expectedAgentId: expectedAgentID, expectedPublicKey: expectedPublicKey, expectedAlgorithm: expectedAlgorithm)
         }, completion: completion)
     }
 
@@ -425,6 +521,7 @@ public final class JacsBiometricVault {
     private func rotationMaterial(_ record: Record, version: String? = nil) throws -> EncryptedAgentMaterial {
         guard let json = record.pendingMaterialJSON else { throw JacsBiometricError.invalidStoredRecord }
         let material = try materialFromJson(json: json)
+        guard isVaultPQAlgorithm(material.algorithm) else { throw JacsBiometricError.unsupportedAlgorithm }
         if let version {
             let identity = try JSONSerialization.jsonObject(with: Data(material.agentJson.utf8)) as? [String: Any]
             guard identity?["jacsVersion"] as? String == version else { throw JacsBiometricError.identityMismatch }

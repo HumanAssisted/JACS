@@ -762,8 +762,13 @@ impl Config {
                 self.jacs_agent_key_algorithm = Some(algorithm);
                 Ok(())
             }
+            a if jacs_core::composite::is_composite_mldsa87_p384_algorithm(a) => {
+                self.jacs_agent_key_algorithm =
+                    Some(jacs_core::composite::COMPOSITE_MLDSA87_P384_ALGORITHM.to_string());
+                Ok(())
+            }
             other => Err(JacsError::ConfigError(format!(
-                "Unsupported algorithm '{}'. Supported: ring-Ed25519, pq2025",
+                "Unsupported algorithm '{}'. Supported: ring-Ed25519, pq2025, mldsa87-ecdsa-p384-sha512",
                 other
             ))),
         }

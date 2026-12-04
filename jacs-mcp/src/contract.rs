@@ -45,13 +45,13 @@ pub fn tools() -> Vec<Tool> {
         (
             TOOL_VERIFY_DOCUMENT,
             "Verify signed JSON integrity against an explicitly supplied public key and algorithm. Identity, trust, authorization, human approval, truth, freshness and revocation are not established.",
-            json!({"type":"object", "properties":{"document":document,"public_key":{"type":"string","maxLength":MAX_PUBLIC_KEY_B64_BYTES,"description":"Canonical standard-base64 raw public key, independently pinned by the caller"},"algorithm":{"type":"string","enum":["pq2025","ed25519","es256"]}}, "required":["document","public_key","algorithm"], "additionalProperties":false}),
+            json!({"type":"object", "properties":{"document":document,"public_key":{"type":"string","maxLength":MAX_PUBLIC_KEY_B64_BYTES,"description":"Canonical standard-base64 raw public key, independently pinned by the caller"},"algorithm":{"type":"string","enum":["pq2025","ed25519","es256","mldsa87-ecdsa-p384-sha512"]}}, "required":["document","public_key","algorithm"], "additionalProperties":false}),
             true,
             false,
         ),
         (
             TOOL_ROTATE_KEYS,
-            "Rotate to a new ML-DSA-87 key with an old-key-authorized transition proof, atomically replacing the configured vault.",
+            "Rotate keys with an old-key-authorized transition proof (preserving mldsa87-ecdsa-p384-sha512 on composite vaults and selecting ML-DSA-87 otherwise), atomically replacing the configured vault.",
             empty.clone(),
             false,
             true,

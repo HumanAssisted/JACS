@@ -363,6 +363,47 @@ fn rejects_nested_password_field() {
     drop(err);
 }
 
+#[wasm_bindgen_test]
+fn composite_encrypted_identity_persists_restores_and_blocks_raw_secret() {
+    use base64::Engine;
+    init_jacs_wasm();
+    reset_browser_storage();
+    let password = "browser composite identity password";
+    let original = create_ephemeral("mldsa87-ecdsa-p384-sha512").expect("create composite");
+    let original_key = original.get_public_key_base64().expect("original key");
+    let material_json = original
+        .export_encrypted_agent(password.to_owned())
+        .expect("encrypted export");
+    save_encrypted_agent("composite-agent", &material_json).expect("persist composite identity");
+
+    let stored = load_encrypted_agent("composite-agent")
+        .expect("load composite identity")
+        .expect("stored composite identity present");
+    assert!(!stored.contains(password));
+    let restored = import_encrypted_agent(&stored, password).expect("import composite identity");
+    assert_eq!(
+        restored.get_public_key_base64().expect("restored key"),
+        original_key
+    );
+    let signed = restored
+        .sign_message_json(r#"{"compositePersisted":true}"#)
+        .expect("sign");
+    let outcome: serde_json::Value =
+        serde_json::from_str(&original.verify_json(&signed).expect("verify")).expect("json");
+    assert_eq!(outcome["valid"], serde_json::Value::Bool(true));
+
+    // Misplaced 96-byte raw composite secret in public_key must be rejected even
+    // when encrypted_private_key is a valid JACS-ENC-V2 envelope.
+    let mut poisoned: serde_json::Value = serde_json::from_str(&material_json).unwrap();
+    poisoned["public_key"] =
+        serde_json::Value::String(base64::engine::general_purpose::STANDARD.encode([0x42u8; 96]));
+    assert!(save_encrypted_agent("poisoned-composite", &poisoned.to_string()).is_err());
+    assert_eq!(
+        load_encrypted_agent("poisoned-composite").expect("load"),
+        None
+    );
+}
+
 use wasm_bindgen::JsValue;
 
 // ---------------------------------------------------------------------------

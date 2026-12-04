@@ -275,6 +275,12 @@ fn verify_document(args: Value) -> Result<Value, ErrorData> {
             "invalid_algorithm",
         )
     })?;
+    jacs_core::identity::canonical_key_id(algorithm.as_str(), &key).map_err(|_| {
+        verification_rejected(
+            ErrorData::invalid_params("malformed public key for declared algorithm", None),
+            "invalid_public_key",
+        )
+    })?;
     let mut outcome = CoreAgent::verify_with_key(&signed, &key, algorithm).map_err(|_| {
         verification_rejected(
             ErrorData::invalid_params("document verification failed", None),

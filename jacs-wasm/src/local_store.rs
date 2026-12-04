@@ -307,7 +307,62 @@ pub fn validate_encrypted_material_shape(payload: &str) -> Result<(), LocalStore
             "AgentMaterial missing 'encrypted_private_key' field".into(),
         )
     })?;
+    if let Some(pk_val) = obj.get("public_key") {
+        reject_plaintext_secret_in_public_key(pk_val)?;
+    }
     is_recognized_envelope(enc)
+}
+
+/// Defense-in-depth check ensuring a caller did not accidentally place a raw
+/// private key (e.g., 96-byte RFC 10073 `sk`, 115-byte PKCS#8 DER, or PEM
+/// private key) into `public_key` while supplying valid ciphertext in
+/// `encrypted_private_key`.
+fn reject_plaintext_secret_in_public_key(value: &serde_json::Value) -> Result<(), LocalStoreError> {
+    let bytes: Option<zeroize::Zeroizing<Vec<u8>>> = match value {
+        serde_json::Value::Array(arr) => {
+            let mut out = zeroize::Zeroizing::new(Vec::with_capacity(arr.len()));
+            for v in arr {
+                let Some(byte) = v.as_u64().and_then(|n| u8::try_from(n).ok()) else {
+                    return Err(LocalStoreError::RefusedPayload(
+                        "'public_key' byte-array contains non-byte entry".into(),
+                    ));
+                };
+                out.push(byte);
+            }
+            Some(out)
+        }
+        serde_json::Value::String(s) => {
+            if find_pem_private_key_marker(s).is_some() {
+                return Err(LocalStoreError::RefusedPayload(
+                    "'public_key' contains a plaintext PEM private key".into(),
+                ));
+            }
+            use base64::Engine as _;
+            base64::engine::general_purpose::STANDARD
+                .decode(s.as_bytes())
+                .ok()
+                .map(zeroize::Zeroizing::new)
+        }
+        _ => None,
+    };
+    if let Some(raw) = bytes {
+        if looks_like_der_private_key(&raw)
+            || jacs_core::composite::CompositeMldsa87P384Signer::from_private_bytes(&raw).is_ok()
+            || jacs_core::composite::CompositeMldsa87P384Signer::from_pkcs8_der(&raw).is_ok()
+        {
+            return Err(LocalStoreError::RefusedPayload(
+                "'public_key' looks like an unencrypted private key".into(),
+            ));
+        }
+        if let Ok(text) = std::str::from_utf8(&raw)
+            && find_pem_private_key_marker(text).is_some()
+        {
+            return Err(LocalStoreError::RefusedPayload(
+                "'public_key' decodes to a plaintext PEM private key".into(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn validate_v2_envelope(bytes: &[u8]) -> Result<(), LocalStoreError> {
@@ -362,7 +417,7 @@ fn is_recognized_envelope(value: &serde_json::Value) -> Result<(), LocalStoreErr
             validate_v2_envelope(&bytes)
         }
         serde_json::Value::Array(arr) => {
-            let mut decoded = Vec::with_capacity(arr.len());
+            let mut decoded = zeroize::Zeroizing::new(Vec::with_capacity(arr.len()));
             for v in arr {
                 let Some(byte) = v.as_u64().and_then(|n| u8::try_from(n).ok()) else {
                     return Err(LocalStoreError::RefusedPayload(
@@ -381,17 +436,19 @@ fn is_recognized_envelope(value: &serde_json::Value) -> Result<(), LocalStoreErr
                     s.len()
                 )));
             }
-            let decoded = base64::engine::general_purpose::STANDARD
-                .decode(s.as_bytes())
-                .or_else(|_| {
-                    base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(s.as_bytes())
-                })
-                .map_err(|e| {
-                    LocalStoreError::RefusedPayload(format!(
-                        "'encrypted_private_key' is not valid base64: {}",
-                        e
-                    ))
-                })?;
+            let decoded = zeroize::Zeroizing::new(
+                base64::engine::general_purpose::STANDARD
+                    .decode(s.as_bytes())
+                    .or_else(|_| {
+                        base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(s.as_bytes())
+                    })
+                    .map_err(|e| {
+                        LocalStoreError::RefusedPayload(format!(
+                            "'encrypted_private_key' is not valid base64: {}",
+                            e
+                        ))
+                    })?,
+            );
             validate_decoded_envelope_bytes(&decoded)
         }
         _ => Err(LocalStoreError::RefusedPayload(
@@ -1265,7 +1322,57 @@ mod tests {
             "RefusedPayload"
         );
 
-        // 5. Duplicate-key JSON carrying a password must not bypass strict walk.
+        // 5. Raw 96-byte RFC 10073 composite private key and 115-byte PKCS#8
+        //    DER must both be rejected; only Argon2id+AES-256-GCM V2 ciphertext
+        //    for a composite agent may be persisted.
+        let raw_composite_sk_b64 = base64::engine::general_purpose::STANDARD.encode([0x42u8; 96]);
+        let raw_composite_payload = format!(
+            r#"{{"config":{{}},"agent":{{}},"public_key":[1,2,3],"encrypted_private_key":"{raw_composite_sk_b64}","algorithm":"mldsa87-ecdsa-p384-sha512"}}"#
+        );
+        assert_eq!(
+            save_encrypted_agent("composite-raw-sk", &raw_composite_payload)
+                .unwrap_err()
+                .code(),
+            "RefusedPayload"
+        );
+        let mut composite_pkcs8 =
+            jacs_core::composite::COMPOSITE_MLDSA87_P384_PKCS8_PREFIX.to_vec();
+        composite_pkcs8.extend_from_slice(&[0x33u8; 96]);
+        let composite_pkcs8_b64 =
+            base64::engine::general_purpose::STANDARD.encode(&composite_pkcs8);
+        let composite_pkcs8_payload = format!(
+            r#"{{"config":{{}},"agent":{{}},"public_key":[1,2,3],"encrypted_private_key":"{composite_pkcs8_b64}","algorithm":"mldsa87-ecdsa-p384-sha512"}}"#
+        );
+        assert_eq!(
+            save_encrypted_agent("composite-pkcs8", &composite_pkcs8_payload)
+                .unwrap_err()
+                .code(),
+            "RefusedPayload"
+        );
+        let composite_agent =
+            jacs_core::CoreAgent::ephemeral(jacs_core::SigningAlgorithm::CompositeMldsa87P384)
+                .unwrap();
+        let composite_material = composite_agent
+            .export_encrypted_material("composite-local-store-pass")
+            .unwrap();
+        let composite_material_json = serde_json::to_string(&composite_material).unwrap();
+        save_encrypted_agent("composite-encrypted-ok", &composite_material_json)
+            .expect("valid Argon2id+AES-256-GCM V2 encrypted composite material must be accepted");
+
+        // Misplaced 96-byte RFC 10073 private key inside `public_key` must be refused
+        // even when `encrypted_private_key` holds valid V2 ciphertext.
+        let mut misplaced = serde_json::to_value(&composite_material).unwrap();
+        let leaked_signer = jacs_core::composite::CompositeMldsa87P384Signer::generate().unwrap();
+        let leaked_sk = leaked_signer.export_private_bytes().unwrap();
+        misplaced["public_key"] = serde_json::json!(leaked_sk.as_slice());
+        assert_eq!(
+            save_encrypted_agent("composite-misplaced-sk", &misplaced.to_string())
+                .unwrap_err()
+                .code(),
+            "RefusedPayload"
+        );
+
+        // 6. Duplicate-key JSON carrying a password must not bypass strict walk.
         let dup = r#"{"a":1,"a":2,"password":"leaked"}"#;
         assert_eq!(
             save_document("dup", dup).unwrap_err().code(),

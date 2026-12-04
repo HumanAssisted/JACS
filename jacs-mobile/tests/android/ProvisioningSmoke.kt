@@ -71,6 +71,10 @@ fun main() {
     for (other in listOf("EC", "HmacSHA512", "aes", null)) {
         check(!JacsKeystore.ownsKey("v", "v", other) && !JacsKeystore.ownsKey("v", "v.hmac-v2", other))
     }
+    check(isVaultPQAlgorithm(ai.hai.jacs.MobileAlgorithm.PQ2025))
+    check(isVaultPQAlgorithm(ai.hai.jacs.MobileAlgorithm.COMPOSITE_MLDSA87_P384))
+    check(!isVaultPQAlgorithm(ai.hai.jacs.MobileAlgorithm.ED25519))
+    check(!isVaultPQAlgorithm(ai.hai.jacs.MobileAlgorithm.ES256))
     println("PASS: provisioning descriptor isolation, persisted readback corruption, MAC callback ownership, " +
-        "and $ownership Keystore ownership cases across .hmac-v2 alias chains")
+        "vault PQ algorithm policy, and $ownership Keystore ownership cases across .hmac-v2 alias chains")
 }

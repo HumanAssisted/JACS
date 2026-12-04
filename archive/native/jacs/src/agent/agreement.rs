@@ -47,12 +47,17 @@ pub struct AgreementOptions {
 }
 
 /// Returns the strength tier for a signing algorithm.
-/// "post-quantum" algorithms: pq2025
+/// "post-quantum" algorithms: pq2025, mldsa87-ecdsa-p384-sha512
 /// Everything else is "classical".
 pub fn algorithm_strength(algo: &str) -> &'static str {
-    match algo {
-        "pq2025" => "post-quantum",
-        _ => "classical",
+    let trimmed = algo.trim();
+    if trimmed.eq_ignore_ascii_case("pq2025")
+        || trimmed.eq_ignore_ascii_case("mldsa87-ecdsa-p384-sha512")
+        || trimmed.eq_ignore_ascii_case("id-mldsa87-ecdsa-p384-sha512")
+    {
+        "post-quantum"
+    } else {
+        "classical"
     }
 }
 

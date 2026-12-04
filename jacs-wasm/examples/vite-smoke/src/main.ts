@@ -37,7 +37,7 @@ async function main(): Promise<void> {
     agent.clearSecrets();
     agent.free();
     await deviceTransferSmoke(write);
-    write("DEVICE TRANSFER OK (ed25519, es256, pq2025, worker)");
+    write("DEVICE TRANSFER OK (ed25519, es256, pq2025, mldsa87-ecdsa-p384-sha512, worker)");
     write("SMOKE OK");
   } catch (err) {
     write(`SMOKE FAILED: ${err instanceof Error ? err.message : String(err)}`);

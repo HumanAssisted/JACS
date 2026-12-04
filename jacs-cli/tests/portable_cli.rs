@@ -446,3 +446,75 @@ fn cli_rejects_all_rsa_algorithms_for_create_and_verify() {
         );
     }
 }
+
+#[test]
+#[cfg(unix)]
+fn cli_supports_rfc10073_composite_create_sign_verify_and_refuses_downgrade() {
+    let temp = private_directory();
+    let source = temp.path().join("composite-agent.json");
+    let rotated_path = temp.path().join("composite-rotated.json");
+    let denied_pq = temp.path().join("composite-downgrade-pq.json");
+    let denied_ed = temp.path().join("composite-downgrade-ed.json");
+
+    let created = create(&source, Some("mldsa87-ecdsa-p384-sha512"));
+    assert_eq!(created["algorithm"], "mldsa87-ecdsa-p384-sha512");
+
+    let signed = success(run(
+        &["sign", "--agent", text(&source), "--input", "-"],
+        Some(OLD),
+        None,
+        Some(r#"{"msg":"cli-rfc10073-composite"}"#),
+    ));
+    assert_eq!(
+        signed["jacsSignature"]["signingAlgorithm"],
+        "mldsa87-ecdsa-p384-sha512"
+    );
+
+    let verified = success(run(
+        &["verify", "--agent", text(&source), "--input", "-"],
+        None,
+        None,
+        Some(&signed.to_string()),
+    ));
+    assert_eq!(verified["valid"], true);
+
+    // Rotation without --algorithm preserves composite (never downgrades to pq2025).
+    success(run(
+        &[
+            "rotate",
+            "--agent",
+            text(&source),
+            "--output",
+            text(&rotated_path),
+        ],
+        Some(OLD),
+        Some(NEW),
+        None,
+    ));
+    let rotated = material(&rotated_path);
+    assert_eq!(rotated.algorithm, SigningAlgorithm::CompositeMldsa87P384);
+
+    // Hot-key downgrade to pq2025 or ed25519 must be rejected.
+    for (alg, out_path) in [("pq2025", &denied_pq), ("ed25519", &denied_ed)] {
+        let output = run(
+            &[
+                "rotate",
+                "--agent",
+                text(&rotated_path),
+                "--output",
+                text(out_path),
+                "--algorithm",
+                alg,
+            ],
+            Some(NEW),
+            Some(OLD),
+            None,
+        );
+        assert!(
+            !output.status.success(),
+            "downgrade from composite to {alg} must fail"
+        );
+        assert!(!out_path.exists());
+        assert_no_secret(&output);
+    }
+}

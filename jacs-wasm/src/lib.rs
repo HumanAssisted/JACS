@@ -86,7 +86,7 @@ pub(crate) fn json_error_to_js<E: serde::Serialize>(err: &E, code: &str, message
 pub(crate) fn parse_algorithm_core(raw: &str) -> Result<SigningAlgorithm, jacs_core::CoreError> {
     SigningAlgorithm::from_wire_str(raw).ok_or_else(|| {
         jacs_core::CoreError::UnsupportedAlgorithm(format!(
-            "unknown signing algorithm '{}' (expected one of: ed25519, pq2025, es256)",
+            "unknown signing algorithm '{}' (expected one of: ed25519, pq2025, es256, mldsa87-ecdsa-p384-sha512)",
             raw
         ))
     })
@@ -99,7 +99,7 @@ pub(crate) fn parse_algorithm_core(raw: &str) -> Result<SigningAlgorithm, jacs_c
 pub fn signing_algorithm_to_js(algorithm: &str) -> Result<JsValue, JsError> {
     let parsed = SigningAlgorithm::from_wire_str(algorithm).ok_or_else(|| {
         JsError::new(&format!(
-            "unsupported signing algorithm '{}' (expected one of: ed25519, pq2025, es256)",
+            "unsupported signing algorithm '{}' (expected one of: ed25519, pq2025, es256, mldsa87-ecdsa-p384-sha512)",
             algorithm
         ))
     })?;

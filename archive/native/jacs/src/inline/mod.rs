@@ -294,10 +294,29 @@ pub fn sign_inline_typed(
     let content_hash_raw = sha256_bytes(normalised.as_bytes());
     let content_hash_b64 = base64url_nopad(&content_hash_raw);
 
-    // Duplicate-signer check: if existing_blocks contains a valid block whose
-    // (signer, signed_content_hash) matches what we are about to produce, the
-    // operation is a no-op — return input unchanged.
+    // Duplicate-signer check: only treat an existing block as already signed
+    // when it matches the active agent's ID, algorithm, current key, and
+    // cryptographically verifies over this exact content. This ensures rotating
+    // keys or upgrading algorithms never silently retains a stale or corrupt footer.
+    struct ActiveKeyResolver<'a> {
+        agent_id: &'a str,
+        key: ResolvedKey,
+    }
+    impl KeyResolver for ActiveKeyResolver<'_> {
+        fn resolve(&self, signer_id: &str) -> Option<ResolvedKey> {
+            (signer_id == self.agent_id).then(|| self.key.clone())
+        }
+    }
     let agent_id = agent.get_agent_id()?;
+    let active_key = agent.get_public_key()?;
+    let active_algo = agent
+        .get_key_algorithm()
+        .and_then(|alg| algorithm_tag_from_config(&alg))?;
+    let active_version = agent
+        .export_agent()
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .and_then(|val| val["jacsVersion"].as_str().map(str::to_string));
     let mut same_signer_full_doc: Option<Value> = None;
     for block in &blocks {
         let Some(parsed) = &block.parsed else {
@@ -308,8 +327,45 @@ pub fn sign_inline_typed(
         if signer.as_deref() == Some(agent_id.as_str())
             && signed_hash.as_deref() == Some(content_hash_b64.as_str())
         {
-            // Already signed this exact content — return unchanged.
-            return Ok(content.to_string());
+            let matches_active_verified = match parsed {
+                ParsedSignatureBlock::FullJacs(value) => {
+                    let block_algo = value
+                        .pointer("/jacsSignature/signingAlgorithm")
+                        .and_then(Value::as_str)
+                        .and_then(|alg| algorithm_tag_from_config(alg).ok());
+                    let block_version = value
+                        .pointer("/jacsSignature/agentVersion")
+                        .and_then(Value::as_str);
+                    let version_ok = active_version.as_deref().is_none()
+                        || block_version == active_version.as_deref();
+                    block_algo.as_deref() == Some(active_algo.as_str())
+                        && version_ok
+                        && serde_json::to_string(value).ok().is_some_and(|json| {
+                            crate::verification::NonSigningVerifier::new()
+                                .and_then(|v| {
+                                    v.verify_with_key(&json, &active_key, &active_algo, None)
+                                })
+                                .is_ok_and(|r| r.integrity_valid)
+                        })
+                }
+                ParsedSignatureBlock::Legacy(legacy) => {
+                    let legacy_algo = algorithm_tag_from_config(&legacy.algorithm).ok();
+                    let resolver = ActiveKeyResolver {
+                        agent_id: &agent_id,
+                        key: ResolvedKey {
+                            public_key_pem: active_key.clone(),
+                            algorithm: active_algo.clone(),
+                        },
+                    };
+                    legacy_algo.as_deref() == Some(active_algo.as_str())
+                        && verify_legacy_block(legacy.clone(), &content_hash_b64, &resolver).status
+                            == SignatureStatus::Valid
+                }
+            };
+            if matches_active_verified {
+                // Already validly signed by this active key & algorithm — return unchanged.
+                return Ok(content.to_string());
+            }
         }
         if signer.as_deref() == Some(agent_id.as_str())
             && let ParsedSignatureBlock::FullJacs(value) = parsed
@@ -537,6 +593,9 @@ fn algorithm_tag_from_config(configured: &str) -> Result<String, JacsError> {
     match configured.trim() {
         "ring-Ed25519" | "ed25519" | "Ed25519" => Ok("ed25519".to_string()),
         "pq2025" => Ok("pq2025".to_string()),
+        "mldsa87-ecdsa-p384-sha512"
+        | "id-MLDSA87-ECDSA-P384-SHA512"
+        | "MLDSA87-ECDSA-P384-SHA512" => Ok("mldsa87-ecdsa-p384-sha512".to_string()),
         other => Err(JacsError::ValidationError(format!(
             "unsupported signing algorithm for inline-text: {other}"
         ))),
@@ -795,6 +854,11 @@ fn verify_legacy_block(
             &signature_compact,
         ),
         "pq2025" => crate::crypt::pq2025::verify_string(
+            resolved.public_key_pem.clone(),
+            &preimage,
+            &signature_compact,
+        ),
+        "mldsa87-ecdsa-p384-sha512" => crate::crypt::composite::verify_string(
             resolved.public_key_pem.clone(),
             &preimage,
             &signature_compact,

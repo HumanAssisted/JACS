@@ -487,7 +487,10 @@ fn public_key_for_method(
             field: "verificationMethod.jacsSigningAlgorithm".into(),
             reason: "Legacy DID verification method must declare its signing algorithm".into(),
         })?;
-        if !matches!(algorithm, "pq2025" | "ring-Ed25519") {
+        if !matches!(
+            algorithm,
+            "pq2025" | "ring-Ed25519" | "mldsa87-ecdsa-p384-sha512"
+        ) {
             return Err(JacsError::CryptoError(format!(
                 "Unsupported DID authentication signing algorithm '{}' in publicKeyBase64 method",
                 algorithm
@@ -500,7 +503,11 @@ fn public_key_for_method(
                     field: "publicKeyBase64".to_string(),
                     reason: "Missing public key bytes".to_string(),
                 })?;
-        Ok((base64_decode(public_key_b64)?, algorithm.into()))
+        let raw_key = base64_decode(public_key_b64)?;
+        if algorithm == "mldsa87-ecdsa-p384-sha512" {
+            jacs_core::composite::CompositeMldsa87P384Signer::canonical_public_key(&raw_key)?;
+        }
+        Ok((raw_key, algorithm.into()))
     }
 }
 

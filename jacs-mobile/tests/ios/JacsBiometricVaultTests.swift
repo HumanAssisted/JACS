@@ -1065,4 +1065,125 @@ final class JacsBiometricVaultTests: XCTestCase {
         wait(for: [wrongPin], timeout: 15)
         XCTAssertNil(store.records["wrong-pin"])
     }
+
+    func testBiometricVaultRejectsClassicalAlgorithmsBeforePrompting() {
+        for classical: MobileAlgorithm in [.ed25519, .es256] {
+            auth = FakeAuthorization()
+            let failed = expectation(description: "classical \(classical) create rejected")
+            vault.create(algorithm: classical, account: "classical-\(classical)", reason: "Create") {
+                if case .failure(.unsupportedAlgorithm) = $0 {} else { XCTFail("classical create accepted") }
+                failed.fulfill()
+            }
+            wait(for: [failed], timeout: 5)
+            XCTAssertEqual(auth.authentications, 0, "classical algorithm must fail closed before biometric prompt")
+            XCTAssertNil(store.records["classical-\(classical)"])
+        }
+    }
+
+    func testRealRustCompositeCreateTransferRecoveryAndRotation() throws {
+        vault = JacsBiometricVault(store: store, factory: RustVaultAgentFactory(),
+            authorization: { [unowned self] in self.auth }, callbacks: callbacks, worker: worker)
+        let session: JacsBiometricSession = try authenticated {
+            vault.create(algorithm: .compositeMldsa87P384, account: "hybrid", reason: "Create hybrid", completion: $0)
+        }
+        var described: MobilePublicIdentity?
+        let idDone = expectation(description: "describe hybrid")
+        session.describe {
+            if case .success(let value) = $0 { described = value } else { XCTFail("describe failed") }
+            idDone.fulfill()
+        }
+        wait(for: [idDone], timeout: 15)
+        let identity = try XCTUnwrap(described)
+        XCTAssertEqual(identity.algorithm, .compositeMldsa87P384)
+        let publicKey = try XCTUnwrap(Data(base64Encoded: identity.publicKeyBase64))
+        XCTAssertEqual(publicKey.count, 2689)
+        XCTAssertTrue(identity.publicKeyPem.hasPrefix("-----BEGIN PUBLIC KEY-----"))
+        let parsed = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(identity.agentJson.utf8)) as? [String: Any])
+        let agentID = try XCTUnwrap(parsed["jacsId"] as? String)
+
+        var signedDoc: String?
+        let signed = expectation(description: "sign hybrid")
+        session.signDocumentJSON("{\"hybridSwiftVault\":true}") {
+            if case .success(let value) = $0 { signedDoc = value } else { XCTFail("sign failed") }
+            signed.fulfill()
+        }
+        wait(for: [signed], timeout: 15)
+        XCTAssertTrue(try JacsMobile.verifyWithKey(json: try XCTUnwrap(signedDoc),
+            publicKey: publicKey, algorithm: .compositeMldsa87P384).valid)
+
+        var recoveryExport: JacsBiometricRecovery?
+        let recDone = expectation(description: "recovery hybrid")
+        session.createRecovery(keepOpen: true) {
+            if case .success(let value) = $0 { recoveryExport = value } else { XCTFail("recovery failed") }
+            recDone.fulfill()
+        }
+        wait(for: [recDone], timeout: 15)
+        let backup = try XCTUnwrap(recoveryExport)
+        XCTAssertEqual(backup.material.algorithm, .compositeMldsa87P384)
+
+        var transferExport: JacsBiometricTransfer?
+        let txDone = expectation(description: "transfer hybrid")
+        session.createTransfer {
+            if case .success(let value) = $0 { transferExport = value } else { XCTFail("transfer failed") }
+            txDone.fulfill()
+        }
+        wait(for: [txDone], timeout: 15)
+        let transfer = try XCTUnwrap(transferExport)
+        XCTAssertEqual(transfer.material.algorithm, .compositeMldsa87P384)
+
+        // verifyRecovery succeeds with explicit composite pin and rejects pq2025 pin mismatch.
+        let verifiedRec = expectation(description: "verify hybrid recovery")
+        vault.verifyRecovery(material: backup.material, code: backup.code,
+            expectedAgentID: agentID, expectedPublicKey: publicKey,
+            expectedAlgorithm: .compositeMldsa87P384) {
+            if case .success(let restoredJson) = $0 { XCTAssertFalse(restoredJson.isEmpty) }
+            else { XCTFail("verifyRecovery failed") }
+            verifiedRec.fulfill()
+        }
+        wait(for: [verifiedRec], timeout: 15)
+
+        let mismatchedPin = expectation(description: "mismatched algorithm pin rejected")
+        vault.verifyRecovery(material: backup.material, code: backup.code,
+            expectedAgentID: agentID, expectedPublicKey: publicKey,
+            expectedAlgorithm: .pq2025) {
+            if case .failure(.identityMismatch) = $0 {} else { XCTFail("algorithm pin mismatch accepted") }
+            mismatchedPin.fulfill()
+        }
+        wait(for: [mismatchedPin], timeout: 15)
+
+        // Pinned receive fails closed before prompt when expectedAlgorithm mismatches.
+        auth = FakeAuthorization()
+        let badReceive = expectation(description: "mismatched receive pin rejected")
+        vault.receive(material: transfer.material, code: transfer.code,
+            expectedAgentID: agentID, expectedPublicKey: publicKey,
+            expectedAlgorithm: .pq2025, account: "hybrid-bad-pin", reason: "Receive") {
+            if case .failure(.identityMismatch) = $0 {} else { XCTFail("mismatched receive accepted") }
+            badReceive.fulfill()
+        }
+        wait(for: [badReceive], timeout: 5)
+        XCTAssertEqual(auth.authentications, 0)
+        XCTAssertNil(store.records["hybrid-bad-pin"])
+
+        // Pinned receive succeeds with explicit composite algorithm pin and verifies signatures.
+        let receivedSession: JacsBiometricSession = try authenticated {
+            vault.receive(material: transfer.material, code: transfer.code,
+                expectedAgentID: agentID, expectedPublicKey: publicKey,
+                expectedAlgorithm: .compositeMldsa87P384, account: "hybrid-received", reason: "Receive", completion: $0)
+        }
+        receivedSession.close()
+        XCTAssertNotNil(store.records["hybrid-received"])
+
+        // Staged rotation preserves compositeMldsa87P384 end-to-end.
+        let stage: MobilePublicIdentity = try authenticated {
+            vault.prepareKeyRotation(account: "hybrid", reason: "Rotate hybrid", completion: $0)
+        }
+        XCTAssertEqual(stage.algorithm, .compositeMldsa87P384)
+        let stageKey = try XCTUnwrap(Data(base64Encoded: stage.publicKeyBase64))
+        XCTAssertEqual(stageKey.count, 2689)
+        let committed: String = try authenticated {
+            vault.commitKeyRotation(account: "hybrid", reason: "Commit hybrid",
+                acceptedIdentityJSON: stage.agentJson, acceptedPublicKey: stageKey, completion: $0)
+        }
+        XCTAssertEqual(committed, stage.agentJson)
+    }
 }

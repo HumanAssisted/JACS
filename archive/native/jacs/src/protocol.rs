@@ -827,21 +827,31 @@ fn response_field<'a>(value: &'a Value, pointer: &str) -> Result<&'a str, JacsEr
 }
 
 fn public_key_hash_matches(claimed: &str, public_key: &[u8]) -> bool {
-    if claimed == crate::crypt::hash::hash_public_key(public_key) {
+    let matches_key = |bytes: &[u8]| {
+        claimed == crate::crypt::hash::hash_public_key(bytes)
+            || claimed == jacs_core::verify::sha256_hex(bytes)
+    };
+    if matches_key(public_key) {
         return true;
     }
 
-    // Registries and SDKs commonly exchange the same native key as PEM while
-    // JACS agents may hash its raw algorithm-specific bytes. Treat those two
-    // encodings as the same key identity after a successful PEM parse.
-    pem::parse(public_key)
-        .is_ok_and(|block| claimed == crate::crypt::hash::hash_public_key(block.contents()))
+    // Registries and SDKs commonly exchange the same native key as PEM (or
+    // standard RFC 10073 SPKI DER) while JACS agents hash its raw bytes.
+    if let Ok(raw_composite) = crate::crypt::decode_composite_public_key_bytes(public_key)
+        && matches_key(&raw_composite)
+    {
+        return true;
+    }
+    pem::parse(public_key).is_ok_and(|block| matches_key(block.contents()))
 }
 
 fn response_verification_key(public_key: &[u8]) -> Vec<u8> {
-    // External registries and SDKs exchange PEM text, while the native
-    // Ed25519 and ML-DSA verifiers consume the decoded algorithm-specific
-    // bytes. Keep raw keys unchanged and unwrap only a well-formed PEM block.
+    // External registries and SDKs exchange PEM text (including standard
+    // RFC 10073 SPKI DER for composite keys), while the native verifiers
+    // consume the decoded canonical algorithm-specific bytes.
+    if let Ok(raw_composite) = crate::crypt::decode_composite_public_key_bytes(public_key) {
+        return raw_composite;
+    }
     pem::parse(public_key)
         .map(|block| block.into_contents())
         .unwrap_or_else(|_| public_key.to_vec())

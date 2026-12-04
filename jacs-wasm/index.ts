@@ -65,7 +65,7 @@ export async function initJacsWasm(
 }
 
 /** JS-facing algorithm tag. */
-export type Algorithm = "ed25519" | "pq2025" | "es256";
+export type Algorithm = "ed25519" | "pq2025" | "es256" | "mldsa87-ecdsa-p384-sha512";
 
 /**
  * Stable wire shape of every error thrown by `@hai.ai/jacs-wasm`. The `code`
@@ -198,7 +198,8 @@ export async function reencryptTransferredAgent(
 /**
  * Import an encrypted agent from four separate file-shaped buffers
  * (browser file pickers). The algorithm is derived from
- * `publicKeyBytes.length` (32 → ed25519, 65 → es256, 2592 → pq2025).
+ * `publicKeyBytes.length` (32 → ed25519, 65 → es256, 2592 → pq2025,
+ * 2689 → mldsa87-ecdsa-p384-sha512).
  *
  * PRD §4.3 declares the surface as `(files, password)` — no positional
  * algorithm parameter — so the algorithm is inferred from the key
@@ -234,7 +235,8 @@ export async function createVerifier(
 
 /** Map raw public-key length to the algorithm tag. Ed25519 keys are
  * 32 bytes; canonical uncompressed SEC1 P-256 keys are 65 bytes; ML-DSA-87 (pq2025)
- * public keys are 2592 bytes. Any other length is unknown.
+ * public keys are 2592 bytes; RFC 10073 composite ML-DSA-87 + ECDSA-P384 public
+ * keys are 2689 bytes. Any other length is unknown.
  *
  * Throws a `JacsWasmError`-shaped Error before crossing the wasm
  * boundary so callers get a typed error without a Rust round-trip.
@@ -248,9 +250,11 @@ export function algorithmFromPublicKeyLength(length: number): Algorithm {
   if (length === 65) return "es256";
   // 2592-byte ML-DSA-87 public key (pq2025).
   if (length === 2592) return "pq2025";
+  // 2689-byte RFC 10073 composite ML-DSA-87 + ECDSA-P384 public key.
+  if (length === 2689) return "mldsa87-ecdsa-p384-sha512";
   const err: JacsWasmError = {
     code: "UnsupportedAlgorithm",
-    message: `cannot infer signing algorithm from public-key length ${length} (expected 32 for ed25519, 65 for es256, or 2592 for pq2025)`,
+    message: `cannot infer signing algorithm from public-key length ${length} (expected 32 for ed25519, 65 for es256, 2592 for pq2025, or 2689 for mldsa87-ecdsa-p384-sha512)`,
   };
   // `JacsWasmError` is the wire shape; throw a plain Error whose
   // message is the JSON form so callers can parse it the same way they

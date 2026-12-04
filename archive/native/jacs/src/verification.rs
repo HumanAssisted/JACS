@@ -55,6 +55,9 @@ pub(crate) fn matching_algorithm(
         SigningAlgorithm::Ed25519 => "ring-Ed25519".to_string(),
         SigningAlgorithm::Pq2025 => "pq2025".to_string(),
         SigningAlgorithm::Es256 => "es256".to_string(),
+        SigningAlgorithm::CompositeMldsa87P384 => {
+            jacs_core::composite::COMPOSITE_MLDSA87_P384_ALGORITHM.to_string()
+        }
     }))
 }
 
@@ -212,13 +215,17 @@ impl NonSigningVerifier {
     ) -> Result<IntegrityVerificationReport, JacsError> {
         let algorithm = algorithm_from_alias(algorithm).ok_or_else(|| {
             JacsError::CryptoError(
-                "Explicit verifier requires ed25519, pq2025 or es256".to_string(),
+                "Explicit verifier requires ed25519, pq2025, es256 or mldsa87-ecdsa-p384-sha512"
+                    .to_string(),
             )
         })?;
         let expected_length = match algorithm {
             SigningAlgorithm::Ed25519 => jacs_core::sign::ED25519_PUBLIC_KEY_SIZE,
             SigningAlgorithm::Pq2025 => jacs_core::sign::ML_DSA_87_PUBLIC_KEY_SIZE,
             SigningAlgorithm::Es256 => 65,
+            SigningAlgorithm::CompositeMldsa87P384 => {
+                jacs_core::composite::COMPOSITE_MLDSA87_P384_PUBLIC_KEY_SIZE
+            }
         };
         if public_key.len() != expected_length {
             return Err(JacsError::CryptoError(

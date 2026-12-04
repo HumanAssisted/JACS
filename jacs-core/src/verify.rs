@@ -160,6 +160,11 @@ pub fn verify_detached(
         SigningAlgorithm::Ed25519 => Ed25519DalekSigner::verify(public_key, message, signature),
         SigningAlgorithm::Pq2025 => Pq2025Signer::verify(public_key, message, signature),
         SigningAlgorithm::Es256 => P256Signer::verify(public_key, message, signature),
+        SigningAlgorithm::CompositeMldsa87P384 => {
+            crate::composite::CompositeMldsa87P384Signer::verify_strict_low_s(
+                public_key, message, signature,
+            )
+        }
     }
 }
 

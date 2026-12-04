@@ -184,14 +184,22 @@ impl CoreAgent {
         self.commit_key_rotation_with_check(prepared, before_commit)
     }
 
-    /// Stage a fresh software key. Omission selects PQ2025. Post-quantum agents
-    /// cannot downgrade to classical algorithms, even with an explicit request.
+    /// Stage a fresh software key. Omission selects `Pq2025` for classical/PQ2025
+    /// agents and preserves `CompositeMldsa87P384` for composite agents.
+    /// Post-quantum agents cannot downgrade to classical algorithms, and composite
+    /// agents cannot downgrade to non-composite algorithms via hot-key rotation.
     /// This operation never changes the active identity or signer.
     pub fn prepare_key_rotation(
         &self,
         algorithm: Option<SigningAlgorithm>,
     ) -> Result<PreparedKeyRotation, CoreError> {
-        let algorithm = algorithm.unwrap_or(SigningAlgorithm::Pq2025);
+        let algorithm = algorithm.unwrap_or_else(|| {
+            if self.algorithm == SigningAlgorithm::CompositeMldsa87P384 {
+                SigningAlgorithm::CompositeMldsa87P384
+            } else {
+                SigningAlgorithm::Pq2025
+            }
+        });
         rotation_policy(self.algorithm, algorithm)?;
         self.signer.as_ref().ok_or(CoreError::Locked)?;
         let signer = crate::sign::generate_software_signer(algorithm)?;
@@ -560,9 +568,17 @@ fn required<'a>(value: &'a Value, field: &str) -> Result<&'a str, CoreError> {
 }
 
 fn rotation_policy(old: SigningAlgorithm, new: SigningAlgorithm) -> Result<(), CoreError> {
-    if old == SigningAlgorithm::Pq2025 && new != SigningAlgorithm::Pq2025 {
+    if old == SigningAlgorithm::Pq2025 && !new.is_post_quantum() {
         return Err(CoreError::UnsupportedAlgorithm(
             "post-quantum key rotation cannot downgrade to a classical algorithm".into(),
+        ));
+    }
+    if old == SigningAlgorithm::CompositeMldsa87P384
+        && new != SigningAlgorithm::CompositeMldsa87P384
+    {
+        return Err(CoreError::UnsupportedAlgorithm(
+            "composite post-quantum key rotation cannot downgrade to a non-composite algorithm"
+                .into(),
         ));
     }
     Ok(())

@@ -47,7 +47,7 @@ Source graph: locked all-feature active portable workspace; archived native inte
 First-party workspace packages are excluded by exact Cargo package ID.
 License expressions are reproduced exactly from Cargo package metadata.
 
-Third-party packages: 302
+Third-party packages: 303
 License expressions: 21
 Distinct Cargo license files: 0
 
@@ -81,7 +81,7 @@ Used by 1 package(s):
 
 -------------------------------------------------------------------------------
 License expression: Apache-2.0 OR MIT
-Used by 42 package(s):
+Used by 43 package(s):
 
   - aes-gcm 0.11.1 (https://github.com/RustCrypto/AEADs)
   - autocfg 1.5.1 (https://github.com/cuviper/autocfg)
@@ -105,6 +105,7 @@ Used by 42 package(s):
   - keccak 0.1.6 (https://github.com/RustCrypto/sponges/tree/master/keccak)
   - multiversion_no_op 1.0.0 (https://github.com/hsivonen/multiversion_no_op)
   - p256 0.14.0 (https://github.com/RustCrypto/elliptic-curves)
+  - p384 0.14.0 (https://github.com/RustCrypto/elliptic-curves)
   - phc 0.6.1 (https://github.com/RustCrypto/formats)
   - pin-project-lite 0.2.17 (https://github.com/taiki-e/pin-project-lite)
   - pkcs8 0.11.0 (https://github.com/RustCrypto/formats)

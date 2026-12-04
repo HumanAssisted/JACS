@@ -37,7 +37,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The one and only native signature algorithm enum, pinned.
-const NATIVE_SIGNING_ALGORITHMS: [&str; 4] = ["ring-Ed25519", "ed25519", "pq2025", "es256"];
+const NATIVE_SIGNING_ALGORITHMS: [&str; 5] = [
+    "ring-Ed25519",
+    "ed25519",
+    "pq2025",
+    "es256",
+    "mldsa87-ecdsa-p384-sha512",
+];
 
 /// The jacs crate's copy of the signature component schema (the jacs-core
 /// copy is compared against it in `legacy_lowercase_ed25519_wire_form_is_pinned`).
@@ -362,7 +368,7 @@ fn legacy_lowercase_ed25519_wire_form_is_pinned() {
     assert_eq!(
         jacs_schema["properties"]["signingAlgorithm"]["enum"],
         json!(NATIVE_SIGNING_ALGORITHMS),
-        "native verification schema enum must stay exactly ring-Ed25519 | ed25519 | pq2025 | es256"
+        "native verification schema enum must stay exactly ring-Ed25519 | ed25519 | pq2025 | es256 | mldsa87-ecdsa-p384-sha512"
     );
     let core_schema_str = jacs_core::schema::DEFAULT_SCHEMA_STRINGS
         .get("schemas/components/signature/v1/signature.schema.json")

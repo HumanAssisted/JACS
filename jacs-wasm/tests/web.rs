@@ -47,6 +47,20 @@ fn algorithm_enum_serializes_to_lowercase_string() {
     let s_legacy: String = serde_wasm_bindgen::from_value(ok_legacy).expect("alias str");
     assert_eq!(s_legacy, "ed25519");
 
+    // Round-trip CompositeMldsa87P384.
+    let js_comp = serde_wasm_bindgen::to_value(&SigningAlgorithm::CompositeMldsa87P384)
+        .expect("composite to JS");
+    let comp_str: String = serde_wasm_bindgen::from_value(js_comp).expect("composite from JS");
+    assert_eq!(comp_str, "mldsa87-ecdsa-p384-sha512");
+
+    let ok_comp = signing_algorithm_to_js("mldsa87-ecdsa-p384-sha512").expect("composite helper");
+    let s_comp: String = serde_wasm_bindgen::from_value(ok_comp).expect("composite helper str");
+    assert_eq!(s_comp, "mldsa87-ecdsa-p384-sha512");
+
+    let ok_rfc = signing_algorithm_to_js("id-MLDSA87-ECDSA-P384-SHA512").expect("RFC alias helper");
+    let s_rfc: String = serde_wasm_bindgen::from_value(ok_rfc).expect("RFC alias str");
+    assert_eq!(s_rfc, "mldsa87-ecdsa-p384-sha512");
+
     // Unknown algorithm surfaces a typed error to JS.
     assert!(signing_algorithm_to_js("rsa").is_err());
 }

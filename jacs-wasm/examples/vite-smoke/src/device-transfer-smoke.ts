@@ -56,7 +56,7 @@ async function stagedIdentityUpdate(handle: StagedIdentityHandle): Promise<void>
 
 /** Runs against the built npm/WASM artifact in a real browser. */
 export async function deviceTransferSmoke(report: (message: string) => void): Promise<void> {
-  for (const algorithm of ["ed25519", "es256", "pq2025"] as const) {
+  for (const algorithm of ["ed25519", "es256", "pq2025", "mldsa87-ecdsa-p384-sha512"] as const) {
     report(`Transfer ${algorithm}: create, update, export`);
     const phone = await createEphemeral(algorithm);
     await stagedIdentityUpdate(phone);

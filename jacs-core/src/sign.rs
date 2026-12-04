@@ -57,8 +57,9 @@ pub mod pq2025_consts {
 // =========================================================================
 
 /// JACS signing algorithm. The wire form is the lowercase string
-/// (`"ed25519"`, `"pq2025"`, `"es256"`) — that is what the JS API surfaces and what
-/// the `jacsSignature.signingAlgorithm` field stores.
+/// (`"ed25519"`, `"pq2025"`, `"es256"`, `"mldsa87-ecdsa-p384-sha512"`) — that
+/// is what the JS API surfaces and what the `jacsSignature.signingAlgorithm`
+/// field stores.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SigningAlgorithm {
@@ -68,28 +69,46 @@ pub enum SigningAlgorithm {
     Pq2025,
     /// ECDSA P-256 with SHA-256, canonical SEC1 public keys and P1363 signatures.
     Es256,
+    /// RFC 10073 composite `id-MLDSA87-ECDSA-P384-SHA512` (`OID 1.3.6.1.5.5.7.6.49`) —
+    /// atomic ML-DSA-87 + ECDSA P-384 / SHA-384 with SHA-512 pre-hash.
+    #[serde(rename = "mldsa87-ecdsa-p384-sha512")]
+    CompositeMldsa87P384,
 }
 
 impl SigningAlgorithm {
-    /// Stable wire identifier (`"ed25519"`, `"pq2025"`, or `"es256"`).
+    /// Stable wire identifier (`"ed25519"`, `"pq2025"`, `"es256"`, or
+    /// `"mldsa87-ecdsa-p384-sha512"`).
     pub fn as_str(&self) -> &'static str {
         match self {
             SigningAlgorithm::Ed25519 => "ed25519",
             SigningAlgorithm::Pq2025 => "pq2025",
             SigningAlgorithm::Es256 => "es256",
+            SigningAlgorithm::CompositeMldsa87P384 => {
+                crate::composite::COMPOSITE_MLDSA87_P384_ALGORITHM
+            }
         }
     }
 
+    /// Returns `true` for post-quantum algorithms (pure `pq2025` or PQ/T composite).
+    pub const fn is_post_quantum(self) -> bool {
+        matches!(self, Self::Pq2025 | Self::CompositeMldsa87P384)
+    }
+
     /// Parse the wire identifier. Accepts both the jacs-core form
-    /// (`"ed25519"`, `"pq2025"`, `"es256"`) and the native `jacs` form (`"ring-Ed25519"`)
+    /// (`"ed25519"`, `"pq2025"`, `"es256"`, `"mldsa87-ecdsa-p384-sha512"`),
+    /// the native `jacs` form (`"ring-Ed25519"`), and RFC 10073 OID names
+    /// (`"id-MLDSA87-ECDSA-P384-SHA512"`, `"MLDSA87-ECDSA-P384-SHA512"`)
     /// so verification accepts signed documents from either platform. The
     /// canonical wire form for *newly signed* documents is always the
-    /// lowercase short name; the native alias is read-only.
+    /// lowercase short name; native/RFC aliases are read-only.
     pub fn from_wire_str(raw: &str) -> Option<Self> {
         match raw {
             "ed25519" | "ring-Ed25519" => Some(SigningAlgorithm::Ed25519),
             "pq2025" => Some(SigningAlgorithm::Pq2025),
             "es256" | "ES256" => Some(SigningAlgorithm::Es256),
+            "mldsa87-ecdsa-p384-sha512"
+            | "id-MLDSA87-ECDSA-P384-SHA512"
+            | "MLDSA87-ECDSA-P384-SHA512" => Some(SigningAlgorithm::CompositeMldsa87P384),
             _ => None,
         }
     }
@@ -154,6 +173,9 @@ pub(crate) fn generate_software_signer(
         SigningAlgorithm::Ed25519 => Ok(Box::new(Ed25519DalekSigner::generate()?)),
         SigningAlgorithm::Pq2025 => Ok(Box::new(Pq2025Signer::generate()?)),
         SigningAlgorithm::Es256 => Ok(Box::new(P256Signer::generate()?)),
+        SigningAlgorithm::CompositeMldsa87P384 => Ok(Box::new(
+            crate::composite::CompositeMldsa87P384Signer::generate()?,
+        )),
     }
 }
 
@@ -664,6 +686,9 @@ pub fn public_key_pem(public_key: &[u8], algorithm: SigningAlgorithm) -> Result<
                 .map_err(|error| CoreError::MalformedKey(error.to_string()))?
                 .as_bytes()
                 .to_vec()
+        }
+        SigningAlgorithm::CompositeMldsa87P384 => {
+            crate::composite::CompositeMldsa87P384Signer::encode_spki_der(public_key)?
         }
     };
     let base64 = base64::engine::general_purpose::STANDARD.encode(encoded);

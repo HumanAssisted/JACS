@@ -304,3 +304,71 @@ fn es256_pinned_transfer_rejects_substitution_and_reused_secret() {
     assert!(received.sign_string("auth challenge").is_err());
     assert!(received.update_agent_json(&agent.to_string()).is_err());
 }
+
+#[wasm_bindgen_test]
+fn ephemeral_composite_mldsa87_p384_signs_verifies_and_transfers_in_browser() {
+    use base64::Engine;
+    use jacs_wasm::{
+        generate_transfer_code, import_encrypted_agent_pinned, reencrypt_transferred_agent,
+    };
+    init_jacs_wasm();
+    let original = create_ephemeral("mldsa87-ecdsa-p384-sha512").expect("composite agent");
+    assert_eq!(original.algorithm().unwrap(), "mldsa87-ecdsa-p384-sha512");
+    let pk_b64 = original.get_public_key_base64().expect("pk b64");
+    let pk = base64::engine::general_purpose::STANDARD
+        .decode(pk_b64.as_bytes())
+        .expect("decode");
+    assert_eq!(pk.len(), 2689);
+    assert!(
+        original
+            .get_public_key_pem()
+            .unwrap()
+            .starts_with("-----BEGIN PUBLIC KEY-----")
+    );
+
+    let signed = original
+        .sign_message_json(r#"{"purpose":"rfc10073-wasm"}"#)
+        .expect("sign");
+    let verifier = create_verifier(&pk_b64, "mldsa87-ecdsa-p384-sha512").expect("verifier");
+    let verified: serde_json::Value =
+        serde_json::from_str(&verifier.verify_json(&signed).expect("verify")).expect("json");
+    assert_eq!(verified["valid"], serde_json::Value::Bool(true));
+
+    let code = generate_transfer_code().expect("transfer code");
+    let material = original
+        .export_encrypted_agent(code.clone())
+        .expect("transfer envelope");
+    let agent: serde_json::Value = serde_json::from_str(&original.export_agent().unwrap()).unwrap();
+    let id = agent["jacsId"].as_str().unwrap();
+
+    let received = import_encrypted_agent_pinned(
+        &material,
+        code.clone(),
+        id,
+        &pk_b64,
+        "mldsa87-ecdsa-p384-sha512",
+    )
+    .expect("pinned composite import");
+    let signed2 = received
+        .sign_message_json(r#"{"transferred":true}"#)
+        .unwrap();
+    let outcome: serde_json::Value =
+        serde_json::from_str(&original.verify_json(&signed2).unwrap()).unwrap();
+    assert_eq!(outcome["valid"], serde_json::Value::Bool(true));
+
+    // Reject algorithm mismatch and reused transfer code.
+    assert!(import_encrypted_agent_pinned(&material, code.clone(), id, &pk_b64, "pq2025").is_err());
+    assert!(
+        reencrypt_transferred_agent(
+            &material,
+            code.clone(),
+            id,
+            &pk_b64,
+            "mldsa87-ecdsa-p384-sha512",
+            code,
+        )
+        .is_err()
+    );
+    received.clear_secrets().unwrap();
+    assert!(received.sign_string("after clear").is_err());
+}

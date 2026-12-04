@@ -14,6 +14,7 @@ fn portable_material_roundtrip_and_locked_lifecycle() {
         MobileAlgorithm::Ed25519,
         MobileAlgorithm::Pq2025,
         MobileAlgorithm::Es256,
+        MobileAlgorithm::CompositeMldsa87P384,
     ] {
         let sender = MobileAgent::create(algorithm).unwrap();
         let code = generate_transfer_code().unwrap();
@@ -659,5 +660,69 @@ fn staged_rotation_reopens_ciphertext_and_checks_public_acceptance() {
         metadata
             .public_key_pem
             .starts_with("-----BEGIN PUBLIC KEY-----")
+    );
+}
+
+#[test]
+fn composite_staged_rotation_preserves_algorithm_and_emits_rfc10073_spki_pem() {
+    let agent = MobileAgent::create(MobileAlgorithm::CompositeMldsa87P384).unwrap();
+    let old = agent.export_agent_json().unwrap();
+    let password = "Composite-mobile-rotation-pw-1!".to_string();
+    let stage = agent.prepare_key_rotation(password.clone()).unwrap();
+    assert_eq!(stage.algorithm, MobileAlgorithm::CompositeMldsa87P384);
+    assert_eq!(stage.public_key.len(), 2689);
+    assert_eq!(
+        agent
+            .validate_key_rotation(stage.clone(), password.clone())
+            .unwrap(),
+        stage.agent_json
+    );
+    let proof = agent
+        .sign_rotation_document_json(
+            stage.clone(),
+            password.clone(),
+            r#"{"challenge":"hybrid"}"#.into(),
+        )
+        .unwrap();
+    assert!(
+        jacs_mobile::verify_with_key(
+            proof,
+            stage.public_key.clone(),
+            MobileAlgorithm::CompositeMldsa87P384
+        )
+        .unwrap()
+        .valid
+    );
+    let recovery = agent
+        .export_rotation_recovery(stage.clone(), password.clone())
+        .unwrap();
+    let identity: serde_json::Value = serde_json::from_str(&stage.agent_json).unwrap();
+    assert_eq!(
+        jacs_mobile::verify_recovery(
+            recovery.material,
+            recovery.code,
+            identity["jacsId"].as_str().unwrap().into(),
+            stage.public_key.clone(),
+            MobileAlgorithm::CompositeMldsa87P384
+        )
+        .unwrap(),
+        stage.agent_json
+    );
+    assert_eq!(agent.export_agent_json().unwrap(), old);
+    agent
+        .commit_key_rotation(
+            stage.clone(),
+            password,
+            stage.agent_json.clone(),
+            stage.public_key.clone(),
+        )
+        .unwrap();
+    let metadata = agent.describe().unwrap();
+    assert_eq!(metadata.algorithm, MobileAlgorithm::CompositeMldsa87P384);
+    assert_eq!(metadata.agent_json, stage.agent_json);
+    assert_eq!(
+        metadata.public_key_pem,
+        jacs_core::sign::public_key_pem(&stage.public_key, SigningAlgorithm::CompositeMldsa87P384)
+            .unwrap()
     );
 }

@@ -312,6 +312,7 @@ impl StructuralLifecycleState {
                     return Err(invalid("rotation retirement reason must be superseded"));
                 }
                 let key = operational_mut(expected, old_key_id, old_key_record_digest)?;
+                ensure_monotonic_operational_rotation(&key.algorithm, &new_key.algorithm)?;
                 *key = retired_record(key, retired_at, reason_category, sequence)?;
                 replace_bindings(
                     &mut expected.current_bindings,
@@ -796,6 +797,33 @@ fn remember_bindings(
     Ok(())
 }
 
+fn operational_algorithm_tier(algorithm: &str) -> Result<u8, CoreError> {
+    match identity::canonical_algorithm(algorithm)? {
+        "ed25519" | "es256" => Ok(0),
+        "pq2025" => Ok(1),
+        "mldsa87-ecdsa-p384-sha512" => Ok(2),
+        _ => Err(invalid("unsupported operational rotation algorithm")),
+    }
+}
+
+fn ensure_monotonic_operational_rotation(old: &str, new: &str) -> Result<(), CoreError> {
+    if operational_algorithm_tier(new)? < operational_algorithm_tier(old)? {
+        return Err(invalid(
+            "operational key rotation cannot downgrade algorithm strength",
+        ));
+    }
+    Ok(())
+}
+
+fn root_algorithm_tier(algorithm: &str) -> Result<u8, CoreError> {
+    match identity::canonical_algorithm(algorithm)? {
+        "ed25519" | "es256" => Ok(0),
+        "pq2025" | "slh-dsa-sha2-128s" => Ok(1),
+        "slh-dsa-sha2-256s" | "mldsa87-ecdsa-p384-sha512" => Ok(2),
+        _ => Err(invalid("unsupported root replacement algorithm")),
+    }
+}
+
 fn validate_root_replacement(
     old: &KeyRecord,
     new: &KeyRecord,
@@ -803,6 +831,11 @@ fn validate_root_replacement(
     at: &JacsTime,
 ) -> Result<(), CoreError> {
     fresh_key(new, seen, at)?;
+    if root_algorithm_tier(&new.algorithm)? < root_algorithm_tier(&old.algorithm)? {
+        return Err(invalid(
+            "root replacement cannot downgrade algorithm strength",
+        ));
+    }
     if !new.purposes.contains(&KeyPurpose::IdentityRoot)
         || new
             .purposes

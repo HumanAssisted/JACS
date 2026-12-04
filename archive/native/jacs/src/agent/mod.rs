@@ -2236,6 +2236,18 @@ impl Agent {
                 e
             ))
         })?;
+        let old_algo = transition_proof["signingAlgorithm"]
+            .as_str()
+            .ok_or_else(|| {
+                JacsError::ConfigError("Transition proof missing signingAlgorithm".into())
+            })?;
+        let current_public_key = self.get_public_key().map_err(|e| {
+            JacsError::ConfigError(format!(
+                "Failed to read loaded agent key for crash recovery: {e}"
+            ))
+        })?;
+        let new_algo = crate::crypt::detect_algorithm_from_public_key(&current_public_key)?;
+        crate::crypt::resolve_rotation_algorithm(old_algo, Some(new_algo.as_ref()))?;
 
         Ok(old_public_key)
     }
@@ -2534,6 +2546,7 @@ impl Agent {
         public_key: Vec<u8>,
         key_algorithm: &str,
     ) -> Result<(), JacsError> {
+        let private_key = zeroize::Zeroizing::new(private_key);
         crate::crypt::ensure_private_key_operation_allowed(key_algorithm, "key loading")?;
         let resolved_pw = crate::crypt::aes_encrypt::resolve_private_key_password(
             self.password(),
@@ -3619,6 +3632,12 @@ impl Agent {
                 crate::crypt::pq2025::verify_string(old_public_key_bytes.to_vec(), msg, sig_b64)
                     .is_ok()
             }
+            "mldsa87-ecdsa-p384-sha512"
+            | "id-MLDSA87-ECDSA-P384-SHA512"
+            | "MLDSA87-ECDSA-P384-SHA512" => {
+                crate::crypt::composite::verify_string(old_public_key_bytes.to_vec(), msg, sig_b64)
+                    .is_ok()
+            }
             _ => {
                 return Err(JacsError::ConfigError(format!(
                     "Unknown algorithm in transition proof: {}",
@@ -3689,6 +3708,32 @@ impl Agent {
                     .to_string(),
             ));
         }
+
+        // Relying-party monotonic rotation enforcement: detect and validate the
+        // candidate key and refuse algorithm downgrades (e.g., composite -> pq2025/ed25519
+        // or pq2025 -> ed25519).
+        let old_algorithm = proof["signingAlgorithm"]
+            .as_str()
+            .ok_or_else(|| JacsError::ConfigError("proof missing signingAlgorithm".to_string()))?;
+        let new_algo = crate::crypt::detect_algorithm_from_public_key(new_public_key_bytes)?;
+        let canonical_new_algo = match new_algo {
+            crate::crypt::CryptoSigningAlgorithm::RingEd25519 => "ed25519",
+            crate::crypt::CryptoSigningAlgorithm::Pq2025 => "pq2025",
+            crate::crypt::CryptoSigningAlgorithm::CompositeMldsa87P384 => {
+                jacs_core::composite::COMPOSITE_MLDSA87_P384_ALGORITHM
+            }
+        };
+        let canonical_new_bytes = if matches!(
+            new_algo,
+            crate::crypt::CryptoSigningAlgorithm::CompositeMldsa87P384
+        ) {
+            crate::crypt::decode_composite_public_key_bytes(new_public_key_bytes)?
+        } else {
+            new_public_key_bytes.to_vec()
+        };
+        jacs_core::identity::canonical_key_id(canonical_new_algo, &canonical_new_bytes)?;
+        crate::crypt::resolve_rotation_algorithm(old_algorithm, Some(new_algo.as_ref()))?;
+
         Ok(())
     }
 
