@@ -267,8 +267,81 @@ signature that takes the picture's Content-ID fails as an unsigned part, but
 relabelling another signed image part is not detected. V3 binds
 `inline_template_version: "v3"`; verifiers that know only V1 and V2 reject it.
 
+V4 is the sender's own design, and JACS is neutral about it: it renders
+nothing and adds nothing. There is no logo artifact, compact header, footer or
+required wording, and no sender's name in its markers. The HTML needs only
+`data-jacs-template-version="v4"` on `<html>` and one
+`<script type="application/jacs+json" data-jacs-envelope="v1">` envelope; the
+envelope's members are `jacsEnvelope` (and, on countersigned mail,
+`agentEnvelope`). V1 to V3 keep their published markers
+(`data-hai-template-version`, `data-hai-jacs-envelope`); `v4` under the
+V1 to V3 name is no version, and a V4 document with a V1 to V3 envelope script
+is refused. The signed payload binds:
+
+- `body_html`: the MIME headers hash of the HTML part, and the hash of
+  `inline_signed_html_preimage` (the decoded HTML, normalized, with the
+  envelope script emptied). The HTML must be UTF-8 with no comment and no
+  tokenizer error.
+- every other part, inline pictures included, with its `Content-ID`
+  (`AttachmentEntry::content_id`), so a picture can't be swapped with another
+  signed part, stripped of its Content-ID, or joined by an unsigned one.
+- `brand` and `template`: the values of `data-jacs-brand` and
+  `data-jacs-template` on `<html>` (`inline_email_tags`), if the sender tags
+  its email. JACS names no brand; a tag is the sender's, 1 to 128 characters
+  with no surrounding whitespace or control characters, on `<html>` only.
+
+Any difference in the HTML, a part, a Content-ID or a tag fails with
+`CanonicalPreimageHashMismatch` in both Strict and Degraded mode. JACS reads
+V4 MIME with its own strict parser. Signing and verification select it
+automatically. To inspect the parts directly, call `extract_v4_email_parts`.
+The parser refuses MIME a client could show differently from the signed
+reading: lowercase quoted-printable hex, NUL or bare CR in decoded text,
+header folds of only whitespace, empty parameters, a `Content-ID` on a part
+that is not an attachment or on two parts, a `Content-ID`,
+`Content-Disposition`, `name` or `start` on a multipart, a
+`multipart/alternative` other than at most one `text/plain` followed by at
+most one `text/html` or `multipart/related`, and a `multipart/related` whose
+first part is not its `text/html`, `text/plain` or `multipart/alternative`
+root or whose other parts are not inline resources with a `Content-ID`.
+Only this parser sets `ParsedEmailParts::strict_mime`. Giving the content
+verifier parts from `extract_email_parts` fails the V4 `mime_structure` check.
+Earlier inline versions and attachment mode use `mail-parser`.
+
+- Use CRLF or LF throughout, with no bare CR or NUL. The root needs a
+  `From` header and exactly one `MIME-Version: 1.0`. Ordinary transit
+  headers such as `Received` and `DKIM-Signature` can be added and folded.
+  Signed address headers must keep the same canonical hash. Refolding
+  preserves that hash, but adding quotes around a display name can change it.
+- Give every part, including the root, one explicit `Content-Type`. A part
+  may have one transfer encoding, disposition and angle-bracketed Content-ID.
+  Use up to 32 unique plain MIME parameters per header. Fold between
+  parameters and keep each assignment on one line. Structural values
+  are ASCII. A quoted `name` or `filename` may contain UTF-8, and the two
+  must agree when both are present. Encoded words, RFC 2231 parameters,
+  quoted escapes, `Content-Location` and `Content-Base` are refused.
+- Use `multipart/mixed`, `multipart/alternative` or `multipart/related`.
+  Each boundary must be unique throughout the message and cannot be a prefix
+  of another. Delimiters occupy whole lines in their own multipart. Preambles
+  and epilogues may contain only whitespace. The limits are 32 multiparts,
+  128 parts in total and eight levels below the root.
+- Leaves accept 7bit (the default), 8bit, base64 or quoted-printable.
+  Within a quoted-printable part every line break is CRLF, or every one is
+  LF (as in mail saved with LF line endings); a hard break decodes to the
+  line ending it is written with. A space or tab before a line break is
+  refused.
+  Multipart containers accept 7bit or 8bit. Every `text/*` part, including
+  calendar invitations and other attachments, must decode to valid UTF-8.
+  Omit the charset or use `utf-8` or `us-ascii`. A part labeled `us-ascii`
+  must contain only ASCII after transfer decoding.
+
+The hidden-envelope budget for producers is 32 KiB across all inline
+versions. With hybrid ML-DSA-87 and ECDSA P-384 keys, a V4 envelope with one
+signature measured 8,965 bytes, and one countersigned by a second hybrid key
+18,028 bytes. An agent envelope at the producer limit plus its
+countersignature must fit the verifier's 64 KiB capture limit.
+
 V2 binds `inline_template_version: "v2"` inside the signed email payload.
-In every version, the strict verifier rebuilds the whole HTML document from the
+In V1 to V3, the strict verifier rebuilds the whole HTML document from the
 signed plaintext and requires exactly one supported template marker matching
 the signed version. The plaintext must end with HAI's footer line: a blank
 line, then `This email is sent from an AI agent. Verify at <URL>`. The expected
@@ -279,7 +352,7 @@ that URL. The logo may take any shape a HAI producer has emitted, each with alt
 text `HAI verification logo`: the picture linked to the same URL, that link
 with `<br><br>` before the picture, or the unlinked picture.
 
-The logo part must show HAI's picture, `HAI_LOGO_PNG`, carrying the compact
+In V1 to V3 the logo part must show HAI's picture, `HAI_LOGO_PNG`, carrying the compact
 header of the signed document: the size and decoded pixels of
 `embed_jacs_header_in_logo_png(HAI_LOGO_PNG, header)`. Dropped metadata and
 re-encoding still verify; another picture, even one carrying the genuine
@@ -320,7 +393,10 @@ HTML-inline helpers include:
 
 - `build_html_inline_email_signature_payload` for the inline signed pre-image.
   It signs the existing email header scope, the text body, and user
-  attachments. Generated HTML and signature artifacts are excluded.
+  attachments. Generated HTML and signature artifacts are excluded, except in
+  V4, which signs the HTML, every part with its Content-ID, and the tags.
+- `inline_email_tags`, `INLINE_BRAND_ATTR` and `INLINE_TEMPLATE_ATTR` for a
+  V4 sender's brand and template.
 - `embed_jacs_header_in_logo_png` and `extract_jacs_header_from_logo_png` for
   the signed inline PNG logo transport, with `HAI_LOGO_PNG` as the picture.
 - `HAI_LOGO_ALT` and `HAI_VERIFY_FOOTER_TEXT_PREFIX`, the logo alt text and the

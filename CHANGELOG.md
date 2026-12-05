@@ -1,5 +1,65 @@
 ## Unreleased
 
+### 2026-12-03 — Inline email V4 signs the producer's own HTML
+
+- Native email adds inline template version `v4`. JACS renders nothing for it:
+  the signed payload's `body_html` hashes the sender's own HTML part, decoded,
+  normalized, with the envelope script emptied
+  (`inline_signed_html_preimage`). Verification fails, in Strict and Degraded
+  mode, on any change to that HTML. The HTML must be UTF-8 with exactly one
+  envelope script, no comment and no parse error. Versions 1 to 3 are unchanged.
+- V4 is brand-neutral: JACS adds nothing to the email. There is no logo
+  artifact or compact header, and no footer or wording is required. Every
+  other MIME part is signed with its `Content-ID`, so inline pictures can't be
+  swapped, stripped or added. A sender can tag its email with a brand and a
+  template: the `data-jacs-brand` and `data-jacs-template` attributes on
+  `<html>` (`inline_email_tags`) are signed as the payload's `brand` and
+  `template`, and verification fails if they differ from the HTML's.
+  `AttachmentEntry`, `ParsedAttachment` and `EmailSignaturePayload` gain
+  optional fields for this, omitted when empty, so earlier documents
+  serialize as before.
+- V4's markers name no sender: `data-jacs-template-version="v4"` on `<html>`
+  and an envelope script marked `data-jacs-envelope="v1"`
+  (`JACS_TEMPLATE_VERSION_ATTR`, `JACS_ENVELOPE_MARKER`,
+  `inline_envelope_marker`). V1 to V3 keep `data-hai-template-version` and
+  `data-hai-jacs-envelope` exactly as published; `v4` under the old name is no
+  version, and a V4 document with an old-style envelope script is refused.
+- V4 never reads MIME through `mail-parser`. Its only reader is JACS's own
+  strict RFC 2045/2046 parser (`extract_v4_email_parts`), which accepts only
+  the MIME a conformant sender writes, so JACS and a mail client can't read
+  one signed V4 email two ways: one `MIME-Version: 1.0`, an explicit
+  `Content-Type` on every part, header folds that carry text, plain unique
+  non-empty parameters (UTF-8 allowed in a quoted `name` or `filename`),
+  whole-line delimiters for mixed, alternative or related multiparts with
+  blank preambles and epilogues, strict 7bit, 8bit, base64 and
+  quoted-printable (uppercase hex escapes only), and UTF-8 text parts with
+  no NUL or bare CR once decoded. A `Content-ID` names one attachment, whose
+  signed entry binds it; no other part has one, and no two parts share one.
+  A multipart has no `Content-ID`, `Content-Disposition`, `name` or `start`.
+  A `multipart/alternative` holds at most one `text/plain`, then at most one
+  `text/html` or `multipart/related`, none attached. A `multipart/related`
+  starts with its `text/html`, `text/plain` or `multipart/alternative` root;
+  its other parts are inline resources with a `Content-ID`. Signing,
+  transport detection, envelope extraction and verification choose it
+  themselves; V4 content verification fails unless its parts came from it
+  (`ParsedEmailParts::strict_mime`, which replaces `unbindable_mime`). V4
+  compares signed address headers by their canonical hashes. V1 to V3 and
+  attachment mode still read MIME with `mail-parser`.
+- Transport detection routes a V4 email the strict reader refuses inline
+  when its HTML holds a V4 envelope and none of its JACS-named files is a
+  signature file, so an ordinary `*.jacs.json` it signs no longer makes it
+  read as an attachment-signed (and, to callers that skip that path,
+  unsigned) email. It fails V4's MIME check.
+- The producer budget for a hidden envelope (`HAI_HIDDEN_ENVELOPE_MAX_BYTES`)
+  is 32 KiB, up from 8 KiB. With hybrid ML-DSA-87 and ECDSA P-384 keys a V4
+  envelope measured 8,965 bytes, and 18,028 bytes countersigned by a second
+  hybrid key. The verifier captures up to 64 KiB.
+- Presentation normalization now keeps a doctype's public and system
+  identifiers and its quirks flag, so a doctype that changes layout no longer
+  matches `<!doctype html>`.
+- Header `Q` decoding no longer panics on a non-ASCII character after `=`, and
+  `=+1` is no longer read as a hex byte.
+
 ### 2026-12-03 — Opt-in RFC 10073 hybrid signing (`mldsa87-ecdsa-p384-sha512`)
 
 - **Portable core (`jacs-core`):** Added opt-in IETF RFC 10073 composite signing (`SigningAlgorithm::CompositeMldsa87P384`, canonical wire identifier `mldsa87-ecdsa-p384-sha512`, OID `1.3.6.1.5.5.7.6.49`, aliases `id-MLDSA87-ECDSA-P384-SHA512` / `MLDSA87-ECDSA-P384-SHA512`) combining FIPS 204 ML-DSA-87 + ECDSA P-384 (`secp384r1`) with SHA-512 composite pre-hash (`CompositeMldsa87P384Signer`). `pq2025` remains the default for new identities. Enforces strict boolean AND verification (no fallback), 2,689-byte raw public keys / 2,710-byte X.509 SPKI DER `PUBLIC KEY` PEM / 96-byte raw private keys / 115-byte PKCS#8 v0 DER / 4,635–4,731-byte signatures (low-S normalized on sign), monotonic lifecycle & rotation partial orders (composite cannot downgrade to non-composite; `pq2025` and classical may upgrade to composite), and RFC 10073 Appendix E KAT verification.

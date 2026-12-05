@@ -12,7 +12,7 @@ use unicode_normalization::UnicodeNormalization;
 use super::error::EmailError;
 use super::types::{ParsedAttachment, ParsedBodyPart, ParsedEmailParts, UnsignedPart};
 
-/// Parse raw RFC 5322 email bytes into structured parts.
+/// Read MIME parts for attachment mode and inline templates V1 to V3.
 pub fn extract_email_parts(raw_email: &[u8]) -> Result<ParsedEmailParts, EmailError> {
     let message = MessageParser::default()
         .parse(raw_email)
@@ -101,6 +101,9 @@ pub fn extract_email_parts(raw_email: &[u8]) -> Result<ParsedEmailParts, EmailEr
             content,
             content_transfer_encoding: cte,
             content_disposition: cd,
+            content_id: part
+                .content_id()
+                .map(super::transport::normalize_content_id),
         };
         classified[index] = true;
 
@@ -147,6 +150,7 @@ pub fn extract_email_parts(raw_email: &[u8]) -> Result<ParsedEmailParts, EmailEr
         attachments,
         jacs_attachments,
         unsigned_parts,
+        strict_mime: false,
     })
 }
 
@@ -170,7 +174,7 @@ pub(crate) fn find_header_body_boundary(raw: &[u8]) -> usize {
 }
 
 /// Parse raw header bytes into (name, value) pairs, handling continuations.
-fn parse_raw_headers(header_bytes: &[u8]) -> Result<Vec<(String, String)>, EmailError> {
+pub(super) fn parse_raw_headers(header_bytes: &[u8]) -> Result<Vec<(String, String)>, EmailError> {
     let text = String::from_utf8_lossy(header_bytes);
     let mut result = Vec::new();
     let mut current_name: Option<String> = None;
@@ -369,19 +373,24 @@ fn base64_decode(input: &str) -> Option<Vec<u8>> {
         .ok()
 }
 
-/// Decode Q-encoding (RFC 2047 Q).
+/// Decode Q-encoding (RFC 2047 Q). `=` takes exactly two ASCII hex digits;
+/// anything else after it, including a non-ASCII character or a sign, is kept
+/// as written.
 fn q_decode(input: &str) -> Option<Vec<u8>> {
+    fn hex_value(byte: u8) -> Option<u8> {
+        (byte as char).to_digit(16).map(|digit| digit as u8)
+    }
     let mut result = Vec::new();
     let bytes = input.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'=' && i + 2 < bytes.len() {
-            let hex = &input[i + 1..i + 3];
-            if let Ok(byte) = u8::from_str_radix(hex, 16) {
-                result.push(byte);
-                i += 3;
-                continue;
-            }
+        if bytes[i] == b'='
+            && i + 2 < bytes.len()
+            && let (Some(high), Some(low)) = (hex_value(bytes[i + 1]), hex_value(bytes[i + 2]))
+        {
+            result.push(high << 4 | low);
+            i += 3;
+            continue;
         }
         if bytes[i] == b'_' {
             result.push(b' ');
@@ -580,7 +589,7 @@ pub(crate) fn compute_attachment_hash(
 /// Only strips line terminators (\r, \n), NOT spaces or tabs.
 /// This normalizes MIME boundary artifacts at the extraction layer
 /// so that content hashing operates on the actual payload bytes.
-fn strip_trailing_crlf(bytes: &[u8]) -> &[u8] {
+pub(super) fn strip_trailing_crlf(bytes: &[u8]) -> &[u8] {
     let mut end = bytes.len();
     while end > 0 && matches!(bytes[end - 1], b'\r' | b'\n') {
         end -= 1;
@@ -614,6 +623,28 @@ mod tests {
     fn canonicalize_header_decodes_rfc2047_subject() {
         let result = canonicalize_header("Subject", "=?UTF-8?B?Q2Fmw6k=?=").unwrap();
         assert_eq!(result, "Caf\u{00e9}");
+    }
+
+    #[test]
+    fn canonicalize_header_q_decoding_takes_only_two_ascii_hex_digits() {
+        // A non-ASCII character after `=` used to slice inside it and panic.
+        for value in [
+            "=?utf-8?q?=\u{3042}?=",
+            "=?utf-8?q?a=\u{3042}b?=",
+            "=?utf-8?q?=4\u{3042}?=",
+        ] {
+            let decoded = canonicalize_header("Subject", value).unwrap();
+            assert!(decoded.contains('\u{3042}'), "{value:?} -> {decoded:?}");
+        }
+        // A sign is not a hex digit, though `u8::from_str_radix` accepts one.
+        assert_eq!(
+            canonicalize_header("Subject", "=?utf-8?q?=+1?=").unwrap(),
+            "=+1"
+        );
+        assert_eq!(
+            canonicalize_header("Subject", "=?utf-8?q?caf=C3=a9_ok?=").unwrap(),
+            "caf\u{00e9} ok"
+        );
     }
 
     #[test]

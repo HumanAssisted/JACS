@@ -33,6 +33,11 @@ pub struct AttachmentEntry {
     pub mime_headers_hash: String,
     /// UTF-8 NFC normalized filename.
     pub filename: String,
+    /// Inline template V4: the part's `Content-ID`, so a `cid:` picture can't
+    /// be swapped with another signed part, stripped or added. Absent on
+    /// other versions and on parts that have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_id: Option<String>,
 }
 
 /// The set of signed email headers in the JACS signature payload.
@@ -67,6 +72,14 @@ pub struct EmailSignaturePayload {
     pub attachments: Vec<AttachmentEntry>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_signature_hash: Option<String>,
+    /// Inline template V4: the brand the sender tags its email with
+    /// (`data-jacs-brand` on its `<html>`). JACS names no brand; absent when
+    /// the sender names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brand: Option<String>,
+    /// Inline template V4: the sender's own template (`data-jacs-template`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<String>,
 }
 
 /// Metadata for the JACS email signature document.
@@ -128,6 +141,9 @@ pub struct ParsedEmailParts {
     /// No JACS email signature covers them: signing refuses them and
     /// content verification fails on them.
     pub unsigned_parts: Vec<UnsignedPart>,
+    /// True when JACS's strict V4 MIME parser produced these parts. V4
+    /// content verification requires this, including for two-step callers.
+    pub strict_mime: bool,
 }
 
 /// A MIME leaf part outside the signed email structure: not the selected
@@ -167,7 +183,7 @@ impl std::fmt::Display for UnsignedPart {
 }
 
 /// A parsed body part with content and MIME metadata.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedBodyPart {
     /// Decoded and canonicalized body content.
     pub content: Vec<u8>,
@@ -180,7 +196,7 @@ pub struct ParsedBodyPart {
 }
 
 /// A parsed attachment with content and metadata.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedAttachment {
     /// Filename (UTF-8 NFC normalized).
     pub filename: String,
@@ -192,6 +208,8 @@ pub struct ParsedAttachment {
     pub content_transfer_encoding: Option<String>,
     /// Content-Disposition header value.
     pub content_disposition: Option<String>,
+    /// Content-ID, without its angle brackets.
+    pub content_id: Option<String>,
 }
 
 /// Status of a single field in content verification.
@@ -320,6 +338,8 @@ mod tests {
             body_html: None,
             attachments: vec![],
             parent_signature_hash: None,
+            brand: None,
+            template: None,
         };
 
         let json_str = serde_json::to_string(&payload).unwrap();
@@ -365,6 +385,8 @@ mod tests {
                 body_html: None,
                 attachments: vec![],
                 parent_signature_hash: None,
+                brand: None,
+                template: None,
             },
             metadata: JacsEmailMetadata {
                 issuer: "test-agent".to_string(),
@@ -456,6 +478,7 @@ mod tests {
             attachments: vec![],
             jacs_attachments: vec![],
             unsigned_parts: vec![],
+            strict_mime: false,
         };
 
         assert!(parts.body_plain.is_some());

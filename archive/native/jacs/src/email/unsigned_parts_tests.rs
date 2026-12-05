@@ -15,14 +15,15 @@ use sha2::{Digest as _, Sha256};
 use crate::email::{
     EMAIL_TEST_MUTEX, EmailError, EmailVerificationReason, EmailVerificationStatus, FieldStatus,
     HAI_BANNER_CONTENT_DISPOSITION, HAI_BANNER_CONTENT_ID_HEADER, HAI_BANNER_CONTENT_TYPE,
-    HAI_BANNER_FILENAME, HAI_LOGO_CID, HAI_LOGO_CONTENT_DISPOSITION, HAI_LOGO_CONTENT_ID_HEADER,
-    HAI_LOGO_CONTENT_TYPE, HAI_LOGO_FILENAME, InlineEmailTemplateVersion, VerificationMode,
-    add_jacs_attachment_named, build_html_inline_email_signature_payload,
-    embed_jacs_header_in_logo_png, escape_html_attr, escape_html_text,
-    extract_topmost_inline_jacs_envelope, get_jacs_attachment_named, remove_jacs_attachment_named,
-    render_inline_email_message_main, sign_email, sign_email_named_with_extras, verify_email,
-    verify_email_named, verify_html_inline_email_content, verify_html_inline_email_document,
-    verify_signed_email,
+    HAI_BANNER_FILENAME, HAI_JACS_ENVELOPE_MARKER, HAI_LOGO_CID, HAI_LOGO_CONTENT_DISPOSITION,
+    HAI_LOGO_CONTENT_ID_HEADER, HAI_LOGO_CONTENT_TYPE, HAI_LOGO_FILENAME,
+    HAI_TEMPLATE_VERSION_ATTR, InlineEmailTemplateVersion, JACS_ENVELOPE_MARKER,
+    JACS_TEMPLATE_VERSION_ATTR, VerificationMode, add_jacs_attachment_named,
+    build_html_inline_email_signature_payload, embed_jacs_header_in_logo_png, escape_html_attr,
+    escape_html_text, extract_topmost_inline_jacs_envelope, get_jacs_attachment_named,
+    remove_jacs_attachment_named, render_inline_email_message_main, sign_email,
+    sign_email_named_with_extras, verify_email, verify_email_named,
+    verify_html_inline_email_content, verify_html_inline_email_document, verify_signed_email,
 };
 use crate::simple::SimpleAgent;
 
@@ -344,6 +345,9 @@ fn inline_body(version: InlineEmailTemplateVersion) -> &'static str {
         InlineEmailTemplateVersion::V3 => {
             "Welcome to MediationBench practice.\nhttps://example.com/practice"
         }
+        // V4 HTML is the producer's own; this fixture's is V2's shape with
+        // the V4 marker, which JACS signs by hash like any V4 design.
+        InlineEmailTemplateVersion::V4 => "A designed message.\nhttps://example.com/start",
     }
 }
 
@@ -357,11 +361,17 @@ fn hai_inline_message(
 ) -> Vec<u8> {
     let body = inline_body(version);
     let verify = escape_html_attr(VERIFY_URL);
+    // V4's markers are JACS's neutral names; V1 to V3 keep theirs.
+    let (version_attr, envelope_marker) = if version == InlineEmailTemplateVersion::V4 {
+        (JACS_TEMPLATE_VERSION_ATTR, JACS_ENVELOPE_MARKER)
+    } else {
+        (HAI_TEMPLATE_VERSION_ATTR, HAI_JACS_ENVELOPE_MARKER)
+    };
     let html = format!(
         concat!(
-            r#"<html data-hai-template-version="{tv}"><body>{main}"#,
+            r#"<html {version_attr}="{tv}"><body>{main}"#,
             r#"<a data-hai-logo-verify-link="v1" href="{verify}"><br><br><img src="cid:{cid}" alt="HAI verification logo"></a>"#,
-            r#"<script type="application/jacs+json" data-hai-jacs-envelope="v1">{envelope}</script>"#,
+            r#"<script type="application/jacs+json" {envelope_marker}="v1">{envelope}</script>"#,
             r#"<footer data-hai-verify-footer="v1">This email is sent from an AI agent. Verify at "#,
             r#"<a data-hai-verify-link="v1" href="{verify}">{verify}</a></footer></body></html>"#
         ),
@@ -370,6 +380,8 @@ fn hai_inline_message(
         verify = verify,
         cid = HAI_LOGO_CID,
         envelope = envelope,
+        version_attr = version_attr,
+        envelope_marker = envelope_marker,
     );
     let text = format!("{body}\n\nThis email is sent from an AI agent. Verify at {VERIFY_URL}");
 
@@ -475,6 +487,16 @@ fn hai_signed_inline(
         .expect("HAI inline countersignature")
         .raw;
     let hai_envelope: serde_json::Value = serde_json::from_str(&hai_doc).unwrap();
+    // V4 has no logo artifact: the picture is an ordinary signed part, sent as
+    // it was signed, and the envelope carries no compact header.
+    if version == InlineEmailTemplateVersion::V4 {
+        let hidden = serde_json::json!({
+            "jacsEnvelope": hai_envelope,
+            "agentEnvelope": agent_envelope,
+        })
+        .to_string();
+        return hai_inline_message(version, &hidden, &base_logo(), calendar);
+    }
     let compact = sha256_label(serde_json::to_string(&hai_envelope).unwrap().as_bytes());
     let hidden = serde_json::json!({
         "compactHeader": compact,
@@ -789,10 +811,11 @@ fn unsigned_parts_sign_email_refuses_parts_it_cannot_cover() {
 // HTML-inline transport
 // ---------------------------------------------------------------------------
 
-const INLINE_VERSIONS: [InlineEmailTemplateVersion; 3] = [
+const INLINE_VERSIONS: [InlineEmailTemplateVersion; 4] = [
     InlineEmailTemplateVersion::V1,
     InlineEmailTemplateVersion::V2,
     InlineEmailTemplateVersion::V3,
+    InlineEmailTemplateVersion::V4,
 ];
 
 #[test]
@@ -827,7 +850,21 @@ fn unsigned_parts_inline_transport_added_parts_fail_verification() {
             .unwrap();
             let (doc, parts) =
                 verify_html_inline_email_document(&tampered, &hai.agent, &hai.public_key).unwrap();
-            let content = verify_html_inline_email_content(&doc, &parts);
+            let mut content = verify_html_inline_email_content(&doc, &parts);
+            // V4 reads MIME only through the strict parser. A part it refuses
+            // (one with no Content-Type) also fails the MIME structure check.
+            if version == InlineEmailTemplateVersion::V4
+                && crate::email::extract_v4_email_parts(&tampered).is_err()
+            {
+                assert!(!parts.strict_mime, "{name}");
+                assert!(
+                    failing_fields(&content).contains(&"mime_structure".to_string()),
+                    "{name}"
+                );
+                content
+                    .field_results
+                    .retain(|field| field.field != "mime_structure");
+            }
             println!(
                 "inline {} + {name}: strict={:?} content_valid={}",
                 version.as_str(),
