@@ -15,7 +15,7 @@ description = "Redb (pure-Rust embedded KV) storage backend for JACS documents"
 
 [dependencies]
 jacs = { version = "0.16.1", path = "../jacs", default-features = false }
-redb = "3.1"
+redb = "5.0"
 chrono = "0.4.40"
 serde_json = "1.0"
 
