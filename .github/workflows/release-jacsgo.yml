@@ -264,6 +264,8 @@ jobs:
           tag_name: jacsgo/v${{ needs.verify-version.outputs.version }}
           name: jacsgo v${{ needs.verify-version.outputs.version }}
           body: |
+            [Release notes and upgrade instructions](https://github.com/${{ github.repository }}/blob/${{ github.sha }}/CHANGELOG.md)
+
             Versioned Go module source and checksum-verified native libraries.
 
             Install from an external Go module:

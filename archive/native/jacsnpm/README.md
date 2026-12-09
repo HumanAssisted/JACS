@@ -8,7 +8,7 @@ Cryptographic identity, signing, and verification for AI agents from Node.js.
 > separate native workspace; MCP remains the primary integration guide.
 
 ```bash
-npm install --save-exact @hai.ai/jacs@0.16.1
+npm install --save-exact @hai.ai/jacs@0.17.0
 ```
 
 Prebuilt native bindings are included. A normal install does not require compiling Rust.

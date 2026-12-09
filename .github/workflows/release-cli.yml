@@ -289,7 +289,14 @@ jobs:
           body: |
             ## JACS CLI v${{ needs.verify-version.outputs.version }}
 
-            Unified `jacs` binary with CLI + built-in MCP server.
+            The `jacs` binary includes the CLI and MCP server. To create or rotate an identity
+            that requires both ML-DSA-87 and ECDSA P-384 signatures, pass
+            `--algorithm mldsa87-ecdsa-p384-sha512` to `jacs create` or `jacs rotate`.
+            Hybrid signing is available from 0.17.0. Both signatures must verify.
+
+            JACS has offered post-quantum signing since its first crates.io release in 2024.
+            New identities default to ML-DSA-87 (`pq2025`).
+            [Release notes and upgrade instructions](https://github.com/${{ github.repository }}/blob/${{ github.sha }}/CHANGELOG.md)
 
             ### Install
 

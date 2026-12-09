@@ -11,7 +11,7 @@ including optional integrations.
 > workspace remains buildable through the root Makefile and CI.
 
 ```bash
-python -m pip install jacs==0.16.1
+python -m pip install jacs==0.17.0
 ```
 
 Supported wheels need no Rust toolchain.

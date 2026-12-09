@@ -13,9 +13,9 @@ or [extended profiles](https://github.com/HumanAssisted/JACS/blob/main/docs/nati
 
 | Surface | Package / guide |
 | --- | --- |
-| Native Rust | `cargo add jacs@=0.16.1`; [API and examples](https://github.com/HumanAssisted/JACS/blob/main/archive/native/jacs/README.md) |
-| Python | `python -m pip install jacs==0.16.1`; [Python guide](https://github.com/HumanAssisted/JACS/blob/main/archive/native/jacspy/README.md) |
-| Node.js | `npm install --save-exact @hai.ai/jacs@0.16.1`; [Node guide](https://github.com/HumanAssisted/JACS/blob/main/archive/native/jacsnpm/README.md) |
+| Native Rust | `cargo add jacs@=0.17.0`; [API and examples](https://github.com/HumanAssisted/JACS/blob/main/archive/native/jacs/README.md) |
+| Python | `python -m pip install jacs==0.17.0`; [Python guide](https://github.com/HumanAssisted/JACS/blob/main/archive/native/jacspy/README.md) |
+| Node.js | `npm install --save-exact @hai.ai/jacs@0.17.0`; [Node guide](https://github.com/HumanAssisted/JACS/blob/main/archive/native/jacsnpm/README.md) |
 | Go | [Module and matching CGo library setup](https://github.com/HumanAssisted/JACS/blob/main/archive/native/jacsgo/README.md) |
 | Extended CLI and MCP | `cargo install jacs-cli-compat --locked`; [CLI](https://github.com/HumanAssisted/JACS/blob/main/archive/native/jacs-cli/README.md), [MCP](https://github.com/HumanAssisted/JACS/blob/main/archive/native/jacs-mcp/README.md) |
 | Browser | Published `@hai.ai/jacs-wasm`; [browser guide](https://github.com/HumanAssisted/JACS/blob/main/jacs-wasm/README.md) |

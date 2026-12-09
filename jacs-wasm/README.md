@@ -27,7 +27,7 @@ algorithm.
 ## Install
 
 ```sh
-npm install --save-exact @hai.ai/jacs-wasm@0.16.1
+npm install --save-exact @hai.ai/jacs-wasm@0.17.0
 ```
 
 For the current source API, follow the

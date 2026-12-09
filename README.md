@@ -1,12 +1,18 @@
 # JACS: signed JSON for agents
 
 JACS gives agents a persistent cryptographic identity to sign JSON and verify
-messages, artifacts and identity updates. New identities use `pq2025`
-(ML-DSA-87); opt-in RFC 10073 hybrid PQ+classical signing
-(`mldsa87-ecdsa-p384-sha512`, current source) and classical compatibility
-algorithms (`ed25519`, explicit `es256`) require an explicit choice, with no
-automatic fallback. RSA keys and signatures
-are not supported anywhere in JACS; remaining external compatibility boundaries
+messages, artifacts and identity updates. JACS has offered post-quantum signing
+since its first crates.io release in 2024. New identities default to `pq2025`
+(ML-DSA-87). [Original signing options](https://github.com/HumanAssisted/JACS/blob/0.2.2/README.md#L49)
+
+**The 0.17.0 release candidate adds hybrid signing.** Select
+`mldsa87-ecdsa-p384-sha512` to require both a valid post-quantum ML-DSA-87
+signature and a valid classical ECDSA P-384 signature.
+[Release notes](CHANGELOG.md#0170) · [RFC 10073](https://www.rfc-editor.org/rfc/rfc10073.html)
+
+Classical compatibility algorithms (`ed25519`, `es256`) require an explicit
+choice. JACS never falls back to a classical algorithm. JACS rejects RSA keys
+and signatures. External compatibility boundaries
 (such as Web PKI TLS certificates and public DNSSEC root anchors) remain intact
 for interoperability and are marked **DEPRECATED** in [SECURITY.md](SECURITY.md)
 and [docs/PQ_CRYPTO_MIGRATION.md](docs/PQ_CRYPTO_MIGRATION.md). Keep the same key
