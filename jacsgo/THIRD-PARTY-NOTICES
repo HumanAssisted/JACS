@@ -47,7 +47,7 @@ Source graphs: locked all-feature archived workspace plus excluded archived crat
 First-party packages are excluded by exact workspace IDs or the local core manifest.
 License expressions are reproduced exactly from Cargo package metadata.
 
-Third-party packages: 1056
+Third-party packages: 1052
 License expressions: 44
 Distinct Cargo license files: 3
 
@@ -84,7 +84,7 @@ Used by 1 package(s):
 
 -------------------------------------------------------------------------------
 License expression: Apache-2.0
-Used by 55 package(s):
+Used by 56 package(s):
 
   - approx 0.5.1 (https://github.com/brendanzab/approx)
   - arrow 60.2.0 (https://github.com/apache/arrow-rs)
@@ -131,6 +131,7 @@ Used by 55 package(s):
   - rmcp 3.12.0 (https://github.com/modelcontextprotocol/rust-sdk/)
   - rmcp-macros 3.12.0 (https://github.com/modelcontextprotocol/rust-sdk/)
   - rpassword 7.5.4 (https://github.com/conradkleinespel/rpassword)
+  - rpassword 7.5.5 (https://github.com/conradkleinespel/rpassword)
   - rtoolbox 0.0.5 (https://github.com/conradkleinespel/rtoolbox)
   - rtoolbox 0.0.6 (https://github.com/conradkleinespel/rtoolbox)
   - similar 3.2.1 (https://github.com/mitsuhiko/similar)
@@ -224,7 +225,6 @@ Used by 90 package(s):
   - indexmap 1.9.3 (https://github.com/bluss/indexmap)
   - indexmap 2.14.2 (https://github.com/indexmap-rs/indexmap)
   - keccak 0.1.6 (https://github.com/RustCrypto/sponges/tree/master/keccak)
-  - mail-parser 0.11.5 (https://github.com/stalwartlabs/mail-parser)
   - mail-parser 0.11.9 (https://github.com/stalwartlabs/mail-parser)
   - md5 0.8.1 (https://github.com/stainless-steel/md5)
   - multiversion_no_op 1.0.0 (https://github.com/hsivonen/multiversion_no_op)
@@ -241,6 +241,7 @@ Used by 90 package(s):
   - pin-project 1.1.13 (https://github.com/taiki-e/pin-project)
   - pin-project-internal 1.1.13 (https://github.com/taiki-e/pin-project)
   - pin-project-lite 0.2.17 (https://github.com/taiki-e/pin-project-lite)
+  - pin-project-lite 0.2.19 (https://github.com/taiki-e/pin-project-lite)
   - pkcs1 0.7.5 (https://github.com/RustCrypto/formats/tree/master/pkcs1)
   - pkcs1 0.8.0 (https://github.com/RustCrypto/formats)
   - pkcs5 0.8.1 (https://github.com/RustCrypto/formats)
@@ -461,9 +462,9 @@ Used by 200 package(s):
   - i_overlay 4.0.7 (https://github.com/iShape-Rust/iOverlay)
   - i_shape 1.14.0 (https://github.com/iShape-Rust/iShape)
   - i_tree 0.16.0 (https://github.com/iShape-Rust/iTree)
-  - jsonschema 0.63.2 (https://github.com/Stranger6667/jsonschema)
-  - jsonschema-regex 0.63.2 (https://github.com/Stranger6667/jsonschema)
-  - jsonschema-value 0.63.2 (https://github.com/Stranger6667/jsonschema)
+  - jsonschema 0.64.1 (https://github.com/Stranger6667/jsonschema)
+  - jsonschema-regex 0.64.1 (https://github.com/Stranger6667/jsonschema)
+  - jsonschema-value 0.64.1 (https://github.com/Stranger6667/jsonschema)
   - jsonwebtoken 10.4.0 (https://github.com/Keats/jsonwebtoken)
   - kqueue 1.2.1 (https://gitlab.com/rust-kqueue/rust-kqueue)
   - kqueue-sys 1.1.2 (https://gitlab.com/rust-kqueue/rust-kqueue-sys)
@@ -522,7 +523,7 @@ Used by 200 package(s):
   - redox_syscall 0.9.4 (https://gitlab.redox-os.org/redox-os/kernel)
   - redox_syscall 0.9.5 (https://gitlab.redox-os.org/redox-os/kernel)
   - redox_users 0.5.3 (https://gitlab.redox-os.org/redox-os/users)
-  - referencing 0.63.2 (https://github.com/Stranger6667/jsonschema)
+  - referencing 0.64.1 (https://github.com/Stranger6667/jsonschema)
   - rend 0.5.4 (https://github.com/djkoloski/rend)
   - rgb 0.8.53 (https://github.com/kornelski/rust-rgb)
   - rkyv 0.8.18 (https://github.com/rkyv/rkyv)
@@ -600,7 +601,7 @@ Used by 1 package(s):
 
 -------------------------------------------------------------------------------
 License expression: MIT OR Apache-2.0
-Used by 479 package(s):
+Used by 473 package(s):
 
   - aead 0.6.1 (https://github.com/RustCrypto/traits)
   - aes 0.9.3 (https://github.com/RustCrypto/block-ciphers)
@@ -731,7 +732,6 @@ Used by 479 package(s):
   - flate2 1.1.11 (https://github.com/rust-lang/flate2-rs)
   - flate2 1.1.9 (https://github.com/rust-lang/flate2-rs)
   - form_urlencoded 1.2.3 (https://github.com/servo/rust-url)
-  - fraction 0.17.0 (https://github.com/dnsl48/fraction.git)
   - futures 0.3.34 (https://github.com/rust-lang/futures-rs)
   - futures-channel 0.3.34 (https://github.com/rust-lang/futures-rs)
   - futures-core 0.3.34 (https://github.com/rust-lang/futures-rs)
@@ -766,11 +766,8 @@ Used by 479 package(s):
   - heck 0.5.0 (https://github.com/withoutboats/heck)
   - hermit-abi 0.5.2 (https://github.com/hermit-os/hermit-rs)
   - hex 0.4.3 (https://github.com/KokaKiwi/rust-hex)
-  - hickory-net 0.26.3 (https://github.com/hickory-dns/hickory-dns)
   - hickory-net 0.26.4 (https://github.com/hickory-dns/hickory-dns)
-  - hickory-proto 0.26.3 (https://github.com/hickory-dns/hickory-dns)
   - hickory-proto 0.26.4 (https://github.com/hickory-dns/hickory-dns)
-  - hickory-resolver 0.26.3 (https://github.com/hickory-dns/hickory-dns)
   - hickory-resolver 0.26.4 (https://github.com/hickory-dns/hickory-dns)
   - hkdf 0.12.4 (https://github.com/RustCrypto/KDFs/)
   - hkdf 0.13.0 (https://github.com/RustCrypto/KDFs/)
@@ -810,8 +807,8 @@ Used by 479 package(s):
   - kbkdf 0.1.0-rc.1 (https://github.com/RustCrypto/KDFs/)
   - keyring 3.6.3 (https://github.com/hwchen/keyring-rs.git)
   - lazy_static 1.5.0 (https://github.com/rust-lang-nursery/lazy-static.rs)
+  - lazy_static 1.5.1 (https://github.com/rust-lang-nursery/lazy-static.rs)
   - lexicmp 0.2.0 (https://github.com/surrealdb/lexicmp)
-  - libc 0.2.189 (https://github.com/rust-lang/libc)
   - libc 0.2.191 (https://github.com/rust-lang/libc)
   - lock_api 0.4.14 (https://github.com/Amanieu/parking_lot)
   - lock_api 0.5.0 (https://github.com/Amanieu/parking_lot)
@@ -872,7 +869,6 @@ Used by 479 package(s):
   - predicates-core 1.0.10 (https://github.com/assert-rs/predicates-rs)
   - predicates-tree 1.0.13 (https://github.com/assert-rs/predicates-rs)
   - prefix-trie 0.10.2 (https://github.com/tiborschneider/prefix-trie)
-  - prefix-trie 0.8.4 (https://github.com/tiborschneider/prefix-trie)
   - proc-macro-crate 3.5.0 (https://github.com/bkchr/proc-macro-crate)
   - proc-macro2 1.0.106 (https://github.com/dtolnay/proc-macro2)
   - proc-macro2 1.0.107 (https://github.com/dtolnay/proc-macro2)
@@ -903,7 +899,7 @@ Used by 479 package(s):
   - rand_xorshift 0.4.0 (https://github.com/rust-random/rngs)
   - rayon 1.12.0 (https://github.com/rayon-rs/rayon)
   - rayon-core 1.13.0 (https://github.com/rayon-rs/rayon)
-  - redb 3.1.3 (https://github.com/cberner/redb)
+  - redb 5.0.1 (https://github.com/cberner/redb)
   - ref-cast 1.0.25 (https://github.com/dtolnay/ref-cast)
   - ref-cast 1.0.27 (https://github.com/dtolnay/ref-cast)
   - ref-cast-impl 1.0.25 (https://github.com/dtolnay/ref-cast)
@@ -975,7 +971,6 @@ Used by 479 package(s):
   - syn 2.0.119 (https://github.com/dtolnay/syn)
   - syn 3.0.10 (https://github.com/dtolnay/syn)
   - syn 3.0.6 (https://github.com/dtolnay/syn)
-  - system-configuration 0.7.0 (https://github.com/mullvad/system-configuration-rs)
   - system-configuration 0.8.0 (https://github.com/mullvad/system-configuration-rs)
   - system-configuration-sys 0.6.0 (https://github.com/mullvad/system-configuration-rs)
   - tar 0.4.46 (https://github.com/composefs/tar-rs)
@@ -1273,13 +1268,14 @@ Used by 16 package(s):
 
 -------------------------------------------------------------------------------
 License expression: Unlicense/MIT
-Used by 5 package(s):
+Used by 6 package(s):
 
   - csv 1.4.0 (https://github.com/BurntSushi/rust-csv)
   - csv-core 0.1.13 (https://github.com/BurntSushi/rust-csv)
   - fst 0.4.7 (https://github.com/BurntSushi/fst)
   - same-file 1.0.6 (https://github.com/BurntSushi/same-file)
   - walkdir 2.5.0 (https://github.com/BurntSushi/walkdir)
+  - walkdir 2.5.1 (https://github.com/BurntSushi/walkdir)
 
 -------------------------------------------------------------------------------
 License expression: Zlib
