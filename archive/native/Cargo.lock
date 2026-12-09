@@ -3388,7 +3388,7 @@ dependencies = [
 name = "jacsgo"
 version = "0.16.1"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "jacs",
  "jacs-binding-core",
  "lazy_static",
