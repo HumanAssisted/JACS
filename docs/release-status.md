@@ -3,7 +3,8 @@
 The current source candidate is **0.17.0**. It adds opt-in hybrid signing with
 ML-DSA-87 and ECDSA P-384. [Candidate release notes](../CHANGELOG.md#0170)
 
-The latest verified release inventory dates to 2026-11-04 and covers 0.16.1.
+The release inventory was observed
+2026-11-04 against source version 0.16.1.
 
 This inventory describes those recorded release artifacts, not every subsequent
 change in this repository. Source changes after the recorded release commit
@@ -13,7 +14,7 @@ Version **0.16.1 is published and verified** across 16 of the 17 Rust
 crates, CLI binaries, native npm, Python, Go and WASM npm. The
 [verification record](../release/0.16.1-verification.json) records exact public
 artifacts, checksums, provenance, installed-consumer checks and the single
-release commit. The SurrealDB backend's lock contains source-only jsonwebtoken
+release commit. In the 0.17.0 candidate, the SurrealDB backend uses jsonwebtoken
 and wasmtimer backports, which are not published fixes available to downstream
 crates.io consumers. The [release process](../RELEASING.md) rejects unpublished
 third-party dependencies during candidate preparation, packaging and publication,
