@@ -51,7 +51,7 @@ build = "build.rs"
 [dependencies]
 base64 = "0.23.1"
 chrono = "0.4.40"
-jsonschema = { version = "0.63.0", features = ["resolve-http", "resolve-file"] }
+jsonschema = { version = "0.64.1", features = ["resolve-http", "resolve-file"] }
 log = "0.4.27"
 pem = "4.0.0"
 rand = "0.10.2"

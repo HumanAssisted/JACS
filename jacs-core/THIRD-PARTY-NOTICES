@@ -47,7 +47,7 @@ Source graph: locked all-feature active portable workspace; archived native inte
 First-party workspace packages are excluded by exact Cargo package ID.
 License expressions are reproduced exactly from Cargo package metadata.
 
-Third-party packages: 303
+Third-party packages: 298
 License expressions: 21
 Distinct Cargo license files: 0
 
@@ -68,7 +68,7 @@ Used by 2 package(s):
 License expression: Apache-2.0
 Used by 4 package(s):
 
-  - rmcp 3.12.0 (https://github.com/modelcontextprotocol/rust-sdk/)
+  - rmcp 3.12.1 (https://github.com/modelcontextprotocol/rust-sdk/)
   - rpassword 7.5.5 (https://github.com/conradkleinespel/rpassword)
   - rtoolbox 0.0.6 (https://github.com/conradkleinespel/rtoolbox)
   - unicode-general-category 1.1.0 (https://github.com/yeslogic/unicode-general-category)
@@ -107,7 +107,7 @@ Used by 43 package(s):
   - p256 0.14.0 (https://github.com/RustCrypto/elliptic-curves)
   - p384 0.14.0 (https://github.com/RustCrypto/elliptic-curves)
   - phc 0.6.1 (https://github.com/RustCrypto/formats)
-  - pin-project-lite 0.2.17 (https://github.com/taiki-e/pin-project-lite)
+  - pin-project-lite 0.2.19 (https://github.com/taiki-e/pin-project-lite)
   - pkcs8 0.11.0 (https://github.com/RustCrypto/formats)
   - polyval 0.7.3 (https://github.com/RustCrypto/universal-hashes)
   - portable-atomic 1.15.0 (https://github.com/taiki-e/portable-atomic)
@@ -170,9 +170,9 @@ Used by 47 package(s):
   - fancy-regex 0.20.2 (https://github.com/fancy-regex/fancy-regex)
   - fluent-uri 0.4.1 (https://github.com/yescallop/fluent-uri-rs)
   - generic-array 0.14.7 (https://github.com/fizyk20/generic-array.git)
-  - jsonschema 0.63.2 (https://github.com/Stranger6667/jsonschema)
-  - jsonschema-regex 0.63.2 (https://github.com/Stranger6667/jsonschema)
-  - jsonschema-value 0.63.2 (https://github.com/Stranger6667/jsonschema)
+  - jsonschema 0.64.1 (https://github.com/Stranger6667/jsonschema)
+  - jsonschema-regex 0.64.1 (https://github.com/Stranger6667/jsonschema)
+  - jsonschema-value 0.64.1 (https://github.com/Stranger6667/jsonschema)
   - libm 0.2.16 (https://github.com/rust-lang/compiler-builtins)
   - matchers 0.2.0 (https://github.com/hawkw/matchers)
   - micromap 0.3.0 (https://github.com/yegor256/micromap)
@@ -185,7 +185,7 @@ Used by 47 package(s):
   - phf_macros 0.14.0 (https://github.com/rust-phf/rust-phf)
   - phf_shared 0.14.0 (https://github.com/rust-phf/rust-phf)
   - redox_syscall 0.5.18 (https://gitlab.redox-os.org/redox-os/syscall)
-  - referencing 0.63.2 (https://github.com/Stranger6667/jsonschema)
+  - referencing 0.64.1 (https://github.com/Stranger6667/jsonschema)
   - schemars 1.2.2 (https://github.com/GREsau/schemars)
   - schemars_derive 1.2.2 (https://github.com/GREsau/schemars)
   - serde-wasm-bindgen 0.6.5 (https://github.com/RReverser/serde-wasm-bindgen)
@@ -214,7 +214,7 @@ Used by 47 package(s):
 
 -------------------------------------------------------------------------------
 License expression: MIT OR Apache-2.0
-Used by 147 package(s):
+Used by 142 package(s):
 
   - aead 0.6.1 (https://github.com/RustCrypto/traits)
   - aes 0.9.4 (https://github.com/RustCrypto/block-ciphers)
@@ -262,7 +262,6 @@ Used by 147 package(s):
   - fips204 0.5.0 (https://github.com/integritychain/fips204)
   - fips205 0.5.0 (https://github.com/integritychain/fips205)
   - form_urlencoded 1.2.3 (https://github.com/servo/rust-url)
-  - fraction 0.17.0 (https://github.com/dnsl48/fraction.git)
   - fs-err 3.3.1 (https://github.com/andrewhickman/fs-err)
   - futures 0.3.34 (https://github.com/rust-lang/futures-rs)
   - futures-channel 0.3.34 (https://github.com/rust-lang/futures-rs)
@@ -290,13 +289,9 @@ Used by 147 package(s):
   - libc 0.2.191 (https://github.com/rust-lang/libc)
   - lock_api 0.4.14 (https://github.com/Amanieu/parking_lot)
   - log 0.4.34 (https://github.com/rust-lang/log)
-  - num 0.4.3 (https://github.com/rust-num/num)
   - num-bigint 0.4.8 (https://github.com/rust-num/num-bigint)
-  - num-complex 0.4.6 (https://github.com/rust-num/num-complex)
   - num-conv 0.2.2 (https://github.com/jhpratt/num-conv)
   - num-integer 0.1.47 (https://github.com/rust-num/num-integer)
-  - num-iter 0.1.46 (https://github.com/rust-num/num-iter)
-  - num-rational 0.4.2 (https://github.com/rust-num/num-rational)
   - num-traits 0.2.19 (https://github.com/rust-num/num-traits)
   - once_cell 1.21.4 (https://github.com/matklad/once_cell)
   - once_cell_polyfill 1.70.2 (https://github.com/polyfill-rs/once_cell_polyfill)
@@ -321,14 +316,14 @@ Used by 147 package(s):
   - rustversion 1.0.23 (https://github.com/dtolnay/rustversion)
   - scopeguard 1.2.0 (https://github.com/bluss/scopeguard)
   - semver 1.0.28 (https://github.com/dtolnay/semver)
-  - serde 1.0.229 (https://github.com/serde-rs/serde)
-  - serde_core 1.0.229 (https://github.com/serde-rs/serde)
-  - serde_derive 1.0.229 (https://github.com/serde-rs/serde)
+  - serde 1.0.230 (https://github.com/serde-rs/serde)
+  - serde_core 1.0.230 (https://github.com/serde-rs/serde)
+  - serde_derive 1.0.230 (https://github.com/serde-rs/serde)
   - serde_derive_internals 0.30.0 (https://github.com/serde-rs/serde)
-  - serde_json 1.0.154 (https://github.com/serde-rs/json)
+  - serde_json 1.0.157 (https://github.com/serde-rs/json)
   - serde_spanned 1.1.1 (https://github.com/toml-rs/toml)
   - sha2 0.10.9 (https://github.com/RustCrypto/hashes)
-  - sha2 0.11.1 (https://github.com/RustCrypto/hashes)
+  - sha2 0.11.3 (https://github.com/RustCrypto/hashes)
   - sha3 0.10.9 (https://github.com/RustCrypto/hashes)
   - shlex 2.0.1 (https://github.com/comex/rust-shlex)
   - simdutf8 0.1.5 (https://github.com/rusticstuff/simdutf8)
