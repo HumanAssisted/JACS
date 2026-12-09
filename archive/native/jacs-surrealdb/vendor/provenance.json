@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "reviewed_on": "2026-12-04",
+  "reviewed_on": "2026-12-09",
   "purpose": "Unpublished source-only security backports; not release artifacts.",
   "packages": [
     {
@@ -15,13 +15,13 @@
         "https://github.com/Keats/jsonwebtoken/commit/b5d9c38ed39a5c3883f9084ac1da87c61ed782a1"
       ],
       "patch_file": "patches/jsonwebtoken-10.4.0.patch",
-      "patch_sha256": "e07a6d29aba54d7b01a988130896843fa4e152914e7ad754a9dee38f80c7cdfa",
+      "patch_sha256": "1cd3702a771eda4dce261f893638f7543b4d1052c55daf3879049146d4eb56ee",
       "original_file_count": 66,
       "changed_files": [
         {
           "path": "Cargo.lock",
           "original_sha256": "8a3d86181697f39b5220ee8c10d287102c2407cc1febc074c3f296f291442eb4",
-          "patched_sha256": "6ea29aa9c2e9fef8dd17647e54609e80ae09db7e798fa8f1ee00dae20694df00"
+          "patched_sha256": "4e5413d10315f62bc8559515d7065101b66ad4d52eedca5fb46c6095f1327b4a"
         },
         {
           "path": "Cargo.toml",
@@ -67,7 +67,7 @@
       "source_files_sha256": {
         ".cargo_vcs_info.json": "4e1e26cb132ad108c1a67087ec6ac8e7f629d56b22929bb1c993962c6422a354",
         "CHANGELOG.md": "dcfeddd21a03b861b5d0fe06f42e785f03360cfc5fb1a0fe416772b734e86cc8",
-        "Cargo.lock": "6ea29aa9c2e9fef8dd17647e54609e80ae09db7e798fa8f1ee00dae20694df00",
+        "Cargo.lock": "4e5413d10315f62bc8559515d7065101b66ad4d52eedca5fb46c6095f1327b4a",
         "Cargo.toml": "bee55d4ad1dd5ab08b8217a92fd480d8bd7bd8f55b121296222a1449e47da793",
         "Cargo.toml.orig": "3788086069df245dce586ab150c21f0f94dfa8e6300008ece404bc854eac0c1b",
         "LICENSE": "a8012be84ea176195305bfb4e9109ed6f28860a8e697bc50302e75c2040813f3",
@@ -145,13 +145,13 @@
         "https://github.com/apache/arrow-rs-object-store/commit/fd44ebb9c1158660795ec22d7b11acf31c3fe113"
       ],
       "patch_file": "patches/object_store-0.13.2.patch",
-      "patch_sha256": "16a8fcde2cac11aae4c7cec30970c315d08e909f6d78b37727d9c3ae6799aa8e",
+      "patch_sha256": "41c93d203c1224387600f4c6edb4883d87d86d410d9e835357aaf5c872168e0e",
       "original_file_count": 64,
       "changed_files": [
         {
           "path": "Cargo.lock",
           "original_sha256": "6f1bbc6ce990e8d7ab78fe897c6c9e0d553888f9c1268450f6420621048ba035",
-          "patched_sha256": "54ced27f422c34476bae313075ea6ffb67a268ab59f4fb9f3521979ddc0649a5"
+          "patched_sha256": "95bad62649f5af1f156213c4ae463b8420c9a066b5d40fc8e7b5f8020d7652f3"
         },
         {
           "path": "Cargo.toml",
@@ -160,7 +160,7 @@
         }
       ],
       "source_files_sha256": {
-        "Cargo.lock": "54ced27f422c34476bae313075ea6ffb67a268ab59f4fb9f3521979ddc0649a5",
+        "Cargo.lock": "95bad62649f5af1f156213c4ae463b8420c9a066b5d40fc8e7b5f8020d7652f3",
         "Cargo.toml": "da99da34f2643782b8eb7965d1a03c3faae929ff73438d30246afec5bf8cf199",
         "Cargo.toml.orig": "4a06df082f2db9ec31ae624b8f610acc435852f23ab7c35b97deb75c54c7aee8",
         "LICENSE.txt": "240b8a39fdfd2bd3b3539c02e34466334884fc84b056b57f06e9da35323ecd97",
@@ -241,13 +241,13 @@
         "https://github.com/Amanieu/parking_lot/pull/533"
       ],
       "patch_file": "patches/wasmtimer-0.4.3.patch",
-      "patch_sha256": "548f0e0e5390b82e1c6c0b62d62667789ac53e89b358e661fa8dff0874bb2048",
+      "patch_sha256": "8babf586472c4a0a74a90bf1c2da3be5d0706ccc2d74a565c73d97daa88d815f",
       "original_file_count": 31,
       "changed_files": [
         {
           "path": "Cargo.lock",
           "original_sha256": "de15acf34fc443b02f12cbd810eaf3c25af23eeb4e066a5e4d41526823c1a3de",
-          "patched_sha256": "1a83080cbb5e726fb93846aa45e31cae57154987e1455fa6e367a31a8d3416a2"
+          "patched_sha256": "3687fdd782d8c2d7cce8aad70ba5cc32885bcb0934c93f6d498c0d106d267b36"
         },
         {
           "path": "Cargo.toml",
@@ -277,7 +277,7 @@
         ".gitignore": "cd260627c5ea825333f3663e1c157b6e4da71189deda3243c48c4f01b7ede19f",
         ".vim/coc-settings.json": "9c25868917c0ad75434c1c717f7b9cf9e91f5d4b8bbaa980484ccf843cd5659b",
         "CHANGELOG.md": "fdd0b75f8f5e65bf6918b1bc6ea7a6fd23bdfc5bac5cef3d72fd55cc8f3723ef",
-        "Cargo.lock": "1a83080cbb5e726fb93846aa45e31cae57154987e1455fa6e367a31a8d3416a2",
+        "Cargo.lock": "3687fdd782d8c2d7cce8aad70ba5cc32885bcb0934c93f6d498c0d106d267b36",
         "Cargo.toml": "1e14dd562582d61e4c5d4972678e04e9d4fba06f3be6102b52eb359a84c9633d",
         "Cargo.toml.orig": "5a6c6af59400642b2db235ae1a105dde4cb613c546b589243c04d52e5c16301e",
         "LICENSE": "f88ea9858dad78936c111a587ae789c6c26c9e07b46aa8ba5a7153bf97ca3e1e",
