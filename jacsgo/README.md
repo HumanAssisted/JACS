@@ -9,9 +9,9 @@ version. In a module importing this package,
 install the module and its checksum-verified native library:
 
 ```sh
-go get github.com/HumanAssisted/JACS/jacsgo@v0.16.1
+go get github.com/HumanAssisted/JACS/jacsgo@v0.17.0
 go mod vendor
-go run github.com/HumanAssisted/JACS/jacsgo/cmd/jacsgo-install@v0.16.1 -version v0.16.1
+go run github.com/HumanAssisted/JACS/jacsgo/cmd/jacsgo-install@v0.17.0 -version v0.17.0
 ```
 
 Place `libjacsgo.dylib` (macOS) or `libjacsgo.so` (Linux) beside the deployed

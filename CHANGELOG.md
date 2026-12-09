@@ -1,4 +1,27 @@
-## Unreleased
+## 0.17.0
+
+(unreleased)
+
+### Hybrid signing with ML-DSA-87 and ECDSA P-384
+
+JACS 0.17.0 adds an opt-in hybrid signature for applications that require
+both post-quantum and classical signatures on the same document. It combines
+ML-DSA-87 and ECDSA P-384 using a SHA-512 prehash. A verifier accepts the
+document only when both signatures verify. [RFC 10073](https://www.rfc-editor.org/rfc/rfc10073.html#section-3.3)
+
+Post-quantum signing goes back to the first JACS release on crates.io. Version
+0.2.2 offered Dilithium in 2024. Today's default for new identities is
+`pq2025` (ML-DSA-87). [Original signing options](https://github.com/HumanAssisted/JACS/blob/0.2.2/README.md#L49)
+
+To opt in, pass `--algorithm mldsa87-ecdsa-p384-sha512` to `jacs create` or
+`jacs rotate`. The same algorithm is available through MCP, Rust, Node.js,
+Python, Go, browser WASM and mobile bindings. Once an identity rotates to a
+hybrid key, subsequent rotations must also use hybrid keys.
+
+**Other upgrade notes.** Native inline email V4 signs the sender's own HTML
+and inline resources. For native Rust applications that enabled `sqlx-sqlite`,
+switch to `RusqliteStorage` with the `sqlite` feature. JACS also rejects RSA
+keys across its signing and verification interfaces, including WebAuthn approvals.
 
 ### 2026-12-03 — Inline email V4 signs the producer's own HTML
 

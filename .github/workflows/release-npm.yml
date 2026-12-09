@@ -748,7 +748,10 @@ jobs:
         with:
           tag_name: ${{ github.ref_name }}
           name: JACS npm v${{ needs.verify-version.outputs.version }}
-          body: Attested candidate checksum and SPDX SBOM for the npm release.
+          body: |
+            [Release notes and upgrade instructions](https://github.com/${{ github.repository }}/blob/${{ github.sha }}/CHANGELOG.md)
+
+            Attested candidate checksum and SPDX SBOM for the npm release.
           make_latest: false
           overwrite_files: true
           fail_on_unmatched_files: true

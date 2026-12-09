@@ -385,7 +385,10 @@ jobs:
         with:
           tag_name: ${{ github.ref_name }}
           name: JACS Rust crates v${{ needs.verify-version.outputs.version }}
-          body: Attested candidate checksums and SPDX SBOMs for the crates.io release.
+          body: |
+            [Release notes and upgrade instructions](https://github.com/${{ github.repository }}/blob/${{ github.sha }}/CHANGELOG.md)
+
+            Attested candidate checksums and SPDX SBOMs for the crates.io release.
           make_latest: false
           overwrite_files: true
           fail_on_unmatched_files: true
