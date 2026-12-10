@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import io
+import json
 import os
 from pathlib import Path
 import re
@@ -25,8 +26,8 @@ ROOT = Path(__file__).resolve().parents[1]
 NATIVE = ROOT / "archive/native"
 
 
-def trim_workspace(source: str, available: set[str]) -> str:
-    """Prune absent workspace members without changing package/dependency data."""
+def trim_workspace(source: str, available: dict[str, dict]) -> str:
+    """Retain packaged members and the workspace defaults they inherit."""
     document = tomllib.loads(source)
     workspace = document["workspace"]
     section = re.search(r"(?ms)^\[workspace\]\s*\n.*?(?=^\[|\Z)", source)
@@ -45,7 +46,17 @@ def trim_workspace(source: str, available: set[str]) -> str:
         edited, count = re.subn(rf"(?ms)^{key}\s*=\s*\[.*?\]", replacement, edited)
         if count != 1:
             raise ValueError(f"expected one workspace {key} declaration")
-    return source[:section.start()] + edited + source[section.end():]
+    source = source[:section.start()] + edited + source[section.end():]
+    defaults = workspace.get("package", {})
+    inherited = {key for package in available.values() for key, value in package.items()
+                 if isinstance(value, dict) and value.get("workspace") is True}
+    if defaults.keys() <= inherited:
+        return source
+    fields = [f"{key} = {json.dumps(value, ensure_ascii=False)}"
+              for key, value in defaults.items() if key in inherited]
+    table = "[workspace.package]\n" + "\n".join(fields) + "\n\n" if fields else ""
+    return re.sub(r"(?ms)^\[workspace\.package\][^\n]*\n.*?(?=^\[|\Z)",
+                  lambda _: table, source, count=1)
 
 
 def normalize_sdist(source: Path, destination: Path, version: str) -> None:
@@ -74,9 +85,12 @@ def normalize_sdist(source: Path, destination: Path, version: str) -> None:
                         text = body.read().decode("utf-8")
                         parent = member.name.rsplit("/", 1)[0]
                         candidates = tomllib.loads(text)["workspace"]
-                        available = {value for key in ("members", "default-members")
-                                     for value in candidates.get(key, [])
-                                     if f"{parent}/{value}/Cargo.toml" in names}
+                        available = {}
+                        for value in set(candidates.get("members", [])) | set(candidates.get("default-members", [])):
+                            path = f"{parent}/{value}/Cargo.toml"
+                            if path in names:
+                                with original.extractfile(path) as manifest:
+                                    available[value] = tomllib.load(manifest)["package"]
                         data = trim_workspace(text, available).encode("utf-8")
                         body = io.BytesIO(data)
                         member.size = len(data)

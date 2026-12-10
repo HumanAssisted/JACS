@@ -133,20 +133,25 @@ resolver = "3"
 
 [workspace.package]
 license = "Apache-2.0"
+categories = ["cryptography"]
 
 [workspace.dependencies]
 external = "1.2.3"
 '''
-        result = tomllib.loads(trim_workspace(original, {"jacs-core"}))
+        packaged = {"jacs-core": {"license": {"workspace": True}, "categories": ["wasm"]}}
+        result = tomllib.loads(trim_workspace(original, packaged))
         self.assertEqual(result["workspace"]["members"], ["jacs-core"])
         self.assertEqual(result["workspace"]["default-members"], ["jacs-core"])
         self.assertEqual(result["workspace"]["exclude"], ["archive/native"])
         self.assertEqual(result["workspace"]["package"], {"license": "Apache-2.0"})
         self.assertEqual(result["workspace"]["dependencies"], {"external": "1.2.3"})
+        explicit = tomllib.loads(trim_workspace(original, {"jacs-core": {"license": "Apache-2.0"}}))
+        self.assertNotIn("package", explicit["workspace"])
+        self.assertEqual(explicit["workspace"]["dependencies"], {"external": "1.2.3"})
 
     def test_missing_entire_workspace_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "empty members"):
-            trim_workspace('[workspace]\nmembers = ["jacs-core"]\n', set())
+            trim_workspace('[workspace]\nmembers = ["jacs-core"]\n', {})
 
 
 class NativeNoticeCopiesTests(unittest.TestCase):
