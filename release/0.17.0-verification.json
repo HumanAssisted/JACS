@@ -1,0 +1,567 @@
+{
+  "schema_version": 1,
+  "version": "0.17.0",
+  "observed_at": "2026-12-10T12:18:52Z",
+  "source_commits": {
+    "rust": "c544a4e4d7ce6f3bd6bb2bbdb730431739a08582",
+    "cli": "c544a4e4d7ce6f3bd6bb2bbdb730431739a08582",
+    "npm": "dc73e169c02146da2499b4c7ffba1d764b332ea5",
+    "python": "dc73e169c02146da2499b4c7ffba1d764b332ea5",
+    "go": "c544a4e4d7ce6f3bd6bb2bbdb730431739a08582",
+    "wasm": "dc73e169c02146da2499b4c7ffba1d764b332ea5"
+  },
+  "source_commit_differences": [
+    {
+      "surfaces": [
+        "npm",
+        "python",
+        "wasm"
+      ],
+      "base": "c544a4e4d7ce6f3bd6bb2bbdb730431739a08582",
+      "release_commit": "dc73e169c02146da2499b4c7ffba1d764b332ea5",
+      "reason": "The npm and PyPI build workflows rejected unused Cargo metadata before their publish jobs. The packaging repair also pruned the Python source archive's unused workspace defaults and an unused browser dependency.",
+      "repair": "https://github.com/HumanAssisted/JACS/pull/422"
+    }
+  ],
+  "publication_complete": true,
+  "rust": {
+    "status": "published-verified",
+    "release": "https://github.com/HumanAssisted/JACS/releases/tag/crate/v0.17.0",
+    "source_ref": "refs/tags/crate/v0.17.0",
+    "source_commit": "c544a4e4d7ce6f3bd6bb2bbdb730431739a08582",
+    "workflow_run": "https://github.com/HumanAssisted/JACS/actions/runs/48511466316",
+    "workflow_completion": "success",
+    "attempt": 1,
+    "assets": [
+      {
+        "name": "jacs-rust-0.17.0-sha256sums.txt",
+        "size": 1440,
+        "digest": "sha256:f52bce85099683d455aef3208f82683ce20887bf1fc69b25890518319d787c6b",
+        "browser_download_url": "https://github.com/HumanAssisted/JACS/releases/download/crate/v0.17.0/jacs-rust-0.17.0-sha256sums.txt"
+      },
+      {
+        "name": "jacs-rust-packages.spdx.json",
+        "size": 12645267,
+        "digest": "sha256:33eed7a57ca979637c1a991623921c26b1d541dcc01bb4a5760027400b2d80d1",
+        "browser_download_url": "https://github.com/HumanAssisted/JACS/releases/download/crate/v0.17.0/jacs-rust-packages.spdx.json"
+      },
+      {
+        "name": "pre-publish-rust-candidates.spdx.json",
+        "size": 12675962,
+        "digest": "sha256:ec39c3c931057bc676c39bb11b6331248e70912def0d8bbbc9bb431a7b0498c9",
+        "browser_download_url": "https://github.com/HumanAssisted/JACS/releases/download/crate/v0.17.0/pre-publish-rust-candidates.spdx.json"
+      }
+    ],
+    "published": {
+      "jacs-core": {
+        "version": "0.17.0",
+        "checksum": "a114970f69d10a4018bb3cca5c86f13bbe1b11ca839f219498fda97005dd9751",
+        "created_at": "2026-12-10T10:00:28.753718Z",
+        "size": 282615,
+        "registry_archive_verified": true,
+        "trustpub_data": null
+      },
+      "jacs-media": {
+        "version": "0.17.0",
+        "checksum": "092d3e7ce8b4b2c86c719949a2482ad7860f2d6ea807dc9f5d3c58cce6882736",
+        "created_at": "2026-12-10T10:00:34.106661Z",
+        "size": 73717,
+        "registry_archive_verified": true,
+        "trustpub_data": null
+      },
+      "jacs": {
+        "version": "0.17.0",
+        "checksum": "cc8abc7a4b2b5ff9f3338cf9b19f8210490b42149b478d7b713296c19ad47eca",
+        "created_at": "2026-12-10T10:01:09.506117Z",
+        "size": 927455,
+        "registry_archive_verified": true,
+        "trustpub_data": null
+      },
+      "jacs-binding-core": {
+        "version": "0.17.0",
+        "checksum": "2330eac93d7803c0ffc7168bb8fe0c610404ba5dc28ad14e5b336d8e2a9fa914",
+        "created_at": "2026-12-10T10:01:27.009874Z",
+        "size": 186347,
+        "registry_archive_verified": true,
+        "trustpub_data": null
+      },
+      "jacs-mcp": {
+        "version": "0.17.0",
+        "checksum": "c32cb188a034e29e83c716cfe471bf1a729ba9d967f158b4c8b1f836d75e6a23",
+        "created_at": "2026-12-10T10:01:40.547090Z",
+        "size": 56009,
+        "registry_archive_verified": true,
+        "trustpub_data": null
+      },
+      "jacs-cli": {
+        "version": "0.17.0",
+        "checksum": "eb2b820c2b788cefc3d1ea2fee3d5cd16b87ce4cc2a2dd8de6f72268e9604b75",
+        "created_at": "2026-12-10T10:01:47.201816Z",
+        "size": 72613,
+        "registry_archive_verified": true,
+        "trustpub_data": null
+      },
+      "jacs-mcp-compat": {
+        "version": "0.17.0",
+        "checksum": "6c14b021a75f2c0bc929de47884650dcfab9053f37c5dc5f72ba2d4a462c6538",
+        "created_at": "2026-12-10T10:02:22.342647Z",
+        "size": 192236,
+        "registry_archive_verified": true,
+        "trustpub_data": null
+      },
+      "jacs-cli-compat": {
+        "version": "0.17.0",
+        "checksum": "1e68701efbf11de425ade4221370ab53ba4330b80fbf5f97b94a3f2382313bb7",
+        "created_at": "2026-12-10T10:02:56.757657Z",
+        "size": 153135,
+        "registry_archive_verified": true,
+        "trustpub_data": null
+      },
+      "jacs-wasm": {
+        "version": "0.17.0",
+        "checksum": "af5026d99a28ad6650bad83a6c4d9000e8c49c2680b228d4a0b519fdf3259e4d",
+        "created_at": "2026-12-10T10:03:10.211070Z",
+        "size": 133765,
+        "registry_archive_verified": true,
+        "trustpub_data": null
+      },
+      "jacs-mobile": {
+        "version": "0.17.0",
+        "checksum": "c44eb32653de68fb5169bac2d24ab887f403adafed0f3bed85e42e6c5c8f3665",
+        "created_at": "2026-12-10T10:03:23.619639Z",
+        "size": 145517,
+        "registry_archive_verified": true,
+        "trustpub_data": null
+      },
+      "jacsnpm": {
+        "version": "0.17.0",
+        "checksum": "7b6e6b0a0f56a42effd135773bd1198b42c268be3ac9c809d9ab6d9466fe2fe0",
+        "created_at": "2026-12-10T10:03:54.273776Z",
+        "size": 114337,
+        "registry_archive_verified": true,
+        "trustpub_data": null
+      },
+      "jacspy": {
+        "version": "0.17.0",
+        "checksum": "6c323f592080948907cae5086d99d46ba3dfdec00c2fa51cbf954faf3e6f736c",
+        "created_at": "2026-12-10T10:04:22.277917Z",
+        "size": 251082,
+        "registry_archive_verified": true,
+        "trustpub_data": null
+      },
+      "jacsgo": {
+        "version": "0.17.0",
+        "checksum": "34ecf16c7b3f97c9f2851a3190ebfefc63a63b2c36afb6e10695ccda9f5306bb",
+        "created_at": "2026-12-10T10:04:41.879513Z",
+        "size": 99694,
+        "registry_archive_verified": true,
+        "trustpub_data": null
+      },
+      "jacs-duckdb": {
+        "version": "0.17.0",
+        "checksum": "1c60276822d4c243a79c5825fc2bcca04a6399f9280ff6b50dbfeaaaa17bf42e",
+        "created_at": "2026-12-10T10:05:05.199782Z",
+        "size": 94148,
+        "registry_archive_verified": true,
+        "trustpub_data": null
+      },
+      "jacs-postgresql": {
+        "version": "0.17.0",
+        "checksum": "f1aac4495911050b241017f93049a578b40de124bef493ce3fb13bf155a992d0",
+        "created_at": "2026-12-10T10:05:30.559462Z",
+        "size": 95285,
+        "registry_archive_verified": true,
+        "trustpub_data": null
+      },
+      "jacs-redb": {
+        "version": "0.17.0",
+        "checksum": "c9f41e27e51f7b69f2ff49f5bb73baecb6d0d04f0c8dc31d6c81237167b5201e",
+        "created_at": "2026-12-10T10:05:46.119704Z",
+        "size": 84803,
+        "registry_archive_verified": true,
+        "trustpub_data": null
+      }
+    },
+    "held": {
+      "jacs-surrealdb": {
+        "version": "0.15.0",
+        "checksum": "7c5a98e5fa77573144da6cfa2e2626d4e0d30236f18d3e750031d8b72665305e",
+        "reason": "its lock pins unpublished jsonwebtoken and wasmtimer source backports for RUSTSEC-2026-0387 and RUSTSEC-2026-0441"
+      }
+    },
+    "local_candidate": {
+      "reviewed_source": "57d2280fa9e48164ab883137c42669bc333ee3ec",
+      "verification": "All 16 published crate files were downloaded and matched the locally compiled candidate by SHA-256. The merge commit has the same source tree."
+    },
+    "publication_authentication": "crates.io token fallback"
+  },
+  "cli": {
+    "status": "published-verified",
+    "release": "https://github.com/HumanAssisted/JACS/releases/tag/cli/v0.17.0",
+    "source_ref": "refs/tags/cli/v0.17.0",
+    "source_commit": "c544a4e4d7ce6f3bd6bb2bbdb730431739a08582",
+    "workflow_run": "https://github.com/HumanAssisted/JACS/actions/runs/48521946788",
+    "workflow_completion": "success",
+    "attempt": 1,
+    "assets": [
+      {
+        "name": "jacs-cli-0.17.0-darwin-arm64.tar.gz",
+        "size": 2776542,
+        "digest": "sha256:197e0b2ec4156144c04c6327048786bdcc7b1eeec8eb4d6ab3c8acdafa0aee40",
+        "browser_download_url": "https://github.com/HumanAssisted/JACS/releases/download/cli/v0.17.0/jacs-cli-0.17.0-darwin-arm64.tar.gz"
+      },
+      {
+        "name": "jacs-cli-0.17.0-darwin-arm64.tar.gz.sha256",
+        "size": 102,
+        "digest": "sha256:aea13078b696f9f62d7e5520c9ca6a191e0a783060ffff22e938eff27fda299d",
+        "browser_download_url": "https://github.com/HumanAssisted/JACS/releases/download/cli/v0.17.0/jacs-cli-0.17.0-darwin-arm64.tar.gz.sha256"
+      },
+      {
+        "name": "jacs-cli-0.17.0-darwin-x64.tar.gz",
+        "size": 2883209,
+        "digest": "sha256:3cac54bdab96aa97b44791d74df48b3adfccae65a4623049b61b2c043b88f70e",
+        "browser_download_url": "https://github.com/HumanAssisted/JACS/releases/download/cli/v0.17.0/jacs-cli-0.17.0-darwin-x64.tar.gz"
+      },
+      {
+        "name": "jacs-cli-0.17.0-darwin-x64.tar.gz.sha256",
+        "size": 100,
+        "digest": "sha256:727135e6b4201b84765ff0fc5621fea93e74306c7b5387ab0de48c123176b060",
+        "browser_download_url": "https://github.com/HumanAssisted/JACS/releases/download/cli/v0.17.0/jacs-cli-0.17.0-darwin-x64.tar.gz.sha256"
+      },
+      {
+        "name": "jacs-cli-0.17.0-linux-arm64.tar.gz",
+        "size": 3081926,
+        "digest": "sha256:5b2f3204dc5e5bacfa9b6d8858bb92b0e4bed12a7b4edb304a01ac65c4b5d5d7",
+        "browser_download_url": "https://github.com/HumanAssisted/JACS/releases/download/cli/v0.17.0/jacs-cli-0.17.0-linux-arm64.tar.gz"
+      },
+      {
+        "name": "jacs-cli-0.17.0-linux-arm64.tar.gz.sha256",
+        "size": 101,
+        "digest": "sha256:755643aa76273eb949e1b99054675b715a590b57a5fedf626e35b83bb666795e",
+        "browser_download_url": "https://github.com/HumanAssisted/JACS/releases/download/cli/v0.17.0/jacs-cli-0.17.0-linux-arm64.tar.gz.sha256"
+      },
+      {
+        "name": "jacs-cli-0.17.0-linux-x64.tar.gz",
+        "size": 3343397,
+        "digest": "sha256:e9c14c1de582a75e7010f7c564409db927ef3ddb03a388e513c97d8e9cccd937",
+        "browser_download_url": "https://github.com/HumanAssisted/JACS/releases/download/cli/v0.17.0/jacs-cli-0.17.0-linux-x64.tar.gz"
+      },
+      {
+        "name": "jacs-cli-0.17.0-linux-x64.tar.gz.sha256",
+        "size": 99,
+        "digest": "sha256:0ec7703fe9cb7ed03108160034240d4faefc118995e9c77845097c5eab190c6e",
+        "browser_download_url": "https://github.com/HumanAssisted/JACS/releases/download/cli/v0.17.0/jacs-cli-0.17.0-linux-x64.tar.gz.sha256"
+      },
+      {
+        "name": "jacs-cli-0.17.0-windows-x64.zip",
+        "size": 2705249,
+        "digest": "sha256:a29af368b354135d1a66469bab28637fd4cb55e4564d547ddfe67c80cb8e68a5",
+        "browser_download_url": "https://github.com/HumanAssisted/JACS/releases/download/cli/v0.17.0/jacs-cli-0.17.0-windows-x64.zip"
+      },
+      {
+        "name": "jacs-cli-0.17.0-windows-x64.zip.sha256",
+        "size": 99,
+        "digest": "sha256:c2bdd8724171a736b6acfc07938a83c103715bde681efba4f3f63488876de9c1",
+        "browser_download_url": "https://github.com/HumanAssisted/JACS/releases/download/cli/v0.17.0/jacs-cli-0.17.0-windows-x64.zip.sha256"
+      },
+      {
+        "name": "jacs-cli.spdx.json",
+        "size": 778,
+        "digest": "sha256:bf6fd7ad6c14f6f1380a380234c2d4d1fefaed90c4420a839717c3835595b1cd",
+        "browser_download_url": "https://github.com/HumanAssisted/JACS/releases/download/cli/v0.17.0/jacs-cli.spdx.json"
+      },
+      {
+        "name": "sha256sums.txt",
+        "size": 501,
+        "digest": "sha256:1d76db37e0e7da57e8caa5758a61f4279dcd1fb83368d142a3239f4e1e887d91",
+        "browser_download_url": "https://github.com/HumanAssisted/JACS/releases/download/cli/v0.17.0/sha256sums.txt"
+      }
+    ]
+  },
+  "npm": {
+    "status": "published-verified",
+    "release": "https://github.com/HumanAssisted/JACS/releases/tag/npm/v0.17.0",
+    "source_ref": "refs/tags/npm/v0.17.0",
+    "source_commit": "dc73e169c02146da2499b4c7ffba1d764b332ea5",
+    "workflow_run": "https://github.com/HumanAssisted/JACS/actions/runs/48534500472",
+    "workflow_completion": "success",
+    "attempt": 2,
+    "assets": [
+      {
+        "name": "hai.ai-jacs-0.17.0.tgz.sha256",
+        "size": 89,
+        "digest": "sha256:545aa79beb5d5d83bce2595d296874189e44e533322f69c61872a328cbb2f638",
+        "browser_download_url": "https://github.com/HumanAssisted/JACS/releases/download/npm/v0.17.0/hai.ai-jacs-0.17.0.tgz.sha256"
+      },
+      {
+        "name": "jacsnpm.spdx.json",
+        "size": 2411,
+        "digest": "sha256:074110b309779aee2887109f4ecdd3de4f269a6058e6c950cf78a8cd5fd8fb53",
+        "browser_download_url": "https://github.com/HumanAssisted/JACS/releases/download/npm/v0.17.0/jacsnpm.spdx.json"
+      }
+    ],
+    "package": "@hai.ai/jacs",
+    "registry_tarball": "https://registry.npmjs.org/@hai.ai/jacs/-/jacs-0.17.0.tgz",
+    "sha256": "b21d90d0d3161f592fe8a06c67a77f5dddfa8789a4cd58db85fab51318144371",
+    "integrity": "sha512-fhm8SlfxgJmRw+vc/0fCfWabazri0+uJzY/+4nADH0zcNqNN3svoUMlrFwEGxSagqjwUNRXfFdhkV8CCzSbbFw==",
+    "attestations": {
+      "url": "https://registry.npmjs.org/-/npm/v1/attestations/@hai.ai%2fjacs@0.17.0",
+      "provenance": {
+        "predicateType": "https://slsa.dev/provenance/v1"
+      }
+    },
+    "publisher": {
+      "name": "GitHub Actions",
+      "email": "npm-oidc-no-reply@github.com",
+      "trustedPublisher": {
+        "id": "github",
+        "oidcConfigId": "1c161643-50f2-48c8-a90d-65483732d2cd"
+      }
+    },
+    "native_binaries": [
+      "package/jacs.darwin-arm64.node",
+      "package/jacs.darwin-x64.node",
+      "package/jacs.linux-arm64-gnu.node",
+      "package/jacs.linux-x64-gnu.node",
+      "package/jacs.linux-x64-musl.node"
+    ]
+  },
+  "python": {
+    "status": "published-verified",
+    "release": "https://github.com/HumanAssisted/JACS/releases/tag/pypi/v0.17.0",
+    "source_ref": "refs/tags/pypi/v0.17.0",
+    "source_commit": "dc73e169c02146da2499b4c7ffba1d764b332ea5",
+    "workflow_run": "https://github.com/HumanAssisted/JACS/actions/runs/48534524917",
+    "workflow_completion": "success",
+    "attempt": 1,
+    "assets": [
+      {
+        "name": "jacspy-0.17.0-sha256sums.txt",
+        "size": 654,
+        "digest": "sha256:87b7b9760d19f2e46453f7aedf9dcbd70b58f3e05dae53ef6c61c7a95a90d563",
+        "browser_download_url": "https://github.com/HumanAssisted/JACS/releases/download/pypi/v0.17.0/jacspy-0.17.0-sha256sums.txt"
+      },
+      {
+        "name": "jacspy.spdx.json",
+        "size": 753,
+        "digest": "sha256:dd16f2f3c2c4991490a6461cb9b74e2ea01cb071f0423344b0b75d3ac638eeaf",
+        "browser_download_url": "https://github.com/HumanAssisted/JACS/releases/download/pypi/v0.17.0/jacspy.spdx.json"
+      }
+    ],
+    "distributions": [
+      {
+        "filename": "jacs-0.17.0-cp311-abi3-macosx_10_12_x86_64.whl",
+        "sha256": "6f1d45ce016ac6ddd4e85a34814fe87a074e868bb9b5d0743364cae4033244f1",
+        "size": 11340562
+      },
+      {
+        "filename": "jacs-0.17.0-cp311-abi3-macosx_11_0_arm64.whl",
+        "sha256": "b6bf37f0c7e18e74240a1f39df38d271b5ce87e1acfe059dc9d23b183157214f",
+        "size": 10708680
+      },
+      {
+        "filename": "jacs-0.17.0-cp311-abi3-manylinux_2_28_aarch64.whl",
+        "sha256": "6f18eb63da35bb5a5bd274f84da00b4f952347ad4f881eb91c5293a2979271f9",
+        "size": 11994029
+      },
+      {
+        "filename": "jacs-0.17.0-cp311-abi3-manylinux_2_28_x86_64.whl",
+        "sha256": "b68d354a0c9b6f9bd3a2a1945c31046a61e8cef4f5cbfe37b089a3215f13a928",
+        "size": 12229776
+      },
+      {
+        "filename": "jacs-0.17.0-cp311-abi3-musllinux_1_2_x86_64.whl",
+        "sha256": "6b1f54af67b5bcc4a382d0bc450437e606a6d5b650ff119baa756a6f853fe55f",
+        "size": 10985340
+      },
+      {
+        "filename": "jacs-0.17.0.tar.gz",
+        "sha256": "035006ece2d6b46725e5bff47263dfeb7cca375a15db2f8b0036bbf9148bec21",
+        "size": 1891507
+      }
+    ],
+    "requires_python": "<3.15,>=3.11"
+  },
+  "go": {
+    "status": "published-verified",
+    "release": "https://github.com/HumanAssisted/JACS/releases/tag/jacsgo/v0.17.0",
+    "source_ref": "refs/tags/jacsgo/v0.17.0",
+    "source_commit": "c544a4e4d7ce6f3bd6bb2bbdb730431739a08582",
+    "workflow_run": "https://github.com/HumanAssisted/JACS/actions/runs/48521999003",
+    "workflow_completion": "success",
+    "attempt": 2,
+    "assets": [
+      {
+        "name": "jacsgo-v0.17.0-darwin-amd64.dylib",
+        "size": 30400048,
+        "digest": "sha256:e88b5fb84367d3ec4536506fa6d57e26b52130789cfe9a257b03df7a2251b5ea",
+        "browser_download_url": "https://github.com/HumanAssisted/JACS/releases/download/jacsgo/v0.17.0/jacsgo-v0.17.0-darwin-amd64.dylib"
+      },
+      {
+        "name": "jacsgo-v0.17.0-darwin-amd64.dylib.sha256",
+        "size": 100,
+        "digest": "sha256:78f622bbf1aff4c7c457359cd4eeab0ecd1579b5b81665183975624d52c17564",
+        "browser_download_url": "https://github.com/HumanAssisted/JACS/releases/download/jacsgo/v0.17.0/jacsgo-v0.17.0-darwin-amd64.dylib.sha256"
+      },
+      {
+        "name": "jacsgo-v0.17.0-darwin-arm64.dylib",
+        "size": 27862496,
+        "digest": "sha256:c9d7fa3b1313267ae5a911c489fd8d53c83d08d2c031c1fc485bf39009cdb3d0",
+        "browser_download_url": "https://github.com/HumanAssisted/JACS/releases/download/jacsgo/v0.17.0/jacsgo-v0.17.0-darwin-arm64.dylib"
+      },
+      {
+        "name": "jacsgo-v0.17.0-darwin-arm64.dylib.sha256",
+        "size": 100,
+        "digest": "sha256:e1820fed572b4aeb787d32c496a85f9981f79bc0a25683fdeed214e040ed4ff2",
+        "browser_download_url": "https://github.com/HumanAssisted/JACS/releases/download/jacsgo/v0.17.0/jacsgo-v0.17.0-darwin-arm64.dylib.sha256"
+      },
+      {
+        "name": "jacsgo-v0.17.0-linux-amd64.so",
+        "size": 35030352,
+        "digest": "sha256:951f7de821f51a5aa20d9844c683d280dd2e60562b13917c7bf4fbae35fd2222",
+        "browser_download_url": "https://github.com/HumanAssisted/JACS/releases/download/jacsgo/v0.17.0/jacsgo-v0.17.0-linux-amd64.so"
+      },
+      {
+        "name": "jacsgo-v0.17.0-linux-amd64.so.sha256",
+        "size": 96,
+        "digest": "sha256:d69982d98d7e0a6bbd65bdbba42433a68a91faf8fb338347cbcbbe9dd99cdcf3",
+        "browser_download_url": "https://github.com/HumanAssisted/JACS/releases/download/jacsgo/v0.17.0/jacsgo-v0.17.0-linux-amd64.so.sha256"
+      },
+      {
+        "name": "jacsgo-v0.17.0-linux-arm64.so",
+        "size": 31809248,
+        "digest": "sha256:b6bc721991101c8879e1638d9e4ab5b455d78810c314cbd4070e8e95d9834d89",
+        "browser_download_url": "https://github.com/HumanAssisted/JACS/releases/download/jacsgo/v0.17.0/jacsgo-v0.17.0-linux-arm64.so"
+      },
+      {
+        "name": "jacsgo-v0.17.0-linux-arm64.so.sha256",
+        "size": 96,
+        "digest": "sha256:010c746b3e8fdbb3efd38f6deaed612b151380190c8a10313f3cd922e224e512",
+        "browser_download_url": "https://github.com/HumanAssisted/JACS/releases/download/jacsgo/v0.17.0/jacsgo-v0.17.0-linux-arm64.so.sha256"
+      },
+      {
+        "name": "jacsgo-v0.17.0-sha256sums.txt",
+        "size": 392,
+        "digest": "sha256:749313b399b03b719ef546825e83b63877b79dbca150ef3b38d1bdaa1b647f53",
+        "browser_download_url": "https://github.com/HumanAssisted/JACS/releases/download/jacsgo/v0.17.0/jacsgo-v0.17.0-sha256sums.txt"
+      },
+      {
+        "name": "jacsgo.spdx.json",
+        "size": 2044,
+        "digest": "sha256:3e995d9d22c12d320a4859ea24cb65d55706839fd8f0974fd0d093bf9175b80a",
+        "browser_download_url": "https://github.com/HumanAssisted/JACS/releases/download/jacsgo/v0.17.0/jacsgo.spdx.json"
+      },
+      {
+        "name": "LICENSE-APACHE",
+        "size": 10781,
+        "digest": "sha256:4cc3390a2c5dd039e15a49ee1dde93ccd8e07d13bf1e50e11a4e4dafe024fbdd",
+        "browser_download_url": "https://github.com/HumanAssisted/JACS/releases/download/jacsgo/v0.17.0/LICENSE-APACHE"
+      },
+      {
+        "name": "THIRD-PARTY-NOTICES",
+        "size": 128448,
+        "digest": "sha256:a77a14310294bc5c734cc68ba945cfca2b098c81545e60379958cd2529e227cc",
+        "browser_download_url": "https://github.com/HumanAssisted/JACS/releases/download/jacsgo/v0.17.0/THIRD-PARTY-NOTICES"
+      }
+    ],
+    "module": {
+      "path": "github.com/HumanAssisted/JACS/jacsgo",
+      "version": "v0.17.0",
+      "sum": "h1:O9uklQeNFKtAVZ4UybTP670ZFD68/j1TJWJm2eeaw6Q=",
+      "go_mod_sum": "h1:NkZ6ufJBAg4k+LJMdNjgR26c/h53jVjhvwDcFqagolc=",
+      "proxy_origin": "c544a4e4d7ce6f3bd6bb2bbdb730431739a08582"
+    }
+  },
+  "wasm": {
+    "status": "published-verified",
+    "release": "https://github.com/HumanAssisted/JACS/releases/tag/wasm-v0.17.0",
+    "source_ref": "refs/tags/wasm-v0.17.0",
+    "source_commit": "dc73e169c02146da2499b4c7ffba1d764b332ea5",
+    "workflow_run": "https://github.com/HumanAssisted/JACS/actions/runs/48534543749",
+    "workflow_completion": "success",
+    "attempt": 1,
+    "assets": [
+      {
+        "name": "hai.ai-jacs-wasm-0.17.0.tgz.sha256",
+        "size": 94,
+        "digest": "sha256:1e4705787106ef01cf2d7af1f93e53bdf01628eb0d1b38268ce3ae3ea6cbfc0b",
+        "browser_download_url": "https://github.com/HumanAssisted/JACS/releases/download/wasm-v0.17.0/hai.ai-jacs-wasm-0.17.0.tgz.sha256"
+      },
+      {
+        "name": "jacs-wasm.spdx.json",
+        "size": 913,
+        "digest": "sha256:f29de0acfa95b809c3ca0f3c226b9b85b2d63db9d6b8a0185e4aef1a4f7d5ffe",
+        "browser_download_url": "https://github.com/HumanAssisted/JACS/releases/download/wasm-v0.17.0/jacs-wasm.spdx.json"
+      }
+    ],
+    "package": "@hai.ai/jacs-wasm",
+    "registry_tarball": "https://registry.npmjs.org/@hai.ai/jacs-wasm/-/jacs-wasm-0.17.0.tgz",
+    "sha256": "f5a932387dbb4bca509a9463b97ec4f0bebcda8d4768e85e15bfd2faee5c262f",
+    "integrity": "sha512-gIMhbGBbGXOo0n0VT0ZVS8VEr296KJ1fWaHhqxiRJiToeruWZ201b2m6YNbcKH3r8bHAJTNbYA9ZXNBhu5zMow==",
+    "attestations": {
+      "url": "https://registry.npmjs.org/-/npm/v1/attestations/@hai.ai%2fjacs-wasm@0.17.0",
+      "provenance": {
+        "predicateType": "https://slsa.dev/provenance/v1"
+      }
+    },
+    "publisher": {
+      "name": "GitHub Actions",
+      "email": "npm-oidc-no-reply@github.com",
+      "trustedPublisher": {
+        "id": "github",
+        "oidcConfigId": "bd4c6af5-0655-4435-8899-60ba69b7a7db"
+      }
+    }
+  },
+  "release_incidents": [
+    {
+      "surface": "rust",
+      "initial_commit": "8b05fa4704a245d9e96d745897242915d733ac54",
+      "workflow_run": "https://github.com/HumanAssisted/JACS/actions/runs/48392384578",
+      "repair": "https://github.com/HumanAssisted/JACS/pull/421",
+      "outcome": "Cargo stopped during pre-publication archive verification. All 16 upload steps were skipped. The public registries and GitHub Releases were checked before replacing the failed Rust tag with the verified merge."
+    },
+    {
+      "surface": "npm",
+      "initial_commit": "c544a4e4d7ce6f3bd6bb2bbdb730431739a08582",
+      "workflow_run": "https://github.com/HumanAssisted/JACS/actions/runs/48521985803",
+      "repair": "https://github.com/HumanAssisted/JACS/pull/422",
+      "outcome": "The original publish job was skipped. Registry and GitHub release checks confirmed the version was absent before the tag was replaced."
+    },
+    {
+      "surface": "python",
+      "initial_commit": "c544a4e4d7ce6f3bd6bb2bbdb730431739a08582",
+      "workflow_run": "https://github.com/HumanAssisted/JACS/actions/runs/48521967385",
+      "repair": "https://github.com/HumanAssisted/JACS/pull/422",
+      "outcome": "The original publish job was skipped. Registry and GitHub release checks confirmed the version was absent before the tag was replaced."
+    },
+    {
+      "surface": "wasm",
+      "initial_commit": "c544a4e4d7ce6f3bd6bb2bbdb730431739a08582",
+      "workflow_run": "https://github.com/HumanAssisted/JACS/actions/runs/48522010648",
+      "repair": "https://github.com/HumanAssisted/JACS/pull/422",
+      "outcome": "The original publish job was skipped. Registry and GitHub release checks confirmed the version was absent before the tag was replaced."
+    },
+    {
+      "surface": "go",
+      "initial_commit": "c544a4e4d7ce6f3bd6bb2bbdb730431739a08582",
+      "workflow_run": "https://github.com/HumanAssisted/JACS/actions/runs/48521999003/attempts/1",
+      "outcome": "The Intel macOS library compiled, but its upload to GitHub Actions timed out. Rerunning the failed job on the original tag produced the release and the external consumers verified all four targets."
+    },
+    {
+      "surface": "npm",
+      "initial_commit": "dc73e169c02146da2499b4c7ffba1d764b332ea5",
+      "workflow_run": "https://github.com/HumanAssisted/JACS/actions/runs/48534500472/attempts/1",
+      "outcome": "npm accepted the release and indexed its metadata before the tarball was available. The first registry install received HTTP 404. The tarball was subsequently downloaded, checked against npm's SHA-512 integrity, and the failed consumer check was rerun on the same tag."
+    }
+  ],
+  "hybrid_consumer_verification": {
+    "algorithm": "mldsa87-ecdsa-p384-sha512",
+    "platform": "macOS arm64",
+    "checks": [
+      "The released CLI signed and verified a document and rejected a change to either signature component.",
+      "The registry-installed Node.js package signed a document using an ephemeral hybrid identity.",
+      "The Node.js package and the registry-installed Python wheel each verified that document against the Node.js public key. Both rejected each of the two independently altered signatures."
+    ]
+  }
+}

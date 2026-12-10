@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "observed_at": "2026-11-04",
+  "observed_at": "2026-12-10",
   "review_baseline": "coordinated-portable-and-native-source",
   "source_version": "0.17.0",
   "historical_matrix": "archive/native/release/shipped-artifacts.json",
@@ -8,36 +8,36 @@
     "crate": {
       "package": "jacs-core, jacs-media, jacs, jacs-binding-core, jacs-mcp, jacs-cli, jacs-mcp-compat, jacs-cli-compat, jacs-wasm, jacs-mobile, jacsnpm, jacspy, jacsgo, jacs-duckdb, jacs-postgresql, jacs-redb, jacs-surrealdb",
       "registry": "crates.io",
-      "version": "0.16.1",
+      "version": "0.17.0",
       "status": "published-verified",
       "platforms": [
         "portable Rust and isolated native compatibility crates; storage backends"
       ],
-      "evidence": "All 16 published registry archives, downloaded and hashed, match their crates.io checksums and the source-bound attested candidate manifest. The manifest and both SPDX inventories pass hosted GitHub attestation verification. A clean registry consumer passes in CI. Publication used the crates.io token fallback, not trusted publishing.",
+      "evidence": "All 16 downloaded crates match their crates.io checksums and the attested candidate manifest. Both SPDX inventories and the checksum manifest carry GitHub attestations for the tagged commit. The release workflow used the crates.io token fallback and tested a clean registry consumer.",
       "versions": {
-        "jacs-core": "0.16.1",
-        "jacs-media": "0.16.1",
-        "jacs": "0.16.1",
-        "jacs-binding-core": "0.16.1",
-        "jacs-mcp": "0.16.1",
-        "jacs-cli": "0.16.1",
-        "jacs-mcp-compat": "0.16.1",
-        "jacs-cli-compat": "0.16.1",
-        "jacs-wasm": "0.16.1",
-        "jacs-mobile": "0.16.1",
-        "jacsnpm": "0.16.1",
-        "jacspy": "0.16.1",
-        "jacsgo": "0.16.1",
-        "jacs-duckdb": "0.16.1",
-        "jacs-postgresql": "0.16.1",
-        "jacs-redb": "0.16.1",
+        "jacs-core": "0.17.0",
+        "jacs-media": "0.17.0",
+        "jacs": "0.17.0",
+        "jacs-binding-core": "0.17.0",
+        "jacs-mcp": "0.17.0",
+        "jacs-cli": "0.17.0",
+        "jacs-mcp-compat": "0.17.0",
+        "jacs-cli-compat": "0.17.0",
+        "jacs-wasm": "0.17.0",
+        "jacs-mobile": "0.17.0",
+        "jacsnpm": "0.17.0",
+        "jacspy": "0.17.0",
+        "jacsgo": "0.17.0",
+        "jacs-duckdb": "0.17.0",
+        "jacs-postgresql": "0.17.0",
+        "jacs-redb": "0.17.0",
         "jacs-surrealdb": "0.15.0"
       }
     },
     "cli": {
       "package": "jacs-cli",
       "registry": "crates.io and GitHub Releases",
-      "version": "0.16.1",
+      "version": "0.17.0",
       "status": "published-verified",
       "platforms": [
         "macOS arm64",
@@ -46,34 +46,34 @@
         "Linux arm64 glibc",
         "Windows x86_64"
       ],
-      "evidence": "All 12 public assets (five archives, their checksum files, the manifest and SPDX inventory) pass exact-inventory, checksum and hosted GitHub attestation verification. The published macOS arm64 binary passes PQ signing/verification, tamper rejection, custody, re-encryption, rotation and verify-only MCP tests."
+      "evidence": "The five CLI archives, their checksums and the SPDX inventory passed release verification. The macOS arm64 binary created and verified hybrid and default ML-DSA-87 signatures and rejected altered documents and signature components."
     },
     "wasm": {
       "package": "@hai.ai/jacs-wasm",
       "registry": "npm",
-      "version": "0.16.1",
+      "version": "0.17.0",
       "status": "published-verified",
       "platforms": [
         "browser WASM (Chromium verified)"
       ],
-      "evidence": "The registry tarball matches its source-bound attested candidate checksum. It was published through its npm trusted publisher, with SLSA provenance. npm signature/provenance audit passes, and the registry-installed package passes PQ signing, verification and identity-transfer tamper tests in Chromium. Its durable checksum and SPDX SBOM are attested."
+      "evidence": "The public npm tarball matches its attested SHA-256 checksum and npm SHA-512 integrity. Chromium exercised default ML-DSA-87 signing and verification, hybrid identity transfer, and rejection of altered identities with the registry-installed package."
     },
     "npm": {
       "package": "@hai.ai/jacs",
       "registry": "npm",
-      "version": "0.16.1",
+      "version": "0.17.0",
       "status": "published-verified",
       "platforms": [
         "macOS arm64/x86_64",
         "Linux arm64/x86_64 glibc",
         "Linux x86_64 musl"
       ],
-      "evidence": "The exact registry tarball matches its source-bound attested SHA-256 candidate checksum and was published through npm trusted publishing with SLSA provenance. Registry signature/provenance audit, CJS/ESM loading, CommonJS PQ signing with tamper and wrong-key rejection, public human-approval proof and CI postinstall/CLI shim checks pass; the durable SBOM is attested. No Linux arm64 musl binary ships."
+      "evidence": "The public npm tarball matches its attested SHA-256 checksum and npm SHA-512 integrity. The release workflow checked registry signatures, provenance, CJS and ESM signing, human approval and the installed CLI shim."
     },
     "python": {
       "package": "jacs",
       "registry": "PyPI",
-      "version": "0.16.1",
+      "version": "0.17.0",
       "status": "published-verified",
       "platforms": [
         "macOS arm64/x86_64",
@@ -81,27 +81,27 @@
         "Linux x86_64 musl",
         "source distribution"
       ],
-      "evidence": "Five abi3 wheels for CPython 3.11 and newer and the source distribution match the source-bound attested candidate checksums, and all six pass PEP 740 verification. Published-wheel checks pass on Python 3.11\u20133.14; fresh macOS PQ signing, tamper rejection and human-approval proof checks pass."
+      "evidence": "Downloaded PyPI distributions match the attested checksum manifest. The release workflow exercised the published wheels and verified the distribution attestations."
     },
     "go": {
       "package": "github.com/HumanAssisted/JACS/jacsgo",
       "registry": "Go module proxy and GitHub Releases",
-      "version": "0.16.1",
+      "version": "0.17.0",
       "status": "published-verified",
       "platforms": [
         "macOS arm64/amd64",
         "Linux arm64/amd64"
       ],
-      "evidence": "The semantic Go module tag and four native libraries are public; a direct fetch of the tag matches sum.golang.org. All 12 exact release assets pass checksum and hosted attestation verification bound to the release commit. External consumers pass on all four targets; a fresh macOS arm64 consumer also passes after moving the build tree and clearing its environment."
+      "evidence": "The Go module proxy resolves the version to the tagged commit. The public native libraries match the attested checksum manifest. The release workflow exercised external Go consumers."
     }
   },
   "source_commits": {
-    "rust": "b74cc064b4af5848d291810ec849e3a9552c05ba",
-    "cli": "b74cc064b4af5848d291810ec849e3a9552c05ba",
-    "npm": "b74cc064b4af5848d291810ec849e3a9552c05ba",
-    "python": "b74cc064b4af5848d291810ec849e3a9552c05ba",
-    "go": "b74cc064b4af5848d291810ec849e3a9552c05ba",
-    "wasm": "b74cc064b4af5848d291810ec849e3a9552c05ba"
+    "rust": "c544a4e4d7ce6f3bd6bb2bbdb730431739a08582",
+    "cli": "c544a4e4d7ce6f3bd6bb2bbdb730431739a08582",
+    "npm": "dc73e169c02146da2499b4c7ffba1d764b332ea5",
+    "python": "dc73e169c02146da2499b4c7ffba1d764b332ea5",
+    "go": "c544a4e4d7ce6f3bd6bb2bbdb730431739a08582",
+    "wasm": "dc73e169c02146da2499b4c7ffba1d764b332ea5"
   },
-  "verification_record": "release/0.16.1-verification.json"
+  "verification_record": "release/0.17.0-verification.json"
 }

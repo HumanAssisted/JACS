@@ -5,7 +5,7 @@ messages, artifacts and identity updates. JACS has offered post-quantum signing
 since its first crates.io release in 2024. New identities default to `pq2025`
 (ML-DSA-87). [Original signing options](https://github.com/HumanAssisted/JACS/blob/0.2.2/README.md#L49)
 
-**The 0.17.0 release candidate adds hybrid signing.** Select
+**JACS 0.17.0 adds hybrid signing.** Select
 `mldsa87-ecdsa-p384-sha512` to require both a valid post-quantum ML-DSA-87
 signature and a valid classical ECDSA P-384 signature.
 [Release notes](CHANGELOG.md#0170) · [RFC 10073](https://www.rfc-editor.org/rfc/rfc10073.html)
@@ -72,9 +72,9 @@ signed artifacts, explicit A2A 1.0 Node/Python APIs and current SDK examples.
 
 | Integration | Install / guide |
 | --- | --- |
-| Native Rust | `jacs = "=0.16.1"`; [library guide](archive/native/jacs/docs/jacsbook/src/rust/library.md) |
-| Node.js | `npm install --save-exact @hai.ai/jacs@0.16.1` |
-| Python | `python -m pip install jacs==0.16.1` |
+| Native Rust | `jacs = "=0.17.0"`; [library guide](archive/native/jacs/docs/jacsbook/src/rust/library.md) |
+| Node.js | `npm install --save-exact @hai.ai/jacs@0.17.0` |
+| Python | `python -m pip install jacs==0.17.0` |
 | Go | [CGo and native library setup](archive/native/jacsgo/README.md) |
 | Browser | [WASM package and encrypted storage](jacs-wasm/README.md) |
 | Extended CLI / MCP | `cargo install jacs-cli-compat --locked`; executable `jacs-compat`; [profiles](docs/native-mcp.md) |
@@ -84,7 +84,7 @@ Native packages remain supported in the separate
 not retire those APIs. See [all packages and platform coverage](docs/libraries.md)
 and [examples](examples/README.md).
 
-**Published packages and this checkout can differ.** Version 0.16.1 has a
+**Published packages and this checkout can differ.** Version 0.17.0 has a
 recorded [release inventory](docs/release-status.md). Version 0.16.0 is the first
 release whose source includes the native PQ identity exports described in the
 [identity integration guide](docs/identity-standards.md). Later changes in this
