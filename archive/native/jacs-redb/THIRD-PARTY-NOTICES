@@ -47,7 +47,7 @@ Source graphs: locked all-feature archived workspace plus excluded archived crat
 First-party packages are excluded by exact workspace IDs or the local core manifest.
 License expressions are reproduced exactly from Cargo package metadata.
 
-Third-party packages: 1063
+Third-party packages: 1061
 License expressions: 44
 Distinct Cargo license files: 3
 
@@ -389,7 +389,7 @@ Used by 2 package(s):
 
 -------------------------------------------------------------------------------
 License expression: MIT
-Used by 201 package(s):
+Used by 200 package(s):
 
   - alloca 0.4.0 (https://github.com/playXE/alloca-rs)
   - async-stream 0.3.6 (https://github.com/tokio-rs/async-stream)
@@ -583,7 +583,6 @@ Used by 201 package(s):
   - ulid 1.2.1 (https://github.com/dylanhart/ulid-rs)
   - urlencoding 2.1.3 (https://github.com/kornelski/rust_urlencoding)
   - uuid-simd 0.8.0 (https://github.com/Nugine/simd)
-  - validator 0.21.0 (https://github.com/Keats/validator)
   - valuable 0.1.1 (https://github.com/tokio-rs/valuable)
   - virtue 0.0.18 (https://github.com/bincode-org/virtue)
   - vsimd 0.8.0 (https://github.com/Nugine/simd)
@@ -601,7 +600,7 @@ Used by 1 package(s):
 
 -------------------------------------------------------------------------------
 License expression: MIT OR Apache-2.0
-Used by 484 package(s):
+Used by 483 package(s):
 
   - aead 0.6.1 (https://github.com/RustCrypto/traits)
   - aes 0.9.3 (https://github.com/RustCrypto/block-ciphers)
@@ -716,7 +715,6 @@ Used by 484 package(s):
   - encoding_rs_io 0.1.8 (https://github.com/BurntSushi/encoding_rs_io)
   - env_filter 2.0.0 (https://github.com/rust-cli/env_logger)
   - env_logger 0.11.11 (https://github.com/rust-cli/env_logger)
-  - env_logger 0.11.12 (https://github.com/rust-cli/env_logger)
   - env_logger 0.9.3 (https://github.com/env-logger-rs/env_logger/)
   - errno 0.3.14 (https://github.com/lambda-fairy/rust-errno)
   - etcetera 0.11.0 (https://github.com/lunacookies/etcetera)

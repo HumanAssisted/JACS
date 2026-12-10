@@ -3204,7 +3204,6 @@ dependencies = [
  "unicode-normalization",
  "url",
  "uuid",
- "validator",
  "walkdir",
  "wasm-bindgen",
  "web-sys",
@@ -3345,7 +3344,6 @@ dependencies = [
  "testcontainers",
  "testcontainers-modules",
  "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -3370,8 +3368,6 @@ dependencies = [
  "jacs-binding-core",
  "lazy_static",
  "libc",
- "log",
- "serde",
  "serde_json",
 ]
 
@@ -3384,13 +3380,10 @@ dependencies = [
  "jacs-binding-core",
  "jacs-mcp-compat",
  "lazy_static",
- "log",
  "napi",
  "napi-build",
  "napi-derive",
- "serde",
  "serde_json",
- "tokio",
 ]
 
 [[package]]
@@ -3402,12 +3395,9 @@ dependencies = [
  "jacs-binding-core",
  "jacs-mcp-compat",
  "lazy_static",
- "log",
  "pyo3",
  "pyo3-build-config",
- "serde",
  "serde_json",
- "tokio",
 ]
 
 [[package]]
@@ -7532,20 +7522,6 @@ checksum = "23b082222b4f6619906941c17eb2297fff4c2fb96cb60164170522942a200bd8"
 dependencies = [
  "outref",
  "vsimd",
-]
-
-[[package]]
-name = "validator"
-version = "0.21.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3d68c6633c483df6780cc5277a417c7c2d1bceee2649d06c8ab6b0fd2dd3c81"
-dependencies = [
- "idna",
- "regex",
- "serde",
- "serde_derive",
- "serde_json",
- "url",
 ]
 
 [[package]]
