@@ -3,7 +3,7 @@
 The coordinated source version is **0.17.0**. MCP is the primary documented
 integration; Rust, Node, Python, Go and browser packages all remain supported
 release surfaces. Consult [release status](docs/release-status.md) and the
-[0.16.1 verification record](release/0.16.1-verification.json) (the latest
+[0.17.0 verification record](release/0.17.0-verification.json) (the latest
 published release) for observed publication and installation evidence,
 separately from source versions.
 

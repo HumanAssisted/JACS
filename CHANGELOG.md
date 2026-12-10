@@ -1,6 +1,6 @@
 ## 0.17.0
 
-(unreleased)
+Released 2026-12-10. [Verified artifacts](release/0.17.0-verification.json)
 
 ### Hybrid signing with ML-DSA-87 and ECDSA P-384
 
