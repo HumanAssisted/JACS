@@ -226,14 +226,22 @@ def prepare(root, output, version, allow_dirty=False):
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, target)
     allowed, vendor_config = vendor_reviewed_dependencies(source, output)
-    workspace = tomllib.loads((root / "Cargo.toml").read_text())["workspace"]
+    package_defaults = {}
+    # Native crates inherit metadata such as categories from their own workspace.
+    # Preserve both workspaces' inherited values when combining their members.
+    for workspace_manifest in ("Cargo.toml", "archive/native/Cargo.toml"):
+        workspace = tomllib.loads((root / workspace_manifest).read_text())["workspace"]
+        for key, value in workspace.get("package", {}).items():
+            if key in package_defaults and package_defaults[key] != value:
+                raise ValueError(f"conflicting workspace.package.{key} in {workspace_manifest}")
+            package_defaults[key] = value
     members = [str(Path(path).parent) for path in release_manifests().values()]
     text = "[workspace]\nresolver = \"3\"\nmembers = " + json.dumps(members) + "\n"
     # Held crates stay in the copied source but outside the packaged workspace.
     excluded = ["archive/native/jacs/examples/observability"]
     excluded += [str(Path(relative).parent) for name, relative in CRATE_MANIFESTS.items() if name in HELD_CRATES]
     text += "exclude = " + json.dumps(excluded) + "\n\n[workspace.package]\n"
-    text += "\n".join(f"{key} = {json.dumps(value)}" for key, value in workspace["package"].items()) + "\n"
+    text += "\n".join(f"{key} = {json.dumps(value)}" for key, value in package_defaults.items()) + "\n"
     (source / "Cargo.toml").write_text(text)
     (source / "archive/native/Cargo.toml").unlink()
     # Keep the portable lock as a coherent starting graph. Cargo adds native

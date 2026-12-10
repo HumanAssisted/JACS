@@ -250,13 +250,15 @@ class RustReleaseTests(unittest.TestCase):
         self.write("Cargo.toml", '[workspace]\nmembers=["core"]\nexclude=["archive/native"]\n'
                    'resolver="3"\n[workspace.package]\nlicense="Apache-2.0"\n')
         self.write("archive/native/Cargo.toml", '[workspace]\nmembers=["compat"]\n'
-                   'exclude=["jacs-surrealdb"]\nresolver="3"\n')
+                   'exclude=["jacs-surrealdb"]\nresolver="3"\n[workspace.package]\n'
+                   'categories=["cryptography"]\n')
         for name, relative in catalog.items():
             manifest = self.write(relative, f'[package]\nname="{name}"\nversion="0.15.0"\nedition="2024"\n')
             (manifest.parent / "src").mkdir()
             (manifest.parent / "src/lib.rs").write_text("pub fn fixture() {}\n")
             (manifest.parent / "THIRD-PARTY-NOTICES").write_text("Fixture notices\n")
         with (self.root / catalog["fixture-compat"]).open("a") as stream:
+            stream.write('categories.workspace=true\n')
             stream.write('[dependencies]\nfixture-core={version="0.15.0",path="../../../core"}\n')
         with (self.root / catalog["fixture-backend"]).open("a") as stream:
             stream.write('[dependencies]\nfixture-compat={version="0.15.0",path="../compat"}\n')
@@ -323,6 +325,8 @@ class RustReleaseTests(unittest.TestCase):
         combined = self.cargo_metadata(source)
         self.assertEqual(Path(combined["workspace_root"]).resolve(), source.resolve())
         self.assertEqual({item["name"] for item in combined["packages"]}, set(catalog))
+        compat = next(item for item in combined["packages"] if item["name"] == "fixture-compat")
+        self.assertEqual(compat["categories"], ["cryptography"])
         self.assertEqual(len(combined["workspace_members"]), len(catalog))
         candidate = json.loads((output / "candidate.json").read_text())
         self.assertEqual(candidate["source_lock_sha256"],
