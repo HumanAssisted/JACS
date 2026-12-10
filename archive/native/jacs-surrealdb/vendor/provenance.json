@@ -15,13 +15,13 @@
         "https://github.com/Keats/jsonwebtoken/commit/b5d9c38ed39a5c3883f9084ac1da87c61ed782a1"
       ],
       "patch_file": "patches/jsonwebtoken-10.4.0.patch",
-      "patch_sha256": "1cd3702a771eda4dce261f893638f7543b4d1052c55daf3879049146d4eb56ee",
+      "patch_sha256": "1bce94bddb827ff91deaf55803c08b6c4813eba058e89219cbb3b53a69b767bc",
       "original_file_count": 66,
       "changed_files": [
         {
           "path": "Cargo.lock",
           "original_sha256": "8a3d86181697f39b5220ee8c10d287102c2407cc1febc074c3f296f291442eb4",
-          "patched_sha256": "4e5413d10315f62bc8559515d7065101b66ad4d52eedca5fb46c6095f1327b4a"
+          "patched_sha256": "cd0b9f676cc16fb343628cb6093a01a3a593aa35bb21ba9d42c853f24ca97f85"
         },
         {
           "path": "Cargo.toml",
@@ -67,7 +67,7 @@
       "source_files_sha256": {
         ".cargo_vcs_info.json": "4e1e26cb132ad108c1a67087ec6ac8e7f629d56b22929bb1c993962c6422a354",
         "CHANGELOG.md": "dcfeddd21a03b861b5d0fe06f42e785f03360cfc5fb1a0fe416772b734e86cc8",
-        "Cargo.lock": "4e5413d10315f62bc8559515d7065101b66ad4d52eedca5fb46c6095f1327b4a",
+        "Cargo.lock": "cd0b9f676cc16fb343628cb6093a01a3a593aa35bb21ba9d42c853f24ca97f85",
         "Cargo.toml": "bee55d4ad1dd5ab08b8217a92fd480d8bd7bd8f55b121296222a1449e47da793",
         "Cargo.toml.orig": "3788086069df245dce586ab150c21f0f94dfa8e6300008ece404bc854eac0c1b",
         "LICENSE": "a8012be84ea176195305bfb4e9109ed6f28860a8e697bc50302e75c2040813f3",

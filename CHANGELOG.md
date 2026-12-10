@@ -23,6 +23,10 @@ and inline resources. For native Rust applications that enabled `sqlx-sqlite`,
 switch to `RusqliteStorage` with the `sqlite` feature. JACS also rejects RSA
 keys across its signing and verification interfaces, including WebAuthn approvals.
 
+The release locks use RustCrypto `ecdsa` 0.17.1 and the native workspace uses
+`p521` 0.14.1 to address the P-521 prehash signing advisory. The JACS hybrid
+algorithm uses P-384. [RustSec advisory](https://rustsec.org/advisories/RUSTSEC-2026-0662.html)
+
 ### 2026-12-03 — Inline email V4 signs the producer's own HTML
 
 - Native email adds inline template version `v4`. JACS renders nothing for it:

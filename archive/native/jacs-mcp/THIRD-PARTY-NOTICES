@@ -47,7 +47,7 @@ Source graphs: locked all-feature archived workspace plus excluded archived crat
 First-party packages are excluded by exact workspace IDs or the local core manifest.
 License expressions are reproduced exactly from Cargo package metadata.
 
-Third-party packages: 1065
+Third-party packages: 1063
 License expressions: 44
 Distinct Cargo license files: 3
 
@@ -211,9 +211,9 @@ Used by 89 package(s):
   - der 0.7.10 (https://github.com/RustCrypto/formats/tree/master/der)
   - der 0.8.2 (https://github.com/RustCrypto/formats)
   - der_derive 0.8.0 (https://github.com/RustCrypto/formats)
-  - ecdsa 0.17.0 (https://github.com/RustCrypto/signatures)
+  - ecdsa 0.17.1 (https://github.com/RustCrypto/signatures)
   - ed25519 3.0.0 (https://github.com/RustCrypto/signatures)
-  - elliptic-curve 0.14.1 (https://github.com/RustCrypto/traits)
+  - elliptic-curve 0.14.3 (https://github.com/RustCrypto/traits)
   - equivalent 1.0.2 (https://github.com/indexmap-rs/equivalent)
   - event-listener 5.4.2 (https://github.com/smol-rs/event-listener)
   - event-listener-strategy 0.5.4 (https://github.com/smol-rs/event-listener-strategy)
@@ -233,7 +233,7 @@ Used by 89 package(s):
   - object 0.37.3 (https://github.com/gimli-rs/object)
   - p256 0.14.0 (https://github.com/RustCrypto/elliptic-curves)
   - p384 0.14.0 (https://github.com/RustCrypto/elliptic-curves)
-  - p521 0.14.0 (https://github.com/RustCrypto/elliptic-curves)
+  - p521 0.14.1 (https://github.com/RustCrypto/elliptic-curves)
   - parking 2.2.1 (https://github.com/smol-rs/parking)
   - pem-rfc7468 0.7.0 (https://github.com/RustCrypto/formats/tree/master/pem-rfc7468)
   - pem-rfc7468 1.0.0 (https://github.com/RustCrypto/formats)
@@ -601,7 +601,7 @@ Used by 1 package(s):
 
 -------------------------------------------------------------------------------
 License expression: MIT OR Apache-2.0
-Used by 486 package(s):
+Used by 484 package(s):
 
   - aead 0.6.1 (https://github.com/RustCrypto/traits)
   - aes 0.9.3 (https://github.com/RustCrypto/block-ciphers)
@@ -786,8 +786,6 @@ Used by 486 package(s):
   - idna 1.1.0 (https://github.com/servo/rust-url/)
   - image 0.25.10 (https://github.com/image-rs/image)
   - image-webp 0.2.4 (https://github.com/image-rs/image-webp)
-  - img-parts 0.4.1 (https://github.com/paolobarbolini/img-parts)
-  - img-parts 0.4.2 (https://github.com/paolobarbolini/img-parts)
   - indenter 0.3.4 (https://github.com/yaahc/indenter)
   - inout 0.1.4 (https://github.com/RustCrypto/utils)
   - inout 0.2.2 (https://github.com/RustCrypto/utils)

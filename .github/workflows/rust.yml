@@ -52,7 +52,7 @@ jobs:
   release-dependencies:
     name: Combined release dependency resolution
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -61,11 +61,26 @@ jobs:
         with:
           toolchain: "1.100.0"
       - name: Resolve the combined release workspace from reviewed dependency locks
-        # Prepare validates sources and resolves offline against the exact
-        # vendored union. It does not build, package, or publish a release.
+        id: prepare
         run: |
           version="$(python3 -c 'import tomllib; print(tomllib.load(open("jacs-core/Cargo.toml", "rb"))["package"]["version"])')"
           python3 scripts/rust_release.py prepare --version "$version" --output target/dependency-release-check
+          jq -r --arg version "$version" '"candidate=" + (.artifacts.crate.version != $version | tostring)' release/shipped-artifacts.json >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: github.event_name == 'pull_request' && steps.prepare.outputs.candidate == 'true'
+        with:
+          python-version: "3.11"
+
+      - name: Compile the exact crate archives before tagging a release candidate
+        if: github.event_name == 'pull_request' && steps.prepare.outputs.candidate == 'true'
+        env:
+          CARGO_BUILD_JOBS: "2"
+          CARGO_BUILD_WARNINGS: deny
+          RUSTFLAGS: "-D warnings"
+        run: |
+          sudo apt-get update && sudo apt-get install -y libclang-dev pkg-config libssl-dev libdbus-1-dev
+          python3 scripts/rust_release.py package --output target/dependency-release-check
 
   archive-compatibility:
     name: Native SDK compatibility
