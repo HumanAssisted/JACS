@@ -73,16 +73,13 @@ flate2 = "1.1.1"
 encoding_rs = "0.8.35"
 similar = "3.2"
 rpassword = "7.3.1"
-validator = "0.21.0"
 uuid = { version = "1.16.0", features = ["v4", "v7", "js"] }
 lazy_static = "1.5"
 mail-parser = "0.11"
 unicode-normalization = "0.1"
 thiserror = "2"
 dirs = "7.0"
-env_logger = "0.11.8"
 futures-util = "0.3.31"
-futures-executor = "0.3.31"
 # 0.1.7 floor: 0.1.6 pulled in unmaintained proc-macro-error2 (RUSTSEC-2026-0173)
 getset = "0.1.7"
 hex = "0.4"
@@ -94,7 +91,6 @@ pbkdf2 = "0.13"
 serde-saphyr = { version = "2.0", default-features = false, features = ["serialize", "deserialize"] }
 jacs-media = { version = "0.17.0", path = "../jacs-media" }
 jacs-core = { version = "0.17.0", path = "../../../jacs-core" }
-tempfile = "3"
 
 
 tracing = "0.1"
@@ -120,6 +116,7 @@ tokio = { version = "1.0", features = ["rt-multi-thread"] }
 
 
 [dev-dependencies]
+env_logger = "0.11.8"
 jacs-binding-core = { path = "../binding-core" }
 # Direct canonicalizer access used by jacs/tests/utils.rs +
 # jacs/tests/security_hardening_tests.rs. After Task 005 moved the
@@ -175,6 +172,9 @@ rusqlite = { version = "0.41.1", default-features = false, features = ["bundled"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+[target.'cfg(not(unix))'.dependencies]
+tempfile = "3"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3.6", optional = true, features = ["apple-native"] }
 
@@ -186,6 +186,7 @@ keyring = { version = "3.6", optional = true, features = ["sync-secret-service"]
 keyring = { version = "3.6", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+futures-executor = "0.3.31"
 wasm-bindgen = "0.2.100"
 web-sys = { version = "0.3", features = ["Storage", "Window"] }
 

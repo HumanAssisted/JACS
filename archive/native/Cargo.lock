@@ -1798,9 +1798,9 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
 name = "ecdsa"
-version = "0.17.0"
+version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c0681a4fc24c767085329728d8dfba959af91228aa4610cca4f8ce317ba46ae0"
+checksum = "b31635845eb6b8be1cc614f7362b617641f5cac177e88da15cc759461c832d53"
 dependencies = [
  "der",
  "digest 0.11.3",
@@ -1860,9 +1860,9 @@ dependencies = [
 
 [[package]]
 name = "elliptic-curve"
-version = "0.14.1"
+version = "0.14.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d65aa39b3a5c1c9c1b745c9a019234bb7a21b77abcb4f4d266d706e2d577d65"
+checksum = "900f37e7e18d74a2347389af6cd69e3a30d5cc9e697f40004865679aa75e9c7c"
 dependencies = [
  "base16ct",
  "crypto-bigint",
@@ -3005,17 +3005,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "img-parts"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "93567ea8788640e566a8992a28f4ff64a89b88a369ad05c4198ea6dc8a42ce2b"
-dependencies = [
- "bytes",
- "crc32fast",
- "miniz_oxide 0.9.1",
-]
-
-[[package]]
 name = "indenter"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3215,7 +3204,6 @@ dependencies = [
  "unicode-normalization",
  "url",
  "uuid",
- "validator",
  "walkdir",
  "wasm-bindgen",
  "web-sys",
@@ -3337,9 +3325,7 @@ dependencies = [
 name = "jacs-media"
 version = "0.17.0"
 dependencies = [
- "base64 0.23.1",
  "image",
- "img-parts",
  "oxipng",
  "png",
  "sha2 0.10.9",
@@ -3358,7 +3344,6 @@ dependencies = [
  "testcontainers",
  "testcontainers-modules",
  "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -3383,8 +3368,6 @@ dependencies = [
  "jacs-binding-core",
  "lazy_static",
  "libc",
- "log",
- "serde",
  "serde_json",
 ]
 
@@ -3397,13 +3380,10 @@ dependencies = [
  "jacs-binding-core",
  "jacs-mcp-compat",
  "lazy_static",
- "log",
  "napi",
  "napi-build",
  "napi-derive",
- "serde",
  "serde_json",
- "tokio",
 ]
 
 [[package]]
@@ -3415,12 +3395,9 @@ dependencies = [
  "jacs-binding-core",
  "jacs-mcp-compat",
  "lazy_static",
- "log",
  "pyo3",
  "pyo3-build-config",
- "serde",
  "serde_json",
- "tokio",
 ]
 
 [[package]]
@@ -4045,7 +4022,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
 dependencies = [
  "adler2",
- "serde",
  "simd-adler32",
 ]
 
@@ -4670,9 +4646,9 @@ dependencies = [
 
 [[package]]
 name = "p521"
-version = "0.14.0"
+version = "0.14.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ad64cc32c2dc466317c12ee5853e61f159f9eab1fe7efade0395dc2e7b43449"
+checksum = "8e6634cd83c1e13e476d1ffefb06c9c070ec60c3f556cd6f5191fe495759dc08"
 dependencies = [
  "base16ct",
  "ecdsa",
@@ -7546,20 +7522,6 @@ checksum = "23b082222b4f6619906941c17eb2297fff4c2fb96cb60164170522942a200bd8"
 dependencies = [
  "outref",
  "vsimd",
-]
-
-[[package]]
-name = "validator"
-version = "0.21.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3d68c6633c483df6780cc5277a417c7c2d1bceee2649d06c8ab6b0fd2dd3c81"
-dependencies = [
- "idna",
- "regex",
- "serde",
- "serde_derive",
- "serde_json",
- "url",
 ]
 
 [[package]]
