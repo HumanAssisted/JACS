@@ -150,7 +150,7 @@ webauthn-rs = { version = "=0.6.2", default-features = false, features = ["dange
 openssl = { version = "0.10.81", default-features = false, optional = true }
 ring = "0.17.9"
 reqwest = { version = "0.13.2", default-features = false, features = ["blocking", "json", "rustls"] }
-walkdir = "2.5.0"
+walkdir = "3.1.0"
 object_store = { version ="0.14.1", default-features = false, features = ["fs"] }
 # ML-KEM remains a native API; ML-DSA is supplied by jacs-core.
 fips203 = "0.5.0"
