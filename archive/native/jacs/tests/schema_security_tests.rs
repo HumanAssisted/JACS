@@ -48,6 +48,8 @@ fn native_schema_fetch_requires_opt_in_and_resolves_embedded_refs() {
     // authorization local to this test without mutating the shared environment.
     const CHILD: &str = "JACS_TEST_SCHEMA_FETCH_CHILD";
     if std::env::var_os(CHILD).is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        write_minimal_schema(&dir.path().join("allowed.json"));
         let status = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -57,14 +59,44 @@ fn native_schema_fetch_requires_opt_in_and_resolves_embedded_refs() {
             .env("JACS_SCHEMA_ALLOWED_DOMAINS", "127.0.0.1")
             .env("JACS_ALLOW_NETWORK", "false")
             .env("JACS_ALLOW_REMOTE_SCHEMA_FETCH", "false")
+            .env("JACS_ALLOW_FILESYSTEM_SCHEMAS", "true")
+            .env("JACS_SCHEMA_DIRECTORY", dir.path())
+            .env_remove("JACS_DATA_DIRECTORY")
             .status()
             .unwrap();
         assert!(status.success());
         return;
     }
 
+    let compile_ref = |reference: &str| {
+        jsonschema::options()
+            .with_draft(jsonschema::Draft::Draft7)
+            .with_retriever(EmbeddedSchemaResolver::new())
+            .build(&serde_json::json!({"$ref": reference}))
+    };
+    let embedded = "schemas/components/signature/v1/signature.schema.json";
+    let validator = compile_ref(embedded).expect("relative embedded reference");
+    assert!(validator.is_valid(&base_signature(Some("pq2025"))));
+    assert!(!validator.is_valid(&serde_json::json!({})));
+
+    // A permitted file or bundled path does not make a foreign URI trustworthy.
+    let dir = std::env::var_os("JACS_SCHEMA_DIRECTORY").unwrap();
+    let file = url::Url::from_file_path(Path::new(&dir).join("allowed.json")).unwrap();
+    compile_ref(file.as_str()).expect("authorized local file reference");
+    for reference in [
+        format!("https://untrusted.invalid{}", file.path()),
+        format!("https://untrusted.invalid/{embedded}"),
+        format!("file://untrusted.invalid{}", file.path()),
+        format!("ftp://untrusted.invalid/{embedded}"),
+        format!("json-schema://untrusted.invalid/{embedded}"),
+        format!("json-schema://{}", file.path()),
+    ] {
+        assert!(compile_ref(&reference).is_err(), "accepted {reference}");
+    }
+
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/schema.json", listener.local_addr().unwrap());
+    let base = format!("http://{}/schemas", listener.local_addr().unwrap());
+    let url = format!("{base}/schema.json");
     let denied = resolve_schema(&url).expect_err("domain allowlisting alone is insufficient");
     assert!(
         denied
@@ -72,37 +104,47 @@ fn native_schema_fetch_requires_opt_in_and_resolves_embedded_refs() {
             .contains("JACS_ALLOW_REMOTE_SCHEMA_FETCH")
     );
 
+    let child = format!("{base}/child.json");
+    assert!(compile_ref(&child).is_err());
     jacs::storage::jenv::set_env_var("JACS_ALLOW_REMOTE_SCHEMA_FETCH", "true").unwrap();
     let server = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        stream
-            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        for (name, body) in [
+            ("schema.json", r#"{"$ref":"child.json"}"#),
+            (
+                "child.json",
+                r#"{"$ref":"https://hai.ai/schemas/components/signature/v1/signature.schema.json"}"#,
+            ),
+        ] {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            let mut headers = BufReader::new(&stream).lines();
+            assert_eq!(
+                headers.next().unwrap().unwrap(),
+                format!("GET /schemas/{name} HTTP/1.1")
+            );
+            assert!(headers.any(|line| line.unwrap().is_empty()));
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/schema+json\r\n\
+                 Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
             .unwrap();
-        let mut headers = BufReader::new(&stream).lines();
-        assert_eq!(
-            headers.next().unwrap().unwrap(),
-            "GET /schema.json HTTP/1.1"
-        );
-        assert!(headers.any(|line| line.unwrap().is_empty()));
-        let body =
-            r#"{"$ref":"https://hai.ai/schemas/components/signature/v1/signature.schema.json"}"#;
-        write!(
-            stream,
-            "HTTP/1.1 200 OK\r\nContent-Type: application/schema+json\r\n\
-             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        )
-        .unwrap();
+        }
     });
-    let schema = resolve_schema(&url).expect("explicitly authorized top-level schema");
+    let mut agent = jacs::agent::Agent::ephemeral("pq2025").unwrap();
+    agent
+        .load_custom_schemas(std::slice::from_ref(&url))
+        .expect("relative remote reference");
     server.join().unwrap();
-    let validator = jsonschema::options()
-        .with_draft(jsonschema::Draft::Draft7)
-        .with_retriever(EmbeddedSchemaResolver::new())
-        .build(&schema)
-        .expect("resolve the embedded reference locally");
+    let validator = compile_ref(&child).expect("cached remote schema with embedded reference");
     assert!(validator.is_valid(&base_signature(Some("pq2025"))));
     assert!(!validator.is_valid(&serde_json::json!({})));
+    jacs::storage::jenv::set_env_var("JACS_ALLOW_REMOTE_SCHEMA_FETCH", "false").unwrap();
+    assert!(resolve_schema(&url).is_err());
+    assert!(compile_ref(&child).is_err());
 }
 
 #[test]

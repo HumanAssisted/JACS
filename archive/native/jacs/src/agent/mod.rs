@@ -3803,11 +3803,15 @@ impl Agent {
                 Some(c) => EmbeddedSchemaResolver::with_config(c),
                 None => EmbeddedSchemaResolver::new(),
             };
-            let schema = Validator::options()
+            let mut options = Validator::options()
                 .with_draft(Draft::Draft7)
-                .with_retriever(retriever)
-                .build(&schema_value)
-                .map_err(|e| e.to_string())?;
+                .with_retriever(retriever);
+            // Resolve relative references against the retrieval URL, subject to
+            // the schema's own $id and the same native policy on each lookup.
+            if path.starts_with("https://") || path.starts_with("http://") {
+                options = options.with_base_uri(path.as_str());
+            }
+            let schema = options.build(&schema_value).map_err(|e| e.to_string())?;
             schemas.insert(path.clone(), schema);
         }
         Ok(())
