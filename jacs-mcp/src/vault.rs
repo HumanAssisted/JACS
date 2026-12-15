@@ -208,6 +208,10 @@ fn open_private(path: &Path) -> Result<(File, fs::Metadata)> {
 }
 
 pub fn read_material(path: &Path) -> Result<AgentMaterial> {
+    parse_material(&read_private_bytes(path)?)
+}
+
+pub(crate) fn read_private_bytes(path: &Path) -> Result<Vec<u8>> {
     let path = checked_path(path)?;
     let (file, metadata) = open_private(&path)?;
     if metadata.len() > MAX_MATERIAL_BYTES as u64 {
@@ -217,10 +221,13 @@ pub fn read_material(path: &Path) -> Result<AgentMaterial> {
     file.take(MAX_MATERIAL_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| VaultError::Io)?;
-    parse_material(&bytes)
+    if bytes.len() > MAX_MATERIAL_BYTES {
+        return Err(VaultError::InvalidMaterial);
+    }
+    Ok(bytes)
 }
 
-fn lock(path: &Path) -> Result<File> {
+pub(crate) fn lock(path: &Path) -> Result<File> {
     let mut name = path
         .file_name()
         .ok_or(VaultError::UnsafePath)?
@@ -239,9 +246,16 @@ fn lock(path: &Path) -> Result<File> {
 
 fn persist(path: &Path, material: &AgentMaterial, replace: bool) -> Result<()> {
     let bytes = encode_validated_material(material)?;
+    persist_private(path, &bytes, replace)
+}
+
+pub(crate) fn persist_private(path: &Path, bytes: &[u8], replace: bool) -> Result<()> {
+    if bytes.len() > MAX_MATERIAL_BYTES {
+        return Err(VaultError::InvalidMaterial);
+    }
     let parent = path.parent().ok_or(VaultError::UnsafePath)?;
     let mut temporary = tempfile::NamedTempFile::new_in(parent).map_err(|_| VaultError::Io)?;
-    temporary.write_all(&bytes).map_err(|_| VaultError::Io)?;
+    temporary.write_all(bytes).map_err(|_| VaultError::Io)?;
     temporary.as_file().sync_all().map_err(|_| VaultError::Io)?;
     if replace {
         temporary.persist(path).map_err(|_| VaultError::Io)?;

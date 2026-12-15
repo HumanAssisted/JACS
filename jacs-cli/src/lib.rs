@@ -12,6 +12,8 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
+mod a2a;
+
 const MAX_JSON_BYTES: u64 = 4 * 1024 * 1024;
 pub const PASSWORD_ENV: &str = "JACS_PRIVATE_KEY_PASSWORD";
 pub const NEW_PASSWORD_ENV: &str = "JACS_NEW_PRIVATE_KEY_PASSWORD";
@@ -76,6 +78,9 @@ enum Operation {
     },
     /// Export an agent as an encrypted transfer bundle under a new password.
     Export(RewrapInput),
+    /// Sign and verify A2A Agent Cards with a pinned URI and key.
+    #[command(name = "a2a", subcommand, disable_help_subcommand = true)]
+    A2a(a2a::Command),
     /// Serve the focused MCP tools over stdio.
     Mcp {
         #[arg(long, value_enum, default_value = "verify-only")]
@@ -223,6 +228,7 @@ pub fn execute(cli: Cli) -> Result<bool, CliError> {
             rewrap(&input.agent, &input.output)?;
         }
         Operation::Import { input, output } => rewrap(&input, &output)?,
+        Operation::A2a(command) => return a2a::execute(command),
         Operation::Mcp { profile, agent } => run_mcp(profile, agent)?,
     }
     Ok(true)
@@ -246,6 +252,10 @@ fn run_mcp(profile: McpProfile, agent: Option<PathBuf>) -> Result<(), CliError> 
             ));
         }
     };
+    serve_mcp(server)
+}
+
+fn serve_mcp(server: jacs_mcp::JacsMcpServer) -> Result<(), CliError> {
     tracing::info!("Starting JACS MCP stdio server");
     tokio::runtime::Builder::new_current_thread()
         .enable_all()

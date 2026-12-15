@@ -17,6 +17,11 @@ path = "src/lib.rs"
 name = "jacs"
 path = "src/main.rs"
 
+[features]
+default = ["a2a-es256"]
+a2a = ["jacs-core/a2a", "jacs-mcp/a2a"]
+a2a-es256 = ["a2a", "jacs-core/a2a-es256", "jacs-mcp/a2a-es256"]
+
 [dependencies]
 jacs-core = { version = "0.17.0", path = "../jacs-core" }
 jacs-mcp = { version = "0.17.0", path = "../jacs-mcp" }

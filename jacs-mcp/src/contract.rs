@@ -13,6 +13,29 @@ pub(crate) const TOOL_IMPORT_ENCRYPTED_AGENT: &str = "jacs_import_encrypted_agen
 pub(crate) const TOOL_EXPORT_ENCRYPTED_AGENT: &str = "jacs_export_encrypted_agent";
 pub(crate) const MAX_PUBLIC_KEY_B64_BYTES: usize = 16384;
 
+#[cfg(feature = "a2a")]
+pub const A2A_TOOL_NAMES: &[&str] = &["jacs_a2a_capabilities", "jacs_a2a_sign", "jacs_a2a_verify"];
+
+/// A separate, explicitly configured session. Tool callers can never change
+/// the URI, key, algorithm, vault or session permissions.
+#[cfg(feature = "a2a")]
+pub fn a2a_tools() -> Vec<Tool> {
+    let card = json!({"type":"object","properties":{"card":{"type":"string","maxLength":crate::server::MAX_DOCUMENT_BYTES}},"required":["card"],"additionalProperties":false});
+    let empty = json!({"type":"object","properties":{},"additionalProperties":false});
+    A2A_TOOL_NAMES.iter().zip([
+        ("Describe compiled A2A support. Availability alone confers no signing permission.",empty,true),
+        ("Sign an unsigned A2A 1.0 Agent Card JSON string using the single host-selected route. No publication or network access.",card.clone(),false),
+        ("Verify a signed Agent Card JSON string against the host-selected key and URI. Local grant status does not prove remote freshness.",card,true)
+    ]).map(|(name,(description,schema,read_only))|{
+        let mut tool = Tool::default();
+        tool.name = (*name).into();
+        tool.description = Some(description.into());
+        tool.input_schema = Arc::new(schema.as_object().expect("object schema").clone());
+        tool.annotations = Some(ToolAnnotations::new().read_only(read_only).destructive(false).open_world(false));
+        tool
+    }).collect()
+}
+
 pub const TOOL_NAMES: &[&str] = &[
     TOOL_CREATE_AGENT,
     TOOL_SIGN_DOCUMENT,

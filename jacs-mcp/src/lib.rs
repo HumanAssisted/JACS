@@ -6,6 +6,7 @@
 
 #[cfg(feature = "mcp")]
 pub mod contract;
+pub mod protocol;
 #[cfg(feature = "mcp")]
 mod server;
 pub mod vault;
