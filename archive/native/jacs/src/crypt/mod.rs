@@ -198,30 +198,7 @@ pub fn verify_string_with_algorithm(
 
 /// Returns true when `algorithm` names any removed RSA or RSA-PSS variant.
 pub fn is_rsa_algorithm(algorithm: &str) -> bool {
-    let normalized = algorithm.trim().to_ascii_lowercase();
-    matches!(
-        normalized.as_str(),
-        "rsa"
-            | "rsa-pss"
-            | "rsa-pss-sha256"
-            | "rsa-pss-sha384"
-            | "rsa-pss-sha512"
-            | "rsa2048"
-            | "rsa3072"
-            | "rsa4096"
-            | "rs1"
-            | "rs256"
-            | "rs384"
-            | "rs512"
-            | "ps256"
-            | "ps384"
-            | "ps512"
-            | "rsassa-pss"
-            | "rsassa-pkcs1-v1_5"
-            | "rsa-pkcs1"
-            | "pkcs1"
-    ) || normalized.starts_with("rsa-")
-        || normalized.starts_with("rsa_")
+    jacs_core::algorithm_policy::is_rsa_algorithm(algorithm)
 }
 
 /// Reject RSA private-key operations.
@@ -919,6 +896,13 @@ mod tests {
         for alg in [
             "rsa",
             "RSA",
+            "RSA1_5",
+            "rsa1024",
+            "rsa8192",
+            "rsaEncryption",
+            "RSASSA-PKCS1-v1.5",
+            "1.2.840.113549.1.1.1",
+            "1.2.840.113549.1.1.10",
             "rsa-pss",
             "RSA-PSS",
             "rsa-pss-sha256",
