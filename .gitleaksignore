@@ -107,3 +107,12 @@ fd42449722ed83427b8dcd5574d315a32ae3a197:jacs-mcp/README.md:generic-api-key:52
 # RFC branch has already removed the literal wrapper. Suppress only this
 # exact historical fingerprint, never the path or private-key detector.
 2dc25a9b13f2013dc7a0bb4a27145412ff0de7f7:archive/native/jacs/tests/composite_rfc10073_native.rs:private-key:550
+
+# Reviewed 2026-12-15 against the checksum-verified jsonwebtoken 11.1.0
+# archive. These are its public Ed448 fixture, two upstream test JWTs,
+# and the SHA-256 digests for the Ed25519 DER and Ed448 PEM fixtures.
+c58a01b33c8b4943da479909da15c4a7d556c86a:archive/native/jacs-surrealdb/vendor/jsonwebtoken/tests/dangerous.rs:jwt:68
+c58a01b33c8b4943da479909da15c4a7d556c86a:archive/native/jacs-surrealdb/vendor/jsonwebtoken/tests/eddsa/private_ed448_key.pem:private-key:1
+c58a01b33c8b4943da479909da15c4a7d556c86a:archive/native/jacs-surrealdb/vendor/jsonwebtoken/tests/hmac.rs:jwt:237
+c58a01b33c8b4943da479909da15c4a7d556c86a:archive/native/jacs-surrealdb/vendor/provenance.json:generic-api-key:110
+c58a01b33c8b4943da479909da15c4a7d556c86a:archive/native/jacs-surrealdb/vendor/provenance.json:generic-api-key:113
