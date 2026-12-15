@@ -47,7 +47,7 @@ Source graphs: locked all-feature archived workspace plus excluded archived crat
 First-party packages are excluded by exact workspace IDs or the local core manifest.
 License expressions are reproduced exactly from Cargo package metadata.
 
-Third-party packages: 1065
+Third-party packages: 1055
 License expressions: 44
 Distinct Cargo license files: 3
 
@@ -122,8 +122,8 @@ Used by 55 package(s):
   - prost-types 0.14.4 (https://github.com/tokio-rs/prost)
   - revision 0.30.0 (https://github.com/surrealdb/revision)
   - revision-derive 0.30.0 (https://github.com/surrealdb/revision)
-  - rmcp 3.12.1 (https://github.com/modelcontextprotocol/rust-sdk/)
-  - rmcp-macros 3.12.1 (https://github.com/modelcontextprotocol/rust-sdk/)
+  - rmcp 3.13.0 (https://github.com/modelcontextprotocol/rust-sdk/)
+  - rmcp-macros 3.13.0 (https://github.com/modelcontextprotocol/rust-sdk/)
   - rpassword 7.5.5 (https://github.com/conradkleinespel/rpassword)
   - rtoolbox 0.0.5 (https://github.com/conradkleinespel/rtoolbox)
   - rtoolbox 0.0.6 (https://github.com/conradkleinespel/rtoolbox)
@@ -600,7 +600,7 @@ Used by 1 package(s):
 
 -------------------------------------------------------------------------------
 License expression: MIT OR Apache-2.0
-Used by 484 package(s):
+Used by 474 package(s):
 
   - aead 0.6.1 (https://github.com/RustCrypto/traits)
   - aes 0.9.3 (https://github.com/RustCrypto/block-ciphers)
@@ -1053,37 +1053,27 @@ Used by 484 package(s):
   - windows-sys 0.48.0 (https://github.com/microsoft/windows-rs)
   - windows-sys 0.52.0 (https://github.com/microsoft/windows-rs)
   - windows-sys 0.59.0 (https://github.com/microsoft/windows-rs)
-  - windows-sys 0.60.2 (https://github.com/microsoft/windows-rs)
   - windows-sys 0.61.2 (https://github.com/microsoft/windows-rs)
   - windows-targets 0.48.5 (https://github.com/microsoft/windows-rs)
   - windows-targets 0.52.6 (https://github.com/microsoft/windows-rs)
-  - windows-targets 0.53.5 (https://github.com/microsoft/windows-rs)
   - windows-threading 0.101.0 (https://github.com/microsoft/windows-rs)
   - windows-threading 0.2.1 (https://github.com/microsoft/windows-rs)
   - windows-time 0.101.0 (https://github.com/microsoft/windows-rs)
   - windows_aarch64_gnullvm 0.48.5 (https://github.com/microsoft/windows-rs)
   - windows_aarch64_gnullvm 0.52.6 (https://github.com/microsoft/windows-rs)
-  - windows_aarch64_gnullvm 0.53.1 (https://github.com/microsoft/windows-rs)
   - windows_aarch64_msvc 0.48.5 (https://github.com/microsoft/windows-rs)
   - windows_aarch64_msvc 0.52.6 (https://github.com/microsoft/windows-rs)
-  - windows_aarch64_msvc 0.53.1 (https://github.com/microsoft/windows-rs)
   - windows_i686_gnu 0.48.5 (https://github.com/microsoft/windows-rs)
   - windows_i686_gnu 0.52.6 (https://github.com/microsoft/windows-rs)
-  - windows_i686_gnu 0.53.1 (https://github.com/microsoft/windows-rs)
   - windows_i686_gnullvm 0.52.6 (https://github.com/microsoft/windows-rs)
-  - windows_i686_gnullvm 0.53.1 (https://github.com/microsoft/windows-rs)
   - windows_i686_msvc 0.48.5 (https://github.com/microsoft/windows-rs)
   - windows_i686_msvc 0.52.6 (https://github.com/microsoft/windows-rs)
-  - windows_i686_msvc 0.53.1 (https://github.com/microsoft/windows-rs)
   - windows_x86_64_gnu 0.48.5 (https://github.com/microsoft/windows-rs)
   - windows_x86_64_gnu 0.52.6 (https://github.com/microsoft/windows-rs)
-  - windows_x86_64_gnu 0.53.1 (https://github.com/microsoft/windows-rs)
   - windows_x86_64_gnullvm 0.48.5 (https://github.com/microsoft/windows-rs)
   - windows_x86_64_gnullvm 0.52.6 (https://github.com/microsoft/windows-rs)
-  - windows_x86_64_gnullvm 0.53.1 (https://github.com/microsoft/windows-rs)
   - windows_x86_64_msvc 0.48.5 (https://github.com/microsoft/windows-rs)
   - windows_x86_64_msvc 0.52.6 (https://github.com/microsoft/windows-rs)
-  - windows_x86_64_msvc 0.53.1 (https://github.com/microsoft/windows-rs)
   - x509-parser 0.18.1 (https://github.com/rusticata/x509-parser.git)
   - xattr 1.6.1 (https://github.com/Stebalien/xattr)
 
