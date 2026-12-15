@@ -251,6 +251,7 @@ impl<'a> Selection<'a> {
         algorithm: SigningAlgorithm,
         kid: Option<&'a str>,
         expected: Option<&AgentMaterial>,
+        opening_password: Option<&str>,
     ) -> Result<Self> {
         let usage = if kid.is_some() {
             AlgorithmUse::A2aScoped
@@ -259,6 +260,9 @@ impl<'a> Selection<'a> {
         };
         available(algorithm, usage)?;
         let route = CardRoute::new(uri, algorithm, kid)?;
+        if let Some(password) = opening_password {
+            vault::password_policy(password)?;
+        }
         let owner = Owner::open(agent, expected)?;
         if kid.is_none() && owner.material.algorithm != algorithm {
             return Err(CoreError::ScopeMismatch.into());
@@ -274,7 +278,6 @@ impl<'a> Selection<'a> {
     }
 
     fn sign(&self, password: &str, template: &Value) -> Result<Value> {
-        vault::password_policy(password)?;
         let issuer = CardIssuer::from_material(&self.owner.material)?;
         issuer.validate_template(self.route, template)?;
         let card = match &self.key {
@@ -315,7 +318,7 @@ pub fn sign(
     kid: Option<&str>,
     template: &Value,
 ) -> Result<Value> {
-    Selection::open(agent, uri, algorithm, kid, None)?.sign(password, template)
+    Selection::open(agent, uri, algorithm, kid, None, Some(password))?.sign(password, template)
 }
 
 #[cfg(feature = "a2a")]
@@ -326,7 +329,7 @@ pub fn verify(
     kid: Option<&str>,
     card: &Value,
 ) -> Result<Value> {
-    Selection::open(agent, uri, algorithm, kid, None)?.verify(card)
+    Selection::open(agent, uri, algorithm, kid, None, None)?.verify(card)
 }
 
 /// Closed startup scope. The MCP client never supplies a credential, path,
@@ -352,8 +355,14 @@ impl Session {
         algorithm: SigningAlgorithm,
         kid: Option<String>,
     ) -> Result<Self> {
-        vault::password_policy(&password)?;
-        let selected = Selection::open(&path, &uri, algorithm, kid.as_deref(), None)?;
+        let selected = Selection::open(
+            &path,
+            &uri,
+            algorithm,
+            kid.as_deref(),
+            None,
+            Some(&password),
+        )?;
         let owner = selected.owner;
         let slot = selected.key.as_ref().map(encode).transpose()?;
         let checked_at = if let Some(key) = selected.key {
@@ -404,6 +413,7 @@ impl Session {
             self.algorithm,
             self.kid.as_deref(),
             Some(&self.material),
+            None,
         )?;
         self.advance(selected.owner.started)?;
         if selected.key.as_ref().map(encode).transpose()? != self.slot {

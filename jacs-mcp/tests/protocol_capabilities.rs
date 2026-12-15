@@ -10,7 +10,7 @@ fn capabilities_follow_the_host_even_if_a_sibling_broadens_core_features() {
     assert_eq!(report["rsa"], false);
 }
 
-#[cfg(all(feature = "a2a", not(feature = "a2a-es256")))]
+#[cfg(feature = "a2a")]
 #[test]
 fn disabled_scope_precedes_route_validation_but_direct_es256_is_always_forbidden() {
     use jacs_core::SigningAlgorithm::Es256;
@@ -27,5 +27,34 @@ fn disabled_scope_precedes_route_validation_but_direct_es256_is_always_forbidden
         .code()
     };
     assert_eq!(verify(None), "ScopeMismatch");
+    #[cfg(not(feature = "a2a-es256"))]
     assert_eq!(verify(Some("invalid")), "ProfileUnavailable");
+}
+
+#[cfg(all(feature = "mcp", feature = "a2a"))]
+#[test]
+fn session_checks_policy_before_credentials_and_credentials_before_files() {
+    use jacs_core::SigningAlgorithm::{Es256, Pq2025};
+    use jacs_mcp::{JacsMcpServer, vault::VaultError};
+    let start = |algorithm, kid| {
+        JacsMcpServer::a2a(
+            "missing".into(),
+            zeroize::Zeroizing::new(String::new()),
+            "https://agent.example/card".into(),
+            algorithm,
+            kid,
+        )
+        .err()
+        .expect("empty credentials must fail")
+    };
+    assert_eq!(start(Es256, None).code(), "ScopeMismatch");
+    #[cfg(not(feature = "a2a-es256"))]
+    assert_eq!(
+        start(Es256, Some("invalid".into())).code(),
+        "ProfileUnavailable"
+    );
+    assert!(matches!(
+        start(Pq2025, None),
+        protocol::ProtocolError::Vault(VaultError::InvalidPassword)
+    ));
 }

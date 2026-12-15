@@ -63,6 +63,8 @@ def exercise(binary, work, retire_binary):
 
     direct, hybrid = work / "pq.json", work / "hybrid.json"
     public = run("create", "--output", direct, unlock=True)
+    second_pq = work / "second-pq.json"
+    run("create", "--output", second_pq, unlock=True)
     hybrid_public = run("create", "--output", hybrid, "--algorithm", HYBRID, unlock=True)
     original = hybrid.read_bytes()
     template = work / "template.json"
@@ -101,7 +103,11 @@ def exercise(binary, work, retire_binary):
         other = list(target)
         other[other.index("--agent") + 1] = hybrid if name == "direct" else direct
         run("a2a", "verify", *other, "--input", wire, reject="ScopeMismatch")
-        if name != "direct":
+        if name == "direct":
+            # Matching algorithms alone must never satisfy an issuer pin.
+            other[other.index("--agent") + 1] = second_pq
+            run("a2a", "verify", *other, "--input", wire, reject="ScopeMismatch")
+        else:
             run("a2a", "verify", *target[:-2], "--input", wire, reject="ScopeMismatch")
         peer = ([sys.executable, "-B", PEERS / "a2a_v1_portable.py"] if name == "es"
                 else ["node", PEERS / "a2a_v1_sdk/portable.mjs"])
