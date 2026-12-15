@@ -68,7 +68,7 @@ Used by 2 package(s):
 License expression: Apache-2.0
 Used by 4 package(s):
 
-  - rmcp 3.12.1 (https://github.com/modelcontextprotocol/rust-sdk/)
+  - rmcp 3.13.0 (https://github.com/modelcontextprotocol/rust-sdk/)
   - rpassword 7.5.5 (https://github.com/conradkleinespel/rpassword)
   - rtoolbox 0.0.6 (https://github.com/conradkleinespel/rtoolbox)
   - unicode-general-category 1.1.0 (https://github.com/yeslogic/unicode-general-category)
@@ -162,7 +162,7 @@ Used by 3 package(s):
 
 -------------------------------------------------------------------------------
 License expression: MIT
-Used by 47 package(s):
+Used by 48 package(s):
 
   - bytes 1.12.1 (https://github.com/tokio-rs/bytes)
   - data-encoding 2.11.1 (https://github.com/ia0/data-encoding)
@@ -170,9 +170,10 @@ Used by 47 package(s):
   - fancy-regex 0.20.2 (https://github.com/fancy-regex/fancy-regex)
   - fluent-uri 0.4.1 (https://github.com/yescallop/fluent-uri-rs)
   - generic-array 0.14.7 (https://github.com/fizyk20/generic-array.git)
-  - jsonschema 0.64.1 (https://github.com/Stranger6667/jsonschema)
-  - jsonschema-regex 0.64.1 (https://github.com/Stranger6667/jsonschema)
-  - jsonschema-value 0.64.1 (https://github.com/Stranger6667/jsonschema)
+  - jsonschema 0.65.0 (https://github.com/Stranger6667/jsonschema)
+  - jsonschema-graph 0.65.0 (https://github.com/Stranger6667/jsonschema)
+  - jsonschema-regex 0.65.0 (https://github.com/Stranger6667/jsonschema)
+  - jsonschema-value 0.65.0 (https://github.com/Stranger6667/jsonschema)
   - libm 0.2.16 (https://github.com/rust-lang/compiler-builtins)
   - matchers 0.2.0 (https://github.com/hawkw/matchers)
   - micromap 0.3.0 (https://github.com/yegor256/micromap)
@@ -185,7 +186,7 @@ Used by 47 package(s):
   - phf_macros 0.14.0 (https://github.com/rust-phf/rust-phf)
   - phf_shared 0.14.0 (https://github.com/rust-phf/rust-phf)
   - redox_syscall 0.5.18 (https://gitlab.redox-os.org/redox-os/syscall)
-  - referencing 0.64.1 (https://github.com/Stranger6667/jsonschema)
+  - referencing 0.65.0 (https://github.com/Stranger6667/jsonschema)
   - schemars 1.2.2 (https://github.com/GREsau/schemars)
   - schemars_derive 1.2.2 (https://github.com/GREsau/schemars)
   - serde-wasm-bindgen 0.6.5 (https://github.com/RReverser/serde-wasm-bindgen)
@@ -239,7 +240,7 @@ Used by 142 package(s):
   - cc 1.4.5 (https://github.com/rust-lang/cc-rs)
   - cfg-if 1.0.4 (https://github.com/rust-lang/cfg-if)
   - chacha20 0.10.2 (https://github.com/RustCrypto/stream-ciphers)
-  - chrono 0.4.45 (https://github.com/chronotope/chrono)
+  - chrono 0.4.46 (https://github.com/chronotope/chrono)
   - cipher 0.5.2 (https://github.com/RustCrypto/traits)
   - clap 4.6.10 (https://github.com/clap-rs/clap)
   - clap_builder 4.6.10 (https://github.com/clap-rs/clap)
@@ -304,7 +305,7 @@ Used by 142 package(s):
   - powerfmt 0.2.1 (https://github.com/jhpratt/powerfmt)
   - proc-macro2 1.0.107 (https://github.com/dtolnay/proc-macro2)
   - quote 1.0.47 (https://github.com/dtolnay/quote)
-  - rand 0.10.4 (https://github.com/rust-random/rand)
+  - rand 0.10.5 (https://github.com/rust-random/rand)
   - rand_core 0.10.1 (https://github.com/rust-random/rand_core)
   - rand_core 0.6.4 (https://github.com/rust-random/rand)
   - ref-cast 1.0.27 (https://github.com/dtolnay/ref-cast)
@@ -380,13 +381,12 @@ Used by 1 package(s):
 
 -------------------------------------------------------------------------------
 License expression: MIT/Apache-2.0
-Used by 7 package(s):
+Used by 6 package(s):
 
   - core_detect 1.0.0 (https://github.com/thomcc/core_detect)
   - curve25519-dalek-derive 0.1.1 (https://github.com/dalek-cryptography/curve25519-dalek)
   - ff 0.14.0 (https://github.com/zkcrypto/ff)
   - group 0.14.0 (https://github.com/zkcrypto/group)
-  - num-cmp 0.1.0 (https://github.com/lifthrasiir/num-cmp)
   - siphasher 1.0.3 (https://github.com/jedisct1/rust-siphash)
   - version_check 0.9.5 (https://github.com/SergioBenitez/version_check)
 

@@ -17,7 +17,7 @@ publish = false
 edition = "2024"
 rust-version = "1.88.0"
 name = "jsonwebtoken"
-version = "10.4.0"
+version = "11.1.0"
 authors = ["Vincent Prouillet <hello@vincentprouillet.com>"]
 build = false
 include = [
@@ -52,22 +52,22 @@ features = ["rust_crypto"]
 status = "passively-maintained"
 
 [features]
-aws_lc_rs = ["aws-lc-rs"]
+aws_lc_rs = ["dep:aws-lc-rs"]
 default = ["use_pem"]
 rust_crypto = [
     "dep:crypto-bigint",
     "dep:getrandom_04",
-    "ed25519-dalek",
-    "hmac",
-    "p256",
-    "p384",
-    "rand",
-    "rsa",
-    "sha2",
+    "dep:ed25519-dalek",
+    "dep:hmac",
+    "dep:p256",
+    "dep:p384",
+    "dep:rand",
+    "dep:rsa",
+    "dep:sha2",
 ]
 use_pem = [
-    "pem",
-    "simple_asn1",
+    "dep:pem",
+    "dep:simple_asn1",
 ]
 
 [lib]

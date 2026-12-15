@@ -8,13 +8,13 @@
 pub use algorithms::{Algorithm, AlgorithmFamily};
 pub use decoding::{DecodingKey, DecodingKeyKind, TokenData, decode, decode_header};
 pub use encoding::{EncodingKey, encode};
-pub use header::Header;
+pub use header::{Extras, Header};
 pub use signature;
 pub use validation::{Validation, get_current_timestamp};
 
 /// Dangerous decoding functions that should be audited and used with extreme care.
 pub mod dangerous {
-    pub use super::decoding::insecure_decode;
+    pub use super::decoding::{insecure_decode, insecure_decode_claims};
 }
 
 mod algorithms;

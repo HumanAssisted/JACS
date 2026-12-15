@@ -5,7 +5,7 @@ scans full Git history for secrets, and checks Node, Python, Go, and Rust
 dependencies. A known advisory may be ignored only with a named owner, a
 bounded exposure statement, and a review date.
 
-The held adapter now uses SurrealDB 4.0.1, which includes the fix for
+The held adapter now uses SurrealDB 4.1.0, which includes the fix for
 RUSTSEC-2026-0454. Its component license files specify SurrealDB 4.0 and a
 2030-11-03 change date under BUSL-1.1. The database-service restriction and
 Apache-2.0 change license apply to those files. The source hashes in
@@ -18,11 +18,21 @@ ignore; `humantime` stays out of it.
 [chrono advisory](https://rustsec.org/advisories/RUSTSEC-2026-0543.html) ·
 [humantime advisory](https://rustsec.org/advisories/RUSTSEC-2026-0542.html)
 
+## SurrealDB 4.1.0 source update on 2026-12-15
+
+The adapter still uses only the in-memory backend. Both SurrealDB components
+that select JWT now require 11.1.0. The source checkout carries the backport
+on that version so the WASM dependency graph retains `crypto-bigint 0.7.12`
+and `curve25519-dalek 5.1.0`. The lock check rejects a registry JWT with the
+same version. The existing RSA review deadline and publication hold remain.
+The new `surrealdb-cbor` component has the same license bytes as the other
+reviewed components.
+
 ## Temporary advisory dispositions
 
 | Advisory | Surface and reachability | Disposition | Owner | Review by |
 |---|---|---|---|---|
-| RUSTSEC-2023-0071 | The separate SurrealDB lock includes `rsa 0.9.10` through `jsonwebtoken` for WASM; native targets use AWS-LC. The in-memory JACS adapter does not invoke JWT authentication or RSA private-key operations. The vendored JWT test lock exercises RSA against public upstream fixtures only. | Ignore only in the SurrealDB lock and its exact `vendor/jsonwebtoken/Cargo.lock` audit. `jsonwebtoken` 12.0.0 accepts the fixed `rsa 0.10`, but SurrealDB 4.0.1, the latest release, requires `jsonwebtoken ^10.4.0`, and 10.x requires `rsa ^0.9.6`. Remove when SurrealDB accepts a `jsonwebtoken` release on `rsa` 0.10, or drops `rsa`. | JACS storage maintainers | 2026-12-26 |
+| RUSTSEC-2023-0071 | The separate SurrealDB lock includes `rsa 0.9.10` through `jsonwebtoken` for WASM; native targets use AWS-LC. The in-memory JACS adapter does not invoke JWT authentication or RSA private-key operations. The vendored JWT test lock exercises RSA against public upstream fixtures only. | Ignore only in the SurrealDB lock and its exact `vendor/jsonwebtoken/Cargo.lock` audit. `jsonwebtoken` 12.0.0 accepts the fixed `rsa 0.10`, but SurrealDB 4.1.0 requires `jsonwebtoken ^11.1.0`, and 11.1.0 requires `rsa ^0.9.6`. Remove when SurrealDB accepts a `jsonwebtoken` release on `rsa` 0.10, or drops `rsa`. | JACS storage maintainers | 2026-12-26 |
 | RUSTSEC-2023-0089 (unmaintained) | `atomic-polyfill` is in the separate SurrealDB geometry/indexing graph through `heapless` for embedded targets; it is absent from the native Linux build and has no reported vulnerability. | Track upstream SurrealDB/geometry migration to `portable-atomic`; cargo-audit continues to report the warning. The stale cargo-deny ignore was removed on 2026-11-05 because its selected graph does not encounter the advisory. | JACS storage maintainers | 2026-12-26 |
 | RUSTSEC-2025-0141 (unmaintained) | `bincode 2.0.1` is required by SurrealDB's `surrealmx 1.4.0` persistence code. The JACS adapter opens only an in-memory database without a persistence path. The advisory reports maintenance status, not an exploitable flaw. | Track SurrealDB's serialization dependency; do not add new direct bincode use. | JACS storage maintainers | 2026-12-26 |
 | RUSTSEC-2026-0542 (unmaintained) | `humantime` is reached through `object_store` in the archived native, SurrealDB adapter, observability and `object_store` backport locks, and also through `surrealdb-rpc` in the adapter. It is absent from the portable graph. No patched version or exploitable flaw is reported. | Ignore in `archive/native/deny.toml` only, for the adapter and observability `cargo deny` runs; `cargo audit` still warns on the other two locks. Its exact parents in all four locks and its absence from the portable lock are machine-checked. Remove when `object_store` and SurrealDB move off it. | JACS storage maintainers | 2026-12-26 |
@@ -113,7 +123,7 @@ No new advisory exception has been added.
 
 | Removed dependency | Advisory | Source fix |
 |---|---|---|
-| `crypto-bigint 0.5.5` | RUSTSEC-2026-0387 | Backport the P-256/P-384 0.14 migration from jsonwebtoken PR #551 to compatible jsonwebtoken 10.4.0, preserving its public signature traits. The adapter lock uses `crypto-bigint 0.7.11` with `ctutils 0.4.8`. The patch fixes constant-time operations on Thumb-1. [Constant-time fixes #1391](https://github.com/RustCrypto/crypto-bigint/pull/1391) and [#1399](https://github.com/RustCrypto/crypto-bigint/pull/1399), [ctutils update #1384](https://github.com/RustCrypto/crypto-bigint/pull/1384). |
+| `crypto-bigint 0.5.5` | RUSTSEC-2026-0387 | Backport the P-256/P-384 0.14 migration from jsonwebtoken PR #551 to compatible jsonwebtoken 11.1.0, preserving its public signature traits. The adapter lock uses `crypto-bigint 0.7.12` with `ctutils 0.4.8`. The patch fixes constant-time operations on Thumb-1. [Constant-time fixes #1391](https://github.com/RustCrypto/crypto-bigint/pull/1391) and [#1399](https://github.com/RustCrypto/crypto-bigint/pull/1399), [ctutils update #1384](https://github.com/RustCrypto/crypto-bigint/pull/1384). |
 | `quick-xml 0.39.4` | RUSTSEC-2026-0194 / RUSTSEC-2026-0195 | Backport the `quick-xml 0.41` dependency migration to compatible object_store 0.13.2 without changing SurrealDB's cloud backend API or feature set. |
 | `pin-utils 0.1.0` | RUSTSEC-2026-0441 | Replace wasmtimer 0.4.3's field projections with maintained pin-project-lite and standard Pin; preserve its timer API and execute upstream and added tests in WASM. |
 
@@ -220,7 +230,7 @@ allowlisted by exact historical fingerprint only. No fixture may be used as a
 trusted credential, and no path or detector has been excluded.
 
 The remaining RSA disposition is additionally bound to the exact version and
-parent chain in the SurrealDB 4.0.1 lock and RSA 0.9.10 in the vendor test lock.
+parent chain in the SurrealDB 4.1.0 lock and RSA 0.9.10 in the vendor test lock.
 The policy checker verifies the waived RustCrypto `rsa 0.9.10` package is absent
 from all-feature Linux, macOS and Windows SurrealDB trees, pins `archive/native/Cargo.lock`
 to `rsa 0.10.0` solely through `crypto-glue` (`webauthn-rs 0.6.2`, where JACS

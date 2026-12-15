@@ -26,7 +26,7 @@ The original archive checksums are:
 
 | Package | Archive SHA-256 |
 | --- | --- |
-| jsonwebtoken 10.4.0 | `eba32bfb4ffdeaca3e34431072faf01745c9b26d25504aa7a6cf5684334fc4fc` |
+| jsonwebtoken 11.1.0 | `e75fe14a82d81e5f5af639997db37d8b96045938a7ac6ab18cdbe1c7467e05e1` |
 | object_store 0.13.2 | `622acbc9100d3c10e2ee15804b0caa40e55c933d5aa53814cd520805b7958a49` |
 | wasmtimer 0.4.3 | `1c598d6b99ea013e35844697fc4670d08339d5cda15588f193c6beedd12f644b` |
 
@@ -38,8 +38,8 @@ SurrealDB's 0.13 requirement. This removes RUSTSEC-2026-0194 and
 RUSTSEC-2026-0195 from the graph.
 
 `jsonwebtoken` upgrades its RustCrypto P-256/P-384 dependencies to 0.14 and
-requires `crypto-bigint` 0.7.10 or a compatible patch. The adapter lock
-selects 0.7.11. Its ECDSA adapter follows
+requires `crypto-bigint` 0.7.10 or a compatible patch. The adapter and JWT
+test locks select 0.7.12 with `ctutils` 0.4.8. The ECDSA adapter follows
 [upstream PR #551](https://github.com/Keats/jsonwebtoken/pull/551), pinned for
 review to commit
 [`3739623a`](https://github.com/jh247247/jsonwebtoken/commit/3739623abb1d0fd4d87ca7a517ddcc3310307e2d).
@@ -49,10 +49,10 @@ the updated P-256/P-384 trait, and public points retain uncompressed SEC1
 encoding. No curve arithmetic is changed. This removes the old
 `crypto-bigint` 0.5 family and RUSTSEC-2026-0387 from the graph.
 
-That upstream patch targets jsonwebtoken 11, which cannot satisfy SurrealDB's
-10.x requirement. The backport also includes its prerequisite explicit HMAC
-`reset` feature from upstream commit
-[`b5d9c38e`](https://github.com/Keats/jsonwebtoken/commit/b5d9c38ed39a5c3883f9084ac1da87c61ed782a1).
+SurrealDB 4.1.0 requires `jsonwebtoken ^11.1.0`. The backport uses the
+11.1.0 release as its base, retaining the new key accessors, key-family
+checks and JWK conversion APIs. The upstream manifest already enables HMAC
+reset support. The backport uses `HmacReset` from HMAC 0.13.
 WASM enables the appropriate JavaScript entropy features for both getrandom
 0.2 and the new 0.4 dependency. The latter is optional with `rust_crypto`.
 The local PEM reader uses pem 4.0.0. The standalone tests exercise PEM keys
@@ -120,8 +120,9 @@ uses wasm-bindgen 0.2.128; wasm-pack selects the matching test runner. The
 timer-only check separately validates the adapter's exact production lock
 (including wasm-bindgen 0.2.130) without compiling SurrealDB.
 
-Local validation also ran the complete RustCrypto suite, the AWS-LC integration
-suite, RustCrypto without PEM, all 189 available object_store library tests
+Prior validation on the 10.4.0 backport included the complete RustCrypto
+suite, the AWS-LC integration suite, RustCrypto without PEM, all 189
+available object_store library tests
 (four upstream tests ignored), and all 37 JACS SurrealDB conformance/storage
 tests before the wasmtimer follow-up. The object_store published archive includes its inline library tests;
 its separately declared `tests/get_range_file.rs` was not included upstream,
