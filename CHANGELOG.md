@@ -1,3 +1,23 @@
+## 0.18.0 (proposed, unreleased)
+
+- The lifecycle verifier remembers the algorithm for each operation,
+  signature profile and purpose. Temporarily unbinding that combination
+  cannot authorize a later downgrade. Other profiles retain their own
+  policies. Existing key formats and signed bytes are unchanged.
+- Callers can opt into `StructuralLifecycleState::genesis_with_hybrid_authority`
+  to require a composite root and active status keys, with composite or
+  SLH-DSA-SHA2-256s recovery at genesis. Later recovery additions must be
+  composite. Store that choice with the trusted anchor and apply it on
+  replay. Existing key selection defaults are unchanged.
+- Native request authentication can verify an explicit registered algorithm
+  alongside the trusted key. The new verifier leaves nonce consumption
+  to the host's replay store.
+- `make check` now checks the dependencies reachable from `jacs-core` in
+  both workspaces for prohibited RSA and TLS providers. Native `jsonschema`
+  keeps IDNA validation with its default features off. The native retriever
+  preserves the origin of nested HTTP references and checks authorization
+  even when a remote schema is cached.
+
 ## 0.17.0
 
 Released 2026-12-10. [Verified artifacts](release/0.17.0-verification.json)

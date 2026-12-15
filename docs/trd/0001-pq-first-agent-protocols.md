@@ -6,7 +6,7 @@
 | Revised | 2026-12-15 |
 | Target | 0.18.0 (proposed) |
 | Owner | JACS maintainers (HAI.AI) |
-| Scope | Identity policy, interoperability, key lifecycle and migration. This document changes no runtime behavior. |
+| Scope | Identity policy, interoperability, key lifecycle and migration. Initial source changes are listed in §0.1. |
 
 ## 0. Summary
 
@@ -34,8 +34,31 @@ when a PQ identity authorized its key. To prove the contents of an artifact
 with PQ security, verify a PQ signature covering those contents.
 
 See §1.3 for the evidence, §5.1 for an agent's key lifecycle, §5.3 for
-authorization and privacy, and §8 for migration. The implementation tasks
-in §9 are proposals.
+authorization and privacy, and §8 for migration. §9 tracks the work.
+
+### 0.1 Implementation status
+
+The first changes in [#420](https://github.com/HumanAssisted/JACS/pull/420)
+are unreleased. They preserve signing inputs, key encodings, request headers
+and defaults.
+
+- **Policy (T-001–T-003).** Security policy, contributor guidance and an unreleased
+  changelog entry describe the first changes.
+- **Hybrid protection (T-012, T-013 in progress).** Lifecycle replay retains
+  the algorithm requirement across unbinding and reactivation of the same
+  operation, profile and purpose. This also blocks PQ-to-classical downgrades.
+  Callers can independently pin hybrid authority at genesis (§5.2).
+  The native request verifier can pin the expected algorithm and public key.
+  Tests cover both components, standalone ML-DSA substitution and the
+  distinction between artifact and authority checks.
+- **Dependency isolation (T-035 in progress).** Removed implicit schema I/O
+  from native builds. The host checks the origin of each nested reference
+  and authorizes remote cache hits. `make check` and CI inspect the resolved
+  core subtree in the portable
+  workspace and all three native graphs. The broader feature matrix remains.
+
+The R1 classifier, build controls, scoped provisioning, v2 policy and
+external status proofs below are proposals. No key migration is required.
 
 ## 1. Context
 
@@ -70,9 +93,10 @@ The portable locks contain no `rsa` package. In isolation, core disables
 `jsonschema` defaults. A native all-feature build resolves that same package
 with HTTP and file resolution enabled by [the native manifest](https://github.com/HumanAssisted/JACS/blob/b72e23ad81d8d8991ede7891294b826576a5d11b/archive/native/jacs/Cargo.toml#L54).
 Cargo then shows a path from `jacs-core` through `jsonschema`, `reqwest`
-and `rustls` to `aws-lc-rs`. This is a dependency isolation gap. It does
-not establish that a JACS identity can use RSA. Audit actual feature unions
-and move resolution to the host before claiming provider isolation.
+and `rustls` to RSA-capable providers including `aws-lc-rs` and `ring`.
+That dependency path did not enable RSA identity signing. The change in
+§0.1 disables implicit resolution and keeps IDNA. The native host already
+has an explicit retriever that enforces file and network policy.
 
 ### 1.2 Three different guarantees
 
@@ -248,6 +272,13 @@ packages as well as the unified workspace. A direct ML-DSA A2A build
 must work without any classical protocol primitive. Sharing ES256 code
 does not share protocol registration, policy or keys.
 
+For the proposed feature split, keep `hybrid-p384`, `compat-es256` and
+`compat-ed25519` available by default in existing distributions. Preserve
+public enum variants, wire names and FFI entry points even when a primitive
+is disabled. Return R1's typed error before writing state. Ensure WASM
+`createVerifier` can initialize without generating an Ed25519 key. Exercise
+each facade with its own feature selection before removing a default.
+
 **Adapter contract.** An explicit allowlist maps a versioned profile to its
 operations and validators. Given a trusted peer policy and a typed artifact,
 the adapter prepares the exact input and a bounded signing request. Reuse
@@ -337,6 +368,26 @@ minimum. Apply equivalent controls to status, time and delegation where
 the assurance claim relies on them. If a dependency has only ML-DSA
 authority, limit the claim to the verified composite artifact.
 
+**Enforcing v1 policy today.** For artifact verification, put only
+`mldsa87-ecdsa-p384-sha512` in `VerificationPolicy.allowed_algorithms`.
+`is_post_quantum()` also accepts standalone ML-DSA. For lifecycle verification,
+store the authority requirement with the independently trusted anchor and
+replay using `StructuralLifecycleState::genesis_with_hybrid_authority`.
+Check `requires_hybrid_authority()` before trusting a replayed state. This
+mode requires a composite root and composite active status keys. Recovery
+authorities must be composite or SLH-DSA-SHA2-256s keys enrolled in the
+trusted genesis. Later additions must be composite, including during
+compromise recovery. Recovery cannot weaken the root requirement. Keep the
+existing `genesis` path for histories enrolled under the original authority
+policy. Neither constructor accepts a switch from a previously hybrid
+binding to a weaker key for the same operation, profile and purpose.
+Pin the required artifact profile separately, including during enrollment.
+
+For native HTTP request authentication, pass the registered algorithm, key
+and key ID to `verify_request_auth_header_with_trusted_key_and_algorithm_without_replay`.
+Consume the verified nonce atomically before granting access. Existing callers
+and request bytes are unchanged.
+
 **Incident response.** If either component becomes suspect, identify
 affected keys and artifacts, pause issuance under affected profiles, and
 preserve the original signed bytes, policy and time evidence. Verify both
@@ -410,9 +461,14 @@ that decision. Alert on overdue evidence even if heartbeats continue to arrive.
 required signature roles, checkpoint requirement and maximum delay. Bind these
 fields into `IdentityManifest` parsing, strict round-trip, `state_value()`, digest,
 signature input and reducer tests. Give v2 its own digest and signature domains.
-Keep v1 bytes frozen. A v1 chain with an authorized PQ or hybrid root may enter v2 through an authenticated
-root-signed successor binding the previous digest and next sequence. A v1 record
-alone cannot satisfy a v2 requirement. Reject downgrade, missing classes,
+Keep v1 bytes frozen. The first v2 successor carries an `UpgradeProfileV2`
+event signed under the current authorized PQ or hybrid root. It binds the
+last accepted v1 digest in its original domain, the next sequence and the
+full v2 policy in the new domain. Resolve v1 forks before upgrading. Status
+checkpoints and fork resolutions identify the version and exact digest of
+each record. Never rehash a v1 record as v2. Establish independent time
+authority before enabling a policy requiring it. A v1 record alone cannot
+satisfy a v2 requirement. Reject downgrade, missing classes,
 unknown fields and noncanonical sets. Legacy classical-only authorities cannot
 bootstrap PQ trust by self-assertion. Require independent enrollment and
 retain the original evidence under its original policy.
@@ -478,6 +534,17 @@ profile and version, scope and canonical resource including its role. Key
 rotation within that binding preserves its chain. A new profile or resource
 requires a new binding. Pin the expected tuple independently, including
 during migration. A new chain never supersedes an existing one by name.
+
+**Local custody first.** An owner can authorize a local protocol key with
+a pinned PQ or hybrid root before deploying v2 or a witness. Bind the exact
+scope, resource, public key and expiry in a signed local grant. Require the
+authoritative owner store (`StatusAuthority::LocalOwnerStore`) to check its
+current head, revocations and durable tombstones on every use. Reject stale
+or unavailable state. Report `local_only` and keep this grant private.
+Remote peers can verify the protocol signature independently. Only a separate
+published grant satisfying the snapshot, status and rollback checks below
+can yield `witness_confirmed`. Never switch to local acceptance on a remote
+verification failure.
 
 Use a separate anchor, history, status location and witness namespace for
 each disclosed private relationship. Otherwise keep the whole private
@@ -573,8 +640,10 @@ and its original expiry is preserved. Require `issuedAt ≤ trustedNow` and
 
 **Revocation and freshness.** Follow the lifecycle `StatusCheckpointPayload`
 pattern in a separate `jacs-external-key-status-v1` payload at `statusUri`.
-Sign it with the current manifest's delegated PQ `Status` key using a new
-`PublishExternalKeyStatus` operation and a distinct signing domain. Bind `issuer`, `bindingId`,
+Sign it with the current manifest's delegated `Status` key using a new
+`PublishExternalKeyStatus` operation and a distinct signing domain. Require
+composite status under a hybrid authority pin. Otherwise require the PQ
+algorithm authorized by the pinned policy. Bind `issuer`, `bindingId`,
 `lifecycleSequence`, `lifecycleRecordDigest`, `statusSequence`, `previousDigest`,
 `issuedAt`, `expiresAt`, `attestationId`, snapshot `sequence`, `attestationDigest`
 and a cumulative set of `revokedThumbprints`. Bind the status signer ID,
@@ -814,9 +883,10 @@ T-076 supply the corresponding outcomes. A differential mismatch fails CI (T-055
 2. Freeze current positive and negative vectors. Add the RSA guard, capability
    classifier and conformance harness before changing dispatch. Keep current
    public signatures and versioned fixtures. Test the smallest build early.
-3. Introduce new authorization and storage alongside v1. Establish policy,
-   delegation and status before accepting new grants. T-059 precedes the v2
-   cutover in T-053. Land public wrappers and their contract tests with each
+3. Introduce local grants and owner-store revocation alongside v1. Establish
+   delegation, status and witnesses before accepting published grants.
+   T-059 precedes the v2 cutover in T-053. Land public wrappers and their
+   contract tests with each
    change. Guard remaining exhaustive matches before making dependencies
    optional. Keep every intermediate PR buildable.
 4. Ship direct PQ A2A and explicit ES256 side by side. Migrate one peer
@@ -833,7 +903,7 @@ T-076 supply the corresponding outcomes. A differential mismatch fails CI (T-055
 The IDs retain continuity with the earlier review. Their descriptions below
 replace the previous ECC removal plan. P0 gates 0.18.0. A P1 task gates
 any feature that depends on it. P2 may follow. B-tasks cover adapters and
-host qualification. None is implemented by this document.
+host qualification. See §0.1 for changes already in source.
 
 ### 9.1 Policy (P0)
 
@@ -932,9 +1002,9 @@ re-exports, match arms, consumer forwarding and tests in the same PR.
   is named `rsa`. Review provider features and APIs as well as package names.
   Run independent verification tools outside that graph. Add failing
   fixtures for renamed edges, transitive providers and RSA-only input.
-  No portable TLS exception. Eliminate the §1.1 feature leak by moving
-  schema retrieval into the native host and passing preloaded resources
-  to an offline validator. Inspect the resolved subtree rooted at
+  No portable TLS exception. Keep implicit HTTP and file resolution off.
+  Use the native host's policy-controlled retriever for permitted external
+  resources. Inspect the resolved subtree rooted at
   `jacs-core` within the actual native build after Cargo feature unification.
   Reproduce from `archive/native` using
   `cargo tree --locked -p jacs --all-features -e normal,build --no-dedupe`.
@@ -1084,7 +1154,7 @@ Keep both compatibility package names and the `jacs-compat` binary.
 
 ## 10. Test plan
 
-These gates apply to implementation PRs. This TRD changes documentation only.
+Run the affected gates for each change. Qualify new profiles before rollout.
 
 - Run focused tests, format touched Rust files, then run `make check` and
   `cargo test --locked --workspace`. Exercise native and portable builds

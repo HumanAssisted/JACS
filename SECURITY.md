@@ -9,6 +9,22 @@
 - HAI registration verification endpoints require HTTPS (`HAI_API_URL`), with HTTP allowed only for localhost testing.
 - A2A wrapped-artifact verification fails closed for unresolved foreign signer keys and reports explicit `Unverified` status until keys are resolved via configured key sources.
 
+## Hybrid and protocol compatibility
+
+A hybrid policy requires the exact composite algorithm. A PQ-authorized
+classical key still produces a classical signature. Verify the artifact
+signature separately from its key binding. Preserve historical verification
+under the original profile. To pin a hybrid lifecycle authority, store the
+choice with the trusted anchor and use
+`StructuralLifecycleState::genesis_with_hybrid_authority` on every replay.
+Check `requires_hybrid_authority()` on the replayed state. This requires
+composite root and status keys. Recovery keys must be composite or
+SLH-DSA-SHA2-256s enrolled at genesis. All subsequent recovery additions
+must be composite. Pin artifact algorithms separately.
+Native WebAuthn remains opt-in and rejects RSA.
+[TRD-0001](docs/trd/0001-pq-first-agent-protocols.md) proposes removable
+protocol adapters and leaves the future WebAuthn boundary open (O1).
+
 If you think you have identified a security issue with a JACS, do not open a public issue.
 To responsibly report a security issue, please navigate to the "Security" tab for the repo, and click "Report a vulnerability".
 
