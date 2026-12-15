@@ -1,6 +1,6 @@
-//! Security-focused tests for schema resolution path restrictions.
+//! Security-focused tests for schema resolution boundaries.
 
-use jacs::schema::utils::resolve_schema;
+use jacs::schema::utils::{EmbeddedSchemaResolver, resolve_schema};
 use serial_test::serial;
 use std::fs;
 use std::path::Path;
@@ -12,6 +12,97 @@ fn write_minimal_schema(path: &Path) {
         r#"{"$schema":"http://json-schema.org/draft-07/schema#","type":"object"}"#,
     )
     .expect("failed to write test schema");
+}
+
+#[test]
+fn shared_validator_has_no_implicit_io() {
+    // Cargo unifies jsonschema's features across the native SDK and jacs-core.
+    // Require the disabled resolver error, not a failed connection or missing file.
+    for (uri, feature) in [
+        ("http://127.0.0.1:0/schema.json", "resolve-http"),
+        ("file:///schema.json", "resolve-file"),
+    ] {
+        let error = jsonschema::validator_for(&serde_json::json!({"$ref": uri}))
+            .expect_err("external references require an explicit resolver");
+        assert!(error.to_string().contains(feature), "{error}");
+    }
+}
+
+#[test]
+fn native_validator_keeps_idn_format_validation() {
+    let validator = jsonschema::options()
+        .should_validate_formats(true)
+        .build(&serde_json::json!({"format": "idn-hostname"}))
+        .unwrap();
+    assert!(validator.is_valid(&serde_json::json!("bücher.example")));
+    assert!(!validator.is_valid(&serde_json::json!("invalid host")));
+}
+
+#[test]
+fn native_schema_fetch_requires_opt_in_and_resolves_embedded_refs() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::process::Command;
+
+    // The domain allowlist is cached for the process lifetime. Keep loopback
+    // authorization local to this test without mutating the shared environment.
+    const CHILD: &str = "JACS_TEST_SCHEMA_FETCH_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "native_schema_fetch_requires_opt_in_and_resolves_embedded_refs",
+            ])
+            .env(CHILD, "1")
+            .env("JACS_SCHEMA_ALLOWED_DOMAINS", "127.0.0.1")
+            .env("JACS_ALLOW_NETWORK", "false")
+            .env("JACS_ALLOW_REMOTE_SCHEMA_FETCH", "false")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/schema.json", listener.local_addr().unwrap());
+    let denied = resolve_schema(&url).expect_err("domain allowlisting alone is insufficient");
+    assert!(
+        denied
+            .to_string()
+            .contains("JACS_ALLOW_REMOTE_SCHEMA_FETCH")
+    );
+
+    jacs::storage::jenv::set_env_var("JACS_ALLOW_REMOTE_SCHEMA_FETCH", "true").unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        let mut headers = BufReader::new(&stream).lines();
+        assert_eq!(
+            headers.next().unwrap().unwrap(),
+            "GET /schema.json HTTP/1.1"
+        );
+        assert!(headers.any(|line| line.unwrap().is_empty()));
+        let body =
+            r#"{"$ref":"https://hai.ai/schemas/components/signature/v1/signature.schema.json"}"#;
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/schema+json\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+    });
+    let schema = resolve_schema(&url).expect("explicitly authorized top-level schema");
+    server.join().unwrap();
+    let validator = jsonschema::options()
+        .with_draft(jsonschema::Draft::Draft7)
+        .with_retriever(EmbeddedSchemaResolver::new())
+        .build(&schema)
+        .expect("resolve the embedded reference locally");
+    assert!(validator.is_valid(&base_signature(Some("pq2025"))));
+    assert!(!validator.is_valid(&serde_json::json!({})));
 }
 
 #[test]

@@ -51,7 +51,9 @@ build = "build.rs"
 [dependencies]
 base64 = "0.23.1"
 chrono = "0.4.40"
-jsonschema = { version = "0.65.0", features = ["resolve-http", "resolve-file"] }
+# Cargo unifies these features with jacs-core. Keep IDN validation while
+# routing file and HTTP access through the native schema resolver's policy.
+jsonschema = { version = "0.65.0", default-features = false, features = ["idna"] }
 log = "0.4.27"
 pem = "4.0.0"
 rand = "0.10.2"
