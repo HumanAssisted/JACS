@@ -77,16 +77,16 @@ SURREAL_BACKEND_SHA256 = "06bf7503532266d231bf3f6abccb081b839cb8bbe76cff094a98e5
 # coordinated source version, so the chain names the local (path) facade package.
 SURREAL_FACADE = ("jacs-surrealdb", "local facade")
 SURREAL_REVIEWED_CHAIN = {
-    ("rsa", "0.9.10"): {("jsonwebtoken", "10.4.0")},
-    ("jsonwebtoken", "10.4.0"): {("surrealdb-core", "4.0.1"), ("surrealdb-expr", "4.0.1")},
-    ("surrealdb-core", "4.0.1"): {("surrealdb-engine-local", "4.0.1")},
-    ("surrealdb-expr", "4.0.1"): {
-        ("surrealdb-catalog", "4.0.1"), ("surrealdb-core", "4.0.1"),
-        ("surrealdb-datastore", "4.0.1"), ("surrealdb-idx", "4.0.1"),
-        ("surrealdb-runtime", "4.0.1"),
+    ("rsa", "0.9.10"): {("jsonwebtoken", "11.1.0")},
+    ("jsonwebtoken", "11.1.0"): {("surrealdb-core", "4.1.0"), ("surrealdb-expr", "4.1.0")},
+    ("surrealdb-core", "4.1.0"): {("surrealdb-engine-local", "4.1.0")},
+    ("surrealdb-expr", "4.1.0"): {
+        ("surrealdb-catalog", "4.1.0"), ("surrealdb-core", "4.1.0"),
+        ("surrealdb-datastore", "4.1.0"), ("surrealdb-idx", "4.1.0"),
+        ("surrealdb-runtime", "4.1.0"),
     },
-    ("surrealdb-engine-local", "4.0.1"): {("surrealdb", "4.0.1")},
-    ("surrealdb", "4.0.1"): {SURREAL_FACADE},
+    ("surrealdb-engine-local", "4.1.0"): {("surrealdb", "4.1.0")},
+    ("surrealdb", "4.1.0"): {SURREAL_FACADE},
 }
 
 
@@ -284,11 +284,15 @@ def require_surreal_crypto_disposition(lock: dict, backend: bytes, native_graphs
     packages = lock["package"]
     identities = {(p["name"], p["version"]) for p in packages}
     for name, reviewed_versions in (
-        ("crypto-bigint", {"0.7.11"}), ("rsa", {"0.9.10"}),
+        ("crypto-bigint", {"0.7.12"}), ("rsa", {"0.9.10"}),
     ):
         versions = {p["version"] for p in packages if p["name"] == name}
         if versions != reviewed_versions:
             raise ValueError(f"SurrealDB reviewed crypto version drift for {name}: {sorted(versions)}")
+    # A registry release at the same version lacks our reviewed backport.
+    jwt = [p for p in packages if p["name"] == "jsonwebtoken"]
+    if len(jwt) != 1 or "source" in jwt[0]:
+        raise ValueError("SurrealDB must use the local JWT backport")
     facades = [p for p in packages if p["name"] == SURREAL_FACADE[0] and "source" not in p]
     if len(facades) != 1:
         raise ValueError("SurrealDB lock must contain exactly one local JACS facade package")

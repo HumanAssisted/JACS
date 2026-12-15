@@ -40,7 +40,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Run the embedded storage and conformance suites from the repository root.
 The unoptimized query executor needs the 8 MiB test-thread stack used by
-[SurrealDB 4.0.1](https://github.com/surrealdb/surrealdb/blob/v4.0.1/.cargo/config.toml).
+[SurrealDB 4.1.0](https://github.com/surrealdb/surrealdb/blob/v4.1.0/.cargo/config.toml).
 
 ```sh
 RUST_MIN_STACK=8388608 cargo test --locked --manifest-path archive/native/jacs-surrealdb/Cargo.toml --tests

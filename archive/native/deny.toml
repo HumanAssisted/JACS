@@ -108,6 +108,15 @@ allow = ["BUSL-1.1"]
 name = "surrealdb-catalog"
 
 [[licenses.clarify]]
+name = "surrealdb-cbor"
+expression = "BUSL-1.1"
+license-files = [{ path = "LICENSE", hash = 0xd8f74b3a }]
+
+[[licenses.exceptions]]
+allow = ["BUSL-1.1"]
+name = "surrealdb-cbor"
+
+[[licenses.clarify]]
 name = "surrealdb-cnf"
 expression = "BUSL-1.1"
 license-files = [{ path = "LICENSE", hash = 0xd8f74b3a }]
@@ -282,9 +291,9 @@ ignore = [
     # rsa 0.9.10 is present only in the standalone SurrealDB lock through
     # jsonwebtoken's WASM target feature, not the native backend. The JACS
     # adapter exposes no JWT auth or RSA private-key operations. The fixed
-    # rsa 0.10 needs jsonwebtoken 12, but SurrealDB 4.0.1 (latest) requires
-    # jsonwebtoken ^10.4.0, whose releases require rsa ^0.9.6.
-    # Owner: JACS storage maintainers. Reviewed 2026-11-26 in SECURITY_AUDIT.md.
+    # rsa 0.10 needs jsonwebtoken 12, but SurrealDB 4.1.0 requires
+    # jsonwebtoken ^11.1.0, whose releases require rsa ^0.9.6.
+    # Owner: JACS storage maintainers. Reviewed 2026-12-15 in SECURITY_AUDIT.md.
     # Review by: 2026-12-26.
     "RUSTSEC-2023-0071",
     # bincode 2.0.1 is unmaintained in SurrealDB's surrealmx graph; no

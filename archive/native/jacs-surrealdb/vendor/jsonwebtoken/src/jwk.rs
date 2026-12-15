@@ -1,19 +1,17 @@
-#![allow(missing_docs)]
 //! This crate contains types only for working JWK and JWK Sets
 //! This is only meant to be used to deal with public JWK, not generate ones.
 //! Most of the code in this file is taken from <https://github.com/lawliet89/biscuit> but
 //! tweaked to remove the private bits as it's not the goal for this crate currently.
 
+use std::collections::BTreeMap;
 use std::{fmt, str::FromStr};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
-use crate::crypto::CryptoProvider;
+use crate::crypto::{CryptoProvider, ec_pub_components_from_public_key};
+use crate::errors::{self, Error, ErrorKind, new_error};
 use crate::serialization::b64_encode;
-use crate::{
-    Algorithm, EncodingKey,
-    errors::{self, Error, ErrorKind},
-};
+use crate::{Algorithm, AlgorithmFamily, DecodingKey, EncodingKey, decoding::DecodingKeyKind};
 
 /// The intended usage of the public `KeyType`. This enum is serialized `untagged`
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
@@ -152,6 +150,7 @@ impl<'de> Deserialize<'de> for KeyOperations {
 /// The algorithms of the keys
 #[allow(non_camel_case_types, clippy::upper_case_acronyms)]
 #[derive(Debug, PartialEq, Eq, Hash, Copy, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum KeyAlgorithm {
     /// HMAC using SHA-256
     HS256,
@@ -222,6 +221,47 @@ impl FromStr for KeyAlgorithm {
     }
 }
 
+impl From<Algorithm> for KeyAlgorithm {
+    fn from(alg: Algorithm) -> Self {
+        match alg {
+            Algorithm::HS256 => KeyAlgorithm::HS256,
+            Algorithm::HS384 => KeyAlgorithm::HS384,
+            Algorithm::HS512 => KeyAlgorithm::HS512,
+            Algorithm::ES256 => KeyAlgorithm::ES256,
+            Algorithm::ES384 => KeyAlgorithm::ES384,
+            Algorithm::RS256 => KeyAlgorithm::RS256,
+            Algorithm::RS384 => KeyAlgorithm::RS384,
+            Algorithm::RS512 => KeyAlgorithm::RS512,
+            Algorithm::PS256 => KeyAlgorithm::PS256,
+            Algorithm::PS384 => KeyAlgorithm::PS384,
+            Algorithm::PS512 => KeyAlgorithm::PS512,
+            Algorithm::EdDSA => KeyAlgorithm::EdDSA,
+        }
+    }
+}
+
+impl TryFrom<KeyAlgorithm> for Algorithm {
+    type Error = Error;
+
+    fn try_from(alg: KeyAlgorithm) -> Result<Self, Self::Error> {
+        match alg {
+            KeyAlgorithm::HS256 => Ok(Algorithm::HS256),
+            KeyAlgorithm::HS384 => Ok(Algorithm::HS384),
+            KeyAlgorithm::HS512 => Ok(Algorithm::HS512),
+            KeyAlgorithm::ES256 => Ok(Algorithm::ES256),
+            KeyAlgorithm::ES384 => Ok(Algorithm::ES384),
+            KeyAlgorithm::RS256 => Ok(Algorithm::RS256),
+            KeyAlgorithm::RS384 => Ok(Algorithm::RS384),
+            KeyAlgorithm::RS512 => Ok(Algorithm::RS512),
+            KeyAlgorithm::PS256 => Ok(Algorithm::PS256),
+            KeyAlgorithm::PS384 => Ok(Algorithm::PS384),
+            KeyAlgorithm::PS512 => Ok(Algorithm::PS512),
+            KeyAlgorithm::EdDSA => Ok(Algorithm::EdDSA),
+            _ => Err(new_error(ErrorKind::UnsupportedAlgorithm)),
+        }
+    }
+}
+
 impl fmt::Display for KeyAlgorithm {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(f, "{:?}", self)
@@ -242,8 +282,8 @@ pub struct CommonParameters {
     #[serde(rename = "use", skip_serializing_if = "Option::is_none", default)]
     pub public_key_use: Option<PublicKeyUse>,
 
-    /// The "key_ops" (key operations) parameter identifies the operation(s)
-    /// for which the key is intended to be used.  The "key_ops" parameter is
+    /// The `key_ops` (key operations) parameter identifies the operation(s)
+    /// for which the key is intended to be used.  The `key_ops` parameter is
     /// intended for use cases in which public, private, or symmetric keys
     /// may be present.
     /// Should not be specified with `public_key_use`.
@@ -296,6 +336,7 @@ pub enum EllipticCurveKeyType {
 /// Type of cryptographic curve used by a key. This is defined in
 /// [RFC 7518 #7.6](https://tools.ietf.org/html/rfc7518#section-7.6)
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Hash)]
+#[non_exhaustive]
 pub enum EllipticCurve {
     /// P-256 curve
     #[serde(rename = "P-256")]
@@ -400,18 +441,31 @@ pub struct OctetKeyPairParameters {
     pub x: String,
 }
 
+/// Parameters for unknown keys
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Default, Hash)]
+pub struct OtherKeyParameters {
+    #[serde(flatten)]
+    #[allow(missing_docs)]
+    pub fields: BTreeMap<String, serde_json::Value>,
+}
+
 /// Algorithm specific parameters
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Hash)]
 #[serde(untagged)]
+#[allow(missing_docs)]
+#[non_exhaustive]
 pub enum AlgorithmParameters {
     EllipticCurve(EllipticCurveKeyParameters),
     RSA(RSAKeyParameters),
     OctetKey(OctetKeyParameters),
     OctetKeyPair(OctetKeyPairParameters),
+    Other(OtherKeyParameters),
 }
 
 /// The function to use to hash the intermediate thumbprint data.
 #[derive(Debug, Clone, Eq, PartialEq)]
+#[allow(missing_docs)]
+#[non_exhaustive]
 pub enum ThumbprintHash {
     SHA256,
     SHA384,
@@ -419,6 +473,7 @@ pub enum ThumbprintHash {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Hash)]
+#[allow(missing_docs)]
 pub struct Jwk {
     #[serde(flatten)]
     pub common: CommonParameters,
@@ -435,37 +490,21 @@ impl Jwk {
             _ => false,
         }
     }
-    pub fn from_encoding_key(key: &EncodingKey, alg: Algorithm) -> crate::errors::Result<Self> {
+
+    /// Create a `JWK` from an `EncodingKey`.
+    pub fn from_encoding_key(key: &EncodingKey, alg: Algorithm) -> errors::Result<Self> {
         Ok(Self {
-            common: CommonParameters {
-                key_algorithm: Some(match alg {
-                    Algorithm::HS256 => KeyAlgorithm::HS256,
-                    Algorithm::HS384 => KeyAlgorithm::HS384,
-                    Algorithm::HS512 => KeyAlgorithm::HS512,
-                    Algorithm::ES256 => KeyAlgorithm::ES256,
-                    Algorithm::ES384 => KeyAlgorithm::ES384,
-                    Algorithm::RS256 => KeyAlgorithm::RS256,
-                    Algorithm::RS384 => KeyAlgorithm::RS384,
-                    Algorithm::RS512 => KeyAlgorithm::RS512,
-                    Algorithm::PS256 => KeyAlgorithm::PS256,
-                    Algorithm::PS384 => KeyAlgorithm::PS384,
-                    Algorithm::PS512 => KeyAlgorithm::PS512,
-                    Algorithm::EdDSA => KeyAlgorithm::EdDSA,
-                }),
-                ..Default::default()
-            },
+            common: CommonParameters { key_algorithm: Some(alg.into()), ..Default::default() },
             algorithm: match key.family() {
-                crate::algorithms::AlgorithmFamily::Hmac => {
-                    AlgorithmParameters::OctetKey(OctetKeyParameters {
-                        key_type: OctetKeyType::Octet,
-                        value: b64_encode(key.inner()),
-                    })
-                }
-                crate::algorithms::AlgorithmFamily::Rsa => {
+                AlgorithmFamily::Hmac => AlgorithmParameters::OctetKey(OctetKeyParameters {
+                    key_type: OctetKeyType::Octet,
+                    value: b64_encode(key.as_bytes()),
+                }),
+                AlgorithmFamily::Rsa => {
                     let (n, e) = (CryptoProvider::get_default()
-                        .jwk_utils
-                        .extract_rsa_public_key_components)(
-                        key.inner()
+                        .key_utils
+                        .rsa_pub_components_from_private_key)(
+                        key.as_bytes()
                     )?;
                     AlgorithmParameters::RSA(RSAKeyParameters {
                         key_type: RSAKeyType::RSA,
@@ -473,11 +512,11 @@ impl Jwk {
                         e: b64_encode(e),
                     })
                 }
-                crate::algorithms::AlgorithmFamily::Ec => {
+                AlgorithmFamily::Ec => {
                     let (curve, x, y) = (CryptoProvider::get_default()
-                        .jwk_utils
-                        .extract_ec_public_key_coordinates)(
-                        key.inner(), alg
+                        .key_utils
+                        .ec_pub_components_from_private_key)(
+                        key.as_bytes(), alg
                     )?;
                     AlgorithmParameters::EllipticCurve(EllipticCurveKeyParameters {
                         key_type: EllipticCurveKeyType::EC,
@@ -486,8 +525,85 @@ impl Jwk {
                         y: b64_encode(y),
                     })
                 }
+                AlgorithmFamily::Ed => {
+                    // Get the curve type based off the encoding key length
+                    // Note: here we will receive a DER key which contains a 16 byte ANS.1 header
+                    let curve_type: EllipticCurve = match key.as_bytes().len() {
+                        // 16 byte header + 32 byte Ed25519 key
+                        48 => Ok(EllipticCurve::Ed25519),
+                        _ => Err(Error::from(ErrorKind::InvalidEddsaKey)),
+                    }?;
+
+                    // Extract the public key from the encoding key
+                    let public_key_bytes = (CryptoProvider::get_default()
+                        .key_utils
+                        .ed_pub_components_from_private_key)(
+                        key.as_bytes(), &curve_type
+                    )?;
+
+                    AlgorithmParameters::OctetKeyPair(OctetKeyPairParameters {
+                        key_type: OctetKeyPairType::OctetKeyPair,
+                        curve: curve_type,
+                        x: b64_encode(public_key_bytes),
+                    })
+                }
+            },
+        })
+    }
+
+    /// Create a `JWK` from a `DecodingKey`.
+    pub fn from_decoding_key(
+        key: &DecodingKey,
+        alg: Option<Algorithm>,
+    ) -> crate::errors::Result<Self> {
+        Ok(Self {
+            common: CommonParameters { key_algorithm: alg.map(|a| a.into()), ..Default::default() },
+            algorithm: match key.family() {
+                crate::algorithms::AlgorithmFamily::Hmac => {
+                    AlgorithmParameters::OctetKey(OctetKeyParameters {
+                        key_type: OctetKeyType::Octet,
+                        value: b64_encode(key.try_get_as_bytes()?),
+                    })
+                }
+                crate::algorithms::AlgorithmFamily::Rsa => {
+                    let (n, e) = match &key.kind() {
+                        DecodingKeyKind::RsaModulusExponent { n, e } => {
+                            (b64_encode(n), b64_encode(e))
+                        }
+                        DecodingKeyKind::SecretOrDer(der) => {
+                            let (n, e) = (CryptoProvider::get_default()
+                                .key_utils
+                                .rsa_pub_components_from_public_key)(
+                                der
+                            )?;
+                            (b64_encode(n), b64_encode(e))
+                        }
+                    };
+
+                    AlgorithmParameters::RSA(RSAKeyParameters { key_type: RSAKeyType::RSA, n, e })
+                }
+                crate::algorithms::AlgorithmFamily::Ec => {
+                    let (curve, x, y) = ec_pub_components_from_public_key(key.try_get_as_bytes()?)?;
+                    AlgorithmParameters::EllipticCurve(EllipticCurveKeyParameters {
+                        key_type: EllipticCurveKeyType::EC,
+                        curve,
+                        x: b64_encode(x),
+                        y: b64_encode(y),
+                    })
+                }
                 crate::algorithms::AlgorithmFamily::Ed => {
-                    unimplemented!();
+                    let pub_bytes = key.try_get_as_bytes()?;
+                    let (curve_type, x) = match pub_bytes.len() {
+                        // ED25519: https://datatracker.ietf.org/doc/html/rfc8032#section-5.1.5
+                        32 => (EllipticCurve::Ed25519, pub_bytes),
+                        _ => return Err(ErrorKind::InvalidEddsaKey.into()),
+                    };
+
+                    AlgorithmParameters::OctetKeyPair(OctetKeyPairParameters {
+                        key_type: OctetKeyPairType::OctetKeyPair,
+                        curve: curve_type,
+                        x: b64_encode(x),
+                    })
                 }
             },
         })
@@ -496,7 +612,7 @@ impl Jwk {
     /// Compute the thumbprint of the JWK.
     ///
     /// Per [RFC-7638](https://datatracker.ietf.org/doc/html/rfc7638)
-    pub fn thumbprint(&self, hash_function: ThumbprintHash) -> String {
+    pub fn thumbprint(&self, hash_function: ThumbprintHash) -> errors::Result<String> {
         let pre = match &self.algorithm {
             AlgorithmParameters::EllipticCurve(a) => match a.curve {
                 EllipticCurve::P256 | EllipticCurve::P384 | EllipticCurve::P521 => {
@@ -508,7 +624,9 @@ impl Jwk {
                         a.y,
                     )
                 }
-                EllipticCurve::Ed25519 => panic!("EllipticCurve can't contain this curve type"),
+                EllipticCurve::Ed25519 => {
+                    return Err(ErrorKind::InvalidKeyFormat.into());
+                }
             },
             AlgorithmParameters::RSA(a) => {
                 format!(
@@ -527,7 +645,7 @@ impl Jwk {
             }
             AlgorithmParameters::OctetKeyPair(a) => match a.curve {
                 EllipticCurve::P256 | EllipticCurve::P384 | EllipticCurve::P521 => {
-                    panic!("OctetKeyPair can't contain this curve type")
+                    return Err(ErrorKind::InvalidKeyFormat.into());
                 }
                 EllipticCurve::Ed25519 => {
                     format!(
@@ -538,17 +656,19 @@ impl Jwk {
                     )
                 }
             },
+            AlgorithmParameters::Other(_) => return Err(ErrorKind::UnsupportedAlgorithm.into()),
         };
 
-        b64_encode((CryptoProvider::get_default().jwk_utils.compute_digest)(
+        Ok(b64_encode((CryptoProvider::get_default().key_utils.compute_digest)(
             pre.as_bytes(),
             hash_function,
-        ))
+        )?))
     }
 }
 
 /// A JWK set
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default, Hash)]
+#[allow(missing_docs)]
 pub struct JwkSet {
     pub keys: Vec<Jwk>,
 }
@@ -564,15 +684,19 @@ impl JwkSet {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use serde_json::json;
     use wasm_bindgen_test::wasm_bindgen_test;
 
     use crate::Algorithm;
+    use crate::errors::ErrorKind;
     use crate::jwk::{
-        AlgorithmParameters, Jwk, JwkSet, KeyAlgorithm, OctetKeyType, RSAKeyParameters,
-        ThumbprintHash,
+        AlgorithmParameters, CommonParameters, EllipticCurve, Jwk, JwkSet, KeyAlgorithm,
+        OctetKeyPairParameters, OctetKeyPairType, OctetKeyType, RSAKeyParameters, ThumbprintHash,
     };
     use crate::serialization::b64_encode;
+    use crate::{DecodingKey, EncodingKey};
 
     #[test]
     #[wasm_bindgen_test]
@@ -614,6 +738,42 @@ mod tests {
     }
 
     #[test]
+    fn deserialize_unknown_kty() {
+        let parameters_json = json!({
+            "kty": "AKP",
+            "foo": "bar",
+            "solution": 42
+        });
+        let parameters_result: AlgorithmParameters =
+            serde_json::from_value(parameters_json).expect("Could not deserialize json");
+        match parameters_result {
+            AlgorithmParameters::Other(other_key_parameters) => {
+                let mut expected = BTreeMap::new();
+                expected.insert("kty".to_owned(), serde_json::to_value("AKP").unwrap());
+                expected.insert("foo".to_owned(), serde_json::to_value("bar").unwrap());
+                expected.insert("solution".to_owned(), serde_json::to_value(42).unwrap());
+                assert_eq!(other_key_parameters.fields, expected);
+            }
+            _ => {
+                panic!("Unexpected deserialization result");
+            }
+        }
+
+        // RFC 9964 Appendix A.1 JWK
+        let jwk: Jwk = serde_json::from_value(json!({
+            "kid": "T4xl70S7MT6Zeq6r9V9fPJGVn76wfnXJ21-gyo0Gu6o",
+            "kty": "AKP",
+            "alg": "ML-DSA-44",
+            "pub": "...",
+            "priv": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        }))
+        .expect("Could not deserialize json");
+
+        assert!(!jwk.is_supported());
+        assert!(matches!(jwk.algorithm, AlgorithmParameters::Other(_)));
+    }
+
+    #[test]
     #[wasm_bindgen_test]
     fn check_thumbprint() {
         let tp = Jwk {
@@ -624,7 +784,116 @@ mod tests {
                 e: "AQAB".to_string(),
             }),
         }
-            .thumbprint(ThumbprintHash::SHA256);
+        .thumbprint(ThumbprintHash::SHA256)
+        .unwrap();
+
         assert_eq!(tp.as_str(), "NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs");
+    }
+
+    #[test]
+    fn check_thumbprint_bad_key() {
+        let jwk = Jwk {
+            common: CommonParameters {
+                key_algorithm: Some(KeyAlgorithm::ES256),
+                ..Default::default()
+            },
+            algorithm: AlgorithmParameters::OctetKeyPair(OctetKeyPairParameters {
+                key_type: OctetKeyPairType::OctetKeyPair,
+                curve: EllipticCurve::P256,
+                x: "".to_string(),
+            }),
+        };
+
+        assert_eq!(
+            jwk.thumbprint(ThumbprintHash::SHA256).unwrap_err().into_kind(),
+            ErrorKind::InvalidKeyFormat
+        );
+    }
+
+    #[test]
+    #[wasm_bindgen_test]
+    fn check_alg_key_alg_conversion() {
+        let pairs = [
+            (Algorithm::HS256, KeyAlgorithm::HS256),
+            (Algorithm::HS384, KeyAlgorithm::HS384),
+            (Algorithm::HS512, KeyAlgorithm::HS512),
+            (Algorithm::ES256, KeyAlgorithm::ES256),
+            (Algorithm::ES384, KeyAlgorithm::ES384),
+            (Algorithm::RS256, KeyAlgorithm::RS256),
+            (Algorithm::RS384, KeyAlgorithm::RS384),
+            (Algorithm::RS512, KeyAlgorithm::RS512),
+            (Algorithm::PS256, KeyAlgorithm::PS256),
+            (Algorithm::PS384, KeyAlgorithm::PS384),
+            (Algorithm::PS512, KeyAlgorithm::PS512),
+            (Algorithm::EdDSA, KeyAlgorithm::EdDSA),
+        ];
+
+        for (alg, k_alg) in pairs {
+            assert_eq!(KeyAlgorithm::from(alg), k_alg);
+            assert_eq!(Algorithm::try_from(k_alg), Ok(alg));
+        }
+
+        assert!(
+            Algorithm::try_from(KeyAlgorithm::RSA1_5)
+                .is_err_and(|e| *e.kind() == ErrorKind::UnsupportedAlgorithm)
+        );
+        assert!(
+            Algorithm::try_from(KeyAlgorithm::RSA_OAEP)
+                .is_err_and(|e| *e.kind() == ErrorKind::UnsupportedAlgorithm)
+        );
+        assert!(
+            Algorithm::try_from(KeyAlgorithm::RSA_OAEP_256)
+                .is_err_and(|e| *e.kind() == ErrorKind::UnsupportedAlgorithm)
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "use_pem")]
+    fn check_jwk_from_decoding_key_rsa() {
+        let enc_key =
+            EncodingKey::from_rsa_pem(include_bytes!("../tests/rsa/private_rsa_key_pkcs8.pem"))
+                .unwrap();
+        let dec_key =
+            DecodingKey::from_rsa_pem(include_bytes!("../tests/rsa/public_rsa_key_pkcs8.pem"))
+                .unwrap();
+        let expected_jwk = Jwk::from_encoding_key(&enc_key, Algorithm::RS256).unwrap();
+        let jwk = Jwk::from_decoding_key(&dec_key, Some(Algorithm::RS256)).unwrap();
+        assert_eq!(jwk, expected_jwk);
+    }
+
+    #[test]
+    #[cfg(feature = "use_pem")]
+    fn check_jwk_from_decoding_key_ec() {
+        let enc_key =
+            EncodingKey::from_ec_pem(include_bytes!("../tests/ecdsa/private_ecdsa_key.pem"))
+                .unwrap();
+        let dec_key =
+            DecodingKey::from_ec_pem(include_bytes!("../tests/ecdsa/public_ecdsa_key.pem"))
+                .unwrap();
+        let expected_jwk = Jwk::from_encoding_key(&enc_key, Algorithm::ES256).unwrap();
+        let jwk = Jwk::from_decoding_key(&dec_key, Some(Algorithm::ES256)).unwrap();
+        assert_eq!(jwk, expected_jwk);
+    }
+
+    #[test]
+    #[cfg(feature = "use_pem")]
+    fn check_jwk_from_decoding_key_ed() {
+        let enc_key =
+            EncodingKey::from_ed_pem(include_bytes!("../tests/eddsa/private_ed25519_key.pem"))
+                .unwrap();
+        let dec_key =
+            DecodingKey::from_ed_pem(include_bytes!("../tests/eddsa/public_ed25519_key.pem"))
+                .unwrap();
+        let expected_jwk = Jwk::from_encoding_key(&enc_key, Algorithm::EdDSA).unwrap();
+        let jwk = Jwk::from_decoding_key(&dec_key, Some(Algorithm::EdDSA)).unwrap();
+        assert_eq!(jwk, expected_jwk);
+    }
+
+    #[test]
+    fn check_jwkset_default() {
+        #[derive(Default)]
+        struct Derived(JwkSet);
+
+        assert!(Derived::default().0.keys.is_empty());
     }
 }

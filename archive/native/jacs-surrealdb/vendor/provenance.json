@@ -1,57 +1,56 @@
 {
   "format_version": 1,
-  "reviewed_on": "2026-12-09",
+  "reviewed_on": "2026-12-15",
   "purpose": "Unpublished source-only security backports; not release artifacts.",
   "packages": [
     {
       "name": "jsonwebtoken",
-      "version": "10.4.0",
-      "archive_url": "https://static.crates.io/crates/jsonwebtoken/jsonwebtoken-10.4.0.crate",
-      "archive_sha256": "eba32bfb4ffdeaca3e34431072faf01745c9b26d25504aa7a6cf5684334fc4fc",
-      "upstream_base_commit": "69a8fbf40a83c3d87301e75148e02b2090e4feed",
+      "version": "11.1.0",
+      "archive_url": "https://static.crates.io/crates/jsonwebtoken/jsonwebtoken-11.1.0.crate",
+      "archive_sha256": "e75fe14a82d81e5f5af639997db37d8b96045938a7ac6ab18cdbe1c7467e05e1",
+      "upstream_base_commit": "4c0ae752e9acc108c8e2c4c8ed8128dc66014210",
       "upstream_backports": [
         "https://github.com/Keats/jsonwebtoken/pull/551",
-        "https://github.com/jh247247/jsonwebtoken/commit/3739623abb1d0fd4d87ca7a517ddcc3310307e2d",
-        "https://github.com/Keats/jsonwebtoken/commit/b5d9c38ed39a5c3883f9084ac1da87c61ed782a1"
+        "https://github.com/jh247247/jsonwebtoken/commit/3739623abb1d0fd4d87ca7a517ddcc3310307e2d"
       ],
-      "patch_file": "patches/jsonwebtoken-10.4.0.patch",
-      "patch_sha256": "1bce94bddb827ff91deaf55803c08b6c4813eba058e89219cbb3b53a69b767bc",
-      "original_file_count": 66,
+      "patch_file": "patches/jsonwebtoken-11.1.0.patch",
+      "patch_sha256": "8b829b48c18961f146871f4f0998563c11e4882959239b0889b726b7e3df4458",
+      "original_file_count": 68,
       "changed_files": [
         {
           "path": "Cargo.lock",
-          "original_sha256": "8a3d86181697f39b5220ee8c10d287102c2407cc1febc074c3f296f291442eb4",
-          "patched_sha256": "cd0b9f676cc16fb343628cb6093a01a3a593aa35bb21ba9d42c853f24ca97f85"
+          "original_sha256": "32d8124bb3360de2329fb76a710dccfae8aad96bc274c981c2fdbf9ad1acbee6",
+          "patched_sha256": "72e66f67c9918cf4d38f99322542dbcc66bf624875cae6c0f2771d3ba289e2e6"
         },
         {
           "path": "Cargo.toml",
-          "original_sha256": "3bf75ec9c841d9cd33d1fe5b0d656d841c4eb1dd6339e048c9c5719ce11a21af",
-          "patched_sha256": "bee55d4ad1dd5ab08b8217a92fd480d8bd7bd8f55b121296222a1449e47da793"
+          "original_sha256": "9dc09ddaf9c1ba49e1686f68317a75fb1f316d5954e80f476a492607de7304a0",
+          "patched_sha256": "13b2408e60839576420f946960beefaa67b8900ccb02b42dc043a262b02d265f"
         },
         {
           "path": "src/crypto/rust_crypto/ecdsa.rs",
-          "original_sha256": "f1cb2190a7794cc860427b74f279533364f6df345cda62b8c8903781dcf0f3ab",
-          "patched_sha256": "5226604a69f48d815afe87697a6da5d3d0afd07612de98864992a4add809a0e7"
+          "original_sha256": "c436e742ff56f8ddb10a5d520e46369085309629b67e4362cb04f27400bbf101",
+          "patched_sha256": "8e7a44d815cc632fbd218f2544aafdffebacfec1cbcae2a4498d6c8405f3c5d2"
         },
         {
           "path": "src/crypto/rust_crypto/eddsa.rs",
-          "original_sha256": "8851c2fb61d79ab827a478c1283ca5e67e86d5222cad36bce09471dd935ac348",
-          "patched_sha256": "c327cc47f37fcfe037ba2b2d3aad6d2058607970dd7412e081704de75016d460"
+          "original_sha256": "b8f5882a346060db3e81c272a77976e575b85b7b08c41a6e5f53b9535b181be6",
+          "patched_sha256": "803bb379961923eeeda8aa1f5fa4491e560a9b903548ee5be7d0cacad3107333"
         },
         {
           "path": "src/crypto/rust_crypto/hmac.rs",
-          "original_sha256": "1ea20f5cbe78ca1c94ce0b7ec1f608e0f79b8080bc4336046faa1b7e88943559",
-          "patched_sha256": "cf04af32f397183111c1da31cad5a986b39bec6b2aa286aa2b078b0731b9c650"
+          "original_sha256": "9ad056321cae81d1a8c62f983724f9b23e504e3f4dc0b688adbcf4619363ff5e",
+          "patched_sha256": "6489b58b51fc7995a51ef298d68283ce9bd1ac9f0e0a24bec129ef3c615fc73e"
         },
         {
           "path": "src/crypto/rust_crypto/mod.rs",
-          "original_sha256": "812fe41ab0f9a4551011a30111bb5ccaa1a3a3d0cc1e4d0deefda3f8f6670801",
-          "patched_sha256": "d67e60623b0b16cd77930bf70793def69396a80f32fff73b9c87adba435c3a68"
+          "original_sha256": "8b9cfba7d1055a771b4266c2b5a0f0f2aaa57137020be5f75c2de40aa4f64c46",
+          "patched_sha256": "086a2c6d25671dc939f65b53c54535c0ed4b4b5e2bd8bab7021d59999e96dbd0"
         },
         {
           "path": "src/crypto/rust_crypto/rsa.rs",
-          "original_sha256": "dd7768eecd73e323eabbbf9cdb75e7d2c9dfa08a8be494be8470f3b19993c11f",
-          "patched_sha256": "3ffccb57442a95618e3a2faa0e635046bede0752ab39151b39094a8e638a698e"
+          "original_sha256": "da474d316d4edf7bbf4849dfa930d9b69699bacf0f69d3b871638272197dc9cf",
+          "patched_sha256": "4b44ddfe976445db8c313457c27d81a152c29113bd51a723d44c9c03e1fa935d"
         },
         {
           "path": "tests/backport_ecdsa.rs",
@@ -65,40 +64,40 @@
         }
       ],
       "source_files_sha256": {
-        ".cargo_vcs_info.json": "4e1e26cb132ad108c1a67087ec6ac8e7f629d56b22929bb1c993962c6422a354",
-        "CHANGELOG.md": "dcfeddd21a03b861b5d0fe06f42e785f03360cfc5fb1a0fe416772b734e86cc8",
-        "Cargo.lock": "cd0b9f676cc16fb343628cb6093a01a3a593aa35bb21ba9d42c853f24ca97f85",
-        "Cargo.toml": "bee55d4ad1dd5ab08b8217a92fd480d8bd7bd8f55b121296222a1449e47da793",
-        "Cargo.toml.orig": "3788086069df245dce586ab150c21f0f94dfa8e6300008ece404bc854eac0c1b",
+        ".cargo_vcs_info.json": "4f573a93a6bfbd2862ea8f530a56576a35e4c1757a7d553ff4f147d1fbd19619",
+        "CHANGELOG.md": "0328e4f9d7db671e74e3d62c12b5045f4377f7aba759225e7f498953b027494a",
+        "Cargo.lock": "72e66f67c9918cf4d38f99322542dbcc66bf624875cae6c0f2771d3ba289e2e6",
+        "Cargo.toml": "13b2408e60839576420f946960beefaa67b8900ccb02b42dc043a262b02d265f",
+        "Cargo.toml.orig": "7b1af21531ab6602fbe9ddf8a5b990c944d8b9049e1c426d437471c91abb53dc",
         "LICENSE": "a8012be84ea176195305bfb4e9109ed6f28860a8e697bc50302e75c2040813f3",
-        "README.md": "919e13ef828c7b77435c10b10e79f26f6f777a3e9ab47f0ea01531e6afc6c266",
-        "benches/jwt.rs": "3d83bb09a6d41aaec0fd14040e14323ff60210bb7d9170299ab5b9b0d74c2698",
-        "src/algorithms.rs": "2c712aba7e40b10ccdc22e6e16ef61d41c82b767d58f56e530eb4263a6da2f50",
-        "src/crypto/aws_lc/ecdsa.rs": "10e62ba4ebc09e93e7fd05bb9b6587fd6da8e21aaf9ba6f1608852e5070c8248",
-        "src/crypto/aws_lc/eddsa.rs": "36ab70068dbe2fdda319d8e48fe93c5f951d810c55aebaa53dceac7c2d9b5114",
-        "src/crypto/aws_lc/hmac.rs": "2eb31671973c29691a210f42a4ba2d6322eca70c0f5b2a69dc12e7a751c89948",
-        "src/crypto/aws_lc/mod.rs": "055e5d87f4df16e2a03aef6698fea6a3ac8c40b481295922a7461b514a5a4c03",
-        "src/crypto/aws_lc/rsa.rs": "35ccd7d035c07bb85793459948bd92b59e786e06daa371e009f01cbbab2984c8",
-        "src/crypto/mod.rs": "f6bc5d088e6f3deb4652e0c5941e4563aebddf984ed994a71a5da8a5757bb8cd",
-        "src/crypto/rust_crypto/ecdsa.rs": "5226604a69f48d815afe87697a6da5d3d0afd07612de98864992a4add809a0e7",
-        "src/crypto/rust_crypto/eddsa.rs": "c327cc47f37fcfe037ba2b2d3aad6d2058607970dd7412e081704de75016d460",
-        "src/crypto/rust_crypto/hmac.rs": "cf04af32f397183111c1da31cad5a986b39bec6b2aa286aa2b078b0731b9c650",
-        "src/crypto/rust_crypto/mod.rs": "d67e60623b0b16cd77930bf70793def69396a80f32fff73b9c87adba435c3a68",
-        "src/crypto/rust_crypto/rsa.rs": "3ffccb57442a95618e3a2faa0e635046bede0752ab39151b39094a8e638a698e",
-        "src/decoding.rs": "358eec3256f460b4e07551ad7b473dfc37a9e33cac69da98fc90ab10c91c719c",
-        "src/encoding.rs": "0b58b3eeed1db3e04c273891964da959deed8e9583a3694dd6409f35d7fce0e0",
-        "src/errors.rs": "a191c4e53445136f47d5cb269cc6c6c79d2404989e6b74e2cbb150921ca2e4eb",
-        "src/header.rs": "26aec57eef6d6d9c3ec48bc8c6a75a8efc88d96f2df1ec37a2aa101fcf176e52",
-        "src/jwk.rs": "c6555b97ca8ce6ed6bf51c4b66679bb7b4fee914ca99271e39038c838e3abc65",
+        "README.md": "0bcef1d22ad7dddca387ce1df3bfc17b384d78b232241356449b7fa414adf473",
+        "benches/jwt.rs": "64098a5b95135a948435b28b0883d339453027b5716578ba0b3f755a00afc460",
+        "src/algorithms.rs": "efc4a3cbbf100bf0ed046c560df17d1b1cfa8da53b7c8196fa0b477655278831",
+        "src/crypto/aws_lc/ecdsa.rs": "ab01cc582d74af88c8bf870696c203be16fe9a07baab0778de5883edd316d24b",
+        "src/crypto/aws_lc/eddsa.rs": "d4ce7fb7eb1062486b3f71439a2cb97db5cdac3bb3c88c21ba08ef4be7f4652b",
+        "src/crypto/aws_lc/hmac.rs": "98a443143de2fc0e10f27e405d8d53af0ef12c977a7e082d5114c3187c8e2735",
+        "src/crypto/aws_lc/mod.rs": "d311ca41fb743431af939ed27e9e519df7d130b5643f3138f658f5e185672e9e",
+        "src/crypto/aws_lc/rsa.rs": "152cec28d9e05e9757838db0ab2c94730ed934246fe92a2a006785721773b0d9",
+        "src/crypto/mod.rs": "b8bd197ccaf6f115c0f549c7a07a088e2f69ac2db4d244dd617ad98aaf9ee544",
+        "src/crypto/rust_crypto/ecdsa.rs": "8e7a44d815cc632fbd218f2544aafdffebacfec1cbcae2a4498d6c8405f3c5d2",
+        "src/crypto/rust_crypto/eddsa.rs": "803bb379961923eeeda8aa1f5fa4491e560a9b903548ee5be7d0cacad3107333",
+        "src/crypto/rust_crypto/hmac.rs": "6489b58b51fc7995a51ef298d68283ce9bd1ac9f0e0a24bec129ef3c615fc73e",
+        "src/crypto/rust_crypto/mod.rs": "086a2c6d25671dc939f65b53c54535c0ed4b4b5e2bd8bab7021d59999e96dbd0",
+        "src/crypto/rust_crypto/rsa.rs": "4b44ddfe976445db8c313457c27d81a152c29113bd51a723d44c9c03e1fa935d",
+        "src/decoding.rs": "ab790f19d12e51e836c0c3304e97ae33aba9e6ff5a88f98330d01ad9bd7e1566",
+        "src/encoding.rs": "9cac8a7eee379a78a13084b0734e21da5f1b0eab3b13e43dbd3bf608dfdfed3b",
+        "src/errors.rs": "b31502c061b91c0ed60263928f7a99a91e4685956acc46cfbd8034aa906407bd",
+        "src/header.rs": "bc76abd32dbd2b5981c5a313fd693451ff1ee31cfe5e3ae6b13dbd67d8125cec",
+        "src/jwk.rs": "a1e61d28ca6dc649714b1e4247f26e688cd65292971d2ef62d4070448a7a88af",
         "src/jws.rs": "71afd27f128fede9a568f52ed739db917380d4b034ec83ab6bcbbdcfb8de3da8",
-        "src/lib.rs": "7889bceb5692d7eb6c5ba53d2bbdb5b1dfc763989d78ba63ce53480846b82304",
-        "src/pem/decoder.rs": "69a3d5091b215c4d5ecd6779a0ff40b3577953283c26a5e536cda04345984850",
+        "src/lib.rs": "2d8fc3cca037eea98e5d59ed467f491bb06b3298a71d89c2b577521f8db09213",
+        "src/pem/decoder.rs": "93b57adaff3d3f2a985945b93cc9ae238ae7f427ed8309fbd9d3acb4b338c204",
         "src/pem/mod.rs": "c3980b479166ec3ee9e22e4b5cfab2159bffa5800435777ac0476092f6d763c4",
-        "src/serialization.rs": "996bdbe54a9fb16c613e05cec329f3cdb2ea02be89377332ac8a4f18b25be569",
-        "src/validation.rs": "e65a6e24129f5b4afb4ade510ea2eee70d569cd0d2c9e9d90f337611b2951777",
+        "src/serialization.rs": "0cc5f9ea39f2ad978d4eda6897be92ac1d63f1f8de04d084d6c2e99d53856f83",
+        "src/validation.rs": "d4057053476900022eca47bae12d3c55832f92c19e12d6ddcbbb4531c527505e",
         "tests/backport_ecdsa.rs": "2ccd11f305dd9eaa28f4cdd93536ef0cefc7e945f7a1d90c2ec41ef136994d83",
         "tests/backport_hmac.rs": "ea6932989c29347ceaa750fb36f6d125563449b2efb82b6e36e2f873fa5a6c83",
-        "tests/dangerous.rs": "4091cb7ececbfed72fe307e4dce91a980107366bbc28ce9ec06e3384b09701df",
+        "tests/dangerous.rs": "ad05874443158d526ea026647ca8c819c776533259bb2029d4298b026a491b57",
         "tests/ecdsa/mod.rs": "1aa28713719a2f566523f93cbe8a1c271bb98ec3695110079a280654782e0a30",
         "tests/ecdsa/private_ecdsa_key.pem": "8f7c1c35bf060712debe18451603c6b343d2f2c6e2ccc59526da66fa4106addb",
         "tests/ecdsa/private_ecdsa_key.pk8": "2ae7252c217ba34548b156dd5e178aa4e395dcfb3f9fffaf53cd89440cb6095f",
@@ -107,15 +106,17 @@
         "tests/ecdsa/public_ecdsa_key.pem": "d9a961cce80fe60eaadca40c02f73e75aedd99995e210407b968690f6f996def",
         "tests/ecdsa/public_ecdsa_key.pk8": "2491eda4455824873950dc63efe6022d0f95a5c813bcb8987867f0d263c76922",
         "tests/ecdsa/public_jwtio.pem": "7192d479a1476b03f581f890a7fc224d04b616115b5f46a3f3df2bc58b665a9c",
-        "tests/eddsa/mod.rs": "af355b4a6d46d3d167d9d8d216898f699b98f1a28f7c149a7c324724ca1a3ff9",
+        "tests/eddsa/mod.rs": "bbd5dace76ddb8628c746e710ff94beccc60256a30b717b2d3cef097e0d2d20c",
+        "tests/eddsa/private_ed25519_der_key.bin": "919c314d0044c4e82efaeefa0cbf306d592e730de2c4661ea4cb2e9854b02f02",
         "tests/eddsa/private_ed25519_key.pem": "56642622e90fa0f1805aefd6e5c4ba509643f186013e8a1aa41669a9c0f650c3",
         "tests/eddsa/private_ed25519_key.pk8": "919c314d0044c4e82efaeefa0cbf306d592e730de2c4661ea4cb2e9854b02f02",
+        "tests/eddsa/private_ed448_key.pem": "b65ef632188d51ff0ffd643dea006941c353b355acff7849aeb8814f52d76cea",
         "tests/eddsa/public_ed25519_key.pem": "052da2122213585d303a72622ad8355516d6373961114758faaa5310b84712f2",
         "tests/eddsa/public_ed25519_key.pk8": "8c09fd4c8bf7f1982e27393fed8af2aa721db86971e7488a043300f94c2d7507",
         "tests/header/cert_chain.json": "f2f9cd6f89e53aaa342fb64c41631cbe4e90382d3b054319aeedeca511adf987",
         "tests/header/cert_chain.pem": "4a47958928a7ba053bd1efaceb0aa346902d8b0d26307ce40b1da0e6fb4cec12",
         "tests/header/mod.rs": "754210108bb0307d06ded8c24632f80590769d50a3c26f675695f11947d4eff4",
-        "tests/hmac.rs": "3064a7ec5a7f240bf8f7c6f678a12a5cd5a98c5ddd5eb41688d5e3f01605ba7d",
+        "tests/hmac.rs": "51a966ad3320adb027eb331d117d9ad82876bcea66f5f550fa053c319b7b13ca",
         "tests/lib.rs": "aa34062919bc8b8aa1d0cb90a01753d0008561a9e27a9c019211993c3573ae8b",
         "tests/rsa/README.md": "4a91c3ca763ddeb7e8b7e5f486d76f5918e664552718e174e218ebf48fa34625",
         "tests/rsa/certificate_jwtio.crt": "7e731b819b0ed554d0c5777c7a8bac98aaf40bf8b59838f9f85d0efc32222fef",

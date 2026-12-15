@@ -18,6 +18,7 @@ names = [
     "surrealdb-collections",
     "surrealdb-strand",
     "surrealdb-catalog",
+    "surrealdb-cbor",
     "surrealdb-cnf",
     "surrealdb-common",
     "surrealdb-datastore",
