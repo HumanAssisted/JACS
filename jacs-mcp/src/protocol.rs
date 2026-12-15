@@ -78,7 +78,10 @@ pub fn capabilities() -> Value {
 }
 
 #[cfg(feature = "a2a")]
-fn available(algorithm: SigningAlgorithm) -> Result<()> {
+fn available(algorithm: SigningAlgorithm, usage: AlgorithmUse) -> Result<()> {
+    // A sibling may have enabled additional core features. Reject ineligible
+    // roles first, then check the host before validating any route input.
+    algorithm_policy::authorize(algorithm, usage)?;
     if algorithm == SigningAlgorithm::Es256 && !cfg!(feature = "a2a-es256") {
         return Err(CoreError::ProfileUnavailable.into());
     }
@@ -177,8 +180,7 @@ pub fn provision(
     algorithm: SigningAlgorithm,
     expires_at: u64,
 ) -> Result<Value> {
-    available(algorithm)?;
-    algorithm_policy::authorize(algorithm, AlgorithmUse::A2aScoped)?;
+    available(algorithm, AlgorithmUse::A2aScoped)?;
     vault::password_policy(key_password)?;
     if root_password == key_password {
         return Err(ProtocolError::SharedPassword);
@@ -250,8 +252,13 @@ impl<'a> Selection<'a> {
         kid: Option<&'a str>,
         expected: Option<&AgentMaterial>,
     ) -> Result<Self> {
+        let usage = if kid.is_some() {
+            AlgorithmUse::A2aScoped
+        } else {
+            AlgorithmUse::A2aDirect
+        };
+        available(algorithm, usage)?;
         let route = CardRoute::new(uri, algorithm, kid)?;
-        available(algorithm)?;
         let owner = Owner::open(agent, expected)?;
         if kid.is_none() && owner.material.algorithm != algorithm {
             return Err(CoreError::ScopeMismatch.into());

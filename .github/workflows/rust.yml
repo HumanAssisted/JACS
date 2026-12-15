@@ -47,6 +47,8 @@ jobs:
       - name: Check A2A adapter removal and scoped signing capabilities
         if: matrix.os == 'ubuntu-latest'
         shell: bash
+        env:
+          CARGO_BUILD_WARNINGS: deny
         run: |
           # Resolve each package separately to prevent workspace feature unification.
           for profile in none a2a a2a-es256; do
@@ -83,6 +85,10 @@ jobs:
             fi
           done
           cargo test --locked -p jacs-cli --no-default-features --features jacs-mcp/a2a-es256 --test portable_cli a2a::
+          # Also exercise MCP as an independent host with broader core features.
+          for features in "" a2a mcp mcp,a2a mcp,a2a,jacs-core/a2a-es256 mcp,jacs-core/a2a-es256; do
+            cargo test --locked -p jacs-mcp --no-default-features --features "$features" --test protocol_capabilities --test a2a
+          done
       - name: Build and smoke the public CLI
         run: |
           cargo build --locked -p jacs-cli
@@ -175,7 +181,8 @@ jobs:
       - name: Preserve native discovery, DNS and protocol verification boundaries
         run: |
           umask 022
-          for filter in key_resolution w3c 'a2a::' 'dns::bootstrap' 'agent::loaders' 'attestation::verify' 'trust::tests::enrolled_' 'signer::tests::' secure_fetch; do
+          cargo test --locked --manifest-path archive/native/Cargo.toml -p jacs --no-default-features --features a2a,attestation,pq-tests --test core_error_mapping
+          for filter in key_resolution w3c 'a2a::' 'dns::bootstrap' 'agent::loaders' 'attestation::verify' 'trust::tests::enrolled_' 'signer::tests::' secure_fetch rejects_all_rsa_algorithm_aliases_across_private_and_verify_paths; do
             cargo test --locked --manifest-path archive/native/Cargo.toml -p jacs --no-default-features --features a2a,attestation,pq-tests --lib "$filter"
           done
       - name: Verify signed email parsing and canonical fixtures
