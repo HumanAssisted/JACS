@@ -93,58 +93,6 @@ impl Drop for EnvVarGuard {
     }
 }
 
-/// Reconstruct a genuine v1 identity with the committed historical test key.
-/// The old agent JSON was never tracked. Keep this fixture deterministic and
-/// independent of generated v2 cross-language documents or developer files.
-fn legacy_ed25519_fixture() -> (String, Vec<u8>) {
-    use jacs_core::DetachedSigner;
-    let private = jacs::crypt::aes_encrypt::decrypt_private_key_secure_with_password(
-        include_bytes!("fixtures/keys/agent-ed25519.private.pem.enc"),
-        utils::TEST_PASSWORD_LEGACY,
-    )
-    .expect("decrypt committed test-only Ed25519 key");
-    let signer = jacs_core::Ed25519DalekSigner::from_pkcs8(private.as_slice()).unwrap();
-    let public = signer.public_key().to_vec();
-    assert_eq!(
-        public,
-        include_bytes!("fixtures/keys/agent-ed25519.public.pem")
-    );
-    let mut document = json!({
-        "$schema": "https://hai.ai/schemas/agent/v1/agent.schema.json",
-        "jacsId": "22dbef6c-b85e-40e5-b82e-f95a4259339a",
-        "jacsVersion": "a51ece55-0fa1-4576-b9d6-eea351bb132a",
-        "jacsOriginalVersion": "a51ece55-0fa1-4576-b9d6-eea351bb132a",
-        "jacsVersionDate": "2024-07-31T15:52:17.465433+00:00",
-        "jacsOriginalDate": "2024-07-31T15:52:17.465433+00:00",
-        "jacsType": "agent", "jacsLevel": "config", "jacsAgentType": "ai",
-        "name": "agent-ed25519", "description": "Legacy signature guardrail fixture"
-    });
-    let mut fields: Vec<_> = document.as_object().unwrap().keys().cloned().collect();
-    fields.sort();
-    // V1 authenticates the canonical field values only, unlike v2's metadata
-    // binding. Do not create v2 bytes then merely remove its version marker.
-    let payload = fields
-        .iter()
-        .map(|field| jacs_core::canonical::canonicalize_json_try(&document[field]).unwrap())
-        .collect::<Vec<_>>()
-        .join(" ");
-    let signature = signer.sign(payload.as_bytes()).unwrap();
-    jacs_core::Ed25519DalekSigner::verify(&public, payload.as_bytes(), &signature).unwrap();
-    document["jacsSignature"] = json!({
-        "agentID": document["jacsId"], "agentVersion": document["jacsVersion"],
-        "date": "2024-07-31T15:52:17.465433+00:00",
-        "iat": 1722441137, "jti": "legacy-ed25519-guardrail-fixture",
-        "signingAlgorithm": "ring-Ed25519", "publicKeyHash": jacs::crypt::hash::hash_public_key(&public),
-        "fields": fields, "signature": jacs::crypt::base64_encode(&signature)
-    });
-    document["jacsSha256"] = json!(jacs_core::document_hash_v1(&document).unwrap());
-    jacs::schema::Schema::new("v1", "v1", "v1")
-        .unwrap()
-        .validate_signature(&document["jacsSignature"])
-        .expect("reconstructed v1 signature must satisfy the current metadata schema");
-    (document.to_string(), public)
-}
-
 fn verify_legacy_fixture(signed_doc: &str, raw_key_bytes: &[u8], fixture_label: &str) {
     // Committed fixtures are intentionally stable snapshots; disable iat
     // skew enforcement like the cross-language suite does.
@@ -225,7 +173,7 @@ fn legacy_fixture_is_rejected_by_default() {
     let _allow_legacy_guard = EnvVarGuard::remove(ALLOW_LEGACY_SIGNATURE_ENV_VAR);
     let _reject_legacy_guard = EnvVarGuard::remove(REJECT_LEGACY_SIGNATURE_ENV_VAR);
 
-    let (signed_doc, raw_key) = legacy_ed25519_fixture();
+    let (signed_doc, raw_key) = utils::legacy_ed25519_fixture();
     let document: Value = serde_json::from_str(&signed_doc).expect("parse signed fixture");
     let signature = &document["jacsSignature"];
     let public_key_hash = signature["publicKeyHash"].as_str().expect("key hash");
@@ -259,7 +207,7 @@ fn legacy_fixture_is_rejected_by_default() {
 #[test]
 #[serial(jacs_env, cwd_env)]
 fn legacy_ed25519_fixture_still_verifies() {
-    let (signed_doc, raw_key) = legacy_ed25519_fixture();
+    let (signed_doc, raw_key) = utils::legacy_ed25519_fixture();
     verify_legacy_fixture(
         &signed_doc,
         &raw_key,
