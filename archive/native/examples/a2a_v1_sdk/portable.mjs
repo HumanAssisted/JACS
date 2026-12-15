@@ -11,7 +11,7 @@ assert(major > 24 || (major === 24 && minor >= 7), 'ML-DSA WebCrypto needs Node 
 const require = createRequire(import.meta.url);
 const sdk = JSON.parse(await readFile(join(dirname(require.resolve('@a2a-js/sdk')), '../package.json'), 'utf8'));
 assert.equal(sdk.version, '1.3.0');
-assert.equal(process.argv.length, 5, 'Usage: node portable.mjs CARD.json TRUSTED.json CARD_URI');
+assert.equal(process.argv.length, 6, 'Usage: node portable.mjs CARD.json TRUSTED.json CARD_URI direct_root|local_only');
 
 function parse(bytes) {
   const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
@@ -48,6 +48,8 @@ function origin(uri) {
 const wire = parse(await readFile(process.argv[2]));
 const trust = parse(await readFile(process.argv[3]));
 const uri = process.argv[4];
+const scope = process.argv[5];
+assert(scope === 'direct_root' || scope === 'local_only');
 const wrapped = Object.hasOwn(trust, 'jwk');
 const jwk = wrapped ? trust.jwk : trust;
 const { kid } = jwk;
@@ -62,9 +64,17 @@ if (wrapped) {
   assert.equal(trust.kid, kid);
   assert.equal(trust.algorithm, 'pq2025');
   assert.equal(trust.cardUri, uri);
+  assert.equal(trust.scope, scope);
 }
 
-function checkProfile(value) {
+function checkProfile(value, expectedScope = scope) {
+  assert.deepEqual(Object.keys(value).sort(), [
+    'capabilities', 'defaultInputModes', 'defaultOutputModes', 'description',
+    'name', 'signatures', 'skills', 'supportedInterfaces', 'version',
+  ]);
+  for (const skill of value.skills) {
+    assert.deepEqual(Object.keys(skill).sort(), ['description', 'id', 'name', 'tags']);
+  }
   const card = AgentCard.fromJSON(value);
   assert.deepEqual(AgentCard.toJSON(card), value, 'SDK changed wire fields');
   const nonempty = s => typeof s === 'string' && s.trim().length > 0;
@@ -79,8 +89,7 @@ function checkProfile(value) {
   const { jacsId } = extensions[0].params;
   assert(nonempty(jacsId));
   const identity = { jacsId, jacsVersion: card.version };
-  const scoped = extensions[0].uri === 'urn:jacs:a2a-scoped-v1';
-  if (wrapped) assert.equal(trust.scope, scoped ? 'local_only' : 'direct_root');
+  const scoped = expectedScope === 'local_only';
   assert.deepEqual(value.capabilities, {
     streaming: false, pushNotifications: false, extendedAgentCard: false,
     extensions: scoped ? [
@@ -106,6 +115,9 @@ const card = checkProfile(wire);
 await official(card);
 const sdkRefused = [];
 const pinRefused = [];
+// Check the intact, correctly signed card against the opposite authority.
+assert.throws(() => checkProfile(wire, scope === 'local_only' ? 'direct_root' : 'local_only'), assert.AssertionError);
+pinRefused.push('wrongScope');
 function localRejection(name, value) {
   assert.throws(() => checkProfile(value), assert.AssertionError);
   pinRefused.push(name);
@@ -135,8 +147,10 @@ try {
     HS256: { alg: 'HS256' }, ES256: { alg: 'ES256' }, none: { alg: 'none' },
     jku: { jku: 'https://other.example/jwks' }, jwk: { jwk },
   })) {
-    const altered = changed({ protected: encode(JSON.stringify({ ...header, ...patch })) });
-    await sdkRejection(name, altered);
+    const altered = changed({ protected: encode(JSON.stringify({ ...header, ...patch })),
+      ...(name === 'none' ? { signature: '' } : {}) });
+    // Header policy is checked locally. A stale signature would fail for
+    // any changed header regardless of which headers an SDK allows.
     localRejection(name, altered);
   }
 } finally {
@@ -148,6 +162,10 @@ const unprotected = changed({ header: { jku: 'https://other.example/jwks' } });
 await official(AgentCard.fromJSON(unprotected));
 localRejection('unprotected', unprotected);
 localRejection('unknownField', { ...wire, unknown: true });
+localRejection('optionalField', { ...wire, documentationUrl: 'https://agent.example/doc' });
+const extraSkill = structuredClone(wire);
+extraSkill.skills[0].examples = ['extra'];
+localRejection('optionalSkillField', extraSkill);
 localRejection('padding', changed({ protected: entry.protected + '=' }));
 const duplicate = '{"alg":"none",' + JSON.stringify(header).slice(1);
 localRejection('duplicate', changed({ protected: encode(duplicate) }));

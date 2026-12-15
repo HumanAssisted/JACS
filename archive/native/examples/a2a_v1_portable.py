@@ -9,6 +9,7 @@ import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from a2a.utils.errors import InvalidParamsError
 from a2a.utils.signing import create_signature_verifier
 from cryptography.hazmat.primitives.asymmetric import ec
 from google.protobuf.json_format import MessageToDict, ParseError
@@ -64,7 +65,15 @@ def origin(uri):
     return base
 
 
+P256_ORDER = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+
+
 def check_profile(wire, kid, uri):
+    require(set(wire) == {"capabilities", "defaultInputModes", "defaultOutputModes", "description",
+                          "name", "signatures", "skills", "supportedInterfaces", "version"},
+            "Unexpected card fields")
+    require(all(set(skill) == {"description", "id", "name", "tags"} for skill in wire["skills"]),
+            "Unexpected skill fields")
     card = ParseDict(wire, AgentCard(), ignore_unknown_fields=False)
     validate_proto_required_fields(card)
     require(json.dumps(MessageToDict(card), sort_keys=True) == json.dumps(wire, sort_keys=True),
@@ -87,7 +96,10 @@ def check_profile(wire, kid, uri):
     entry = card.signatures[0]
     require(parse(decode(entry.protected)) == {"alg": "ES256", "kid": kid, "typ": "JOSE"},
             "Unexpected protected header")
-    require(len(decode(entry.signature)) == 64, "Expected a raw ES256 signature")
+    signature = decode(entry.signature)
+    require(len(signature) == 64, "Expected a raw ES256 signature")
+    r, s = int.from_bytes(signature[:32], "big"), int.from_bytes(signature[32:], "big")
+    require(0 < r < P256_ORDER and 0 < s <= P256_ORDER // 2, "Expected canonical low-S ES256")
     return card
 
 
@@ -96,6 +108,7 @@ def main():
     parser.add_argument("card", type=Path)
     parser.add_argument("trusted", type=Path)
     parser.add_argument("uri")
+    parser.add_argument("scope", choices=["local_only"])
     args = parser.parse_args()
     sdk = peer_identity()
     wire = parse(args.card.read_bytes())
@@ -112,7 +125,7 @@ def main():
     require(jwk["kid"] == kid, "Unexpected JWK thumbprint")
     if "jwk" in trust:
         require(trust["valid"] is True and trust["kid"] == kid and trust["algorithm"] == "es256"
-                and trust["cardUri"] == args.uri and trust["scope"] == "local_only", "Invalid pin")
+                and trust["cardUri"] == args.uri and trust["scope"] == args.scope, "Invalid pin")
 
     # Always return the pinned key. No discovery or profile checks inside the
     # callback, including when testing changed protected headers.
@@ -134,7 +147,7 @@ def main():
     def local_rejection(name, value):
         try:
             check_profile(value, kid, args.uri)
-        except (RuntimeError, ParseError):
+        except (RuntimeError, ParseError, InvalidParamsError):
             pin_refused.append(name)
         else:
             raise RuntimeError("Profile accepted " + name)
@@ -148,6 +161,9 @@ def main():
     bits = bytearray(decode(entry["signature"]))
     bits[0] ^= 1
     sdk_rejection("bitflip", changed(signature=encode(bits)))
+    raw = decode(entry["signature"])
+    high_s = P256_ORDER - int.from_bytes(raw[32:], "big")
+    local_rejection("highS", changed(signature=encode(raw[:32] + high_s.to_bytes(32, "big"))))
     other = ec.generate_private_key(ec.SECP256R1()).public_key()
     sdk_rejection("wrongKey", wire, create_signature_verifier(lambda kid, jku: other, ["ES256"]))
     header = parse(decode(entry["protected"]))
@@ -156,7 +172,9 @@ def main():
         "jku": {"jku": "https://other.example/jwks"}, "jwk": {"jwk": jwk},
     }.items():
         altered = changed(protected=encode(json.dumps({**header, **patch}).encode()))
-        sdk_rejection(name, altered)
+        if name == "none":
+            altered["signatures"][0]["signature"] = ""
+        # Test the profile itself. Stale signatures cannot prove SDK header policy.
         local_rejection(name, altered)
 
     # The unprotected header is outside the signed bytes. Only the profile
@@ -165,6 +183,10 @@ def main():
     official(ParseDict(unprotected, AgentCard(), ignore_unknown_fields=False))
     local_rejection("unprotected", unprotected)
     local_rejection("unknownField", {**wire, "unknown": True})
+    local_rejection("optionalField", {**wire, "documentationUrl": "https://agent.example/doc"})
+    extra_skill = copy.deepcopy(wire)
+    extra_skill["skills"][0]["examples"] = ["extra"]
+    local_rejection("optionalSkillField", extra_skill)
     local_rejection("padding", changed(protected=entry["protected"] + "="))
     duplicate = '{"alg":"none",' + json.dumps(header)[1:]
     local_rejection("duplicate", changed(protected=encode(duplicate.encode())))

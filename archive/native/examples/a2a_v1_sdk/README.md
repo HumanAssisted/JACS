@@ -24,22 +24,23 @@ native identity evidence.
 ## Portable CLI card signatures
 
 The offline checks take a signed card from `jacs a2a sign`, an independently
-trusted public JWK or successful `jacs a2a verify` JSON result, and the exact
-HTTPS card URI used to sign. Never select the pin or URI from the card.
+trusted public JWK or successful `jacs a2a verify` JSON result, the exact
+HTTPS card URI and expected authority. Supply `direct_root` for a direct PQ
+card or `local_only` for a scoped key. Select all three pins independently
+of the card.
 Use JavaScript for direct or scoped ML-DSA-87 and Python for scoped ES256.
 The scripts do no discovery or network exchange.
 
 Each script reports two sets of negative results.
 
-- `sdkRefused` covers changed content, signature bit flips, a different public
-  key and substitutions in the protected headers, including algorithm changes,
-  `jku` and `jwk`. The stock SDK receives each mutation with a fixed key. The
-  changed headers invalidate the signature, so these tests alone cannot show
-  whether the SDK would permit a correctly signed alternative header.
+- `sdkRefused` covers changed content, signature bit flips and a different
+  public key. Both SDKs receive a fixed key with discovery disabled.
 - `pinRefused` covers the independent profile checks. They enforce an exact
   protected header shape, unpadded canonical base64url, unique JSON members,
   a lossless SDK round trip, the JWK thumbprint and the signed key and URI
-  bindings. Both pinned SDKs verify a signature with an added unprotected
+  bindings. They reject alternate algorithms, `jku`, `jwk`, optional fields
+  outside the supported profile and high-S ES256 signatures. These are
+  local checks. Both pinned SDKs verify a signature with an added unprotected
   header. The local profile rejects that header.
 
 The CLI checks authorization and scope. A trusted verification result also
@@ -53,9 +54,9 @@ requires no native JACS builds.
 ```sh
 npm ci --ignore-scripts --prefix archive/native/examples/a2a_v1_sdk
 uri=https://agent.example/.well-known/agent-card.json
-node archive/native/examples/a2a_v1_sdk/portable.mjs pq-card.json pq-verify.json "$uri"
+node archive/native/examples/a2a_v1_sdk/portable.mjs pq-card.json pq-verify.json "$uri" direct_root
 uv pip install -r archive/native/examples/a2a_v1_peer_requirements.txt
-python -B archive/native/examples/a2a_v1_portable.py es-card.json es-verify.json "$uri"
+python -B archive/native/examples/a2a_v1_portable.py es-card.json es-verify.json "$uri" local_only
 ```
 
 ## Native discovery and message exchange
