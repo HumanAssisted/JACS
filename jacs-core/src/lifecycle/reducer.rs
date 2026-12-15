@@ -97,6 +97,25 @@ impl StructuralLifecycleState {
             .ok_or_else(|| invalid("lifecycle child missing"))
     }
 
+    /// Pin a composite root and status keys, with composite or independent
+    /// SLH-DSA-SHA2-256s recovery enrolled at genesis. Any recovery keys added
+    /// later must be composite. Enforced on every subsequent transition.
+    ///
+    /// Store this choice alongside the trusted anchor and use this constructor
+    /// again on replay. It does not require every operational artifact to use
+    /// hybrid signing. Pin those profiles separately at verification.
+    pub fn genesis_with_hybrid_authority(
+        manifest: IdentityManifest,
+        expected_anchor: &IdentityAnchor,
+        acceptance_time: &JacsTime,
+        policy: &LifecyclePolicy,
+    ) -> Result<Self, CoreError> {
+        let mut state = Self::genesis(manifest, expected_anchor, acceptance_time, policy)?;
+        validate_hybrid_authority(&state.manifest)?;
+        state.require_hybrid_authority = true;
+        Ok(state)
+    }
+
     /// Validate a genesis against an independently selected immutable anchor.
     /// The supplied time must come from the store's fenced acceptance operation.
     pub fn genesis(
@@ -141,7 +160,13 @@ impl StructuralLifecycleState {
         }
         let mut seen_keys = BTreeSet::new();
         let mut binding_history = BTreeMap::new();
-        record_manifest_history(&manifest, &mut seen_keys, &mut binding_history)?;
+        let mut binding_algorithms = BTreeMap::new();
+        record_manifest_history(
+            &manifest,
+            &mut seen_keys,
+            &mut binding_history,
+            &mut binding_algorithms,
+        )?;
         verify_authorization(None, &manifest, acceptance_time, policy)?;
         Ok(Self {
             anchor,
@@ -150,6 +175,8 @@ impl StructuralLifecycleState {
             seen_keys,
             historical_roots: BTreeMap::new(),
             binding_history,
+            binding_algorithms,
+            require_hybrid_authority: false,
             evaluation_times: BTreeMap::from([(digest, acceptance_time.clone())]),
         })
     }
@@ -197,6 +224,9 @@ impl StructuralLifecycleState {
             return Err(invalid("lifecycle acceptance clock rollback"));
         }
         validate_manifest(&candidate, at, policy)?;
+        if self.require_hybrid_authority {
+            validate_hybrid_authority(&candidate)?;
+        }
         verify_authorization(Some(&self.manifest), &candidate, at, policy)?;
         let mut expected = self.manifest.clone();
         let mut history = self.historical_roots.clone();
@@ -214,6 +244,7 @@ impl StructuralLifecycleState {
             &candidate,
             &mut result.seen_keys,
             &mut result.binding_history,
+            &mut result.binding_algorithms,
         )?;
         result.digest = candidate.digest()?;
         result
@@ -296,22 +327,6 @@ impl StructuralLifecycleState {
                     prior_current_bindings_digest,
                 )?;
                 require_status_mode(expected, candidate, status_transition_mode)?;
-                for next_binding in new_current_bindings {
-                    if let Some(prev_binding) = expected.current_bindings.iter().find(|prev| {
-                        prev.operation == next_binding.operation
-                            && prev.purpose == next_binding.purpose
-                            && prev.signature_profile == next_binding.signature_profile
-                    }) && prev_binding.canonical_key_id != next_binding.canonical_key_id
-                    {
-                        let prev_algo =
-                            find_key_algorithm(expected, &prev_binding.canonical_key_id);
-                        let next_algo =
-                            find_key_algorithm(expected, &next_binding.canonical_key_id);
-                        if let (Some(old_a), Some(new_a)) = (prev_algo, next_algo) {
-                            ensure_monotonic_operational_rotation(old_a, new_a)?;
-                        }
-                    }
-                }
                 expected.current_bindings = new_current_bindings.clone();
             }
             LifecycleEvent::RotateOperationalKey {
@@ -673,6 +688,18 @@ impl StructuralLifecycleState {
         expected: &mut IdentityManifest,
         mismatch_error: &str,
     ) -> Result<(), CoreError> {
+        // Independent SLH-DSA recovery must be pinned by the trusted genesis.
+        // Neither recovery-set edits nor a root compromise can opt into it later.
+        if self.require_hybrid_authority
+            && changes.iter().any(|change| {
+                matches!(change, RecoveryChange::AddAuthority { authority }
+                if authority.algorithm != crate::composite::COMPOSITE_MLDSA87_P384_ALGORITHM)
+            })
+        {
+            return Err(invalid(
+                "new recovery authorities must be composite under a hybrid pin",
+            ));
+        }
         let (authorities, threshold) =
             recovery_changes(&self.manifest, changes, at, sequence, &self.seen_keys)?;
         if authorities != new_recovery_authorities || threshold != new_recovery_threshold {
@@ -690,6 +717,7 @@ fn record_manifest_history(
     manifest: &IdentityManifest,
     seen_keys: &mut BTreeSet<String>,
     binding_history: &mut BTreeMap<String, String>,
+    binding_algorithms: &mut BTreeMap<(SigningOperation, String, KeyPurpose), String>,
 ) -> Result<(), CoreError> {
     for key in std::iter::once(&manifest.identity_root).chain(&manifest.keys) {
         seen_keys.insert(key.key_id.clone());
@@ -697,6 +725,22 @@ fn record_manifest_history(
     }
     for authority in &manifest.recovery_authorities {
         seen_keys.insert(authority.key_id.clone());
+    }
+    // A weaker key may already be active for another profile when the
+    // hybrid binding is withdrawn. Check re-selection as well as rotation.
+    for binding in &manifest.current_bindings {
+        let slot = (
+            binding.operation.clone(),
+            binding.signature_profile.clone(),
+            binding.purpose.clone(),
+        );
+        let algorithm = find_key_algorithm(manifest, &binding.canonical_key_id)
+            .ok_or_else(|| invalid("current binding key missing"))?;
+        if let Some(previous) = binding_algorithms.insert(slot, algorithm.to_owned())
+            && previous != algorithm
+        {
+            ensure_monotonic_operational_rotation(&previous, algorithm)?;
+        }
     }
     Ok(())
 }
@@ -1440,8 +1484,9 @@ mod tests {
     }
     fn key(signer: &dyn DetachedSigner, purpose: KeyPurpose) -> KeyRecord {
         KeyRecord {
-            key_id: identity::canonical_key_id("ed25519", signer.public_key()).unwrap(),
-            algorithm: "ed25519".into(),
+            key_id: identity::canonical_key_id(signer.algorithm().as_str(), signer.public_key())
+                .unwrap(),
+            algorithm: signer.algorithm().as_str().into(),
             public_key: identity::encode_binary(signer.public_key()),
             purposes: vec![purpose],
             legacy_bindings: vec![],
@@ -1456,8 +1501,12 @@ mod tests {
         manifest.signatures = signers
             .iter()
             .map(|signer| LifecycleSignature {
-                key_id: identity::canonical_key_id("ed25519", signer.public_key()).unwrap(),
-                algorithm: "ed25519".into(),
+                key_id: identity::canonical_key_id(
+                    signer.algorithm().as_str(),
+                    signer.public_key(),
+                )
+                .unwrap(),
+                algorithm: signer.algorithm().as_str().into(),
                 value: String::new(),
             })
             .collect();
@@ -1469,7 +1518,8 @@ mod tests {
             let signer = signers
                 .iter()
                 .find(|signer| {
-                    identity::canonical_key_id("ed25519", signer.public_key()).unwrap()
+                    identity::canonical_key_id(signer.algorithm().as_str(), signer.public_key())
+                        .unwrap()
                         == signature.key_id
                 })
                 .unwrap();
@@ -1552,6 +1602,171 @@ mod tests {
         manifest.signatures.clear();
         manifest
     }
+    #[test]
+    fn hybrid_authority_cannot_delegate_recovery_or_status_to_ml_dsa_alone() {
+        use crate::composite::CompositeMldsa87P384Signer;
+
+        let (mut manifest, anchor, policy, _, _) = fixture();
+        let strict = StructuralLifecycleState::genesis_with_hybrid_authority;
+        assert!(strict(manifest.clone(), &anchor, &time(0), &policy).is_err());
+
+        let root = CompositeMldsa87P384Signer::generate().unwrap();
+        let recovery = CompositeMldsa87P384Signer::generate().unwrap();
+        let standalone = crate::sign::Pq2025Signer::generate().unwrap();
+        manifest.identity_root = key(&root, KeyPurpose::IdentityRoot);
+        let enroll = |authority: &dyn DetachedSigner| {
+            let mut genesis = manifest.clone();
+            let record = key(authority, KeyPurpose::Recovery);
+            genesis.recovery_authorities[0].key_id = record.key_id;
+            genesis.recovery_authorities[0].algorithm = record.algorithm;
+            genesis.recovery_authorities[0].public_key = record.public_key;
+            sign(&mut genesis, &[&root]);
+            let anchor = IdentityAnchor::Portable {
+                jacs_id: ID.into(),
+                genesis_manifest_digest: genesis.digest().unwrap(),
+                genesis_root_canonical_key_id: genesis.identity_root.key_id.clone(),
+            };
+            (genesis, anchor)
+        };
+        let (weak, anchor) = enroll(&standalone);
+        // Preserve the original v1 reader, including previously accepted histories.
+        StructuralLifecycleState::genesis(weak.clone(), &anchor, &time(0), &policy).unwrap();
+        assert!(strict(weak, &anchor, &time(0), &policy).is_err());
+
+        let (genesis, anchor) = enroll(&recovery);
+        let legacy =
+            StructuralLifecycleState::genesis(genesis.clone(), &anchor, &time(0), &policy).unwrap();
+        let pinned = strict(genesis, &anchor, &time(0), &policy).unwrap();
+        assert!(pinned.requires_hybrid_authority());
+        assert!(!legacy.requires_hybrid_authority());
+        let add_status = |signer: &dyn DetachedSigner| {
+            let status = key(signer, KeyPurpose::Status);
+            let binding = CurrentBinding {
+                operation: SigningOperation::PublishStatusCheckpoint,
+                purpose: KeyPurpose::Status,
+                signature_profile: STATUS_CHECKPOINT_PROFILE.into(),
+                canonical_key_id: status.key_id.clone(),
+                jacs_version: None,
+                signer_lookup_id: None,
+            };
+            let mut child = next(
+                &pinned,
+                LifecycleEvent::AuthorizeOperationalKey {
+                    key: status.clone(),
+                    status_bootstrap_mode: StatusBootstrapMode::RootBootstrap,
+                    new_current_binding: Some(binding.clone()),
+                },
+            );
+            child.keys.push(status);
+            child.keys.sort_by(|a, b| a.key_id.cmp(&b.key_id));
+            child.current_bindings.push(binding);
+            child.current_bindings.sort_by_key(binding_order);
+            sign(&mut child, &[&root, signer]);
+            child
+        };
+        let candidate = add_status(&standalone);
+        legacy
+            .advance(candidate.clone(), &time(1), &policy)
+            .unwrap();
+        assert!(
+            pinned
+                .advance(candidate.clone(), &time(1), &policy)
+                .is_err()
+        );
+        assert!(
+            pinned
+                .advance_candidates(&[candidate], &time(1), &policy)
+                .is_err()
+        );
+        let supported = add_status(&CompositeMldsa87P384Signer::generate().unwrap());
+        assert!(
+            pinned
+                .advance(supported, &time(1), &policy)
+                .unwrap()
+                .requires_hybrid_authority()
+        );
+    }
+
+    #[test]
+    fn hybrid_authority_only_accepts_independent_recovery_enrolled_at_genesis() {
+        use crate::composite::CompositeMldsa87P384Signer;
+        use crate::slh_dsa::{SLH_DSA_SHA2_256S_ALGORITHM, SlhDsaSha2_256sSigner};
+
+        let (mut genesis, _, policy, _, _) = fixture();
+        let root = CompositeMldsa87P384Signer::generate().unwrap();
+        let recovery = CompositeMldsa87P384Signer::generate().unwrap();
+        let successor = CompositeMldsa87P384Signer::generate().unwrap();
+        genesis.identity_root = key(&root, KeyPurpose::IdentityRoot);
+        let record = key(&recovery, KeyPurpose::Recovery);
+        let authority = &mut genesis.recovery_authorities[0];
+        authority.key_id = record.key_id;
+        authority.algorithm = record.algorithm;
+        authority.public_key = record.public_key;
+        sign(&mut genesis, &[&root]);
+        let anchor = IdentityAnchor::Portable {
+            jacs_id: ID.into(),
+            genesis_manifest_digest: genesis.digest().unwrap(),
+            genesis_root_canonical_key_id: genesis.identity_root.key_id.clone(),
+        };
+        let legacy =
+            StructuralLifecycleState::genesis(genesis.clone(), &anchor, &time(0), &policy).unwrap();
+        let pinned = StructuralLifecycleState::genesis_with_hybrid_authority(
+            genesis,
+            &anchor,
+            &time(0),
+            &policy,
+        )
+        .unwrap();
+        let prior = pinned.manifest();
+        let cold = SlhDsaSha2_256sSigner::generate().unwrap();
+        let extra = RecoveryAuthority {
+            key_id: cold.canonical_key_id(),
+            algorithm: SLH_DSA_SHA2_256S_ALGORITHM.into(),
+            public_key: identity::encode_binary(cold.public_key()),
+            ..prior.recovery_authorities[0].clone()
+        };
+        let mut authorities = prior.recovery_authorities.clone();
+        authorities.push(extra.clone());
+        authorities.sort_by(|a, b| a.key_id.cmp(&b.key_id));
+        let changes = vec![RecoveryChange::AddAuthority { authority: extra }];
+        let mut edit = next(&pinned, LifecycleEvent::ChangeRecoveryAuthorities {
+            previous_recovery_set_digest: identity::digest_json("JACS-RECOVERY-SET-DIGEST-V1",
+                &json!({"authorities":prior.recovery_authorities, "threshold":prior.recovery_threshold})).unwrap(),
+            new_recovery_authorities: authorities.clone(),
+            new_recovery_threshold: Some(1),
+            changes: changes.clone(),
+        });
+        edit.recovery_authorities = authorities.clone();
+        sign(&mut edit, &[&root, &recovery]);
+
+        let mut restore = compromise_candidate(&pinned, key(&successor, KeyPurpose::IdentityRoot));
+        sign(&mut restore, &[&successor, &recovery]);
+        assert!(
+            pinned
+                .advance(restore.clone(), &time(1), &policy)
+                .unwrap()
+                .requires_hybrid_authority()
+        );
+        let LifecycleEvent::CompromiseRecovery {
+            new_recovery_authorities,
+            recovery_changes,
+            ..
+        } = &mut restore.event
+        else {
+            unreachable!()
+        };
+        *new_recovery_authorities = authorities.clone();
+        *recovery_changes = changes;
+        restore.recovery_authorities = authorities;
+        sign(&mut restore, &[&successor, &recovery]);
+        for candidate in [edit, restore] {
+            legacy
+                .advance(candidate.clone(), &time(1), &policy)
+                .unwrap();
+            assert!(pinned.advance(candidate, &time(1), &policy).is_err());
+        }
+    }
+
     #[test]
     fn genesis_binds_independent_anchor_and_exact_operation_key() {
         let (manifest, anchor, policy, _, _) = fixture();
@@ -1682,16 +1897,13 @@ mod tests {
         sign(&mut reused, &[&root]);
         assert!(revoked.advance(reused, &time(2), &policy).is_err());
     }
-    #[test]
-    fn compromise_recovery_requires_prior_threshold_and_new_root() {
-        let (manifest, anchor, policy, _, recovery) = fixture();
-        let state =
-            StructuralLifecycleState::genesis(manifest, &anchor, &time(0), &policy).unwrap();
-        let new_signer = crate::ed25519_signer_for_tests();
-        let new_root = key(&new_signer, KeyPurpose::IdentityRoot);
+    fn compromise_candidate(
+        state: &StructuralLifecycleState,
+        new_root: KeyRecord,
+    ) -> IdentityManifest {
         let old = &state.manifest().identity_root;
         let mut candidate = next(
-            &state,
+            state,
             LifecycleEvent::CompromiseRecovery {
                 base_manifest_digest: state.digest().into(),
                 revoked_root_key_id: old.key_id.clone(),
@@ -1716,6 +1928,17 @@ mod tests {
             },
         );
         candidate.identity_root = new_root;
+        candidate
+    }
+
+    #[test]
+    fn compromise_recovery_requires_prior_threshold_and_new_root() {
+        let (manifest, anchor, policy, _, recovery) = fixture();
+        let state =
+            StructuralLifecycleState::genesis(manifest, &anchor, &time(0), &policy).unwrap();
+        let new_signer = crate::ed25519_signer_for_tests();
+        let new_root = key(&new_signer, KeyPurpose::IdentityRoot);
+        let mut candidate = compromise_candidate(&state, new_root);
         sign(&mut candidate, &[&new_signer]);
         assert!(state.advance(candidate.clone(), &time(1), &policy).is_err());
         sign(&mut candidate, &[&recovery, &new_signer]);

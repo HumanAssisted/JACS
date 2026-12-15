@@ -439,6 +439,11 @@ pub struct StructuralLifecycleState {
     seen_keys: BTreeSet<String>,
     historical_roots: BTreeMap<String, KeyRecord>,
     binding_history: BTreeMap<String, String>,
+    // Rebuilt by replaying the accepted chain. Unbinding a profile cannot
+    // erase its algorithm requirement or impose it on another profile.
+    binding_algorithms: BTreeMap<(SigningOperation, String, KeyPurpose), String>,
+    // Selected by the relying party, never by a candidate manifest.
+    require_hybrid_authority: bool,
     evaluation_times: BTreeMap<String, JacsTime>,
 }
 
@@ -459,6 +464,11 @@ pub struct LifecyclePolicy {
 }
 
 impl StructuralLifecycleState {
+    /// Whether the relying party pinned hybrid authority at the start of replay.
+    pub fn requires_hybrid_authority(&self) -> bool {
+        self.require_hybrid_authority
+    }
+
     pub fn anchor(&self) -> &IdentityAnchor {
         &self.anchor
     }
@@ -792,6 +802,39 @@ fn configured_recovery(
             "recovery threshold does not match active configured authorities",
         )),
     }
+}
+
+// A compromised ML-DSA signer must not be able to take over recovery or
+// publish status for a relying party that pinned the composite authority.
+// Preserve inactive records so revocation history remains verifiable.
+fn validate_hybrid_authority(manifest: &IdentityManifest) -> Result<(), CoreError> {
+    use crate::composite::COMPOSITE_MLDSA87_P384_ALGORITHM as HYBRID;
+    use crate::slh_dsa::SLH_DSA_SHA2_256S_ALGORITHM;
+
+    if manifest.identity_root.algorithm != HYBRID {
+        return Err(invalid(
+            "hybrid authority requires a composite identity root",
+        ));
+    }
+    if manifest.keys.iter().any(|key| {
+        key.status == KeyStatus::Active
+            && key.purposes.contains(&KeyPurpose::Status)
+            && key.algorithm != HYBRID
+    }) {
+        return Err(invalid("hybrid authority requires composite status keys"));
+    }
+    if manifest.recovery_authorities.iter().any(|authority| {
+        authority.status == KeyStatus::Active
+            && !matches!(
+                authority.algorithm.as_str(),
+                HYBRID | SLH_DSA_SHA2_256S_ALGORITHM
+            )
+    }) {
+        return Err(invalid(
+            "hybrid authority requires composite or SLH-DSA-SHA2-256s recovery authorities",
+        ));
+    }
+    Ok(())
 }
 
 fn validate_manifest(
