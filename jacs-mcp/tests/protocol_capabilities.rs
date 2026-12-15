@@ -18,7 +18,7 @@ fn disabled_scope_precedes_route_validation_but_direct_es256_is_always_forbidden
     let verify = |kid| {
         protocol::verify(
             Path::new("missing"),
-            "invalid",
+            "https://agent.example/card",
             Es256,
             kid,
             &serde_json::Value::Null,
