@@ -116,3 +116,8 @@ c58a01b33c8b4943da479909da15c4a7d556c86a:archive/native/jacs-surrealdb/vendor/js
 c58a01b33c8b4943da479909da15c4a7d556c86a:archive/native/jacs-surrealdb/vendor/jsonwebtoken/tests/hmac.rs:jwt:237
 c58a01b33c8b4943da479909da15c4a7d556c86a:archive/native/jacs-surrealdb/vendor/provenance.json:generic-api-key:110
 c58a01b33c8b4943da479909da15c4a7d556c86a:archive/native/jacs-surrealdb/vendor/provenance.json:generic-api-key:113
+
+# Reviewed 2026-12-15 with Gitleaks 8.30.1. Task T-011 in TRD-0001
+# names the Rust type Ed25519DalekSigner after the words "key encoders".
+# The full-history scan includes this documentation branch in other PRs.
+25d8926a18189464764fd1df45b64530434b2872:docs/trd/0001-pq-only-agent-protocols.md:generic-api-key:629
