@@ -1,5 +1,14 @@
 ## 0.18.0 (proposed, unreleased)
 
+- Require `fips204` 0.5.1 or later for ML-DSA signing and verification,
+  including the ML-DSA component of hybrid signatures. This addresses
+  [RUSTSEC-2026-0682](https://github.com/RustSec/advisory-db/blob/main/crates/fips204/RUSTSEC-2026-0682.md).
+- The portable CLI adds `jacs a2a mcp` for a dedicated Agent Card session.
+  A `pq2025` issuer can sign directly. A hybrid or PQ issuer can provision
+  independent encrypted keys scoped to one card URI and an expiration.
+  The peer can use ML-DSA-87 or explicitly selected ES256. Check the compiled
+  profiles with `jacs a2a capabilities`. Local retirement works even after
+  both adapters have been disabled. Existing MCP profiles are unchanged.
 - The lifecycle verifier remembers the algorithm for each operation,
   signature profile and purpose. Temporarily unbinding that combination
   cannot authorize a later downgrade. Other profiles retain their own

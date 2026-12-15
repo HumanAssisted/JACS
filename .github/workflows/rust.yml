@@ -44,10 +44,66 @@ jobs:
         run: cargo check --locked --workspace --all-features
       - name: Core, mobile, CLI and MCP behavior (including PQ)
         run: cargo test --locked --workspace
+      - name: Check A2A adapter removal and scoped signing capabilities
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          # Resolve each package separately to prevent workspace feature unification.
+          for profile in none a2a a2a-es256; do
+            echo "Checking adapter profile $profile"
+            args=(--locked --no-default-features)
+            if [[ "$profile" != none ]]; then
+              args+=(--features "$profile")
+            fi
+            cargo test -p jacs-core "${args[@]}" --lib algorithm_policy
+            if [[ "$profile" != none ]]; then
+              cargo test -p jacs-core "${args[@]}" --lib a2a::
+            fi
+            cargo test -p jacs-core "${args[@]}" --test protocol_keys
+            cargo test -p jacs-cli "${args[@]}" --test cli_command_snapshot
+            cargo test -p jacs-cli "${args[@]}" --test portable_cli a2a::
+            cli=("${CARGO_TARGET_DIR:-target}/debug/jacs" a2a)
+            if [[ "$profile" == none ]]; then
+              cp "${cli[0]}" "$RUNNER_TEMP/jacs-without-a2a"
+            fi
+            "${cli[@]}" capabilities | jq -e --arg profile "$profile" '
+              .identityDefault == "pq2025" and .hybrid.available == true and
+              .hybrid.requiresBoth == true and .rsa == false and .automaticProvisioning == false and
+              .a2a.directMlDsa87 == ($profile != "none") and
+              .a2a.scopedMlDsa87 == ($profile != "none") and
+              .a2a.scopedEs256 == ($profile == "a2a-es256")'
+            if [[ "$profile" != a2a-es256 ]]; then
+              # A disabled algorithm must fail before accessing even a missing input.
+              status=0
+              failure=$("${cli[@]}" verify --algorithm es256 --kid AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA \
+                --card-uri https://agent.example/.well-known/agent-card.json \
+                --agent missing-agent.json --input missing-card.json 2>&1) || status=$?
+              test "$status" -eq 1
+              jq -e '.fields.code == "ProfileUnavailable"' <<< "$failure"
+            fi
+          done
+          cargo test --locked -p jacs-cli --no-default-features --features jacs-mcp/a2a-es256 --test portable_cli a2a::
       - name: Build and smoke the public CLI
         run: |
           cargo build --locked -p jacs-cli
           python3 scripts/smoke-portable-cli.py --binary target/debug/jacs
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: matrix.os == 'ubuntu-latest'
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        if: matrix.os == 'ubuntu-latest'
+        with:
+          python-version: "3.13"
+      - name: Verify CLI Agent Cards with the pinned A2A peers and retire without adapters
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/a2a"
+          "$RUNNER_TEMP/a2a/bin/python" -m pip install --only-binary=:all: --require-hashes -r archive/native/examples/a2a_v1_peer_requirements.txt
+          npm ci --ignore-scripts --no-fund --no-audit --prefix archive/native/examples/a2a_v1_sdk
+          "$RUNNER_TEMP/a2a/bin/python" -B scripts/smoke-portable-a2a.py --binary target/debug/jacs --retire-binary "$RUNNER_TEMP/jacs-without-a2a"
 
   release-dependencies:
     name: Combined release dependency resolution

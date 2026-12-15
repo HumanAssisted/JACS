@@ -57,8 +57,39 @@ and defaults.
   core subtree in the portable
   workspace and all three native graphs. The broader feature matrix remains.
 
-The R1 classifier, build controls, scoped provisioning, v2 policy and
-external status proofs below are proposals. No key migration is required.
+- **Algorithm policy and adapters (T-010, T-011, T-032, T-033, T-040).**
+  The new protocol API classifies algorithms and reports capabilities before
+  accessing a key. It rejects RSA, distinguishes an ineligible operation
+  from a missing profile and never selects an alternate algorithm after
+  failure. The portable CLI includes both A2A profiles by default. Build
+  `jacs-cli` with `--no-default-features` to remove both signing adapters,
+  or add `--features a2a` for ML-DSA-87 only. The `a2a-es256` feature
+  enables scoped ES256. Each host checks its own features as well as the
+  resolved core build. Existing document verification is independent.
+- **Owner-managed keys (T-013, T-014 in progress).** Each local grant
+  binds an independent key and proof of possession to a specific issuer
+  version, purpose, algorithm, HTTPS card URI, encrypted slot and lifetime
+  of at most 90 days. Provisioning requires the issuer and a distinct slot
+  password. The issuer can retire the key after expiry or adapter removal.
+  The owner must preserve the private directory and its retirement records,
+  use a trusted clock and prevent rollback. Retire grants before rotating
+  the issuer. Rotation invalidates the old grants. Re-encrypting the issuer
+  ends open sessions and leaves each slot password independent.
+- **Local A2A 1.0 Agent Cards (T-042, T-045 in progress).** The
+  [portable CLI and MCP walkthrough](../../jacs-cli/README.md#a2a-agent-cards-in-the-current-source)
+  supports direct ML-DSA-87 from a `pq2025` identity, or a scoped ML-DSA-87
+  or ES256 key authorized by either a hybrid or PQ identity. The single
+  card signature authenticates the card under the selected wire key.
+  A hybrid issuer never lends either component to the adapter. The
+  [peer checks](../../scripts/smoke-portable-a2a.py) pin a separate public
+  JWK in the JavaScript and Python SDKs, then exercise local retirement.
+
+These changes are limited to a local, single-owner profile. A verifier
+reports `freshness: "unchecked"`. An offline peer needs a trusted JWK
+and its own distribution and revocation policy. Copying a key to another
+store creates no shared revocation channel. The broader R1 rollout, v2
+policy, other protocol adapters and witnessed status proofs below remain
+proposals. No identity or request authentication migration is required.
 
 ## 1. Context
 
