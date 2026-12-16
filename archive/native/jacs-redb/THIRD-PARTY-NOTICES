@@ -724,7 +724,7 @@ Used by 474 package(s):
   - find-msvc-tools 0.1.12 (https://github.com/rust-lang/cc-rs)
   - find-msvc-tools 0.1.9 (https://github.com/rust-lang/cc-rs)
   - fips203 0.5.0 (https://github.com/integritychain/fips203)
-  - fips204 0.5.0 (https://github.com/integritychain/fips204)
+  - fips204 0.5.1 (https://github.com/integritychain/fips204)
   - fips205 0.5.0 (https://github.com/integritychain/fips205)
   - flate2 1.1.11 (https://github.com/rust-lang/flate2-rs)
   - flate2 1.1.9 (https://github.com/rust-lang/flate2-rs)

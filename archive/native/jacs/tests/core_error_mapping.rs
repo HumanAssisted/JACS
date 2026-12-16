@@ -44,6 +44,26 @@ fn core_error_maps_to_jacs_error_schema_invalid() {
     assert!(matches!(err, JacsError::SchemaError(_)));
 }
 
+#[test]
+fn native_algorithm_policy_codes_round_trip_without_parsing_display_text() {
+    for error in [
+        CoreError::AlgorithmForbidden,
+        CoreError::ProfileUnavailable,
+        CoreError::ScopeMismatch,
+    ] {
+        let mapped = JacsError::from(error.clone());
+        assert!(matches!(&mapped, JacsError::CryptoError(code) if code == error.code()));
+        assert_eq!(mapped.algorithm_policy_error(), Some(error));
+    }
+    for other in [
+        JacsError::CryptoError("prefix ScopeMismatch".into()),
+        JacsError::ValidationError("AlgorithmForbidden".into()),
+        JacsError::from(CoreError::UnsupportedAlgorithm("ProfileUnavailable".into())),
+    ] {
+        assert!(other.algorithm_policy_error().is_none());
+    }
+}
+
 /// Parameterized: every `CoreError` variant must map to a non-`Internal`
 /// `JacsError`. This is the binding contract from PRD §9 ("no new
 /// JacsError variants — CoreError → JacsError is a From conversion using
@@ -56,11 +76,16 @@ fn every_core_error_variant_maps_to_non_internal_jacs_error() {
         CoreError::InvalidPassword,
         CoreError::InvalidPasswordFormat("empty".into()),
         CoreError::Locked,
+        CoreError::NotExportable,
+        CoreError::SignerUnavailable("offline".into()),
         CoreError::AlgorithmMismatch {
             expected: "ed25519".into(),
             actual: "pq2025".into(),
         },
         CoreError::UnsupportedAlgorithm("rsa".into()),
+        CoreError::AlgorithmForbidden,
+        CoreError::ProfileUnavailable,
+        CoreError::ScopeMismatch,
         CoreError::MalformedDocument("missing field".into()),
         CoreError::MalformedKey("bad PKCS#8".into()),
         CoreError::MalformedEnvelope("truncated".into()),

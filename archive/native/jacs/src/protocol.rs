@@ -31,7 +31,8 @@ use std::sync::Once;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
-// Wire claims and domain constants have one portable owner.
+// Re-export the portable types for native callers with a trusted algorithm pin.
+pub use jacs_core::SigningAlgorithm;
 pub use jacs_core::request_auth::{REQUEST_AUTH_DOMAIN, REQUEST_AUTH_VERSION, RequestAuthClaims};
 const MAX_REQUEST_AUTH_HEADER_BYTES: usize = 64 * 1024;
 const MAX_VERIFY_PAYLOAD_DECODED_BYTES: usize = 10 * 1024 * 1024;
@@ -385,6 +386,8 @@ pub fn verify_request_auth_header_without_replay(
 /// Servers should use this when replay is atomically enforced in an external
 /// shared store. The returned nonce must be consumed before granting access,
 /// with at least the TTL returned by [`request_auth_replay_ttl`].
+/// When the registry specifies the algorithm, prefer
+/// [`verify_request_auth_header_with_trusted_key_and_algorithm_without_replay`].
 #[allow(clippy::too_many_arguments)]
 pub fn verify_request_auth_header_with_trusted_key_without_replay(
     header: &str,
@@ -406,6 +409,39 @@ pub fn verify_request_auth_header_with_trusted_key_without_replay(
         expected_audience,
         max_age_seconds,
     )
+}
+
+/// Verify using canonical raw public-key bytes and an explicit algorithm pin.
+///
+/// Obtain the key, algorithm and key ID from trusted registration data.
+/// A hybrid pin requires the composite even when a standalone ML-DSA
+/// credential would otherwise verify. Before granting access, atomically
+/// consume the verified nonce for at least [`request_auth_replay_ttl`].
+#[allow(clippy::too_many_arguments)]
+pub fn verify_request_auth_header_with_trusted_key_and_algorithm_without_replay(
+    header: &str,
+    public_key: &[u8],
+    expected_algorithm: SigningAlgorithm,
+    expected_key_id: &str,
+    expected_method: &str,
+    expected_url: &str,
+    expected_body: &[u8],
+    expected_audience: &str,
+    max_age_seconds: u64,
+) -> Result<RequestAuthClaims, JacsError> {
+    jacs_core::request_auth::verify_request_auth_header_with_trusted_key_and_algorithm_without_replay(
+        header,
+        public_key,
+        expected_algorithm,
+        expected_key_id,
+        expected_method,
+        expected_url,
+        expected_body,
+        expected_audience,
+        max_age_seconds,
+        current_unix_seconds("verify_request_auth_header")?,
+    )
+    .map_err(JacsError::from)
 }
 
 struct ParsedRequestAuthHeader {

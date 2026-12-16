@@ -10,6 +10,8 @@ repository = "https://github.com/HumanAssisted/JACS"
 
 [features]
 default = ["mcp"]
+a2a = ["jacs-core/a2a"]
+a2a-es256 = ["a2a", "jacs-core/a2a-es256"]
 mcp = ["dep:rmcp", "dep:tokio", "dep:tracing-subscriber"]
 
 [dependencies]

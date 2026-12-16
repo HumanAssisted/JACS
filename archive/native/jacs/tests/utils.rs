@@ -200,7 +200,6 @@ pub fn fixtures_keys_dir_string() -> String {
 pub static TESTFILE_MODIFIED: &str = "tests/fixtures/documents/MODIFIED_f89b737d-9fb6-417e-b4b8-e89150d69624:913ce948-3765-4bd4-9163-ccdbc7e11e8e.json";
 
 pub static DOCTESTFILE: &str = "tests/fixtures/documents/f89b737d-9fb6-417e-b4b8-e89150d69624:913ce948-3765-4bd4-9163-ccdbc7e11e8e.json";
-pub static DOCTESTFILECONFIG: &str = "tests/fixtures/documents/f89b737d-9fb6-417e-b4b8-e89150d69624:913ce948-3765-4bd4-9163-ccdbc7e11e8e.json";
 
 pub static AGENTONE: &str =
     "22dbef6c-b85e-40e5-b82e-f95a4259339a:a51ece55-0fa1-4576-b9d6-eea351bb132a";
@@ -382,25 +381,10 @@ pub fn load_local_document(filepath: &String) -> Result<String, Box<dyn Error>> 
 
 #[cfg(test)]
 pub fn create_owned_config_fixture_document(agent: &mut Agent) -> String {
-    let document_string =
-        load_local_document(&DOCTESTFILECONFIG.to_string()).expect("load config fixture");
-    let mut document_value: serde_json::Value =
-        serde_json::from_str(&document_string).expect("fixture should be valid JSON");
-    if let Some(object) = document_value.as_object_mut() {
-        for field in [
-            "jacsId",
-            "jacsVersion",
-            "jacsVersionDate",
-            "jacsOriginalDate",
-            "jacsOriginalVersion",
-            "jacsSha256",
-            "jacsSignature",
-        ] {
-            object.remove(field);
-        }
-    }
+    // Start with the tracked unsigned input. The documents directory only
+    // contains local output and may be absent in a clean checkout.
     agent
-        .create_document_and_load(&document_value.to_string(), None, None)
+        .create_document_and_load(include_str!("fixtures/raw/favorite-fruit.json"), None, None)
         .expect("create owned config fixture document")
         .getkey()
 }
@@ -627,7 +611,69 @@ pub fn create_ring_test_agent() -> Result<Agent, Box<dyn Error>> {
     Ok(agent)
 }
 
-/// Loads the committed Ed25519 fixture agent.
+/// Reconstruct a genuine v1 identity with the committed historical test key.
+/// The old agent JSON is absent in a clean checkout. Keep this deterministic and
+/// independent of generated v2 cross-language documents or developer files.
+#[cfg(test)]
+pub fn legacy_ed25519_fixture() -> (String, Vec<u8>) {
+    // Only the signed document and public key survive reconstruction.
+    static PUBLIC_FIXTURE: OnceLock<(String, Vec<u8>)> = OnceLock::new();
+    PUBLIC_FIXTURE
+        .get_or_init(build_legacy_ed25519_fixture)
+        .clone()
+}
+
+#[cfg(test)]
+fn build_legacy_ed25519_fixture() -> (String, Vec<u8>) {
+    use jacs_core::DetachedSigner;
+    let private = jacs::crypt::aes_encrypt::decrypt_private_key_secure_with_password(
+        include_bytes!("fixtures/keys/agent-ed25519.private.pem.enc"),
+        TEST_PASSWORD_LEGACY,
+    )
+    .expect("decrypt committed test-only Ed25519 key");
+    let signer = jacs_core::Ed25519DalekSigner::from_pkcs8(private.as_slice()).unwrap();
+    let public = signer.public_key().to_vec();
+    assert_eq!(
+        public,
+        include_bytes!("fixtures/keys/agent-ed25519.public.pem")
+    );
+    let mut document = json!({
+        "$schema": "https://hai.ai/schemas/agent/v1/agent.schema.json",
+        "jacsId": "22dbef6c-b85e-40e5-b82e-f95a4259339a",
+        "jacsVersion": "a51ece55-0fa1-4576-b9d6-eea351bb132a",
+        "jacsOriginalVersion": "a51ece55-0fa1-4576-b9d6-eea351bb132a",
+        "jacsVersionDate": "2024-07-31T15:52:17.465433+00:00",
+        "jacsOriginalDate": "2024-07-31T15:52:17.465433+00:00",
+        "jacsType": "agent", "jacsLevel": "config", "jacsAgentType": "ai",
+        "name": "agent-ed25519", "description": "Legacy signature guardrail fixture"
+    });
+    let mut fields: Vec<_> = document.as_object().unwrap().keys().cloned().collect();
+    fields.sort();
+    // V1 authenticates the canonical field values only, unlike v2's metadata
+    // binding. Do not create v2 bytes then merely remove its version marker.
+    let payload = fields
+        .iter()
+        .map(|field| jacs_core::canonical::canonicalize_json_try(&document[field]).unwrap())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let signature = signer.sign(payload.as_bytes()).unwrap();
+    jacs_core::Ed25519DalekSigner::verify(&public, payload.as_bytes(), &signature).unwrap();
+    document["jacsSignature"] = json!({
+        "agentID": document["jacsId"], "agentVersion": document["jacsVersion"],
+        "date": "2024-07-31T15:52:17.465433+00:00",
+        "iat": 1722441137, "jti": "legacy-ed25519-guardrail-fixture",
+        "signingAlgorithm": "ring-Ed25519", "publicKeyHash": jacs::crypt::hash::hash_public_key(&public),
+        "fields": fields, "signature": jacs::crypt::base64_encode(&signature)
+    });
+    document["jacsSha256"] = json!(jacs_core::document_hash_v1(&document).unwrap());
+    jacs::schema::Schema::new("v1", "v1", "v1")
+        .unwrap()
+        .validate_signature(&document["jacsSignature"])
+        .expect("reconstructed v1 signature must satisfy the current metadata schema");
+    (document.to_string(), public)
+}
+
+/// Load the same historical identity used by the v1 verification guardrails.
 #[cfg(test)]
 pub fn load_test_agent_one_ed25519() -> Agent {
     // The compatibility switch is process-global while Rust tests run in
@@ -657,16 +703,19 @@ pub fn load_test_agent_one_ed25519() -> Agent {
 
     let mut agent = jacs::agent::Agent::new(&agent_version, &header_version, &signature_version)
         .expect("Agent schema should have instantiated");
-    let agentid =
-        "22dbef6c-b85e-40e5-b82e-f95a4259339a:a51ece55-0fa1-4576-b9d6-eea351bb132a".to_string();
-    // This committed agent predates signatureContentVersion. Load it only
-    // through an explicitly scoped compatibility environment and restore the
-    // caller's policy immediately; payloads produced below are current v2.
-    let _legacy_signature_migration =
-        ScopedTestEnv::set("JACS_ALLOW_LEGACY_SIGNATURE_CONTENT", "true");
-    let _unsigned_config_migration = ScopedTestEnv::set("JACS_ALLOW_UNSIGNED_AGENT_CONFIG", "true");
-    let load_result = agent.load_by_id(agentid);
-    load_result.expect("Ed25519 fixture agent should load via explicit compatibility mode");
+    // Reconstruct the signed public document in memory. Keep legacy acceptance
+    // limited to loading this fixture and verify it with the committed keys.
+    let (document, _) = legacy_ed25519_fixture();
+    {
+        let _legacy = ScopedTestEnv::set("JACS_ALLOW_LEGACY_SIGNATURE_CONTENT", "true");
+        agent
+            .load(&document)
+            .expect("Ed25519 fixture agent should load via explicit compatibility mode");
+    }
+    assert_eq!(
+        agent.get_lookup_id().unwrap(),
+        "22dbef6c-b85e-40e5-b82e-f95a4259339a:a51ece55-0fa1-4576-b9d6-eea351bb132a"
+    );
     if let Some(config) = agent.config.as_mut() {
         config
             .set_key_algorithm("ring-Ed25519".to_string())

@@ -9,6 +9,7 @@ use std::process::{Command, Output, Stdio};
 
 const OLD: &str = "test-only-source-passphrase-5mK7w";
 const NEW: &str = "test-only-destination-passphrase-4pN8a";
+const SCOPED: &str = "test-only-scoped-passphrase-Q94vy";
 
 fn private_directory() -> tempfile::TempDir {
     let temp = tempfile::tempdir().unwrap();
@@ -21,11 +22,22 @@ fn private_directory() -> tempfile::TempDir {
 }
 
 fn run(args: &[&str], old: Option<&str>, new: Option<&str>, stdin: Option<&str>) -> Output {
+    run_with_protocol(args, old, new, None, stdin)
+}
+
+fn run_with_protocol(
+    args: &[&str],
+    old: Option<&str>,
+    new: Option<&str>,
+    protocol: Option<&str>,
+    stdin: Option<&str>,
+) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_jacs"));
     command
         .args(args)
         .env_remove("JACS_PRIVATE_KEY_PASSWORD")
         .env_remove("JACS_NEW_PRIVATE_KEY_PASSWORD")
+        .env_remove("JACS_PROTOCOL_KEY_PASSWORD")
         .env("RUST_LOG", "info")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -35,6 +47,9 @@ fn run(args: &[&str], old: Option<&str>, new: Option<&str>, stdin: Option<&str>)
     }
     if let Some(secret) = new {
         command.env("JACS_NEW_PRIVATE_KEY_PASSWORD", secret);
+    }
+    if let Some(secret) = protocol {
+        command.env("JACS_PROTOCOL_KEY_PASSWORD", secret);
     }
     let mut child = command.spawn().unwrap();
     if let Some(input) = stdin {
@@ -69,6 +84,7 @@ fn assert_no_secret(output: &Output) {
         let stream = String::from_utf8_lossy(stream);
         assert!(!stream.contains(OLD));
         assert!(!stream.contains(NEW));
+        assert!(!stream.contains(SCOPED));
         assert!(!stream.contains("encrypted_private_key"));
     }
 }
@@ -560,5 +576,416 @@ fn cli_supports_rfc10073_composite_create_sign_verify_and_refuses_downgrade() {
         );
         assert!(!out_path.exists());
         assert_no_secret(&output);
+    }
+}
+
+mod a2a {
+    use super::*;
+
+    const URI: &str = "https://agent.example/.well-known/agent-card.json";
+    #[cfg(all(unix, feature = "a2a"))]
+    const CARD: &str = include_str!("fixtures/a2a-card.json");
+
+    fn rejected(output: Output) -> String {
+        assert!(!output.status.success());
+        assert_no_secret(&output);
+        String::from_utf8(output.stderr).unwrap()
+    }
+
+    #[test]
+    fn capabilities_and_errors_respect_the_compiled_profiles_before_unlock() {
+        let available = success(run(&["a2a", "capabilities"], Some(""), None, None));
+        assert_eq!(available["identityDefault"], "pq2025");
+        assert_eq!(available["rsa"], false);
+        assert_eq!(available["automaticProvisioning"], false);
+        assert_eq!(available["a2a"]["directMlDsa87"], cfg!(feature = "a2a"));
+        assert_eq!(available["a2a"]["scopedMlDsa87"], cfg!(feature = "a2a"));
+        assert_eq!(available["a2a"]["scopedEs256"], cfg!(feature = "a2a-es256"));
+        for (label, code) in [
+            ("PS256", "AlgorithmForbidden"),
+            ("ed25519", "ScopeMismatch"),
+            ("untrusted-label", "UnsupportedAlgorithm"),
+            ("es256", "ScopeMismatch"),
+        ] {
+            let diagnostic = rejected(run(
+                &[
+                    "a2a",
+                    "mcp",
+                    "--agent",
+                    "missing",
+                    "--card-uri",
+                    URI,
+                    "--algorithm",
+                    label,
+                ],
+                Some(""),
+                None,
+                None,
+            ));
+            assert!(diagnostic.contains(code), "{diagnostic}");
+            assert!(!diagnostic.contains(label));
+        }
+    }
+
+    // No agent, no document and a password that would be rejected on use.
+    // A disabled command must reach policy checks, not clap or the vault.
+    fn preflight(action: &str, algorithm: &str, kid: Option<&str>, code: &str) {
+        let mut args = vec![
+            "a2a",
+            action,
+            "--agent",
+            "missing",
+            "--card-uri",
+            URI,
+            "--algorithm",
+            algorithm,
+        ];
+        if let Some(kid) = kid {
+            args.extend(["--kid", kid]);
+        }
+        match action {
+            "sign" | "verify" => args.extend(["--input", "missing-input"]),
+            "provision" => args.extend(["--expires-at", "123"]),
+            _ => {}
+        }
+        let output = run_with_protocol(&args, Some(""), None, Some(""), None);
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        assert!(output.stdout.is_empty());
+        let diagnostic = rejected(output);
+        assert!(diagnostic.contains(code), "{args:?}: {diagnostic}");
+    }
+
+    #[test]
+    fn signing_scope_and_retirement_are_independent_of_available_adapters() {
+        let kid = "A".repeat(43);
+        for algorithm in ["es256", "pq2025"] {
+            // A valid retirement request always reaches the password boundary.
+            preflight(
+                "retire",
+                algorithm,
+                Some(&kid),
+                "JACS_PRIVATE_KEY_PASSWORD must not be empty",
+            );
+            preflight("retire", algorithm, Some(""), "ScopeMismatch");
+            let enabled = match algorithm {
+                "es256" => cfg!(feature = "a2a-es256"),
+                _ => cfg!(feature = "a2a"),
+            };
+            if !enabled {
+                preflight("provision", algorithm, None, "ProfileUnavailable");
+            }
+            for action in ["sign", "verify", "mcp"] {
+                if algorithm == "es256" {
+                    preflight(action, algorithm, None, "ScopeMismatch");
+                } else if !enabled {
+                    preflight(action, algorithm, None, "ProfileUnavailable");
+                }
+                if enabled {
+                    for invalid in ["", "malformed", &"!".repeat(43)] {
+                        preflight(action, algorithm, Some(invalid), "ScopeMismatch");
+                    }
+                } else {
+                    preflight(action, algorithm, Some(&kid), "ProfileUnavailable");
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "a2a")]
+    #[test]
+    fn ambiguous_card_json_is_rejected_before_unlock() {
+        let diagnostic = rejected(run(
+            &[
+                "a2a",
+                "sign",
+                "--agent",
+                "missing",
+                "--card-uri",
+                URI,
+                "--input",
+                "-",
+            ],
+            Some(""),
+            None,
+            Some(r#"{"name":"private-marker","name":"duplicate"}"#),
+        ));
+        assert!(diagnostic.contains("unambiguous I-JSON"));
+        assert!(!diagnostic.contains("private-marker"));
+    }
+
+    #[cfg(all(unix, feature = "a2a"))]
+    #[test]
+    fn direct_pq_card_uses_its_pinned_uri_and_verify_never_unlocks() {
+        let dir = private_directory();
+        let path = dir.path().join("agent.json");
+        let output = dir.path().join("signed-card.json");
+        create(&path, None);
+        let signed = run(
+            &[
+                "a2a",
+                "sign",
+                "--agent",
+                text(&path),
+                "--card-uri",
+                URI,
+                "--input",
+                "-",
+                "--output",
+                text(&output),
+            ],
+            Some(OLD),
+            None,
+            Some(CARD),
+        );
+        assert!(
+            signed.status.success(),
+            "{}",
+            String::from_utf8_lossy(&signed.stderr)
+        );
+        assert_no_secret(&signed);
+        assert!(signed.stdout.is_empty());
+        let mut card: Value = serde_json::from_slice(&fs::read(&output).unwrap()).unwrap();
+        assert_eq!(card["name"], "Report");
+        assert!(card["signatures"][0]["signature"].is_string());
+        let verify = |uri| {
+            run(
+                &[
+                    "a2a",
+                    "verify",
+                    "--agent",
+                    text(&path),
+                    "--card-uri",
+                    uri,
+                    "--input",
+                    text(&output),
+                ],
+                Some(""),
+                None,
+                None,
+            )
+        };
+        let result = success(verify(URI));
+        assert_eq!(result["valid"], true);
+        assert_eq!(result["cardUri"], URI);
+        assert_eq!(result["scope"], "direct_root");
+        assert_eq!(result["algorithm"], "pq2025");
+        rejected(verify("https://agent.example/other-agent-card.json"));
+        card["name"] = json!("Tampered");
+        fs::write(&output, card.to_string()).unwrap();
+        rejected(verify(URI));
+    }
+
+    #[cfg(all(unix, feature = "a2a"))]
+    #[test]
+    fn grant_output_failure_reports_a_usable_public_kid_across_password_changes() {
+        use std::os::{fd::OwnedFd, unix::net::UnixStream};
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let dir = private_directory();
+        let original = dir.path().join("agent.json");
+        let rewrapped = dir.path().join("rewrapped.json");
+        let rotated = dir.path().join("rotated.json");
+        create(&original, None);
+        let expires = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 3600;
+        // Close the reader before launching the CLI. Writing the grant to
+        // this socket must fail with a broken pipe after the key commits.
+        let (writer, reader) = UnixStream::pair().unwrap();
+        drop(reader);
+        let output = Command::new(env!("CARGO_BIN_EXE_jacs"))
+            .args(["a2a", "provision", "--agent"])
+            .arg(&original)
+            .args(["--card-uri", URI, "--algorithm", "pq2025", "--expires-at"])
+            .arg(expires.to_string())
+            .env("JACS_PRIVATE_KEY_PASSWORD", OLD)
+            .env("JACS_PROTOCOL_KEY_PASSWORD", SCOPED)
+            .env("RUST_LOG", "info")
+            .stdout(OwnedFd::from(writer))
+            .output()
+            .unwrap();
+        let diagnostic = rejected(output);
+        let kid = diagnostic
+            .split_once("--kid ")
+            .unwrap()
+            .1
+            .split_whitespace()
+            .next()
+            .unwrap();
+        let sign = |path: &Path| {
+            run_with_protocol(
+                &[
+                    "a2a",
+                    "sign",
+                    "--agent",
+                    text(path),
+                    "--card-uri",
+                    URI,
+                    "--kid",
+                    kid,
+                    "--input",
+                    "-",
+                ],
+                None,
+                None,
+                Some(SCOPED),
+                Some(CARD),
+            )
+        };
+        success(run(
+            &[
+                "reencrypt",
+                "--agent",
+                text(&original),
+                "--output",
+                text(&rewrapped),
+            ],
+            Some(OLD),
+            Some(NEW),
+            None,
+        ));
+        assert!(success(sign(&rewrapped))["signatures"][0]["signature"].is_string());
+        success(run(
+            &[
+                "rotate",
+                "--agent",
+                text(&rewrapped),
+                "--output",
+                text(&rotated),
+            ],
+            Some(NEW),
+            Some(NEW),
+            None,
+        ));
+        rejected(sign(&rotated));
+    }
+
+    #[cfg(all(unix, feature = "a2a"))]
+    #[test]
+    fn scoped_cards_require_the_live_grant_and_never_replace_the_identity() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let dir = private_directory();
+        let path = dir.path().join("agent.json");
+        let hybrid = "mldsa87-ecdsa-p384-sha512";
+        create(&path, Some(hybrid));
+        let original = fs::read(&path).unwrap();
+        let expires = (SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 3600)
+            .to_string();
+        for algorithm in ["pq2025", "es256"] {
+            let grant_path = dir.path().join(format!("{algorithm}.json"));
+            let provision = |password, key_password, destination: &Path| {
+                run_with_protocol(
+                    &[
+                        "a2a",
+                        "provision",
+                        "--agent",
+                        text(&path),
+                        "--card-uri",
+                        URI,
+                        "--algorithm",
+                        algorithm,
+                        "--expires-at",
+                        &expires,
+                        "--output",
+                        text(destination),
+                    ],
+                    Some(password),
+                    None,
+                    Some(key_password),
+                    None,
+                )
+            };
+            if algorithm == "es256" && !cfg!(feature = "a2a-es256") {
+                assert!(rejected(provision("", "", &grant_path)).contains("ProfileUnavailable"));
+                assert!(!grant_path.exists());
+                continue;
+            }
+            let missing = dir.path().join("missing/grant.json");
+            assert!(
+                rejected(provision("", "", &missing))
+                    .contains("Output must be a new writable file")
+            );
+            rejected(provision(OLD, OLD, &grant_path));
+            assert!(!grant_path.exists());
+            let created = provision(OLD, SCOPED, &grant_path);
+            assert!(
+                created.status.success(),
+                "{}",
+                String::from_utf8_lossy(&created.stderr)
+            );
+            assert_no_secret(&created);
+            assert!(created.stdout.is_empty());
+            let bytes = fs::read(&grant_path).unwrap();
+            let grant: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(grant["scope"], "local_only");
+            assert_eq!(grant["algorithm"], algorithm);
+            assert_eq!(grant["issuerAlgorithm"], hybrid);
+            assert_eq!(grant["cardUri"], URI);
+            assert_eq!(grant["jwk"]["kid"], grant["kid"]);
+            assert!(grant["jwk"].get("d").is_none());
+            assert!(grant["jwk"].get("priv").is_none());
+            let kid = grant["kid"].as_str().unwrap();
+            assert!(
+                rejected(provision("", "", &grant_path))
+                    .contains("Output must be a new writable file")
+            );
+            assert_eq!(fs::read(&grant_path).unwrap(), bytes);
+
+            let invoke =
+                |action: &str, input: Option<&str>, root: Option<&str>, scoped: Option<&str>| {
+                    let mut args = vec![
+                        "a2a",
+                        action,
+                        "--agent",
+                        text(&path),
+                        "--card-uri",
+                        URI,
+                        "--algorithm",
+                        algorithm,
+                        "--kid",
+                        kid,
+                    ];
+                    if input.is_some() {
+                        args.extend(["--input", "-"]);
+                    }
+                    run_with_protocol(&args, root, None, scoped, input)
+                };
+            rejected(invoke("sign", Some(CARD), Some(OLD), Some(OLD)));
+            assert!(
+                rejected(invoke("sign", Some(CARD), Some(OLD), Some("")))
+                    .contains("JACS_PROTOCOL_KEY_PASSWORD must not be empty")
+            );
+            let card = success(invoke("sign", Some(CARD), None, Some(SCOPED))).to_string();
+            let verified = success(invoke("verify", Some(&card), Some(""), Some("")));
+            assert_eq!(verified["valid"], true);
+            assert_eq!(verified["scope"], "local_only");
+            assert_eq!(verified["kid"], kid);
+            assert_eq!(verified["jwk"], grant["jwk"]);
+            rejected(run(
+                &[
+                    "a2a",
+                    "verify",
+                    "--agent",
+                    text(&path),
+                    "--card-uri",
+                    URI,
+                    "--input",
+                    "-",
+                ],
+                Some(""),
+                None,
+                Some(&card),
+            ));
+
+            success(invoke("retire", None, Some(OLD), None));
+            rejected(invoke("verify", Some(&card), Some(""), Some("")));
+            rejected(invoke("sign", Some(CARD), None, Some(SCOPED)));
+            assert_eq!(fs::read(&path).unwrap(), original);
+        }
     }
 }

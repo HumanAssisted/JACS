@@ -33,6 +33,9 @@ jobs:
       - name: Check immutable workflow dependencies
         run: ./scripts/check-action-pins.sh
 
+      - name: Check core dependencies in portable and native workspaces
+        run: python3 scripts/check_workspace_boundary.py --include-native
+
       - name: Check advisory exception deadlines and reachability
         run: ./scripts/check-security-exceptions.py
 

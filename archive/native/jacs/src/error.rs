@@ -538,6 +538,24 @@ impl fmt::Display for JacsError {
 impl Error for JacsError {}
 
 impl JacsError {
+    /// Recover a portable policy rejection from its exact reserved crypto
+    /// error code. This preserves the existing native error variants and
+    /// display format. A manually constructed `CryptoError` with the same
+    /// tag is indistinguishable. Never infer authority from this diagnostic.
+    pub fn algorithm_policy_error(&self) -> Option<jacs_core::CoreError> {
+        use jacs_core::CoreError;
+        let Self::CryptoError(code) = self else {
+            return None;
+        };
+        [
+            CoreError::AlgorithmForbidden,
+            CoreError::ProfileUnavailable,
+            CoreError::ScopeMismatch,
+        ]
+        .into_iter()
+        .find(|error| error.code() == code.as_str())
+    }
+
     /// Create a `ConversionError` with the given source format, target format, and reason.
     pub fn conversion(from: &str, to: &str, reason: impl Into<String>) -> Self {
         JacsError::ConversionError {
@@ -708,6 +726,9 @@ impl From<jacs_core::CoreError> for JacsError {
             }
             CE::AlgorithmMismatch { .. } | CE::UnsupportedAlgorithm(_) => {
                 JacsError::CryptoError(msg)
+            }
+            CE::AlgorithmForbidden | CE::ProfileUnavailable | CE::ScopeMismatch => {
+                JacsError::CryptoError(err.code().into())
             }
             CE::MalformedDocument(reason) => JacsError::DocumentMalformed {
                 field: "document".to_string(),

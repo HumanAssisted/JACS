@@ -1,5 +1,10 @@
 # JACS A2A Quick Start (5 Minutes)
 
+For the new local Agent Card flow in the current source, see the
+[portable MCP and CLI guide](../../jacs-cli/README.md#a2a-agent-cards-in-the-current-source).
+It uses separate encrypted keys for hybrid issuers and lets you retire a
+peer's ES256 key independently. The examples below use the native libraries.
+
 JACS extends the A2A (Agent-to-Agent) protocol with cryptographic document provenance. Every JACS agent is automatically an A2A agent -- zero additional configuration.
 
 > **Deep dive:** See the [A2A Quickstart Guide](./jacs/docs/jacsbook/src/guides/a2a-quickstart.md) in the jacsbook for tabbed step-by-step walkthroughs, or the [A2A Interoperability Reference](./jacs/docs/jacsbook/src/integrations/a2a.md) for the full API.

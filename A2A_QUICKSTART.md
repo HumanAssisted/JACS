@@ -1,5 +1,11 @@
 # A2A integration quickstart
 
+For local signing and verification from this checkout, start with the
+[portable MCP and CLI guide](jacs-cli/README.md#a2a-agent-cards-in-the-current-source).
+It shows how to sign a card with ML-DSA-87, provision a separate scoped key
+for a hybrid identity, and retire ES256 without changing that identity.
+These commands are unreleased.
+
 A2A discovery and signed artifacts are available through the native integration
 libraries and extended `jacs-compat` CLI. The portable `jacs mcp` server exposes
 local cryptographic tools; it has no A2A transport or discovery tools.

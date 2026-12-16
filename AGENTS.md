@@ -11,6 +11,14 @@ aliases retain existing source imports. The compatibility CLI binary is jacs-com
 
 New agents default to pq2025 (ML-DSA-87). Never fall back to a classical algorithm after an error. Secure Enclave/Keystore custody of a software PQ key is distinct from native hardware PQ signing. ES256 remains explicit compatibility only.
 
+Keep RSA and TLS providers out of `jacs-core` in both workspace resolutions.
+Preserve opt-in RFC 10073 hybrid signing and require both components to verify.
+Match the exact algorithm when policy requires hybrid. Both ML-DSA and the
+composite satisfy `is_post_quantum()`. Preserve historical verification and
+wire formats. For the proposed [0.18.0 adapter work](docs/trd/0001-pq-first-agent-protocols.md),
+keep protocol adapters independently removable. They may use shared core
+primitives. Core must remain usable without any adapter.
+
 Keep crypto, canonicalization, identity updates and envelope validation in jacs-core with no I/O. Thin platform boundaries manage prompts, cancellation, encrypted persistence, transport and error translation. Use zeroizing secret owners and reject stale lifecycle completions. Never expose plaintext private keys or passwords in logs, command arguments, MCP tool parameters, or persistent stores.
 
 The jacs CLI is the single binary (`cargo install jacs-cli`); MCP starts via `jacs mcp` and is verify-only by default. Initialize tracing at the host boundary and route it to stderr; stdio stdout is protocol-only. Keep CLI/MCP contract tests aligned with the actual focused surface, and preserve canonical compatibility fixtures.

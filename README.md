@@ -63,6 +63,14 @@ arguments or MCP tool parameters. See the [CLI guide](jacs-cli/README.md).
 
 ## DID, A2A and direct libraries
 
+**In the current source**, [`jacs a2a mcp`](jacs-cli/README.md#a2a-agent-cards-in-the-current-source)
+starts a dedicated session for one A2A 1.0 Agent Card. A `pq2025` agent can
+sign directly. Hybrid and PQ agents can issue independent ML-DSA-87 or
+explicit ES256 keys for a single card. The host chooses the key before
+starting MCP. The adapter signs and verifies locally without contacting a peer.
+The [SDK checks](archive/native/examples/a2a_v1_sdk/README.md) show how a
+peer can verify the signature with a separately trusted public key.
+
 [DID and identity standards](docs/identity-standards.md) explains how the native
 signing key appears in `did:wba`, JWK/JWKS and signed Agent Cards, including
 ML-DSA-87 support and explicit ES256 compatibility. These integrations belong

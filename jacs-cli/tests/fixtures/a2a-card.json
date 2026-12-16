@@ -1,0 +1,26 @@
+{
+  "name": "Report",
+  "description": "Return one report",
+  "supportedInterfaces": [
+    {
+      "url": "https://agent.example/a2a",
+      "protocolBinding": "JSONRPC",
+      "protocolVersion": "1.0"
+    }
+  ],
+  "capabilities": {
+    "streaming": false,
+    "pushNotifications": false,
+    "extendedAgentCard": false
+  },
+  "defaultInputModes": ["text/plain"],
+  "defaultOutputModes": ["application/json"],
+  "skills": [
+    {
+      "id": "report",
+      "name": "Report",
+      "description": "Return a report",
+      "tags": ["report"]
+    }
+  ]
+}

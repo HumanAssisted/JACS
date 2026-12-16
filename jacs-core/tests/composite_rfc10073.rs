@@ -1325,6 +1325,14 @@ fn protocol_control_plane_rejects_high_s_malleability_and_lifecycle_downgrades()
         "malleable high-S genesis manifest must be rejected"
     );
 
+    // The independent SLH-DSA recovery authority is valid under both policies.
+    let pinned = StructuralLifecycleState::genesis_with_hybrid_authority(
+        genesis.clone(),
+        &anchor,
+        &t0,
+        &policy,
+    )
+    .unwrap();
     let state0 = StructuralLifecycleState::genesis(genesis, &anchor, &t0, &policy).unwrap();
 
     // Attempt to downgrade operational composite key -> pq2025 via RotateOperationalKey: MUST FAIL!
@@ -1585,6 +1593,7 @@ fn protocol_control_plane_rejects_high_s_malleability_and_lifecycle_downgrades()
             sig.value = identity::encode_binary(&slh_root.sign(&root_swap_input).unwrap());
         }
     }
+    assert!(pinned.advance(m_root_swap.clone(), &t1, &policy).is_err());
     let err_root_swap = state0
         .advance(m_root_swap, &t1, &policy)
         .expect_err("root replacement composite -> slh-dsa-sha2-256s must be rejected");
@@ -1594,6 +1603,150 @@ fn protocol_control_plane_rejects_high_s_malleability_and_lifecycle_downgrades()
             .contains("strip cryptographic family guarantees"),
         "expected root replacement monotonicity error, got: {err_root_swap}"
     );
+}
+
+#[test]
+fn unbinding_a_profile_cannot_reset_its_algorithm_requirement() {
+    use jacs_core::lifecycle::StatusTransitionMode;
+
+    let at = JacsTime::parse("2026-12-01T00:00:00Z").unwrap();
+    let record = |signer: &dyn DetachedSigner, purpose| KeyRecord {
+        key_id: canonical_key_id(signer.algorithm().as_str(), signer.public_key()).unwrap(),
+        algorithm: signer.algorithm().as_str().into(),
+        public_key: identity::encode_binary(signer.public_key()),
+        purposes: vec![purpose],
+        legacy_bindings: vec![],
+        status: KeyStatus::Active,
+        not_before: at.clone(),
+        not_after: None,
+        retirement: None,
+        revocation: None,
+    };
+    let root = CompositeMldsa87P384Signer::generate().unwrap();
+    let hybrid = record(
+        &CompositeMldsa87P384Signer::generate().unwrap(),
+        KeyPurpose::Document,
+    );
+    let pq = record(
+        &jacs_core::sign::Pq2025Signer::generate().unwrap(),
+        KeyPurpose::Document,
+    );
+    let classical = record(
+        &jacs_core::sign::Ed25519DalekSigner::generate().unwrap(),
+        KeyPurpose::Document,
+    );
+    let binding = |profile: &str, key: &KeyRecord| CurrentBinding {
+        operation: SigningOperation::SignDocument,
+        purpose: KeyPurpose::Document,
+        signature_profile: profile.into(),
+        canonical_key_id: key.key_id.clone(),
+        jacs_version: None,
+        signer_lookup_id: None,
+    };
+    let sign = |manifest: &mut IdentityManifest| {
+        manifest.signatures = vec![LifecycleSignature {
+            key_id: manifest.identity_root.key_id.clone(),
+            algorithm: manifest.identity_root.algorithm.clone(),
+            value: String::new(),
+        }];
+        let input = manifest.signature_input().unwrap();
+        manifest.signatures[0].value = identity::encode_binary(&root.sign(&input).unwrap());
+    };
+    let profile = "jacs-document-v2";
+    let other = "other-document-profile";
+    let policy = LifecyclePolicy {
+        profile_mode: IdentityProfileMode::Separated,
+        require_portable_status: false,
+        allowed_bindings: [profile, other]
+            .map(|name| {
+                (
+                    SigningOperation::SignDocument,
+                    name.to_owned(),
+                    KeyPurpose::Document,
+                )
+            })
+            .into(),
+    };
+    let mut genesis = IdentityManifest {
+        profile: "jacs-identity-v1".into(),
+        identity: "22222222-2222-4222-8222-222222222222".into(),
+        sequence: 0,
+        previous_manifest: None,
+        identity_root: record(&root, KeyPurpose::IdentityRoot),
+        independent_compromise_recovery: false,
+        recovery_authorities: vec![],
+        recovery_threshold: None,
+        keys: vec![hybrid.clone(), pq.clone(), classical.clone()],
+        current_bindings: vec![binding(profile, &hybrid)],
+        issued_at: at.clone(),
+        event: LifecycleEvent::Genesis {},
+        signatures: vec![],
+    };
+    genesis.keys.sort_by(|a, b| a.key_id.cmp(&b.key_id));
+    sign(&mut genesis);
+    let anchor = identity::IdentityAnchor::Portable {
+        jacs_id: genesis.identity.clone(),
+        genesis_manifest_digest: genesis.digest().unwrap(),
+        genesis_root_canonical_key_id: genesis.identity_root.key_id.clone(),
+    };
+    let initial = StructuralLifecycleState::genesis(genesis, &anchor, &at, &policy).unwrap();
+    let update = |state: &StructuralLifecycleState, bindings: Vec<CurrentBinding>| {
+        let mut next = state.manifest().clone();
+        next.sequence += 1;
+        next.previous_manifest = Some(state.digest().into());
+        next.event = LifecycleEvent::UpdateCurrentBindings {
+            prior_current_bindings_digest: identity::digest_json(
+                "JACS-CURRENT-BINDINGS-V1",
+                &json!(next.current_bindings),
+            )
+            .unwrap(),
+            new_current_bindings: bindings.clone(),
+            status_transition_mode: StatusTransitionMode::NotApplicable,
+        };
+        next.current_bindings = bindings;
+        sign(&mut next);
+        next
+    };
+
+    // Both keys already exist. No rotation or key authorization is involved.
+    let unbind = update(&initial, vec![binding(other, &pq)]);
+    let gap = initial.advance(unbind, &at, &policy).unwrap();
+    let empty = gap.advance(update(&gap, vec![]), &at, &policy).unwrap();
+    let downgrade = update(&empty, vec![binding(other, &classical)]);
+    assert!(empty.advance(downgrade, &at, &policy).is_err());
+    empty
+        .advance(update(&empty, vec![binding(other, &pq)]), &at, &policy)
+        .unwrap();
+    let rebind = |key| update(&gap, vec![binding(profile, key), binding(other, &pq)]);
+    let weaker = rebind(&pq);
+    assert!(gap.advance(weaker.clone(), &at, &policy).is_err());
+    assert!(gap.advance_candidates(&[weaker], &at, &policy).is_err());
+
+    let restored = gap
+        .advance_candidates(&[rebind(&hybrid)], &at, &policy)
+        .unwrap();
+    for (name, expected) in [(profile, &hybrid), (other, &pq)] {
+        assert_eq!(
+            restored
+                .resolve_current(
+                    &SigningOperation::SignDocument,
+                    name,
+                    &KeyPurpose::Document,
+                    &at
+                )
+                .unwrap(),
+            expected
+        );
+    }
+
+    // A binding first upgraded after genesis acquires the same protection.
+    let upgrade = update(&restored, vec![binding(other, &hybrid)]);
+    let upgraded = restored.advance(upgrade, &at, &policy).unwrap();
+    let unbound = upgraded
+        .advance(update(&upgraded, vec![]), &at, &policy)
+        .unwrap();
+    let downgrade = update(&unbound, vec![binding(other, &pq)]);
+    assert!(unbound.advance(downgrade, &at, &policy).is_err());
 }
 
 #[test]
@@ -1661,6 +1814,55 @@ fn verification_policy_pq_only_allowlist_accepts_composite_and_denies_classical(
         jacs_core::verification::FieldStatus::Invalid,
         "PQ-only allowlist must reject classical Ed25519"
     );
+}
+
+#[test]
+fn hybrid_only_policy_rejects_valid_standalone_pq_signature() {
+    use jacs_core::verification::{
+        DocumentIntegrityChecks, FieldStatus, ReasonCode, ReportField, VerificationIntent,
+        VerificationPolicy, document_integrity_report,
+    };
+
+    let mut policy = VerificationPolicy::integrity_only(
+        "https://example.org".into(),
+        format!("sha256:{}", "a".repeat(64)),
+    )
+    .unwrap();
+    policy.allowed_algorithms = vec![COMPOSITE_MLDSA87_P384_ALGORITHM.into()];
+    for (algorithm, expected) in [
+        (
+            SigningAlgorithm::CompositeMldsa87P384,
+            (FieldStatus::Valid, None),
+        ),
+        (
+            SigningAlgorithm::Pq2025,
+            (FieldStatus::Invalid, Some(ReasonCode::PolicyMismatch)),
+        ),
+    ] {
+        let agent = CoreAgent::ephemeral(algorithm).unwrap();
+        let raw = serde_json::to_string(
+            &agent
+                .sign_document(&json!({"title":"hybrid required"}))
+                .unwrap(),
+        )
+        .unwrap();
+        let report = document_integrity_report(
+            &raw,
+            agent.public_key(),
+            algorithm.as_str(),
+            &VerificationIntent::document_integrity(),
+            &policy,
+            DocumentIntegrityChecks {
+                header_valid: true,
+                content_hash_valid: true,
+                public_key_hash_valid: true,
+                referenced_content_valid: None,
+            },
+        )
+        .unwrap();
+        let field = report.field(ReportField::AlgorithmPolicyValid);
+        assert_eq!((field.status, field.reason_code), expected);
+    }
 }
 
 #[test]

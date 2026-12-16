@@ -1,7 +1,7 @@
 //! Native integration tests for RFC 10073 `id-MLDSA87-ECDSA-P384-SHA512`:
 //! KAT verification, Agent / SimpleAgent / persistent encrypted keystore
 //! lifecycle, monotonic key-rotation policy, NonSigningVerifier, portable<->native
-//! interop, email algorithm normalization, inline-text signing, and DNSSEC
+//! interop, request authentication, email algorithm normalization, inline-text signing, and DNSSEC
 //! hash-pin discovery.
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -200,6 +200,145 @@ fn native_simple_agent_signs_verifies_interops_with_portable_and_publishes_dnsse
     assert!(txt_b64.len() < 255);
     let parsed_b64 = parse_agent_txt(&txt_b64).unwrap();
     assert_eq!(parsed_b64.digest, digest_b64);
+}
+
+#[test]
+fn native_hybrid_request_auth_binds_exact_request_and_requires_both_components() {
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use jacs::agent::boilerplate::BoilerPlate;
+    use jacs::protocol::verify_request_auth_header_with_trusted_key_and_algorithm_without_replay as verify_pinned;
+    use jacs::protocol::verify_request_auth_header_with_trusted_key_without_replay as verify_native;
+    use jacs_core::request_auth::verify_request_auth_header_with_trusted_key_and_algorithm_without_replay as verify_portable;
+
+    const URL: &str = "https://API.EXAMPLE:443/v1/events?source=a%2Fb&seq=2";
+    const BODY: &[u8] = b"event\0\xff\n";
+    const AUDIENCE: &str = "api.example";
+    let mut agent = jacs::agent::Agent::ephemeral(COMPOSITE_MLDSA87_P384_ALGORITHM).unwrap();
+    agent
+        .create_agent_and_load(
+            r#"{"jacsAgentType":"ai","name":"hybrid-auth","description":"Request signing test"}"#,
+            true,
+            Some(COMPOSITE_MLDSA87_P384_ALGORITHM),
+        )
+        .unwrap();
+    let key = agent.get_public_key().unwrap();
+    let id = agent.get_lookup_id().unwrap();
+    let header =
+        jacs::protocol::build_request_auth_header(&mut agent, "POST", URL, BODY, AUDIENCE).unwrap();
+    let native = |wire: &str, trusted_key: &[u8], body: &[u8], audience: &str| {
+        verify_native(wire, trusted_key, &id, "POST", URL, body, audience, 60)
+    };
+    let claims = native(&header, &key, BODY, AUDIENCE).unwrap();
+    assert_eq!(claims.signing_algorithm, "mldsa87-ecdsa-p384-sha512");
+    assert_eq!(claims.authority, "api.example");
+    assert_eq!(claims.target, "/v1/events?source=a%2Fb&seq=2");
+    let portable = |wire: &str, algorithm| {
+        verify_portable(
+            wire,
+            &key,
+            algorithm,
+            &id,
+            "POST",
+            URL,
+            BODY,
+            AUDIENCE,
+            60,
+            claims.issued_at,
+        )
+    };
+    let hybrid = SigningAlgorithm::CompositeMldsa87P384;
+    assert_eq!(portable(&header, hybrid).unwrap(), claims);
+    let pinned = |wire: &str, trusted_key: &[u8], algorithm, key_id: &str| {
+        verify_pinned(
+            wire,
+            trusted_key,
+            algorithm,
+            key_id,
+            "POST",
+            URL,
+            BODY,
+            AUDIENCE,
+            60,
+        )
+    };
+    assert_eq!(pinned(&header, &key, hybrid, &id).unwrap(), claims);
+    assert!(pinned(&header, &key, SigningAlgorithm::Pq2025, &id).is_err());
+    assert!(matches!(
+        portable(&header, SigningAlgorithm::Pq2025),
+        Err(jacs_core::CoreError::AlgorithmMismatch { .. })
+    ));
+
+    // The request and its trusted key are valid. Only the required algorithm changes.
+    let (pq, info) = SimpleAgent::ephemeral(Some("pq2025")).unwrap();
+    let pq_id = format!("{}:{}", info.agent_id, info.version);
+    let pq_key = pq.get_public_key().unwrap();
+    let pq_header = pq
+        .build_request_auth_header("POST", URL, BODY, AUDIENCE)
+        .unwrap();
+    let pq_claims = pinned(&pq_header, &pq_key, SigningAlgorithm::Pq2025, &pq_id).unwrap();
+    assert_eq!(pq_claims.signing_algorithm, "pq2025");
+    assert!(matches!(
+        pinned(&pq_header, &pq_key, hybrid, &pq_id),
+        Err(jacs::error::JacsError::CryptoError(_))
+    ));
+    assert!(matches!(
+        verify_portable(
+            &pq_header,
+            &pq_key,
+            hybrid,
+            &pq_id,
+            "POST",
+            URL,
+            BODY,
+            AUDIENCE,
+            60,
+            pq_claims.issued_at,
+        ),
+        Err(jacs_core::CoreError::AlgorithmMismatch { .. })
+    ));
+
+    // Pin the signed bytes independently of both request verifier entry points.
+    let (payload, encoded) = header
+        .strip_prefix("JACS v2.")
+        .unwrap()
+        .split_once('.')
+        .unwrap();
+    let canonical =
+        jacs_core::canonical::canonicalize_json_try(&serde_json::to_value(&claims).unwrap())
+            .unwrap();
+    assert_eq!(payload, URL_SAFE_NO_PAD.encode(&canonical));
+    let signature = URL_SAFE_NO_PAD.decode(encoded).unwrap();
+    CompositeMldsa87P384Signer::verify_strict_low_s(
+        &key,
+        format!("JACS-REQUEST-AUTH-V2\n{canonical}").as_bytes(),
+        &signature,
+    )
+    .unwrap();
+
+    let (_, wrong_key) = jacs::crypt::composite::generate_keys_zeroizing().unwrap();
+    assert!(native(&header, &wrong_key, BODY, AUDIENCE).is_err());
+    assert!(pinned(&header, &wrong_key, hybrid, &id).is_err());
+    assert!(native(&header, &key, b"event\0\xff", AUDIENCE).is_err());
+    assert!(native(&header, &key, BODY, "other.example").is_err());
+
+    // Keep framing, claims and the untouched component identical for each mutation.
+    let split = jacs_core::sign::ML_DSA_87_SIGNATURE_SIZE;
+    assert!(signature.len() > split);
+    let mut bad_ml_dsa = signature.clone();
+    bad_ml_dsa[0] ^= 1;
+    let mut bad_ecdsa = signature.clone();
+    *bad_ecdsa.last_mut().unwrap() ^= 1;
+    for invalid in [
+        bad_ml_dsa.as_slice(),
+        bad_ecdsa.as_slice(),
+        &signature[..split],
+        &signature[split..],
+    ] {
+        let altered = format!("JACS v2.{payload}.{}", URL_SAFE_NO_PAD.encode(invalid));
+        assert!(native(&altered, &key, BODY, AUDIENCE).is_err());
+        assert!(pinned(&altered, &key, hybrid, &id).is_err());
+        assert!(portable(&altered, hybrid).is_err());
+    }
 }
 
 #[test]

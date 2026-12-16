@@ -67,6 +67,18 @@ pub enum CoreError {
     #[error("unsupported algorithm: {0}")]
     UnsupportedAlgorithm(String),
 
+    /// Policy forbids this algorithm in every profile.
+    #[error("algorithm forbidden by policy")]
+    AlgorithmForbidden,
+
+    /// A recognized profile is unavailable for this build or interface.
+    #[error("requested profile unavailable")]
+    ProfileUnavailable,
+
+    /// The requested operation falls outside the key's authorized scope.
+    #[error("key scope does not authorize this operation")]
+    ScopeMismatch,
+
     /// The JACS document is structurally invalid (missing field, wrong
     /// type, malformed canonical bytes, …).
     #[error("malformed document: {0}")]
@@ -118,6 +130,9 @@ impl CoreError {
             CoreError::SignerUnavailable(_) => "SignerUnavailable",
             CoreError::AlgorithmMismatch { .. } => "AlgorithmMismatch",
             CoreError::UnsupportedAlgorithm(_) => "UnsupportedAlgorithm",
+            CoreError::AlgorithmForbidden => "AlgorithmForbidden",
+            CoreError::ProfileUnavailable => "ProfileUnavailable",
+            CoreError::ScopeMismatch => "ScopeMismatch",
             CoreError::MalformedDocument(_) => "MalformedDocument",
             CoreError::MalformedKey(_) => "MalformedKey",
             CoreError::MalformedEnvelope(_) => "MalformedEnvelope",

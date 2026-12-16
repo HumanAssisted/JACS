@@ -1,7 +1,9 @@
 """Mutation checks for the public portable graph and archived build boundary."""
 
 import copy
+from contextlib import redirect_stderr, redirect_stdout
 import importlib.util
+from io import StringIO
 from pathlib import Path
 import re
 import shlex
@@ -68,6 +70,66 @@ class WorkspaceBoundaryTests(unittest.TestCase):
         self.add_dependency("renamed-native", path=str(self.root / "archive/native/renamed/Cargo.toml"))
         with self.assertRaisesRegex(ValueError, "archived integration"):
             self.validate()
+
+    def test_core_rejects_provider_behind_shared_dependency_by_package_identity(self):
+        self.add_dependency("shared-helper")
+        self.add_dependency("renamed-dependency", parent="shared-helper")
+        for provider in ("rsa", "pkcs1", "ring", "rustls", "aws-lc-rs", "openssl-sys"):
+            with self.subTest(provider=provider):
+                self.metadata["packages"][-1]["name"] = provider
+                with self.assertRaisesRegex(ValueError, f"jacs-core -> shared-helper -> {provider}"):
+                    self.validate()
+
+    def test_native_host_transport_is_allowed_only_outside_the_core_subtree(self):
+        self.add_dependency("jsonschema")
+        schema = self.metadata["resolve"]["nodes"][-1]
+        schema["features"] = ["idna"]
+        self.add_dependency("reqwest", parent="jacs-cli")
+        self.add_dependency("rustls", parent="reqwest")
+        boundary.validate_core(self.metadata)
+        for feature in ("resolve-http", "resolve-file", "resolve-async"):
+            schema["features"] = ["idna", feature]
+            with self.subTest(feature=feature), self.assertRaisesRegex(ValueError, feature):
+                boundary.validate_core(self.metadata)
+        schema["features"] = ["idna"]
+        schema["dependencies"].append("reqwest")
+        with self.assertRaisesRegex(ValueError, "jacs-core -> jsonschema -> reqwest"):
+            boundary.validate_core(self.metadata)
+
+    def test_native_graph_must_include_the_primitive(self):
+        self.metadata["resolve"]["nodes"] = []
+        with self.assertRaisesRegex(ValueError, "no resolved jacs-core"):
+            boundary.validate_core(self.metadata)
+
+    def test_portable_check_resolves_only_the_active_workspace(self):
+        with patch.object(boundary, "resolved_graph", return_value=self.metadata) as resolve:
+            with redirect_stdout(StringIO()):
+                self.assertEqual(boundary.main([]), 0)
+            resolve.assert_called_once_with(ROOT)
+
+    def test_native_check_catches_a_provider_in_each_independent_graph(self):
+        clean = copy.deepcopy(self.metadata)
+        self.add_dependency("rsa")
+        native = ROOT / "archive/native"
+        for target in (native, native / "jacs-surrealdb", native / "jacs/examples/observability"):
+            def graph(directory):
+                return self.metadata if directory == target else clean
+
+            with self.subTest(target=target), patch.object(boundary, "resolved_graph", graph):
+                errors = StringIO()
+                with redirect_stdout(StringIO()), redirect_stderr(errors):
+                    self.assertEqual(boundary.main(["--include-native"]), 1)
+                self.assertIn(str(target.relative_to(ROOT)), errors.getvalue())
+                self.assertIn("jacs-core -> rsa", errors.getvalue())
+
+    def test_native_check_runs_in_local_and_hosted_policy_gates(self):
+        command = "python3 scripts/check_workspace_boundary.py --include-native"
+        makefile = (ROOT / "Makefile").read_text()
+        check = makefile.split("\ncheck:", 1)[1].split("\n\n", 1)[0]
+        self.assertIn(f"\n\t{command}\n", check + "\n")
+        workflow = (ROOT / ".github/workflows/security.yml").read_text()
+        policy = workflow.split("\n  policy-and-rust:", 1)[1].split("\n  browser-dependencies:", 1)[0]
+        self.assertIn(f"        run: {command}", policy.splitlines())
 
     def test_catalogued_native_package_must_allow_publication(self):
         manifest = self.root / "archive/native/jacs/Cargo.toml"

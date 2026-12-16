@@ -1,3 +1,32 @@
+## 0.18.0 (proposed, unreleased)
+
+- Require `fips204` 0.5.1 or later for ML-DSA signing and verification,
+  including the ML-DSA component of hybrid signatures. This addresses
+  [RUSTSEC-2026-0682](https://github.com/RustSec/advisory-db/blob/main/crates/fips204/RUSTSEC-2026-0682.md).
+- The portable CLI adds `jacs a2a mcp` for a dedicated Agent Card session.
+  A `pq2025` issuer can sign directly. A hybrid or PQ issuer can provision
+  independent encrypted keys scoped to one card URI and an expiration.
+  The peer can use ML-DSA-87 or explicitly selected ES256. Check the compiled
+  profiles with `jacs a2a capabilities`. Local retirement works even after
+  both adapters have been disabled. Existing MCP profiles are unchanged.
+- The lifecycle verifier remembers the algorithm for each operation,
+  signature profile and purpose. Temporarily unbinding that combination
+  cannot authorize a later downgrade. Other profiles retain their own
+  policies. Existing key formats and signed bytes are unchanged.
+- Callers can opt into `StructuralLifecycleState::genesis_with_hybrid_authority`
+  to require a composite root and active status keys, with composite or
+  SLH-DSA-SHA2-256s recovery at genesis. Later recovery additions must be
+  composite. Store that choice with the trusted anchor and apply it on
+  replay. Existing key selection defaults are unchanged.
+- Native request authentication can verify an explicit registered algorithm
+  alongside the trusted key. The new verifier leaves nonce consumption
+  to the host's replay store.
+- `make check` now checks the dependencies reachable from `jacs-core` in
+  both workspaces for prohibited RSA and TLS providers. Native `jsonschema`
+  keeps IDNA validation with its default features off. The native retriever
+  preserves the origin of nested HTTP references and checks authorization
+  even when a remote schema is cached.
+
 ## 0.17.0
 
 Released 2026-12-10. [Verified artifacts](release/0.17.0-verification.json)

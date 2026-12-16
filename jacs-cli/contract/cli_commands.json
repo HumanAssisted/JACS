@@ -10,9 +10,15 @@
     {"path": "reencrypt", "mcp_tool": "jacs_reencrypt_key"},
     {"path": "import", "mcp_tool": "jacs_import_encrypted_agent"},
     {"path": "export", "mcp_tool": "jacs_export_encrypted_agent"},
+    {"path": "a2a capabilities", "mcp_feature": "a2a", "mcp_tool": "jacs_a2a_capabilities"},
+    {"path": "a2a provision", "requires_feature": "a2a", "mcp_tool": null, "mcp_excluded_reason": "Local key administration"},
+    {"path": "a2a retire", "mcp_tool": null, "mcp_excluded_reason": "Local key administration"},
+    {"path": "a2a sign", "requires_feature": "a2a", "mcp_feature": "a2a", "mcp_tool": "jacs_a2a_sign"},
+    {"path": "a2a verify", "requires_feature": "a2a", "mcp_feature": "a2a", "mcp_tool": "jacs_a2a_verify"},
+    {"path": "a2a mcp", "requires_feature": "a2a", "mcp_tool": null, "mcp_excluded_reason": "Dedicated A2A stdio server startup"},
     {"path": "mcp", "mcp_tool": null, "mcp_excluded_reason": "Stdio server startup"}
   ],
-  "secret_environment": ["JACS_PRIVATE_KEY_PASSWORD", "JACS_NEW_PRIVATE_KEY_PASSWORD"],
+  "secret_environment": ["JACS_PRIVATE_KEY_PASSWORD", "JACS_NEW_PRIVATE_KEY_PASSWORD", "JACS_PROTOCOL_KEY_PASSWORD"],
   "stdout": "JSON results, signed JSON, or MCP protocol frames; help/version are human-readable",
   "stderr": "Structured tracing diagnostics and terminal password prompts"
 }

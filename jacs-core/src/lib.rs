@@ -7,8 +7,11 @@
 //! no network calls, and pulls in no native-only crates. See
 //! `docs/jacs/JACS_WASM_PRD.md` for the full split rationale.
 
+#[cfg(feature = "a2a")]
+mod a2a;
 pub mod agent;
 pub mod agreements;
+pub mod algorithm_policy;
 pub mod canonical;
 pub mod composite;
 pub mod dns_pubkey;
@@ -19,6 +22,7 @@ pub mod identity;
 pub mod jose;
 pub mod lifecycle;
 pub mod material;
+pub mod protocol;
 pub mod recovery;
 pub mod request_auth;
 pub mod response_context;

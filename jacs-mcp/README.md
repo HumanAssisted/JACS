@@ -27,6 +27,24 @@ not establish identity, registry trust, authorization, human approval, truth,
 freshness or revocation. Caller-provided approval and visibility claims remain
 signed data; they do not grant permission to act, share or publish.
 
+In the current source, [`jacs a2a mcp`](../jacs-cli/README.md#a2a-agent-cards-in-the-current-source)
+starts a separate session. The host pins a local agent, HTTPS Agent Card URI,
+algorithm and optional scoped key ID before starting the server. A scoped
+session uses only its protocol key password. Give it to a trusted MCP client
+that may sign cards for that URI. The session has exactly three tools.
+
+| Tool | Input | Result |
+| --- | --- | --- |
+| `jacs_a2a_capabilities` | `{}` | Profiles compiled into the host |
+| `jacs_a2a_sign` | `card` as a strict JSON string | One signed A2A 1.0 Agent Card |
+| `jacs_a2a_verify` | `card` as a strict JSON string | Verification evidence or a JSON-RPC error |
+
+The server rechecks the vault and key status on each operation. It cannot
+issue or retire keys. The host does that via the CLI. Keep the local owner
+directory authoritative and protect it from rollback. A valid local result
+reports `freshness: "unchecked"`. It makes no claim about remote revocation.
+Embedders enable the `a2a` or `a2a-es256` feature and call `JacsMcpServer::a2a`.
+
 RMCP 3.3 supports modern MCP `2026-07-28` discovery with per-request protocol
 metadata and legacy `2025-11-25` initialization. Its default features are off;
 production enables only the server and stdio transport. Unsupported protocol

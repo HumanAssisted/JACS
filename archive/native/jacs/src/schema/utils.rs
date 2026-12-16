@@ -373,8 +373,7 @@ impl ValueExt for Value {
     }
 }
 
-/// A schema retriever that primarily uses embedded schemas, with fallbacks to local filesystem
-/// and remote URLs.
+/// A schema retriever that preserves the source and access policy of each reference.
 pub struct EmbeddedSchemaResolver {
     config: Option<crate::config::Config>,
 }
@@ -403,13 +402,37 @@ impl Retrieve for EmbeddedSchemaResolver {
         &self,
         uri: &jsonschema::Uri<String>,
     ) -> Result<Value, Box<dyn Error + Send + Sync>> {
-        let path = uri.path().as_str();
-        resolve_schema_with_config(path, self.config.as_ref())
-            .map(|arc| (*arc).clone())
-            .map_err(|e| {
-                let err_msg = e.to_string();
-                Box::new(std::io::Error::other(err_msg)) as Box<dyn Error + Send + Sync>
-            })
+        let config = self.config.as_ref();
+        let schema = match uri.scheme().as_str() {
+            // Never interpret an untrusted authority's path as local or embedded.
+            "http" | "https" if uri.authority().is_some_and(|a| !a.as_str().is_empty()) => {
+                resolve_schema_with_config(uri.as_str(), config)
+            }
+            // jsonschema uses this base for relative references without a retrieval URI.
+            // It must not grant permission to read files with matching absolute paths.
+            "json-schema"
+                if uri.as_str().starts_with("json-schema:///") && uri.query().is_none() =>
+            {
+                return jacs_core::schema::EmbeddedSchemaResolver::resolve(uri.path().as_str())
+                    .map_err(|e| e.to_string().into());
+            }
+            #[cfg(any(unix, windows))]
+            "file"
+                if uri.authority().is_none_or(|a| a.as_str().is_empty())
+                    && uri.query().is_none()
+                    && uri.path().as_str().starts_with('/')
+                    && !uri.path().as_str().starts_with("//") =>
+            {
+                let path = url::Url::parse(uri.as_str())?
+                    .to_file_path()
+                    .map_err(|_| "invalid local schema file URI")?;
+                resolve_filesystem_schema(path.to_str().ok_or("invalid schema path")?, config)
+            }
+            _ => return Err("unsupported schema reference scheme or authority".into()),
+        };
+        schema
+            .map(|value| (*value).clone())
+            .map_err(|e| e.to_string().into())
     }
 }
 
@@ -425,10 +448,6 @@ impl Retrieve for EmbeddedSchemaResolver {
 /// Not available in WASM builds.
 #[cfg(not(target_arch = "wasm32"))]
 fn get_remote_schema(url: &str) -> Result<Arc<Value>, JacsError> {
-    // Check if the URL is from an allowed domain
-    is_schema_url_allowed(url)?;
-    ensure_network_access(NetworkCapability::RemoteSchemaFetch)?;
-
     let policy = crate::secure_fetch::SecureFetchPolicy::new(
         "remote schema",
         1024 * 1024,
@@ -804,7 +823,7 @@ pub fn resolve_schema_with_config(
         return Ok(cache_schema(cache_key, Arc::new(schema_value)));
     }
 
-    // 2. Remote schemas (allowlisted in get_remote_schema).
+    // 2. Authorize every remote lookup, even a cache hit.
     if is_remote {
         debug!("Attempting to fetch allowlisted remote schema");
         if rawpath.starts_with("https://hai.ai") {
@@ -813,7 +832,9 @@ pub fn resolve_schema_with_config(
                 DEFAULT_SCHEMA_STRINGS.keys().collect::<Vec<_>>()
             )));
         }
-        let cache_key = format!("remote:{}", schema_cache_key(rawpath));
+        is_schema_url_allowed(rawpath)?;
+        ensure_network_access(NetworkCapability::RemoteSchemaFetch)?;
+        let cache_key = format!("remote:{rawpath}");
         if let Some(cached) = get_cached_schema(&cache_key) {
             return Ok(cached);
         }
@@ -821,7 +842,14 @@ pub fn resolve_schema_with_config(
         return Ok(cache_schema(cache_key, resolved));
     }
 
-    // 3. Filesystem schemas: MUST authorize against current gate & roots BEFORE any cache lookup.
+    resolve_filesystem_schema(rawpath, config)
+}
+
+fn resolve_filesystem_schema(
+    rawpath: &str,
+    config: Option<&crate::config::Config>,
+) -> Result<Arc<Value>, JacsError> {
+    // Authorize against the current gate and roots before any cache lookup.
     let (allowed_root, checked_path) = check_filesystem_schema_access(rawpath, config)?;
     run_schema_access_test_hook(rawpath);
     let canonical_key = format!("fs:{}", checked_path.to_string_lossy());
@@ -839,13 +867,6 @@ pub fn resolve_schema_with_config(
     })?;
     let schema_value: Value = jacs_core::strict_json::parse_strict_json(&schema_json)?;
     Ok(cache_schema(canonical_key, Arc::new(schema_value)))
-}
-
-fn schema_cache_key(path: &str) -> String {
-    path.strip_prefix("https://hai.ai/")
-        .or_else(|| path.strip_prefix("http://hai.ai/"))
-        .unwrap_or(path)
-        .to_string()
 }
 
 fn schema_cache() -> &'static RwLock<HashMap<String, Arc<Value>>> {

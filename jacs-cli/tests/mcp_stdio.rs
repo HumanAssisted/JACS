@@ -58,10 +58,9 @@ impl Session {
         Self::start_with_log(directory, local, ambient_authority, "warn")
     }
 
-    fn start_with_log(directory: &Path, local: bool, ambient_authority: bool, log: &str) -> Self {
+    fn command(directory: &Path, log: &str) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_jacs"));
         command
-            .arg("mcp")
             .current_dir(directory)
             .env("RUST_LOG", log)
             .stdin(Stdio::piped())
@@ -72,6 +71,12 @@ impl Session {
                 command.env_remove(name);
             }
         }
+        command
+    }
+
+    fn start_with_log(directory: &Path, local: bool, ambient_authority: bool, log: &str) -> Self {
+        let mut command = Self::command(directory, log);
+        command.arg("mcp");
         if local {
             command
                 .args(["--profile", "local-sign", "--agent"])
@@ -87,6 +92,10 @@ impl Session {
                     "synthetic-unusable-ambient-password",
                 );
         }
+        Self::spawn(command)
+    }
+
+    fn spawn(mut command: Command) -> Self {
         let mut child = command.spawn().unwrap();
         let stdin = child.stdin.take();
         let stdout = child.stdout.take().unwrap();
@@ -277,6 +286,98 @@ fn modern_discovery_recovers_after_protocol_and_metadata_rejection() {
     assert_eq!(result(&listed)["resultType"], "complete");
     assert_eq!(listed_names(&listed), ["jacs_verify_document"]);
     session.shutdown();
+}
+
+#[test]
+#[cfg(feature = "a2a")]
+fn dedicated_a2a_session_signs_and_verifies_only_with_the_pinned_key() {
+    let fixture = Fixture::new();
+    let uri = "https://agent.example/.well-known/agent-card.json";
+    let mut command = Session::command(fixture.directory.path(), "trace,rmcp=trace");
+    command
+        .args(["a2a", "mcp", "--agent"])
+        .arg(fixture.directory.path().join("agent.json"))
+        .args(["--card-uri", uri])
+        .env("JACS_PRIVATE_KEY_PASSWORD", PASSWORD);
+    let mut session = Session::spawn(command);
+    let listed = session.request(modern(1, "tools/list", json!({})));
+    assert_eq!(listed_names(&listed), jacs_mcp::contract::A2A_TOOL_NAMES);
+    let card = include_str!("fixtures/a2a-card.json");
+    invalid_params(&session.request(call(
+        2,
+        "jacs_a2a_sign",
+        json!({"card":card, "kid":PRIVATE_MARKER}),
+    )));
+    let signed = payload(&session.request(call(3, "jacs_a2a_sign", json!({"card":card}))));
+    assert_eq!(signed["name"], "Report");
+    assert!(signed["signatures"][0]["signature"].is_string());
+    let verified = payload(&session.request(call(
+        4,
+        "jacs_a2a_verify",
+        json!({"card": signed.to_string()}),
+    )));
+    assert_eq!(verified["valid"], true);
+    assert_eq!(verified["algorithm"], "pq2025");
+    assert_eq!(verified["scope"], "direct_root");
+    assert_eq!(verified["cardUri"], uri);
+    session.shutdown();
+    let logs = String::from_utf8(session.stderr.lock().unwrap().clone()).unwrap();
+    for marker in [PASSWORD, PRIVATE_MARKER, "Return one report"] {
+        assert!(!logs.contains(marker));
+    }
+}
+
+#[test]
+#[cfg(feature = "a2a")]
+fn scoped_a2a_session_unlocks_with_only_the_protocol_credential() {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    const SCOPED: &str = "synthetic-stdio-scoped-password-Y8Zg";
+    let fixture = Fixture::new();
+    let agent = fixture.directory.path().join("agent.json");
+    let uri = "https://agent.example/.well-known/agent-card.json";
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let grant = jacs_mcp::protocol::provision(
+        &agent,
+        PASSWORD,
+        SCOPED,
+        uri,
+        SigningAlgorithm::Pq2025,
+        now + 3600,
+    )
+    .unwrap();
+    let kid = grant["kid"].as_str().unwrap();
+    // Session::command clears all JACS_* variables, including the agent password.
+    let mut command = Session::command(fixture.directory.path(), "trace,rmcp=trace");
+    command
+        .args(["a2a", "mcp", "--agent"])
+        .arg(&agent)
+        .args(["--card-uri", uri, "--kid", kid])
+        .env("JACS_PROTOCOL_KEY_PASSWORD", PASSWORD);
+    let denied = command.output().unwrap();
+    assert!(!denied.status.success());
+    assert!(denied.stdout.is_empty());
+    assert!(!String::from_utf8_lossy(&denied.stderr).contains(PASSWORD));
+
+    command.env("JACS_PROTOCOL_KEY_PASSWORD", SCOPED);
+    let mut session = Session::spawn(command);
+    let card = include_str!("fixtures/a2a-card.json");
+    let signed = payload(&session.request(call(1, "jacs_a2a_sign", json!({"card":card}))));
+    let verified = payload(&session.request(call(
+        2,
+        "jacs_a2a_verify",
+        json!({"card":signed.to_string()}),
+    )));
+    assert_eq!(verified["valid"], true);
+    assert_eq!(verified["scope"], "local_only");
+    assert_eq!(verified["kid"], kid);
+    session.shutdown();
+    let logs = String::from_utf8(session.stderr.lock().unwrap().clone()).unwrap();
+    for marker in [SCOPED, PASSWORD, "Return one report"] {
+        assert!(!logs.contains(marker));
+    }
 }
 
 #[test]

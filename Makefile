@@ -92,7 +92,7 @@ test-jacs-wasm:
 	cargo test --locked -p jacs-wasm --test native_sanity
 
 check: check-versions check-project-license check-third-party-notices
-	python3 scripts/check_workspace_boundary.py
+	python3 scripts/check_workspace_boundary.py --include-native
 	bash scripts/check-action-pins.sh
 	python3 scripts/check-security-exceptions.py
 	python3 -m unittest discover -s scripts/tests -p 'test_*.py'
