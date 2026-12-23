@@ -93,7 +93,14 @@ class ReleaseCandidatePreflightTests(unittest.TestCase):
         self.assertIn("-zstack-size=4194304", cargo_config)
         # The browser package is built for size only when this file is loaded.
         release = tomllib.loads(cargo_config)["profile"]["release"]
+        secret_handling = release.pop("package")
         self.assertEqual(release, {"opt-level": "z", "lto": "fat", "codegen-units": 1})
+        # Size levels can compile constant-time masks to branches on secrets.
+        for crate in ("aes-gcm", "argon2", "curve25519-dalek", "ed25519-dalek", "fips204",
+                      "fips205", "p256", "p384", "subtle"):
+            self.assertIn(crate, secret_handling)
+        for crate, settings in secret_handling.items():
+            self.assertEqual(settings, {"opt-level": 3}, crate)
         manifest = tomllib.loads((ROOT / "jacs-wasm/Cargo.toml").read_text())
         profiles = manifest["package"]["metadata"]["wasm-pack"]["profile"]
         self.assertEqual(profiles["release"]["wasm-opt"], ["-Oz"])

@@ -12,3 +12,63 @@ rustflags = ["-C", "link-arg=-zstack-size=4194304"]
 opt-level = "z"
 lto = "fat"
 codegen-units = 1
+
+# Keep code that handles secrets at the default release level. On some targets,
+# size levels have turned constant-time masks into branches on secret values
+# (RUSTSEC-2026-0707). Nearly all of the size saving comes from other code.
+[profile.release.package.aes]
+opt-level = 3
+[profile.release.package.aes-gcm]
+opt-level = 3
+[profile.release.package.argon2]
+opt-level = 3
+[profile.release.package.blake2]
+opt-level = 3
+[profile.release.package.cmov]
+opt-level = 3
+[profile.release.package.crypto-bigint]
+opt-level = 3
+[profile.release.package.ctr]
+opt-level = 3
+[profile.release.package.ctutils]
+opt-level = 3
+[profile.release.package.curve25519-dalek]
+opt-level = 3
+[profile.release.package.ecdsa]
+opt-level = 3
+[profile.release.package.ed25519-dalek]
+opt-level = 3
+[profile.release.package.elliptic-curve]
+opt-level = 3
+[profile.release.package.fips204]
+opt-level = 3
+[profile.release.package.fips205]
+opt-level = 3
+[profile.release.package.ghash]
+opt-level = 3
+[profile.release.package.hmac]
+opt-level = 3
+[profile.release.package.keccak]
+opt-level = 3
+[profile.release.package.p256]
+opt-level = 3
+[profile.release.package.p384]
+opt-level = 3
+[profile.release.package.pbkdf2]
+opt-level = 3
+[profile.release.package.polyval]
+opt-level = 3
+[profile.release.package.primefield]
+opt-level = 3
+[profile.release.package.primeorder]
+opt-level = 3
+[profile.release.package.rfc6979]
+opt-level = 3
+[profile.release.package.sha2]
+opt-level = 3
+[profile.release.package.sha3]
+opt-level = 3
+[profile.release.package.subtle]
+opt-level = 3
+[profile.release.package.zeroize]
+opt-level = 3

@@ -244,13 +244,13 @@ loads `.cargo/config.toml`:
 
 | Build | Size | Use |
 |---|---|---|
-| `wasm-pack build --target web --release .` | 3.8 MB, 1.5 MB gzipped | Release build; npm 0.17.0 predates these settings and is 7.0 MB |
-| `wasm-pack build --target web --profiling .` | 5.2 MB, 1.7 MB gzipped | Same optimization, with function names in stack traces |
+| `wasm-pack build --target web --release .` | 4.0 MB, 1.5 MB gzipped | Release build; npm 0.17.0 predates these settings and is 7.0 MB |
+| `wasm-pack build --target web --profiling .` | 5.4 MB, 1.7 MB gzipped | Same optimization, with function names in stack traces |
 | `wasm-pack build --target web --dev .` | Much larger | Full debug information, no optimization |
 
-Sizes are from Rust 1.97 and Binaryen 134. Optimizing for size makes signing
-slower: composite signing took about 9 ms instead of 6 ms in Node.js 22, and
-`pq2025` about 2 ms either way.
+Sizes are from Rust 1.97 and Binaryen 134. The crates that handle secrets keep the
+default optimization level; the rest is built for size. Composite signing took
+about 8 ms instead of 6 ms in Node.js 22, and `pq2025` about 2 ms either way.
 
 ## Workers (`@hai.ai/jacs-wasm/worker`)
 

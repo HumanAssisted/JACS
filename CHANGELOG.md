@@ -1,9 +1,10 @@
 ## 0.18.0 (proposed, unreleased)
 
-- The browser package is built for download size. A source build is 3.8 MB
+- The browser package is built for download size. A source build is 4.0 MB
   (1.5 MB gzipped), down from 7.2 MB (2.4 MB gzipped) with the same compiler.
-  Exports, document formats and the 4 MiB stack are unchanged. Composite signing is
-  slower, about 9 ms instead of 6 ms in Node.js 22. `wasm-pack build --profiling`
+  Crates that handle secrets keep the default optimization level. Exports,
+  document formats and the 4 MiB stack are unchanged. Composite signing is
+  slower, about 8 ms instead of 6 ms in Node.js 22. `wasm-pack build --profiling`
   now keeps function names for readable stack traces.
 - `cargo build --profile fast-release` gives contributors an optimized,
   incremental build with file and line numbers in backtraces. See
