@@ -68,7 +68,8 @@ probe in separate directories with a private cache, checks warm reuse and
 changed-source failure, then tests bypass and removes its temporary outputs.
 It does not qualify JACS crypto, native, mobile/WASM or release workloads.
 Proc macros with undeclared file/environment inputs need workload-specific
-checks or bypass rules. Disabling incremental storage can slow repeated edits;
+checks or bypass rules. Disabling incremental storage can slow repeated edits
+([uncached edit loop](developer-commands.md#faster-optimized-rebuilds-with-debug-information));
 different filesystems may require copies. Keep release validation separate.
 
 `KACHE_DISABLED=1` bypasses caching for compilations Cargo schedules; it does not

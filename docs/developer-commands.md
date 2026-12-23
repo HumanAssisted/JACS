@@ -64,6 +64,26 @@ deletion are not restored. The shared-cache guide covers deliberate cleanup;
 the CI release commands preserve candidate verification and immutable retries.
 Coordinated `make check-versions` replaces per-package version checks.
 
+## Faster optimized rebuilds with debug information
+
+Use `cargo build` for debugging: it keeps full debug information. When you need
+optimized code while editing the portable crates, use `fast-release`:
+
+```sh
+RUSTC_WRAPPER= cargo build --locked --profile fast-release -p jacs-cli
+```
+
+Rebuilding the CLI after a `jacs-core` edit took about 4 seconds, against 75
+with `--release` (Rust 1.97, two-core Linux, no shared cache). The binary is
+about seven times larger and is for local use only. Release candidates and
+qualification keep `--release`.
+
+Keep the empty `RUSTC_WRAPPER=`. The shared Rust cache removes incremental
+compilation, which is where the speed comes from. Panics show file and line
+numbers; add `CARGO_PROFILE_FAST_RELEASE_DEBUG=full` for variables in a debugger.
+The archived native workspace has its own manifest and does not define this
+profile.
+
 ## Homebrew preparation and publication
 
 Generate a formula only for an already published CLI, with its reviewed commit:

@@ -3,3 +3,12 @@
 # Keep this target-local: native bindings do not need the larger stack.
 [target.wasm32-unknown-unknown]
 rustflags = ["-C", "link-arg=-zstack-size=4194304"]
+
+# Build the browser package for download size. Cargo reads this file only from
+# jacs-wasm (wasm-pack already runs here for the stack setting above), so
+# native release builds keep the workspace profile. `wasm-pack build --dev`
+# is unaffected and keeps full debug information.
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1

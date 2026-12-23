@@ -237,6 +237,21 @@ localStore.clearAll();                                       // only removes `ja
 last-call timings. Set `globalThis.JACS_WASM_DEBUG = true` for `console.debug`
 events around sign, verify and lock operations; logging is off by default.
 
+## Package size and debug builds
+
+Source builds are tuned for download size. Run `wasm-pack` from `jacs-wasm` so it
+loads `.cargo/config.toml`:
+
+| Build | Size | Use |
+|---|---|---|
+| `wasm-pack build --target web --release .` | 3.8 MB, 1.5 MB gzipped | Release build; npm 0.17.0 predates these settings and is 7.0 MB |
+| `wasm-pack build --target web --profiling .` | 5.2 MB, 1.7 MB gzipped | Same optimization, with function names in stack traces |
+| `wasm-pack build --target web --dev .` | Much larger | Full debug information, no optimization |
+
+Sizes are from Rust 1.97 and Binaryen 134. Optimizing for size makes signing
+slower: composite signing took about 9 ms instead of 6 ms in Node.js 22, and
+`pq2025` about 2 ms either way.
+
 ## Workers (`@hai.ai/jacs-wasm/worker`)
 
 Long-running ops like `pq2025` or `mldsa87-ecdsa-p384-sha512` key generation

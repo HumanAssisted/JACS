@@ -1,5 +1,13 @@
 ## 0.18.0 (proposed, unreleased)
 
+- The browser package is built for download size. A source build is 3.8 MB
+  (1.5 MB gzipped), down from 7.2 MB (2.4 MB gzipped) with the same compiler.
+  Exports, document formats and the 4 MiB stack are unchanged. Composite signing is
+  slower, about 9 ms instead of 6 ms in Node.js 22. `wasm-pack build --profiling`
+  now keeps function names for readable stack traces.
+- `cargo build --profile fast-release` gives contributors an optimized,
+  incremental build with file and line numbers in backtraces. See
+  [developer commands](docs/developer-commands.md#faster-optimized-rebuilds-with-debug-information).
 - Require `fips204` 0.5.1 or later for ML-DSA signing and verification,
   including the ML-DSA component of hybrid signatures. This addresses
   [RUSTSEC-2026-0682](https://github.com/RustSec/advisory-db/blob/main/crates/fips204/RUSTSEC-2026-0682.md).
