@@ -32,13 +32,17 @@ reviewed components.
 
 | Advisory | Surface and reachability | Disposition | Owner | Review by |
 |---|---|---|---|---|
-| RUSTSEC-2023-0071 | The separate SurrealDB lock includes `rsa 0.9.10` through `jsonwebtoken` for WASM; native targets use AWS-LC. The in-memory JACS adapter does not invoke JWT authentication or RSA private-key operations. The vendored JWT test lock exercises RSA against public upstream fixtures only. | Ignore only in the SurrealDB lock and its exact `vendor/jsonwebtoken/Cargo.lock` audit. `jsonwebtoken` 12.0.0 accepts the fixed `rsa 0.10`, but SurrealDB 4.1.0 requires `jsonwebtoken ^11.1.0`, and 11.1.0 requires `rsa ^0.9.6`. Remove when SurrealDB accepts a `jsonwebtoken` release on `rsa` 0.10, or drops `rsa`. | JACS storage maintainers | 2026-12-26 |
-| RUSTSEC-2023-0089 (unmaintained) | `atomic-polyfill` is in the separate SurrealDB geometry/indexing graph through `heapless` for embedded targets; it is absent from the native Linux build and has no reported vulnerability. | Track upstream SurrealDB/geometry migration to `portable-atomic`; cargo-audit continues to report the warning. The stale cargo-deny ignore was removed on 2026-11-05 because its selected graph does not encounter the advisory. | JACS storage maintainers | 2026-12-26 |
-| RUSTSEC-2025-0141 (unmaintained) | `bincode 2.0.1` is required by SurrealDB's `surrealmx 1.4.0` persistence code. The JACS adapter opens only an in-memory database without a persistence path. The advisory reports maintenance status, not an exploitable flaw. | Track SurrealDB's serialization dependency; do not add new direct bincode use. | JACS storage maintainers | 2026-12-26 |
-| RUSTSEC-2026-0542 (unmaintained) | `humantime` is reached through `surrealdb-rpc` in the SurrealDB adapter lock and through the retained `object_store` 0.13.2 backport's test lock. `object_store` 0.14.3 dropped it on 2026-12-24, so it is absent from the native SDK, observability and portable locks. No patched version or exploitable flaw is reported. | Ignore in `archive/native/deny.toml` only, for the adapter `cargo deny` run; `cargo audit` still warns on the backport's test lock. Its exact parents in those two locks and its absence from the other three are machine-checked. Remove when SurrealDB moves off it. | JACS storage maintainers | 2026-12-26 |
-| RUSTSEC-2026-0543 (unmaintained) | `chrono`'s maintainer soft-deprecated it ([chrono#1768](https://github.com/chronotope/chrono/issues/1768)) and filed this advisory; no patched version will be published. As reviewed on 2026-12-04, its only portable parent is `jacs-core` (public signing-deadline and key-use evidence APIs): `rmcp` 3.12 removed its direct dependency and its use of `schemars`' `chrono04` feature. SurrealDB, `object_store` and the native crates also use it in the archive graphs. | The only portable-graph ignore, in both `deny.toml` files, bound to the remaining exact portable parent. The mobile bindgen and `wasmtimer` audits share the root `deny.toml`, so `chrono` is also checked absent from their locks. Remove when `jacs-core`'s public API moves to `time`, a breaking change for Rust callers. | JACS maintainers | 2026-12-26 |
+| RUSTSEC-2023-0071 | The separate SurrealDB lock includes `rsa 0.9.10` through `jsonwebtoken` for WASM; native targets use AWS-LC. The in-memory JACS adapter does not invoke JWT authentication or RSA private-key operations. The vendored JWT test lock exercises RSA against public upstream fixtures only. | Ignore only in the SurrealDB lock and its exact `vendor/jsonwebtoken/Cargo.lock` audit. `jsonwebtoken` 12.0.0 accepts the fixed `rsa 0.10`, but SurrealDB 4.1.0 through 4.1.5 require `jsonwebtoken ^11.1.0`, and 11.1.0 requires `rsa ^0.9.6`. Remove when SurrealDB accepts a `jsonwebtoken` release on `rsa` 0.10, or drops `rsa`. | JACS storage maintainers | 2027-01-23 |
+| RUSTSEC-2023-0089 (unmaintained) | `atomic-polyfill` is in the separate SurrealDB geometry/indexing graph through `heapless` for embedded targets; it is absent from the native Linux build and has no reported vulnerability. | Track upstream SurrealDB/geometry migration to `portable-atomic`; cargo-audit continues to report the warning. The stale cargo-deny ignore was removed on 2026-11-05 because its selected graph does not encounter the advisory. | JACS storage maintainers | 2027-01-23 |
+| RUSTSEC-2025-0141 (unmaintained) | `bincode 2.0.1` is required by SurrealDB's `surrealmx 1.4.0` persistence code. The JACS adapter opens only an in-memory database without a persistence path. The advisory reports maintenance status, not an exploitable flaw. | Track SurrealDB's serialization dependency; do not add new direct bincode use. | JACS storage maintainers | 2027-01-23 |
+| RUSTSEC-2026-0542 (unmaintained) | `humantime` is reached through `surrealdb-rpc` in the SurrealDB adapter lock and through the retained `object_store` 0.13.2 backport's test lock. `object_store` 0.14.3 dropped it on 2026-12-24, so it is absent from the native SDK, observability and portable locks. No patched version or exploitable flaw is reported. | Ignore in `archive/native/deny.toml` only, for the adapter `cargo deny` run; `cargo audit` still warns on the backport's test lock. Its exact parents in those two locks and its absence from the other three are machine-checked. Remove when SurrealDB moves off it. | JACS storage maintainers | 2027-01-23 |
+| RUSTSEC-2026-0543 (unmaintained) | `chrono`'s maintainer soft-deprecated it ([chrono#1768](https://github.com/chronotope/chrono/issues/1768)) and filed this advisory; no patched version will be published. As reviewed on 2026-12-24, its only portable parent is `jacs-core` (public signing-deadline and key-use evidence APIs): `rmcp` 3.12 removed its direct dependency and its use of `schemars`' `chrono04` feature. SurrealDB, `object_store` and the native crates also use it in the archive graphs. | The only portable-graph ignore, in both `deny.toml` files, bound to the remaining exact portable parent. The mobile bindgen and `wasmtimer` audits share the root `deny.toml`, so `chrono` is also checked absent from their locks. Remove when `jacs-core`'s public API moves to `time`, a breaking change for Rust callers. | JACS maintainers | 2027-01-23 |
 
-Any new advisory fails CI. Review dates are deadlines, not automatic renewals.
+A new vulnerability fails CI. An unmaintained crate fails it only in the locks
+where `cargo deny` checks advisories, which leaves out the native SDK lock.
+Unsoundness notices for transitive crates are `cargo audit` warnings only. The
+2026-12-24 review below lists the open notices. Review dates are deadlines, not
+automatic renewals.
 
 The 2026-10-27 review checked these dispositions against the upgraded SurrealDB
 3.3.4 graph and renewed them for 30 days. The upstream RustSec advisories for
@@ -56,6 +60,35 @@ so the existing archive-only audit waiver and exact-parent checks remain.
 Recheck these assumptions if the backend, targets, authentication, or
 persistence configuration changes; this review does not claim the RSA flaw is
 fixed or waive any new advisory.
+
+### 2026-12-24 review
+
+All five dispositions were due on 2026-12-26. Each was rechecked against the
+updated locks and renewed for 30 days, to 2027-01-23. No upstream release removes
+any of them yet:
+
+- **`rsa` and `atomic-polyfill`:** `cargo tree --locked --all-features` for
+  `jacs-surrealdb/Cargo.toml` contains neither on `x86_64-unknown-linux-gnu` or
+  `aarch64-apple-darwin`. SurrealDB 4.1.5, the newest release, still requires
+  `jsonwebtoken ^11.1.0`.
+- **`bincode`:** it still arrives only through `surrealmx`. The newest
+  `surrealmx`, 1.4.0, requires `bincode ^2.0.1`.
+- **`humantime`:** `object_store` 0.14.3 dropped it. `surrealdb-rpc` 4.1.5 still
+  requires `humantime ^2.4.0`.
+- **`chrono`:** `jacs-core` is still its only portable parent.
+- The adapter still opens `Surreal::new::<Mem>(())`, with no JWT authentication
+  and no persistence path.
+
+Two groups of open notices do not fail CI and have no ignore entry:
+
+- **`heapless` (unsound), adapter lock:** RUSTSEC-2026-0574 to
+  RUSTSEC-2026-0582, fixed in 0.9.4. The native build includes `heapless` 0.8.0
+  through SurrealDB's `geo` 0.32 and `rstar` 0.12. The adapter runs no geometry
+  queries and is held from publication. `geo` 0.34 allows the fixed version, but
+  SurrealDB 4.1.5 still requires `geo ^0.32`.
+- **`astral-tokio-tar` 0.6.4 (unmaintained), native SDK lock:**
+  RUSTSEC-2026-0440. It arrives only through `testcontainers`, a development
+  dependency, so no published package contains it.
 
 ### 2026-11-26 review
 
@@ -135,7 +168,7 @@ P-256. The adapter audit covers the complete lock across targets.
 All vendored crates retain separate, locked upstream test graphs, which CI
 audits continuously. The object_store test lock has no advisory waiver. The
 JWT test lock shares only the existing RSA advisory disposition and its
-2026-12-26 deadline: upstream RSA regression tests use public synthetic private
+2027-01-23 deadline: upstream RSA regression tests use public synthetic private
 keys, never service secrets. Its exact `rsa <- jsonwebtoken` parent is checked;
 the waiver cannot apply to object_store or either main workspace. This extends
 the reviewed RSA scope to the upstream tests without adding an ignored advisory
