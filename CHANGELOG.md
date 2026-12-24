@@ -32,6 +32,10 @@
   values. The advisory found none in its x86_64, aarch64 or wasm32 builds. Keys,
   signatures and formats are unchanged. The held SurrealDB adapter moves to
   `ammonia` 4.2.7 for RUSTSEC-2026-0716.
+- Release CLI binaries use thin link-time optimization. On Linux x86_64 the
+  binary goes from 11.0 MB to 7.7 MB, and most signing and verification is 3 to
+  9% faster. `pq2025` signing is about 6% slower than before, because of the
+  `fips204` update.
 
 ## 0.17.0
 
