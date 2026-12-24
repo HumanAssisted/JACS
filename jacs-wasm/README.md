@@ -237,6 +237,20 @@ localStore.clearAll();                                       // only removes `ja
 last-call timings. Set `globalThis.JACS_WASM_DEBUG = true` for `console.debug`
 events around sign, verify and lock operations; logging is off by default.
 
+## Debug builds
+
+Run `wasm-pack` from `jacs-wasm` so it loads `.cargo/config.toml`:
+
+| Build | Use |
+|---|---|
+| `wasm-pack build --target web --release .` | Release build |
+| `wasm-pack build --target web --profiling .` | Same optimization, with function names in stack traces |
+| `wasm-pack build --target web --dev .` | Full debug information, no optimization |
+
+The release build is tuned for speed. Building it for size saved up to 44% but
+made post-quantum signing, verification and agreements 19 to 36% slower. Serve the
+file with Brotli for a smaller download at no cost to signing.
+
 ## Workers (`@hai.ai/jacs-wasm/worker`)
 
 Long-running ops like `pq2025` or `mldsa87-ecdsa-p384-sha512` key generation

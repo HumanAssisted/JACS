@@ -23,3 +23,14 @@ opt-level = 3
 [profile.dev.package.sha2]
 opt-level = 3
 
+# Local edit loop: optimized, incremental, with file and line numbers in
+# backtraces. Release candidates keep the release profile. `lto = false` would
+# still optimize across codegen units and slow rebuilds. Shared compiler caches
+# remove incremental compilation: see docs/developer-commands.md.
+[profile.fast-release]
+inherits = "release"
+opt-level = 2
+codegen-units = 256
+lto = "off"
+incremental = true
+debug = "line-tables-only"

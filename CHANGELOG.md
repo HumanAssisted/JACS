@@ -1,5 +1,10 @@
 ## 0.18.0 (proposed, unreleased)
 
+- `wasm-pack build --profiling` now keeps function names for readable browser
+  stack traces. The browser release build is unchanged.
+- `cargo build --profile fast-release` gives contributors an optimized,
+  incremental build with file and line numbers in backtraces. See
+  [developer commands](docs/developer-commands.md#faster-optimized-rebuilds-with-debug-information).
 - Require `fips204` 0.5.1 or later for ML-DSA signing and verification,
   including the ML-DSA component of hybrid signatures. This addresses
   [RUSTSEC-2026-0682](https://github.com/RustSec/advisory-db/blob/main/crates/fips204/RUSTSEC-2026-0682.md).
