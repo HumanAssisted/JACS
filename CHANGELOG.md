@@ -26,6 +26,12 @@
   keeps IDNA validation with its default features off. The native retriever
   preserves the origin of nested HTTP references and checks authorization
   even when a remote schema is cached.
+- Raise the `fips204` requirement to 0.5.2 for
+  [RUSTSEC-2026-0707](https://rustsec.org/advisories/RUSTSEC-2026-0707). On some
+  targets, earlier versions could compile signing into branches on secret
+  values. The advisory found none in its x86_64, aarch64 or wasm32 builds. Keys,
+  signatures and formats are unchanged. The held SurrealDB adapter moves to
+  `ammonia` 4.2.7 for RUSTSEC-2026-0716.
 
 ## 0.17.0
 
