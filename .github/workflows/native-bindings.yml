@@ -7,7 +7,7 @@ on:
       - "jacsgo/**"
       - "jacs-core/**"
       - "rust-toolchain.toml"
-      - "scripts/native_bindings*"
+      - "scripts/native_binding*"
       - "scripts/smoke/verify_human_approval*"
       - "scripts/check_native_crypto_linkage.py"
       - "scripts/check_python_package_inventory.py"
@@ -22,7 +22,7 @@ on:
       - "jacsgo/**"
       - "jacs-core/**"
       - "rust-toolchain.toml"
-      - "scripts/native_bindings*"
+      - "scripts/native_binding*"
       - "scripts/smoke/verify_human_approval*"
       - "scripts/check_native_crypto_linkage.py"
       - "scripts/check_python_package_inventory.py"
@@ -114,6 +114,46 @@ jobs:
           name: native-binding-candidates-${{ matrix.os }}
           path: target/native-bindings/artifacts
           if-no-files-found: error
+
+  binding-suites:
+    name: ${{ matrix.binding }} binding test suite
+    strategy:
+      fail-fast: false
+      matrix:
+        binding: [node, python, go]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30
+        with:
+          toolchain: "1.100.0"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: matrix.binding == 'node'
+        with:
+          node-version: "24"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: matrix.binding == 'python'
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: matrix.binding == 'go'
+        with:
+          go-version: "1.26.12"
+          cache-dependency-path: archive/native/jacsgo/go.sum
+      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
+        with:
+          workspaces: archive/native
+          key: suite-${{ matrix.binding }}
+      - name: Install Linux native build dependencies
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
+      - name: Install uv
+        if: matrix.binding == 'python'
+        run: python -m pip install "uv==0.11.28"
+      - name: Build the binding and run its test suite
+        run: bash scripts/native_binding_suites.sh ${{ matrix.binding }}
 
   python-dependency-audit:
     runs-on: ubuntu-latest

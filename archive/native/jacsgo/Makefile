@@ -48,7 +48,7 @@ build-go: build-rust
 # Build the CLI once for Go->Rust provenance verification. Tests execute this
 # binary directly through JACS_CLI_BIN; they never start a nested Cargo build.
 build-cli:
-	cd .. && cargo build -p jacs-cli --bin jacs --target-dir "$(RUST_TARGET_DIR)"
+	cd .. && cargo build -p jacs-cli-compat --bin jacs-compat --target-dir "$(RUST_TARGET_DIR)"
 
 # Clean build artifacts
 clean:
@@ -63,7 +63,7 @@ test: build build-cli
 	@echo "Running Rust tests..."
 	cd lib && cargo test --target-dir "$(RUST_TARGET_DIR)" $(CARGO_FEATURE_FLAGS)
 	@echo "Running Go tests with the race detector..."
-	$(GO_RUNTIME_ENV) JACS_CLI_BIN="$(RUST_TARGET_DIR)/debug/jacs" go test $(GO_TEST_TAG_FLAGS) -race -v ./...
+	$(GO_RUNTIME_ENV) JACS_CLI_BIN="$(RUST_TARGET_DIR)/debug/jacs-compat" go test $(GO_TEST_TAG_FLAGS) -race -v ./...
 	@echo "Tests completed successfully"
 
 # Regression for JACS_REVIEW_ISSUE_014: the Go->Rust provenance test executes
@@ -71,7 +71,7 @@ test: build build-cli
 # active. The script applies both the Go package timeout and the CLI's own
 # CommandContext deadline, and preserves the competing build log on failure.
 test-competing-cargo: build build-cli
-	$(GO_RUNTIME_ENV) JACS_CLI_BIN="$(RUST_TARGET_DIR)/debug/jacs" ./scripts/test-competing-cargo.sh
+	$(GO_RUNTIME_ENV) JACS_CLI_BIN="$(RUST_TARGET_DIR)/debug/jacs-compat" ./scripts/test-competing-cargo.sh
 
 # Install dependencies
 install:

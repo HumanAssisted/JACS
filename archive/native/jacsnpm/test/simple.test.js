@@ -800,7 +800,7 @@ describe('JACS Simple API', function() {
 
       // Passing incomplete data should fail validation
       expect(() => freshSimple.updateAgentSync({ name: 'test' }))
-        .to.throw(/jacsId.*required/i);
+        .to.throw(/is a required property/i);
     });
 
     (simpleExists && fixturesExist ? it : it.skip)('should update agent with modified agent document', () => {

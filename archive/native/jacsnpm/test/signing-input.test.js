@@ -10,7 +10,7 @@ describe('native-free frozen document signature input', () => {
   before(async () => {
     signing = await import('../browser/signing.js');
     fixture = JSON.parse(readFileSync(
-      join(__dirname, '../../jacs-core/tests/fixtures/prepared_document_v2.json'),
+      join(__dirname, '../../../../jacs-core/tests/fixtures/prepared_document_v2.json'),
       'utf8',
     ));
   });
