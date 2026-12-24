@@ -237,20 +237,19 @@ localStore.clearAll();                                       // only removes `ja
 last-call timings. Set `globalThis.JACS_WASM_DEBUG = true` for `console.debug`
 events around sign, verify and lock operations; logging is off by default.
 
-## Package size and debug builds
+## Debug builds
 
-Source builds are tuned for download size. Run `wasm-pack` from `jacs-wasm` so it
-loads `.cargo/config.toml`:
+Run `wasm-pack` from `jacs-wasm` so it loads `.cargo/config.toml`:
 
-| Build | Size | Use |
-|---|---|---|
-| `wasm-pack build --target web --release .` | 4.0 MB, 1.5 MB gzipped | Release build; npm 0.17.0 predates these settings and is 7.0 MB |
-| `wasm-pack build --target web --profiling .` | 5.4 MB, 1.7 MB gzipped | Same optimization, with function names in stack traces |
-| `wasm-pack build --target web --dev .` | Much larger | Full debug information, no optimization |
+| Build | Use |
+|---|---|
+| `wasm-pack build --target web --release .` | Release build |
+| `wasm-pack build --target web --profiling .` | Same optimization, with function names in stack traces |
+| `wasm-pack build --target web --dev .` | Full debug information, no optimization |
 
-Sizes are from Rust 1.97 and Binaryen 134. The crates that handle secrets keep the
-default optimization level; the rest is built for size. Composite signing took
-about 8 ms instead of 6 ms in Node.js 22, and `pq2025` about 2 ms either way.
+The release build is tuned for speed. Building it for size saved up to 44% but
+made post-quantum signing, verification and agreements 19 to 36% slower. Serve the
+file with Brotli for a smaller download at no cost to signing.
 
 ## Workers (`@hai.ai/jacs-wasm/worker`)
 

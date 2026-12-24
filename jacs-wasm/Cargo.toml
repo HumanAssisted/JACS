@@ -70,11 +70,7 @@ web-sys = { version = "0.3", features = [
 ] }
 js-sys = "0.3"
 
-# Match the size-first Cargo settings in .cargo/config.toml. `--profiling`
-# applies the same optimization but keeps function names, so browser stack
-# traces stay readable; `--dev` also keeps full debug information.
-[package.metadata.wasm-pack.profile.release]
-wasm-opt = ["-Oz"]
-
+# `wasm-pack build --profiling` optimizes like the release package but keeps
+# function names, so browser stack traces stay readable.
 [package.metadata.wasm-pack.profile.profiling]
-wasm-opt = ["-Oz", "-g"]
+wasm-opt = ["-O", "-g"]
