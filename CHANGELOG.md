@@ -31,6 +31,21 @@
   keeps IDNA validation with its default features off. The native retriever
   preserves the origin of nested HTTP references and checks authorization
   even when a remote schema is cached.
+- Raise the `fips204` requirement to 0.5.2 for
+  [RUSTSEC-2026-0707](https://rustsec.org/advisories/RUSTSEC-2026-0707). On some
+  targets, earlier versions could compile signing into branches on secret
+  values. The advisory found none in its x86_64, aarch64 or wasm32 builds. Keys,
+  signatures and formats are unchanged. The held SurrealDB adapter moves to
+  `ammonia` 4.2.7 for RUSTSEC-2026-0716.
+- Release CLI binaries use thin link-time optimization. On Linux x86_64 the
+  binary goes from 11.0 MB to 7.7 MB, and most signing and verification is 3 to
+  9% faster. `pq2025` signing is about 6% slower than before, because of the
+  `fips204` update.
+- The Python `dev` extra no longer installs Pillow. Its latest release, 13.0.0,
+  has an open advisory (GHSA-rr9w-vmjp-9cg9), and only the image tests used it.
+  They now use embedded images. The Node development lockfile moves to
+  `es-toolkit` 1.54.0, `hono` 4.13.28 and `semver` 7.8.6 to clear three
+  advisories. Published packages don't include those versions.
 
 ## 0.17.0
 

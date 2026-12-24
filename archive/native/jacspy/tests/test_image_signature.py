@@ -1,19 +1,17 @@
 """Image sign/verify/extract tests (PRD §3.2, §4.2, C1). Task 10.
 
-Each test uses an in-memory PIL image to avoid committing binary fixtures.
-``pillow`` is listed in ``pyproject.toml`` dev extras.
+Each test writes one of three embedded 16x16 images, so the suite needs no image
+library and commits no binary fixtures.
 """
 
 from __future__ import annotations
+
+import base64
 
 import pytest
 
 # Skip entire module if native jacs module is not built.
 jacs = pytest.importorskip("jacs")
-
-# Skip if PIL isn't available — tests are dev-only.
-PIL = pytest.importorskip("PIL")
-from PIL import Image  # noqa: E402
 
 from jacs import MissingSignatureError  # noqa: E402
 from jacs.testing import jacs_agent  # noqa: F401, E402  # pytest fixture
@@ -24,16 +22,35 @@ from jacs.testing import jacs_agent  # noqa: F401, E402  # pytest fixture
 # ---------------------------------------------------------------------------
 
 
+# Solid red RGBA PNG, blue JPEG and green lossy WebP.
+_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAH0lEQVR4XmP8z8Dwn4ECwESBXjAY"
+    "NWA0DEbTwWDJCwBYbQIexfh2bwAAAABJRU5ErkJggg=="
+)
+_JPEG = base64.b64decode(
+    "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0a"
+    "HBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIy"
+    "MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAQABADASIA"
+    "AhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAf/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEB"
+    "AQAAAAAAAAAAAAAAAAAABQf/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCOALiM"
+    "f//Z"
+)
+_WEBP = base64.b64decode(
+    "UklGRj4AAABXRUJQVlA4IDIAAADQAQCdASoQABAAAUAmJaACdLoB+AADsAD+6SIf+8+fufP3Pn/R"
+    "n/+U/fI4/kcf/KBAAA=="
+)
+
+
 def _write_unsigned_png(path):
-    Image.new("RGBA", (16, 16), (255, 0, 0, 255)).save(str(path), format="PNG")
+    path.write_bytes(_PNG)
 
 
 def _write_unsigned_jpeg(path):
-    Image.new("RGB", (16, 16), (0, 0, 255)).save(str(path), format="JPEG")
+    path.write_bytes(_JPEG)
 
 
 def _write_unsigned_webp(path):
-    Image.new("RGB", (16, 16), (0, 255, 0)).save(str(path), format="WEBP")
+    path.write_bytes(_WEBP)
 
 
 # ---------------------------------------------------------------------------
