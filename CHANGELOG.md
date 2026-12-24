@@ -36,6 +36,11 @@
   binary goes from 11.0 MB to 7.7 MB, and most signing and verification is 3 to
   9% faster. `pq2025` signing is about 6% slower than before, because of the
   `fips204` update.
+- The Python `dev` extra no longer installs Pillow. Its latest release, 13.0.0,
+  has an open advisory (GHSA-rr9w-vmjp-9cg9), and only the image tests used it.
+  They now use embedded images. The Node development lockfile moves to
+  `es-toolkit` 1.54.0, `hono` 4.13.28 and `semver` 7.8.6 to clear three
+  advisories. Published packages don't include those versions.
 
 ## 0.17.0
 
