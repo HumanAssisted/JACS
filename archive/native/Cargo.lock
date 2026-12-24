@@ -3193,7 +3193,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serial_test 4.0.1",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "tempfile",
  "tokio",
  "tracing",
@@ -3208,7 +3208,7 @@ dependencies = [
  "image",
  "oxipng",
  "png",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "tempfile",
  "thiserror 2.0.21",
 ]
