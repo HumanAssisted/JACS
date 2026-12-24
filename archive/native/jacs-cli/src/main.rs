@@ -383,7 +383,7 @@ pub fn main() -> Result<(), Box<dyn Error>> {
                                     if let Some(pk) = json.get("publicKey").and_then(|v| v.as_str())
                                     {
                                         let preview = if pk.len() > 60 {
-                                            format!("{}...", &pk[..60])
+                                            format!("{}...", &pk[..pk.floor_char_boundary(60)])
                                         } else {
                                             pk.to_string()
                                         };

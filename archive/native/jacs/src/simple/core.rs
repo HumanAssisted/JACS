@@ -2141,7 +2141,7 @@ impl SimpleAgent {
                     If you have a document ID (e.g., 'uuid:version'), use verify_by_id() instead. \
                     Received: '{}'",
                     if trimmed.len() > 60 {
-                        &trimmed[..60]
+                        &trimmed[..trimmed.floor_char_boundary(60)]
                     } else {
                         trimmed
                     }

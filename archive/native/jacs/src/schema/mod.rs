@@ -114,7 +114,7 @@ pub fn format_schema_validation_error(
             };
             let value_str = current.to_string();
             let truncated = if value_str.len() > 50 {
-                format!("{}...", &value_str[..47])
+                format!("{}...", &value_str[..value_str.floor_char_boundary(47)])
             } else {
                 value_str
             };

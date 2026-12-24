@@ -1,5 +1,7 @@
+use jacs::agent::Agent;
+use jacs::agent::document::DocumentTraits;
 use jacs::agent::payloads::PayloadTraits;
-use serde_json::json;
+use serde_json::{Value, json};
 use serial_test::serial;
 use std::time::Duration;
 
@@ -124,4 +126,70 @@ fn verify_payload_replay_nonce_retention_tracks_payload_window() {
         "unexpected error: {}",
         err
     );
+}
+
+/// Change a signed message the way someone without the signing key can: new
+/// content, a fresh nonce and a recomputed document hash, which has no key.
+fn alter_without_key(agent: &Agent, signed: &str, payload: Value) -> String {
+    let mut value: Value = serde_json::from_str(signed).expect("signed payload is JSON");
+    value["jacs_payload"] = payload;
+    value["jacsSignature"]["jti"] = json!("7d0f8a52-5d0c-4a52-9f43-3a4c8a1f9b10");
+    value["jacsSha256"] = json!(agent.hash_doc(&value).expect("recompute document hash"));
+    value.to_string()
+}
+
+#[test]
+#[serial]
+fn verify_payload_rejects_an_altered_copy_of_an_accepted_message() {
+    let _guard = EnvVarGuard::unset("JACS_PAYLOAD_MAX_REPLAY_SECONDS");
+    let mut agent = load_test_agent_one_ed25519();
+    let signed = agent
+        .sign_payload(json!({ "amount": 1 }))
+        .expect("payload signing should succeed");
+    let altered = alter_without_key(&agent, &signed, json!({ "amount": 1_000_000 }));
+
+    let accepted = agent
+        .verify_payload(signed, None)
+        .expect("the genuine message should verify");
+    assert_eq!(accepted["amount"], 1);
+    assert!(
+        agent.verify_payload(altered, None).is_err(),
+        "an altered copy must not verify against the stored genuine message"
+    );
+}
+
+#[test]
+#[serial]
+fn verify_payload_does_not_let_a_rejected_copy_block_the_genuine_message() {
+    let _guard = EnvVarGuard::unset("JACS_PAYLOAD_MAX_REPLAY_SECONDS");
+    let mut agent = load_test_agent_one_ed25519();
+    let signed = agent
+        .sign_payload(json!({ "amount": 1 }))
+        .expect("payload signing should succeed");
+    let altered = alter_without_key(&agent, &signed, json!({ "amount": 1_000_000 }));
+
+    assert!(agent.verify_payload(altered, None).is_err());
+    let accepted = agent
+        .verify_payload(signed, None)
+        .expect("a rejected copy must not be stored in place of the genuine message");
+    assert_eq!(accepted["amount"], 1);
+}
+
+#[test]
+#[serial]
+fn long_non_ascii_header_values_are_rejected_without_a_panic() {
+    let mut agent = load_test_agent_one_ed25519();
+    let signed = agent
+        .sign_payload(json!({ "amount": 1 }))
+        .expect("payload signing should succeed");
+    let (reader, _) =
+        jacs::simple::SimpleAgent::ephemeral(Some("ed25519")).expect("in-memory agent");
+    // Move a two-byte character across every possible cut position.
+    for ascii_prefix in 0..4 {
+        let mut value: Value = serde_json::from_str(&signed).expect("signed payload is JSON");
+        value["jacsLevel"] = json!("a".repeat(ascii_prefix) + &"\u{e9}".repeat(60));
+        assert!(agent.verify_payload(value.to_string(), None).is_err());
+        let not_json = "a".repeat(ascii_prefix) + &"\u{e9}".repeat(60);
+        assert!(reader.verify(&not_json).is_err());
+    }
 }

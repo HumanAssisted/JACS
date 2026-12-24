@@ -1375,7 +1375,7 @@ fn format_validation_error(error: &jsonschema::ValidationError, instance: &Value
         if current != instance {
             let s = current.to_string();
             if s.len() > 50 {
-                Some(format!("{}...", &s[..47]))
+                Some(format!("{}...", &s[..s.floor_char_boundary(47)]))
             } else {
                 Some(s)
             }
