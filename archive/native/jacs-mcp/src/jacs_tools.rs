@@ -1509,11 +1509,7 @@ impl JacsMcpServer {
                 // Extract document ID and compute content hash
                 let doc_id = extract_document_lookup_key_from_str(&signed_doc_string);
 
-                let hash = {
-                    let mut hasher = Sha256::new();
-                    hasher.update(signed_doc_string.as_bytes());
-                    format!("{:x}", hasher.finalize())
-                };
+                let hash = hex::encode(Sha256::digest(signed_doc_string.as_bytes()));
 
                 let result = SignDocumentResult {
                     success: true,
