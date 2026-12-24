@@ -14,7 +14,7 @@ readme = "README.md"
 [dependencies]
 png = "0.18"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-sha2 = "0.10"
+sha2 = "0.11"
 thiserror = "2"
 
 [dev-dependencies]
