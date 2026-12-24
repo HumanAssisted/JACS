@@ -47,7 +47,7 @@ Source graph: locked all-feature active portable workspace; archived native inte
 First-party workspace packages are excluded by exact Cargo package ID.
 License expressions are reproduced exactly from Cargo package metadata.
 
-Third-party packages: 298
+Third-party packages: 294
 License expressions: 21
 Distinct Cargo license files: 0
 
@@ -129,13 +129,11 @@ Used by 43 package(s):
 
 -------------------------------------------------------------------------------
 License expression: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
-Used by 5 package(s):
+Used by 3 package(s):
 
   - linux-raw-sys 0.12.1 (https://github.com/sunfishcode/linux-raw-sys)
   - rustix 1.1.6 (https://github.com/bytecodealliance/rustix)
   - wasi 0.11.1+wasi-snapshot-preview1 (https://github.com/bytecodealliance/wasi)
-  - wasip2 1.0.4+wasi-0.2.12 (https://github.com/bytecodealliance/wasi-rs)
-  - wit-bindgen 0.57.1 (https://github.com/bytecodealliance/wit-bindgen)
 
 -------------------------------------------------------------------------------
 License expression: Apache-2.0/MIT
@@ -215,7 +213,7 @@ Used by 48 package(s):
 
 -------------------------------------------------------------------------------
 License expression: MIT OR Apache-2.0
-Used by 142 package(s):
+Used by 141 package(s):
 
   - aead 0.6.1 (https://github.com/RustCrypto/traits)
   - aes 0.9.4 (https://github.com/RustCrypto/block-ciphers)
@@ -274,7 +272,6 @@ Used by 142 package(s):
   - futures-task 0.3.34 (https://github.com/rust-lang/futures-rs)
   - futures-util 0.3.34 (https://github.com/rust-lang/futures-rs)
   - getrandom 0.2.17 (https://github.com/rust-random/getrandom)
-  - getrandom 0.3.4 (https://github.com/rust-random/getrandom)
   - getrandom 0.4.3 (https://github.com/rust-random/getrandom)
   - hashbrown 0.17.1 (https://github.com/rust-lang/hashbrown)
   - heck 0.5.0 (https://github.com/withoutboats/heck)
@@ -368,9 +365,8 @@ Used by 1 package(s):
 
 -------------------------------------------------------------------------------
 License expression: MIT OR Apache-2.0 OR LGPL-2.1-or-later
-Used by 2 package(s):
+Used by 1 package(s):
 
-  - r-efi 5.3.0 (https://github.com/r-efi/r-efi)
   - r-efi 6.0.0 (https://github.com/r-efi/r-efi)
 
 -------------------------------------------------------------------------------

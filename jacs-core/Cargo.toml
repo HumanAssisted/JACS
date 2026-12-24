@@ -100,9 +100,8 @@ base64 = "0.23"
 rand = "0.10"
 secrecy = "0.10.3"
 
-# Browser RNG wiring for rand / RustCrypto (0.4), jsonschema's transitive
-# dependencies (0.3), and the FIPS implementations (0.2).
+# Browser RNG wiring for rand, RustCrypto and jsonschema's ahash (0.4), and the
+# FIPS implementations (0.2).
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-getrandom = { version = "0.3", features = ["wasm_js"] }
 getrandom_02 = { package = "getrandom", version = "0.2", features = ["js"] }
 getrandom_04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
