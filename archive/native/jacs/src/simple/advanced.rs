@@ -160,7 +160,9 @@ pub fn setup_instructions_for_agent(
          \n\
          3. Domain requirement: {tld}\n\
          \n\
-         4. .well-known: Serve the well-known JSON at /.well-known/jacs-pubkey.json",
+         4. .well-known: Serve the well-known JSON at /.well-known/jacs-pubkey.json. \
+         It names the current agent version, so serve it again after every update of \
+         the agent and every key rotation; a rotation also needs the new record of step 1.",
         agent_id = agent_id,
         domain = domain,
         bind = dns_record_bind,

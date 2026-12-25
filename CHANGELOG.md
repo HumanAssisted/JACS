@@ -60,6 +60,8 @@
     stay valid.
   - The setup instructions now contain the complete key document and name its path,
     `/.well-known/jacs-pubkey.json`. The three fields that were there before remain.
+    The summary says to serve the document again after every update of the agent
+    and every key rotation.
   - `dns_record` of a new agent is still a whole zone-file line. The name and the
     bare value, which the form of a DNS provider wants, are now beside it:
     `dns_record_name` and `dns_record_value` in Python and in the JSON of the

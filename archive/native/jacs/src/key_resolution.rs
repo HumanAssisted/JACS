@@ -816,6 +816,14 @@ mod tests {
                 "{}",
                 setup.summary
             );
+            // The document names one agent version, which every change of the agent replaces.
+            assert!(
+                setup.summary.contains(
+                    "serve it again after every update of the agent and every key rotation"
+                ),
+                "{}",
+                setup.summary
+            );
             let value_line = format!("Value: {}", setup.dns_record_value);
             for line in [
                 "Name:  _v1.agent.jacs.publisher.example",
