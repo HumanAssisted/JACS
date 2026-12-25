@@ -155,13 +155,18 @@ fn calculate_entropy(password: &str) -> f64 {
     base_entropy * uniqueness_penalty
 }
 
+/// Each character with the next one. The checks of a password read it in place, so
+/// that no copy of it stays in memory.
+fn neighbors(password: &str) -> impl Iterator<Item = (char, char)> + '_ {
+    password.chars().zip(password.chars().skip(1))
+}
+
 /// Check if password contains consecutive repeated characters (e.g., "aaa", "111")
 fn has_excessive_repetition(password: &str) -> bool {
-    let chars: Vec<char> = password.chars().collect();
     let mut consecutive = 1;
 
-    for i in 1..chars.len() {
-        if chars[i] == chars[i - 1] {
+    for (prev, curr) in neighbors(password) {
+        if curr == prev {
             consecutive += 1;
             if consecutive >= MAX_CONSECUTIVE_IDENTICAL_CHARS {
                 return true;
@@ -176,13 +181,12 @@ fn has_excessive_repetition(password: &str) -> bool {
 
 /// Check if password contains sequential characters (e.g., "1234", "abcd")
 fn has_sequential_pattern(password: &str) -> bool {
-    let chars: Vec<char> = password.chars().collect();
     let mut ascending = 1;
     let mut descending = 1;
 
-    for i in 1..chars.len() {
-        let prev = chars[i - 1] as i32;
-        let curr = chars[i] as i32;
+    for (prev, curr) in neighbors(password) {
+        let prev = prev as i32;
+        let curr = curr as i32;
 
         if curr == prev + 1 {
             ascending += 1;
@@ -251,8 +255,11 @@ fn validate_password(password: &str) -> Result<(), JacsError> {
     }
 
     // Check against common weak passwords (case-insensitive)
-    let lower = trimmed.to_lowercase();
-    if WEAK_PASSWORDS.contains(&lower.as_str()) {
+    let is_weak = |weak: &&str| {
+        let lower = trimmed.chars().flat_map(char::to_lowercase);
+        lower.eq(weak.chars())
+    };
+    if WEAK_PASSWORDS.iter().any(is_weak) {
         return Err(format!(
             "Password is too common and easily guessable. Please use a unique password.\n\n{}",
             password_requirements()
@@ -458,7 +465,7 @@ fn is_keychain_disabled() -> bool {
 /// The password is resolved via `resolve_private_key_password()` which checks
 /// the env var, OS keychain, and password file in priority order.
 pub fn encrypt_private_key(private_key: &[u8]) -> Result<Vec<u8>, JacsError> {
-    let password = resolve_private_key_password(None, None)?;
+    let password = zeroize::Zeroizing::new(resolve_private_key_password(None, None)?);
     encrypt_private_key_with_password(private_key, &password)
 }
 
@@ -532,7 +539,7 @@ pub fn decrypt_private_key(encrypted_key_with_salt_and_nonce: &[u8]) -> Result<V
 pub fn decrypt_private_key_secure(
     encrypted_key_with_salt_and_nonce: &[u8],
 ) -> Result<ZeroizingVec, JacsError> {
-    let password = resolve_private_key_password(None, None)?;
+    let password = zeroize::Zeroizing::new(resolve_private_key_password(None, None)?);
     decrypt_private_key_secure_with_password(encrypted_key_with_salt_and_nonce, &password)
 }
 

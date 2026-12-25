@@ -634,6 +634,7 @@ impl FileLoader for Agent {
             self.password(),
             self.id.as_deref(),
         )
+        .map(zeroize::Zeroizing::new)
         .map_err(|_| {
             JacsError::from(
                 "SECURITY: Refusing to save private key without encryption. \

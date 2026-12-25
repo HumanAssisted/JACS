@@ -7,9 +7,10 @@
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use jacs::agent::Agent;
+use jacs::cli_utils::read_password_file_checked;
 use jacs::config::Config;
-use jacs::crypt::KeyManager;
-use jacs::crypt::aes_encrypt::decrypt_private_key_secure_with_password;
+use jacs::crypt::aes_encrypt::{check_password_strength, decrypt_private_key_secure_with_password};
+use jacs::crypt::{KeyManager, composite, pq2025, ringwrapper};
 use jacs::signer::LocalSigningProvider;
 use jacs::simple::{CreateAgentParams, SimpleAgent};
 use serial_test::serial;
@@ -19,8 +20,14 @@ use std::path::{Path, PathBuf};
 
 /// The search leaves out read-only memory, where these are.
 const PASSWORD: &str = "TestP@ss123!#";
-/// Only the helper process and the native code copy this one.
-const PASSWORD_IN_FILE: &str = "An0ther!TestP@ss";
+
+/// Only the helper process and the native code have this one in memory. It is
+/// long, because an allocator may write into small blocks that are freed, and
+/// into the first bytes of large ones. The search is for its end.
+fn password_in_file() -> String {
+    let numbers: Vec<String> = (0..999).map(|number| number.to_string()).collect();
+    format!("An0ther!TestP@ss-{}", numbers.join("-"))
+}
 
 /// A secret to look for. It is kept inverted, so that the search does not find
 /// the secret here.
@@ -193,9 +200,10 @@ fn helper_process_creates_an_agent() {
     };
     let algorithm = std::env::var(HELPER_ALGORITHM).unwrap();
     let password = match std::env::var(HELPER_PASSWORD_IN_FILE) {
-        Ok(_) => PASSWORD_IN_FILE,
-        Err(_) => PASSWORD,
+        Ok(_) => password_in_file(),
+        Err(_) => PASSWORD.to_string(),
     };
+    let password = password.as_str();
     let folder = Path::new(&folder);
     let path = |name: &str| folder.join(name).to_str().unwrap().to_string();
     let params = CreateAgentParams::builder()
@@ -229,18 +237,30 @@ fn helper_process_creates_an_agent() {
             ("s1", key[128..160].to_vec()),
             ("t0", key[key.len() - 32..].to_vec()),
         ],
-        // The seed for ML-DSA, then the P-384 key.
-        _ => vec![
-            ("ML-DSA seed", key[..32].to_vec()),
-            ("P-384 key", key[key.len() - 32..].to_vec()),
-        ],
+        // The seed for ML-DSA, then the P-384 key as DER. A signature uses `K`,
+        // which comes from the seed (FIPS 204, algorithm 6), and the number in
+        // the DER, with its lowest byte first.
+        _ => {
+            let seed = &key[..32];
+            let number = &key[39..87];
+            vec![
+                ("ML-DSA seed", seed.to_vec()),
+                ("P-384 key", number.to_vec()),
+                (
+                    "derived K",
+                    shake256(&[seed, &[8, 7]].concat())[96..].to_vec(),
+                ),
+                ("P-384 number", number.iter().rev().copied().collect()),
+            ]
+        }
     };
     secrets.push((
         "key for the key file",
         key_for_the_key_file(&encrypted, password),
     ));
-    if password == PASSWORD_IN_FILE {
-        secrets.push(("password", password.as_bytes().to_vec()));
+    if password != PASSWORD {
+        let end = &password.as_bytes()[password.len() - 32..];
+        secrets.push(("password", end.to_vec()));
         std::fs::write(path("password"), password).unwrap();
         std::fs::set_permissions(path("password"), PermissionsExt::from_mode(0o600)).unwrap();
     }
@@ -252,6 +272,59 @@ fn helper_process_creates_an_agent() {
         })
         .collect();
     std::fs::write(path("secrets"), lines.concat()).unwrap();
+}
+
+/// The first 128 bytes of SHAKE256, for an input that fits into one block.
+fn shake256(input: &[u8]) -> [u8; 128] {
+    const ROTATIONS: [u32; 24] = [
+        1, 3, 6, 10, 15, 21, 28, 36, 45, 55, 2, 14, 27, 41, 56, 8, 25, 43, 62, 18, 39, 61, 20, 44,
+    ];
+    const LANES: [usize; 24] = [
+        10, 7, 11, 17, 18, 3, 5, 16, 8, 21, 24, 4, 15, 23, 19, 13, 12, 2, 20, 14, 22, 9, 6, 1,
+    ];
+    let mut block = [0u8; 200];
+    block[..input.len()].copy_from_slice(input);
+    block[input.len()] = 0x1f;
+    block[135] |= 0x80;
+    let mut state = [0u64; 25];
+    for (lane, bytes) in state.iter_mut().zip(block.chunks_exact(8)) {
+        *lane = u64::from_le_bytes(bytes.try_into().unwrap());
+    }
+    let mut register = 1u8;
+    for _ in 0..24 {
+        let column = |x: usize| (0..5).fold(0, |sum, y| sum ^ state[x % 5 + 5 * y]);
+        let columns: [u64; 5] = std::array::from_fn(column);
+        for (at, lane) in state.iter_mut().enumerate() {
+            *lane ^= columns[(at + 4) % 5] ^ columns[(at + 1) % 5].rotate_left(1);
+        }
+        let mut moved = state[1];
+        for (lane, rotation) in LANES.into_iter().zip(ROTATIONS) {
+            moved = std::mem::replace(&mut state[lane], moved.rotate_left(rotation));
+        }
+        for row in state.chunks_exact_mut(5) {
+            let old: [u64; 5] = std::array::from_fn(|x| row[x]);
+            for x in 0..5 {
+                row[x] = old[x] ^ (!old[(x + 1) % 5] & old[(x + 2) % 5]);
+            }
+        }
+        for bit in 0..7 {
+            if register & 1 == 1 {
+                state[0] ^= 1 << ((1u32 << bit) - 1);
+            }
+            register = (register << 1) ^ if register & 0x80 == 0 { 0 } else { 0x71 };
+        }
+    }
+    let mut output = [0; 128];
+    for (bytes, lane) in output.chunks_exact_mut(8).zip(state) {
+        bytes.copy_from_slice(&lane.to_le_bytes());
+    }
+    output
+}
+
+#[test]
+fn shake256_gives_the_published_result() {
+    let published = "46b9dd2b0ba88d13233b3feb743eeb243fcd52ea62b81b82b50c27646ed5762f";
+    assert_eq!(hex::encode(&shake256(b"")[..32]), published);
 }
 
 /// What Argon2id makes of the password. It opens the encrypted key.
@@ -343,6 +416,18 @@ impl Stored {
     fn assert_nothing_in_memory(&self, when: &str) {
         assert_eq!(self.found(), [], "{when}");
     }
+
+    /// One copy of the key, and nothing of the way to it or derived from it.
+    #[track_caller]
+    fn assert_only_the_key_in_memory(&self, when: &str) {
+        let found = self.found();
+        assert!(!found.is_empty(), "{when}");
+        let of_the_key = ["seed", "ML-DSA seed", "P-384 key", "K", "s1", "t0"];
+        for (secret, count) in found {
+            assert_eq!(count, 1, "{when}: {secret}");
+            assert!(of_the_key.contains(&secret), "{when}: {secret}");
+        }
+    }
 }
 
 /// Every way to sign with a stored agent.
@@ -385,14 +470,7 @@ fn check_calls(stored: &Stored, agent: &mut Agent, calls: &[(&str, fn(&mut Agent
     for &(name, sign) in calls {
         sign(agent);
         assert!(agent.has_unlocked_key() || name == "LocalSigningProvider");
-        // The one copy that the agent keeps, and not the way to it.
-        for (secret, count) in stored.found() {
-            assert_eq!(count, 1, "{name}: {secret}");
-            assert_ne!(secret, "key for the key file", "{name}");
-            assert_ne!(secret, "password", "{name}");
-            assert_ne!(secret, "hash prefix", "{name}");
-        }
-        assert!(!stored.found().is_empty(), "{name}");
+        stored.assert_only_the_key_in_memory(name);
     }
     agent.forget_unlocked_key();
     stored.assert_nothing_in_memory("forgotten");
@@ -400,6 +478,45 @@ fn check_calls(stored: &Stored, agent: &mut Agent, calls: &[(&str, fn(&mut Agent
     assert!(agent.has_unlocked_key());
     agent.set_keep_key_unlocked(false);
     stored.assert_nothing_in_memory("switched off");
+}
+
+/// Each step on its own. In a whole signature, the next step often writes over
+/// what the one before has left, so the other tests may not see it.
+#[test]
+#[serial]
+fn each_step_wipes_what_it_used() {
+    type Sign = fn(&[u8]);
+    let steps: [(&str, Sign); 3] = [
+        ("ring-Ed25519", |key| {
+            ringwrapper::sign_string(key.to_vec(), &"text".to_string()).unwrap();
+        }),
+        ("pq2025", |key| {
+            pq2025::sign_string(key.to_vec(), &"text".to_string()).unwrap();
+        }),
+        ("mldsa87-ecdsa-p384-sha512", |key| {
+            composite::sign_bytes(key, b"text").unwrap();
+        }),
+    ];
+    let _env = Env::new();
+    for (algorithm, sign) in steps {
+        let stored = Stored::new(algorithm, false);
+        let encrypted = std::fs::read(stored.root.join("jacs_keys/jacs.private.pem.enc")).unwrap();
+        let key = decrypt_private_key_secure_with_password(&encrypted, PASSWORD).unwrap();
+        stored.assert_only_the_key_in_memory("decrypted");
+        sign(key.as_slice());
+        stored.assert_only_the_key_in_memory("signed");
+        drop(key);
+        stored.assert_nothing_in_memory("dropped");
+    }
+
+    let stored = Stored::new("ring-Ed25519", true);
+    let path = stored.root.join("password");
+    let password = zeroize::Zeroizing::new(read_password_file_checked(&path).unwrap());
+    assert_eq!(stored.found(), [("password", 1)]);
+    check_password_strength(&password).unwrap();
+    assert_eq!(stored.found(), [("password", 1)]);
+    drop(password);
+    stored.assert_nothing_in_memory("password dropped");
 }
 
 /// Sets environment variables and restores the old values on drop.

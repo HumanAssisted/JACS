@@ -2712,10 +2712,7 @@ impl Agent {
     ) -> Result<(), JacsError> {
         let private_key = zeroize::Zeroizing::new(private_key);
         crate::crypt::ensure_private_key_operation_allowed(key_algorithm, "key loading")?;
-        let resolved_pw = crate::crypt::aes_encrypt::resolve_private_key_password(
-            self.password(),
-            self.id.as_deref(),
-        )?;
+        let resolved_pw = zeroize::Zeroizing::new(self.resolve_password()?);
         let private_key_encrypted = crate::crypt::aes_encrypt::encrypt_private_key_with_password(
             &private_key,
             &resolved_pw,

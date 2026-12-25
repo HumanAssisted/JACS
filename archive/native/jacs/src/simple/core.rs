@@ -546,7 +546,7 @@ impl SimpleAgent {
     }
 
     fn create_with_params_inner(
-        params: CreateAgentParams,
+        mut params: CreateAgentParams,
         allow_legacy_ed25519: bool,
     ) -> Result<(Self, AgentInfo), JacsError> {
         // Resolve password: params > env var (via canonical resolver) > error
@@ -554,7 +554,7 @@ impl SimpleAgent {
         // sources were tried (env var, password file, keychain) rather than
         // discarding it with unwrap_or_default() (Issue 016).
         let password = if !params.password.is_empty() {
-            params.password.clone()
+            std::mem::take(&mut params.password)
         } else {
             match crate::crypt::aes_encrypt::resolve_private_key_password(None, None) {
                 Ok(pw) if !pw.is_empty() => pw,
@@ -577,6 +577,7 @@ impl SimpleAgent {
                 }
             }
         };
+        let password = zeroize::Zeroizing::new(password);
 
         let algorithm = if allow_legacy_ed25519 {
             // Fixture-only path (see create_legacy_ed25519_agent_for_fixtures).
@@ -1207,7 +1208,7 @@ impl SimpleAgent {
         let (inner, key_directory) = self.locked_with_key_dir()?;
         let config = inner.config.as_ref().ok_or(JacsError::AgentNotLoaded)?;
         let native_algorithm = config.get_key_algorithm()?;
-        let password = inner.resolve_password()?;
+        let password = zeroize::Zeroizing::new(inner.resolve_password()?);
         let native_public_key = inner.get_public_key()?;
         let native_kid = crate::crypt::hash::hash_public_key(&native_public_key);
         crate::keystore::compat::create_ecosystem_key(

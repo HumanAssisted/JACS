@@ -156,7 +156,10 @@ pub fn require_encryption_password(
     explicit_password: Option<&str>,
     agent_id: Option<&str>,
 ) -> Result<(), JacsError> {
-    crate::crypt::aes_encrypt::resolve_private_key_password(explicit_password, agent_id)?;
+    zeroize::Zeroizing::new(crate::crypt::aes_encrypt::resolve_private_key_password(
+        explicit_password,
+        agent_id,
+    )?);
     Ok(())
 }
 

@@ -811,7 +811,9 @@ pub fn quickstart(
     }
 
     // Resolve password from env var, OS keychain, or fail with helpful message.
-    let password = crate::crypt::aes_encrypt::resolve_private_key_password(None, None)?;
+    let password = zeroize::Zeroizing::new(
+        crate::crypt::aes_encrypt::resolve_private_key_password(None, None)?,
+    );
 
     // Use create_with_params for full control. pq2025 is the default and an
     // explicit Ed25519 request is preserved end to end.
@@ -820,7 +822,7 @@ pub fn quickstart(
 
     let params = CreateAgentParams {
         name: name.to_string(),
-        password: password.clone(),
+        password: password.to_string(),
         algorithm: algo.clone(),
         config_path: config.to_string(),
         description: description.unwrap_or("").to_string(),

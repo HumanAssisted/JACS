@@ -566,7 +566,7 @@ fn handle_agent_create_inner(
             .map(|c| c.get_key_algorithm())
             .transpose()?
             .unwrap_or_else(|| "pq2025".to_string());
-        let password = agent.resolve_password()?;
+        let password = zeroize::Zeroizing::new(agent.resolve_password()?);
         let native_public_key = agent.get_public_key()?;
         let native_kid = crate::crypt::hash::hash_public_key(&native_public_key);
         let compat = crate::keystore::compat::create_ecosystem_key(
