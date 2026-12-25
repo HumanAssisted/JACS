@@ -1976,24 +1976,9 @@ impl AgentWrapper {
     /// Requires a loaded agent (call `load()` first).
     pub fn get_setup_instructions(&self, domain: &str, ttl: u32) -> BindingResult<String> {
         let agent = self.lock()?;
-        let instructions = jacs::simple::advanced::setup_instructions_for_agent(
+        serialize_setup_instructions(jacs::simple::advanced::setup_instructions_for_agent(
             &agent, domain, ttl,
-        )
-        .map_err(|e| match e {
-            jacs::error::JacsError::AgentNotLoaded => BindingCoreError::agent_load(
-                "Agent not loaded or has no jacsId. Call load() first.",
-            ),
-            invalid @ jacs::error::JacsError::DnsRecordInvalid { .. } => {
-                BindingCoreError::invalid_argument(invalid.to_string())
-            }
-            other => BindingCoreError::generic(other.to_string()),
-        })?;
-        serde_json::to_string_pretty(&instructions).map_err(|e| {
-            BindingCoreError::serialization_failed(format!(
-                "Failed to serialize setup instructions: {}",
-                e
-            ))
-        })
+        ))
     }
 
     /// Export the loaded agent's full JSON document.
@@ -3599,13 +3584,61 @@ pub fn handle_config_create() -> BindingResult<()> {
 /// accept like the base64 text of `jacs::key_resolution::public_key_document`.
 pub fn well_known_key_document_json(agent: &AgentWrapper) -> BindingResult<String> {
     let agent = agent.lock()?;
+    serialize_key_document(jacs::key_resolution::public_key_document(&agent))
+}
+
+/// [`well_known_key_document_json`] for a `SimpleAgentWrapper`, which is what an
+/// ephemeral agent is in Python.
+pub fn simple_well_known_key_document_json(agent: &SimpleAgentWrapper) -> BindingResult<String> {
+    serialize_key_document(jacs::simple::advanced::get_public_key_document(
+        agent.inner_ref(),
+    ))
+}
+
+/// [`AgentWrapper::get_setup_instructions`] for a `SimpleAgentWrapper`.
+pub fn simple_setup_instructions_json(
+    agent: &SimpleAgentWrapper,
+    domain: &str,
+    ttl: u32,
+) -> BindingResult<String> {
+    serialize_setup_instructions(jacs::simple::advanced::get_setup_instructions(
+        agent.inner_ref(),
+        domain,
+        ttl,
+    ))
+}
+
+fn serialize_key_document(
+    document: Result<Value, jacs::error::JacsError>,
+) -> BindingResult<String> {
     let load_error = |e: jacs::error::JacsError| BindingCoreError::agent_load(e.to_string());
-    let mut document = jacs::key_resolution::public_key_document(&agent).map_err(load_error)?;
-    let public_key = BoilerPlate::get_public_key(&*agent).map_err(load_error)?;
+    let mut document = document.map_err(load_error)?;
+    let public_key = document["publicKey"].as_str().unwrap_or_default();
+    let public_key = jacs::crypt::base64_decode(public_key).map_err(load_error)?;
     document["publicKey"] = json!(jacs::crypt::normalize_public_key_pem(&public_key));
     serde_json::to_string_pretty(&document).map_err(|e| {
         BindingCoreError::serialization_failed(format!(
             "Failed to serialize the public key document: {}",
+            e
+        ))
+    })
+}
+
+fn serialize_setup_instructions(
+    instructions: Result<jacs::simple::SetupInstructions, jacs::error::JacsError>,
+) -> BindingResult<String> {
+    let instructions = instructions.map_err(|e| match e {
+        jacs::error::JacsError::AgentNotLoaded => {
+            BindingCoreError::agent_load("Agent not loaded or has no jacsId. Call load() first.")
+        }
+        invalid @ jacs::error::JacsError::DnsRecordInvalid { .. } => {
+            BindingCoreError::invalid_argument(invalid.to_string())
+        }
+        other => BindingCoreError::generic(other.to_string()),
+    })?;
+    serde_json::to_string_pretty(&instructions).map_err(|e| {
+        BindingCoreError::serialization_failed(format!(
+            "Failed to serialize setup instructions: {}",
             e
         ))
     })

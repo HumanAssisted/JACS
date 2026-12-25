@@ -85,6 +85,15 @@ pub fn get_setup_instructions(
     setup_instructions_for_agent(&inner, domain, ttl)
 }
 
+/// The public key document of the agent's current version, as
+/// [`crate::key_resolution::public_key_document`] builds it.
+pub fn get_public_key_document(agent: &SimpleAgent) -> Result<Value, JacsError> {
+    let inner = agent.agent.lock().map_err(|e| JacsError::Internal {
+        message: format!("Failed to lock agent: {}", e),
+    })?;
+    crate::key_resolution::public_key_document(&inner)
+}
+
 /// Builds the setup instructions for a loaded `Agent`.
 ///
 /// This is the single implementation. Both `get_setup_instructions()` (for

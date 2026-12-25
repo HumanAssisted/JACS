@@ -5,6 +5,7 @@ use jacs::key_resolution::public_key_document;
 use jacs::simple::advanced::setup_instructions_for_agent;
 use jacs_binding_core::{
     AgentWrapper, ErrorKind, SimpleAgentWrapper, create_agent_programmatic,
+    simple_setup_instructions_json, simple_well_known_key_document_json,
     well_known_key_document_json,
 };
 use serde_json::{Value, json};
@@ -68,6 +69,30 @@ fn the_well_known_document_is_the_key_document_with_a_pem_key() {
         let mut expected = without_timestamp(&expected.to_string());
         expected["publicKey"] = json!(wrapper.get_public_key_pem().unwrap());
         assert_eq!(document, expected);
+    }
+}
+
+/// Python's ephemeral agents are `SimpleAgentWrapper`s.
+#[test]
+fn a_simple_agent_gives_the_same_record_and_document() {
+    for algorithm in ["pq2025", "mldsa87-ecdsa-p384-sha512", "ed25519"] {
+        let (simple, _) = SimpleAgentWrapper::ephemeral(Some(algorithm)).unwrap();
+        let setup = simple_setup_instructions_json(&simple, "example.com", 600).unwrap();
+        let setup: Value = serde_json::from_str(&setup).unwrap();
+        let record = parse_agent_txt(setup["dns_record_value"].as_str().unwrap()).unwrap();
+        let document = simple_well_known_key_document_json(&simple).unwrap();
+        let document = without_timestamp(&document);
+        assert_eq!(document["agentId"], record.jacs_agent_id);
+        assert_eq!(document["publicKey"], simple.get_public_key_pem().unwrap());
+        let key = document["publicKey"].as_str().unwrap();
+        assert!(record_matches_public_key(&record, key.as_bytes()));
+        let published = without_timestamp(setup["well_known_json"].as_str().unwrap());
+        for field in ["agentId", "agentVersion", "algorithm", "publicKeyHash"] {
+            assert_eq!(document[field], published[field], "{field}");
+        }
+
+        let error = simple_setup_instructions_json(&simple, "https://example.com", 600);
+        assert_eq!(error.unwrap_err().kind, ErrorKind::InvalidArgument);
     }
 }
 

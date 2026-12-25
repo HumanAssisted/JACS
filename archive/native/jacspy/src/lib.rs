@@ -1484,6 +1484,19 @@ impl SimpleAgent {
         )
     }
 
+    /// Get the public key document to serve at /.well-known/jacs-pubkey.json, as a
+    /// JSON string. Like `JacsAgent.get_well_known_json`.
+    fn get_well_known_json(&self) -> PyResult<String> {
+        jacs_binding_core::simple_well_known_key_document_json(&self.inner).to_py()
+    }
+
+    /// Get setup instructions for publishing DNS records and DNSSEC, as a JSON string.
+    /// Like `JacsAgent.get_setup_instructions`.
+    #[pyo3(signature = (domain, ttl=3600))]
+    fn get_setup_instructions(&self, domain: &str, ttl: u32) -> PyResult<String> {
+        jacs_binding_core::simple_setup_instructions_json(&self.inner, domain, ttl).to_py()
+    }
+
     /// Get runtime diagnostic info as a JSON string.
     fn diagnostics(&self) -> String {
         self.inner.diagnostics()

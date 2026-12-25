@@ -159,11 +159,14 @@ class EphemeralAgentAdapter:
     def diagnostics(self):
         return json.dumps({"agent_loaded": True, "ephemeral": True})
 
+    def get_public_key_pem(self):
+        return self._native.get_public_key_pem()
+
     def get_setup_instructions(self, domain, ttl=3600):
-        raise JacsError(
-            "get_setup_instructions() is not supported on ephemeral agents. "
-            "Use jacs.create() or jacs.load() for a persistent agent."
-        )
+        return self._native.get_setup_instructions(domain, ttl)
+
+    def get_well_known_json(self):
+        return self._native.get_well_known_json()
 
     def create_attestation(self, params_json):
         return self._native.create_attestation(params_json)

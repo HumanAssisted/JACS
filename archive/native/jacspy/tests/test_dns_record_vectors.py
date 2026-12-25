@@ -15,6 +15,7 @@ import pytest
 pytest.importorskip("jacs")
 
 from jacs import simple
+from jacs.client import JacsClient
 
 VECTORS = json.loads(
     (
@@ -147,6 +148,35 @@ def test_creation_gives_the_record_name_and_the_bare_value(published_agent):
     assert info.dns_record == f'{VECTORS["record_name"]}. 3600 IN TXT "{value}"'
     assert info.dns_record_name == VECTORS["record_name"]
     assert info.dns_record_value == value
+
+
+@pytest.fixture(params=sorted(RAW_KEY_LENGTH))
+def ephemeral_agent(request):
+    """An agent in memory as the agent of the module, and its algorithm."""
+    info = simple._adopt_client_state(JacsClient.ephemeral(request.param))
+    yield info, request.param
+    simple.reset()
+
+
+def test_the_helpers_work_on_an_ephemeral_agent(ephemeral_agent):
+    info, algorithm = ephemeral_agent
+    key = raw_key(simple.get_public_key(), algorithm)
+    value = build_record(info.agent_id, key)
+    assert simple.get_dns_record(VECTORS["domain"]) == (
+        f'{VECTORS["record_name"]}. 3600 IN TXT "{value}"'
+    )
+    setup = simple.get_setup_instructions(VECTORS["domain"], 600)
+    assert setup["dns_record_value"] == value
+    test_get_well_known_json_is_the_document_that_verifiers_accept((info, algorithm, key))
+
+
+def test_a_domain_that_is_no_dns_name_is_refused(ephemeral_agent):
+    for domain in ("", "https://agent.example.com", "$(id)"):
+        for helper in (simple.get_dns_record, simple.get_setup_instructions):
+            with pytest.raises(simple.JacsError, match="bare DNS hostname"):
+                helper(domain)
+    with_dot = simple.get_dns_record(VECTORS["domain"] + ".")
+    assert with_dot == simple.get_dns_record(VECTORS["domain"])
 
 
 def test_get_well_known_json_is_the_document_that_verifiers_accept(published_agent):
