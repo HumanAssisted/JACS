@@ -975,11 +975,14 @@ class JacsClient:
     ) -> dict:
         """Verify an attestation document.
 
-        The attestation must have been previously created (and stored) by this
-        agent. The ``attestation_json`` is parsed to extract the document key.
+        The given document itself is checked. It does not have to be stored by
+        this agent, and a stored document with the same id and version is never
+        checked in its place.
 
         Args:
-            attestation_json: Raw JSON string of the attestation document.
+            attestation_json: Raw JSON string of the attestation document. A
+                JSON object with only ``jacsId`` and ``jacsVersion`` names an
+                attestation that is stored by this agent.
             full: If True, run full verification (evidence + chain).
 
         Returns:
@@ -988,13 +991,14 @@ class JacsClient:
             field names (for example ``signatureValid`` and ``hashValid``).
         """
         agent = self._require_agent()
-        data = json.loads(attestation_json)
-        doc_key = f"{data.get('jacsId', '')}:{data.get('jacsVersion', '')}"
+        if not isinstance(attestation_json, str):
+            attestation_json = bytes(attestation_json).decode("utf-8")
+        json.loads(attestation_json)  # malformed JSON raises in every mode
         try:
             if full:
-                result_json = agent.verify_attestation_full(doc_key)
+                result_json = agent.verify_attestation_full(attestation_json)
             else:
-                result_json = agent.verify_attestation(doc_key)
+                result_json = agent.verify_attestation(attestation_json)
             return normalize_attestation_verification_result(
                 json.loads(result_json)
             )

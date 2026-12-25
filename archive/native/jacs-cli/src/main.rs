@@ -1883,18 +1883,9 @@ pub fn main() -> Result<(), Box<dyn Error>> {
                         }
                     };
 
-                    // Load the attestation document into agent storage first
-                    let att_value: serde_json::Value =
-                        jacs::strict_json::parse_strict_json(&att_content)
-                            .map_err(|e| format!("Invalid attestation JSON: {}", e))?;
-                    let doc_key = format!(
-                        "{}:{}",
-                        att_value["jacsId"].as_str().unwrap_or("unknown"),
-                        att_value["jacsVersion"].as_str().unwrap_or("unknown")
-                    );
+                    jacs::strict_json::parse_strict_json(&att_content)
+                        .map_err(|e| format!("Invalid attestation JSON: {}", e))?;
 
-                    // We need to store the document so verify can find it by key.
-                    // Use verify() which parses and stores the doc, then verify attestation.
                     let verify_result = agent.verify(&att_content);
                     if let Err(e) = &verify_result {
                         if json_output {
@@ -1909,11 +1900,11 @@ pub fn main() -> Result<(), Box<dyn Error>> {
                         process::exit(1);
                     }
 
-                    // Now do attestation-specific verification
+                    // Now do attestation-specific verification of the same content
                     let att_result = if full {
-                        jacs::attestation::simple::verify_full(&agent, &doc_key)
+                        jacs::attestation::simple::verify_full(&agent, &att_content)
                     } else {
-                        jacs::attestation::simple::verify(&agent, &doc_key)
+                        jacs::attestation::simple::verify(&agent, &att_content)
                     };
 
                     match att_result {

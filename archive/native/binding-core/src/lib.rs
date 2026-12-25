@@ -2437,7 +2437,8 @@ impl AgentWrapper {
 
     /// Verify an attestation using local (crypto-only) verification.
     ///
-    /// Takes the attestation document key in "id:version" format.
+    /// Takes the attestation JSON, which is checked as given, or the document key of a stored
+    /// attestation in "id:version" format.
     /// Returns the verification result as a JSON string.
     #[cfg(feature = "attestation")]
     pub fn verify_attestation(&self, document_key: &str) -> BindingResult<String> {
@@ -2461,7 +2462,8 @@ impl AgentWrapper {
 
     /// Verify an attestation using full verification (evidence + chain).
     ///
-    /// Takes the attestation document key in "id:version" format.
+    /// Takes the attestation JSON, which is checked as given, or the document key of a stored
+    /// attestation in "id:version" format.
     /// Returns the verification result as a JSON string.
     #[cfg(feature = "attestation")]
     pub fn verify_attestation_full(&self, document_key: &str) -> BindingResult<String> {
@@ -4562,6 +4564,27 @@ mod tests {
                 result_value["valid"], true,
                 "attestation should verify as valid"
             );
+        }
+
+        #[test]
+        fn binding_verify_attestation_checks_a_given_attestation() {
+            let wrapper = attestation_wrapper();
+            let genuine = wrapper
+                .create_attestation(&basic_attestation_params())
+                .unwrap();
+            let mut altered: Value = serde_json::from_str(&genuine).unwrap();
+            altered["attestation"]["claims"][0]["value"] = serde_json::json!("changed");
+            let altered = altered.to_string();
+
+            for (attestation, valid) in [(&genuine, true), (&altered, false)] {
+                for result in [
+                    wrapper.verify_attestation(attestation),
+                    wrapper.verify_attestation_full(attestation),
+                ] {
+                    let result: Value = serde_json::from_str(&result.unwrap()).unwrap();
+                    assert_eq!(result["valid"], valid);
+                }
+            }
         }
 
         #[test]

@@ -733,7 +733,8 @@ pub extern "C" fn jacs_agent_create_attestation(
 }
 
 /// Verify an attestation document.
-/// document_key is in "jacsId:jacsVersion" format.
+/// document_key is the attestation JSON, which is checked as given, or the key of a stored
+/// attestation in "jacsId:jacsVersion" format.
 /// full: 0 for local (signature+hash), non-zero for full (evidence+chain).
 /// Returns a JSON string of the verification result, or null on error.
 /// Must be freed with jacs_free_string().

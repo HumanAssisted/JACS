@@ -42,9 +42,11 @@ make the referenced artifact available to a verifier.
 
 ## Local and full verification
 
-`verify_attestation()` extracts the document's `id:version` and checks the
-copy already in this agent's document store. It is not an arbitrary inbound JSON
-verification API. Full verification additionally examines evidence and derivation:
+`verify_attestation()` checks the attestation JSON that you pass. The
+attestation does not have to be in this agent's document store, and a stored
+copy with the same `id:version` is never checked in its place. A JSON object
+with only `jacsId` and `jacsVersion` names a stored attestation instead. Full
+verification additionally examines evidence and derivation:
 
 ```python
 full = client.verify_attestation(attestation.raw, full=True)

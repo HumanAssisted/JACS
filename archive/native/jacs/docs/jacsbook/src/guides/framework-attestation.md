@@ -79,7 +79,8 @@ do not expose all of those arguments.
 
 `client.verify_attestation(attestation_json)` returns `valid`, `crypto`,
 `evidence`, `chain` and `errors`; it does not return a top-level `claims`
-list. The attestation must already be available in this agent's document store.
+list. It checks the JSON that you pass, whether or not the attestation is in this
+agent's document store.
 Read the [attestation tutorial](attestation-tutorial.md) for exact result keys
 and full-verification limits.
 

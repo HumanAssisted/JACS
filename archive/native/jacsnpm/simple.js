@@ -1565,20 +1565,22 @@ function createAttestationSync(params) {
  * The returned object preserves the canonical wire-format field names from the
  * attestation/DSSE JSON contracts, which use camelCase.
  *
- * @param attestationJson - Raw JSON string of the attestation document.
+ * @param attestationJson - Raw JSON string of the attestation document. The given document itself
+ *   is checked, whether or not it is stored. An object with only `jacsId` and `jacsVersion` names
+ *   an attestation that is stored by this agent.
  * @param opts - Optional. Set full: true for full-tier verification.
  * @returns Verification result object.
  */
 async function verifyAttestation(attestationJson, opts) {
     const agent = requireAgent();
-    const doc = JSON.parse(attestationJson);
-    const docKey = `${doc.jacsId}:${doc.jacsVersion}`;
+    const attestation = String(attestationJson);
+    JSON.parse(attestation); // malformed JSON is a SyntaxError
     let resultJson;
     if (opts?.full) {
-        resultJson = await agent.verifyAttestationFull(docKey);
+        resultJson = await agent.verifyAttestationFull(attestation);
     }
     else {
-        resultJson = await agent.verifyAttestation(docKey);
+        resultJson = await agent.verifyAttestation(attestation);
     }
     return (0, verification_1.normalizeAttestationVerificationResult)(JSON.parse(resultJson));
 }
@@ -1588,20 +1590,22 @@ async function verifyAttestation(attestationJson, opts) {
  * The returned object preserves the canonical wire-format field names from the
  * attestation/DSSE JSON contracts, which use camelCase.
  *
- * @param attestationJson - Raw JSON string of the attestation document.
+ * @param attestationJson - Raw JSON string of the attestation document. The given document itself
+ *   is checked, whether or not it is stored. An object with only `jacsId` and `jacsVersion` names
+ *   an attestation that is stored by this agent.
  * @param opts - Optional. Set full: true for full-tier verification.
  * @returns Verification result object.
  */
 function verifyAttestationSync(attestationJson, opts) {
     const agent = requireAgent();
-    const doc = JSON.parse(attestationJson);
-    const docKey = `${doc.jacsId}:${doc.jacsVersion}`;
+    const attestation = String(attestationJson);
+    JSON.parse(attestation); // malformed JSON is a SyntaxError
     let resultJson;
     if (opts?.full) {
-        resultJson = agent.verifyAttestationFullSync(docKey);
+        resultJson = agent.verifyAttestationFullSync(attestation);
     }
     else {
-        resultJson = agent.verifyAttestationSync(docKey);
+        resultJson = agent.verifyAttestationSync(attestation);
     }
     return (0, verification_1.normalizeAttestationVerificationResult)(JSON.parse(resultJson));
 }

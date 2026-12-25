@@ -287,7 +287,9 @@ export declare class JacsClient {
      * The returned object preserves the canonical wire-format field names from the
      * attestation/DSSE JSON contracts, which use camelCase.
      *
-     * @param attestationJson - Raw JSON string of the attestation document.
+     * @param attestationJson - Raw JSON string of the attestation document. The given document itself
+     *   is checked, whether or not it is stored. An object with only `jacsId` and `jacsVersion` names
+     *   an attestation that is stored by this agent.
      * @param opts - Optional. Set full: true for full-tier verification.
      * @returns Verification result with valid, crypto, evidence, chain, errors.
      */

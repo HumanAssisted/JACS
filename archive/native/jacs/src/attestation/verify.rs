@@ -11,6 +11,7 @@ use crate::attestation::digest::compute_digest_set_bytes;
 use crate::attestation::types::*;
 use crate::crypt::hash::hash_string;
 use crate::error::JacsError;
+use crate::observability::convenience::safe_security_identifier;
 use serde_json::Value;
 use tracing::info;
 
@@ -237,20 +238,46 @@ fn check_evidence_freshness(collected_at: &str, max_age_iso: &str) -> Result<boo
     Ok(age.num_seconds() <= max_age_secs)
 }
 
+/// The `id:version` of an attestation, for logs. Its text can come from anybody.
+fn attestation_log_key(doc_value: &Value) -> String {
+    let part = |name: &str| safe_security_identifier(doc_value[name].as_str()).to_string();
+    format!("{}:{}", part("jacsId"), part("jacsVersion"))
+}
+
 impl Agent {
+    /// The attestation that a caller asks about.
+    ///
+    /// The JSON of an attestation stands for itself: a stored one with the same id and version
+    /// must never be checked in its place. A document key (`id:version`), or a JSON object with
+    /// nothing but `jacsId` and `jacsVersion`, names an attestation in the store of this agent.
+    fn attestation_to_verify(&self, attestation: &str) -> Result<Value, JacsError> {
+        let stored = |document_key: &str| Ok(self.get_document(document_key)?.value);
+        if !attestation.trim_start().starts_with('{') {
+            return stored(attestation);
+        }
+        let given = crate::strict_json::parse_strict_json(attestation)
+            .map_err(|e| JacsError::DocumentError(format!("Invalid attestation JSON: {}", e)))?;
+        let only_names_one = given
+            .as_object()
+            .is_some_and(|fields| fields.keys().all(|k| k == "jacsId" || k == "jacsVersion"));
+        if only_names_one {
+            let part = |name: &str| given[name].as_str().unwrap_or_default();
+            return stored(&format!("{}:{}", part("jacsId"), part("jacsVersion")));
+        }
+        Ok(given)
+    }
+
     /// Verify attestation: crypto + hash only. No network, no derivation walk.
     /// This is the hot-path default for local verification.
-    #[tracing::instrument(
-        name = "jacs.attestation.verify_local",
-        skip(self),
-        fields(document_key)
-    )]
+    ///
+    /// `attestation` is the JSON of the attestation, or the document key (`id:version`) of a
+    /// stored one.
+    #[tracing::instrument(name = "jacs.attestation.verify_local", skip_all)]
     pub fn verify_attestation_local_impl(
         &self,
-        document_key: &str,
+        attestation: &str,
     ) -> Result<AttestationVerificationResult, JacsError> {
-        let document = self.get_document(document_key)?;
-        let doc_value = document.getvalue();
+        let doc_value = &self.attestation_to_verify(attestation)?;
 
         // Verify hash
         let hash_valid = verify_document_hash(doc_value)?;
@@ -278,7 +305,7 @@ impl Agent {
             target: "jacs::attestation::verify",
             event = "attestation_verify_local",
             tier = "local",
-            document_key = %document_key,
+            document_key = %attestation_log_key(doc_value),
             valid = valid,
             hash_valid = hash_valid,
             signature_valid = signature_valid,
@@ -300,17 +327,15 @@ impl Agent {
 
     /// Verify attestation: crypto + evidence + derivation chain.
     /// Full verification includes evidence digest checks, freshness, and chain traversal.
-    #[tracing::instrument(
-        name = "jacs.attestation.verify_full",
-        skip(self),
-        fields(document_key)
-    )]
+    ///
+    /// `attestation` is the JSON of the attestation, or the document key (`id:version`) of a
+    /// stored one.
+    #[tracing::instrument(name = "jacs.attestation.verify_full", skip_all)]
     pub fn verify_attestation_full_impl(
         &self,
-        document_key: &str,
+        attestation: &str,
     ) -> Result<AttestationVerificationResult, JacsError> {
-        let document = self.get_document(document_key)?;
-        let doc_value = document.getvalue().clone();
+        let doc_value = self.attestation_to_verify(attestation)?;
 
         // Step 1: Local crypto verification
         let hash_valid = verify_document_hash(&doc_value)?;
@@ -438,7 +463,7 @@ impl Agent {
             target: "jacs::attestation::verify",
             event = "attestation_verify_full",
             tier = "full",
-            document_key = %document_key,
+            document_key = %attestation_log_key(&doc_value),
             valid = valid,
             evidence_count = evidence_results.len(),
             has_chain = chain.is_some(),
@@ -861,6 +886,86 @@ mod tests {
 
         let result = agent.verify_attestation_local_impl(&key).unwrap();
         assert!(!result.valid, "Tampered signature should fail verification");
+        assert!(!result.crypto.signature_valid);
+    }
+
+    #[test]
+    fn a_given_attestation_is_checked_itself_and_not_the_stored_one() {
+        let mut agent = test_agent();
+        let genuine = agent
+            .create_attestation(&test_subject(), &[test_claim()], &[], None, None)
+            .unwrap()
+            .value;
+        let with_new_hash = |mut value: Value| {
+            value["jacsSha256"] = json!(crate::agent::document::document_hash(&value).unwrap());
+            value.to_string()
+        };
+        let mut other_claim = genuine.clone();
+        other_claim["attestation"]["claims"][0]["value"] = json!("changed");
+        let mut other_signature = genuine.clone();
+        other_signature["jacsSignature"]["signature"] = json!("AAAA");
+        let mut other_signer = genuine.clone();
+        other_signer["jacsSignature"]["agentID"] = json!(uuid::Uuid::new_v4().to_string());
+
+        let verify = |attestation: &str| {
+            [
+                agent.verify_attestation_local_impl(attestation),
+                agent.verify_attestation_full_impl(attestation),
+            ]
+        };
+        for altered in [
+            other_claim.to_string(),
+            with_new_hash(other_claim),
+            with_new_hash(other_signature),
+            with_new_hash(other_signer),
+        ] {
+            for text in [altered.clone(), format!(" \n{altered}")] {
+                for result in verify(&text) {
+                    let result = result.unwrap();
+                    assert!(!result.valid, "accepted: {text}");
+                    assert!(!result.crypto.signature_valid);
+                    assert!(!result.errors.is_empty());
+                }
+            }
+        }
+
+        // An id and a version still name the stored attestation, but not with anything beside them.
+        let id_and_version = json!({
+            "jacsId": genuine["jacsId"],
+            "jacsVersion": genuine["jacsVersion"],
+        });
+        let mut with_claims = id_and_version.clone();
+        with_claims["attestation"] = json!({"claims": [{"name": "changed", "value": true}]});
+        for result in verify(&with_claims.to_string()) {
+            assert!(result.is_err());
+        }
+        for named in [genuine.to_string(), id_and_version.to_string()] {
+            for result in verify(&named) {
+                let result = result.unwrap();
+                assert!(result.valid, "{:?}", result.errors);
+            }
+        }
+    }
+
+    #[test]
+    fn a_given_attestation_does_not_need_to_be_stored() {
+        use crate::storage::StorageDocumentTraits as _;
+        let mut agent = test_agent();
+        let genuine = agent
+            .create_attestation(&test_subject(), &[test_claim()], &[], None, None)
+            .unwrap();
+        let key = format!("{}:{}", genuine.id, genuine.version);
+        agent.storage_ref().remove_document(&key).unwrap();
+
+        let given = serde_json::to_string_pretty(&genuine.value).unwrap();
+        assert!(agent.verify_attestation_local_impl(&given).unwrap().valid);
+        assert!(agent.verify_attestation_full_impl(&given).unwrap().valid);
+        assert!(agent.verify_attestation_local_impl(&key).is_err());
+
+        // Without the key of the signer, the answer is a report and not an acceptance.
+        let result = test_agent().verify_attestation_local_impl(&given).unwrap();
+        assert!(!result.valid);
+        assert!(result.crypto.hash_valid);
         assert!(!result.crypto.signature_valid);
     }
 

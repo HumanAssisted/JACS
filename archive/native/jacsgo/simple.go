@@ -626,7 +626,8 @@ func CreateAttestation(paramsJSON string) (string, error) {
 // VerifyAttestationJSON verifies an attestation and returns the raw JSON result.
 //
 // Parameters:
-//   - documentKey: Document key in "jacsId:jacsVersion" format
+//   - documentKey: The attestation JSON, which is checked as given, or the key
+//     of a stored attestation in "jacsId:jacsVersion" format
 //   - full: If true, performs full-tier verification (evidence + chain checks)
 //
 // Returns the verification result as a raw JSON string.
@@ -644,7 +645,8 @@ func VerifyAttestationJSON(documentKey string, full bool) (string, error) {
 // VerifyAttestationResult verifies an attestation and returns a typed result.
 //
 // Parameters:
-//   - documentKey: Document key in "jacsId:jacsVersion" format
+//   - documentKey: The attestation JSON, which is checked as given, or the key
+//     of a stored attestation in "jacsId:jacsVersion" format
 //   - full: If true, performs full-tier verification (evidence + chain checks)
 func VerifyAttestationResult(documentKey string, full bool) (*AttestationVerificationResult, error) {
 	jsonStr, err := VerifyAttestationJSON(documentKey, full)

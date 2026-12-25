@@ -466,7 +466,8 @@ func (a *JacsAgent) CreateAttestation(paramsJSON string) (string, error) {
 }
 
 // VerifyAttestation verifies an attestation document.
-// documentKey is in "jacsId:jacsVersion" format.
+// documentKey is the attestation JSON, which is checked as given, or the key of
+// a stored attestation in "jacsId:jacsVersion" format.
 // If full is true, performs full-tier verification (evidence + chain checks).
 // If full is false, performs local-tier verification (signature + hash only).
 // Returns the verification result as a JSON string.
