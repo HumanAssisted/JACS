@@ -11,29 +11,27 @@ exports.isMissingBody = isMissingBody;
 exports.unverifiableBodyDetails = unverifiableBodyDetails;
 const HINT = 'To accept requests without a signature, set unsignedPaths for some paths, '
     + 'or optional: true or verify: false for all, in the options of the JACS middleware';
-/** The parts of a path, with every encoding of `/`, `\` and `.` undone. */
-function decodedParts(path) {
-    let decoded;
+/**
+ * True if a path has a `.` or `..` segment, however it is encoded, or if that
+ * cannot be told.
+ */
+function hasDotSegments(path) {
     try {
-        decoded = decodeURIComponent(path);
+        decodeURIComponent(path);
     }
     catch {
-        return undefined;
+        return true;
     }
-    // A proxy behind the application may decode the path once more.
-    for (let before = ''; before !== decoded;) {
-        before = decoded;
-        try {
-            decoded = decodeURIComponent(decoded);
-        }
-        catch {
-            break;
+    // A proxy behind the application may decode the path again.
+    let decoded = path;
+    for (let round = 0; round < 5; round += 1) {
+        const before = decoded;
+        decoded = before.replace(/%([0-7][0-9a-f])/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+        if (decoded === before) {
+            return decoded.split(/[\\/]/).some((part) => part === '.' || part === '..');
         }
     }
-    return decoded.split(/[\\/]/);
-}
-function hasDotSegments(path) {
-    return decodedParts(path)?.some((part) => part === '.' || part === '..') ?? true;
+    return true;
 }
 function checkedPrefix(prefix) {
     const trimmed = typeof prefix === 'string' ? prefix.replace(/\/+$/, '') : '';

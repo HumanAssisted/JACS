@@ -943,7 +943,8 @@ describe('JACS Express Middleware', function () {
         '/webhooks-old', '/webhooks.json', '/webhooks;a=1/raw', '/Webhooks/raw', '//webhooks/raw',
         '/%77ebhooks/raw', '/webhooks%2Fraw',
         '/webhooks/../orders', '/webhooks/./raw', '/webhooks/%2e%2e/orders', '/webhooks/.%2E%2Forders',
-        '/webhooks/%252e%252e/orders', '/webhooks/..\\orders', '/webhooks/..%5Corders', '/webhooks/%zz',
+        '/webhooks/%252e%252e/orders', '/webhooks/%25zz/%252e%252e/orders', '/webhooks/%25%32%65%252E/orders',
+        `/webhooks/%${'25'.repeat(7000)}/orders`, '/webhooks/..\\orders', '/webhooks/..%5Corders', '/webhooks/%zz',
         '/logout/..',
       ]) {
         const { status, text } = await post(path);
