@@ -130,6 +130,8 @@ exports.getAgentInfo = getAgentInfo;
 exports.isLoaded = isLoaded;
 exports.debugInfo = debugInfo;
 exports.reset = reset;
+exports.forgetUnlockedKey = forgetUnlockedKey;
+exports.setKeepKeyUnlocked = setKeepKeyUnlocked;
 exports.getDnsRecord = getDnsRecord;
 exports.getWellKnownJson = getWellKnownJson;
 exports.getSetupInstructions = getSetupInstructions;
@@ -190,10 +192,25 @@ let globalAgent = null;
 let globalSimpleAgent = null;
 let agentInfo = null;
 let strictMode = false;
+/** What `setKeepKeyUnlocked` was last called with, if it was. */
+let keepKeyUnlocked = null;
+/**
+ * The agents are not used any more. They forget their keys now, and not only
+ * when the garbage collector frees them, and calls that still run keep none.
+ */
+function discardKeys() {
+    globalAgent?.setKeepKeyUnlocked(false);
+    globalSimpleAgent?.setKeepKeyUnlocked(false);
+}
 function adoptClientState(client) {
     const state = client;
+    discardKeys();
     globalAgent = state.agent ?? null;
     globalSimpleAgent = state.simpleAgent ?? null;
+    if (keepKeyUnlocked !== null) {
+        globalAgent?.setKeepKeyUnlocked(keepKeyUnlocked);
+        globalSimpleAgent?.setKeepKeyUnlocked(keepKeyUnlocked);
+    }
     agentInfo = state.info ? { ...state.info } : null;
     strictMode = state._strict ?? strictMode;
     if (!agentInfo) {
@@ -1391,9 +1408,40 @@ function reset() {
             // Best-effort cleanup; the instance is being discarded anyway.
         }
     }
+    discardKeys();
     globalAgent = null;
+    globalSimpleAgent = null;
     agentInfo = null;
     strictMode = false;
+    keepKeyUnlocked = null;
+}
+/**
+ * Wipe the unlocked private key of the loaded agent from memory at once.
+ *
+ * There is one only after `setKeepKeyUnlocked(true)` or with
+ * `JACS_KEEP_KEY_UNLOCKED=true`. The next signature unlocks the key from the
+ * password again.
+ */
+function forgetUnlockedKey() {
+    requireAgent().forgetUnlockedKey();
+    globalSimpleAgent?.forgetUnlockedKey();
+}
+/**
+ * Keep the unlocked private key in memory between signatures, or not.
+ *
+ * It is off by default: the key is unlocked for each signature and wiped right
+ * after it. On, signing is much faster, but whoever can read the memory of the
+ * process can find the key there at any time. The password is still needed for
+ * every signature.
+ *
+ * It applies to the loaded agent and to those loaded later, until `reset()`.
+ * `JACS_KEEP_KEY_UNLOCKED=true` switches it on for all agents of the process;
+ * any other value of that variable forbids it for all of them.
+ */
+function setKeepKeyUnlocked(keep) {
+    requireAgent().setKeepKeyUnlocked(keep);
+    globalSimpleAgent?.setKeepKeyUnlocked(keep);
+    keepKeyUnlocked = keep;
 }
 function getDnsRecord(domain, ttl = 3600) {
     if (!agentInfo) {

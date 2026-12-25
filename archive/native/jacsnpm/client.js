@@ -189,6 +189,8 @@ class JacsClient {
          * coverage in this task — see Task 11 acceptance criteria).
          */
         this.simpleAgent = null;
+        /** What `setKeepKeyUnlocked` was last called with, if it was. */
+        this._keepKeyUnlocked = null;
         this.info = null;
         this._strict = false;
         this._strict = resolveStrict(options?.strict);
@@ -318,8 +320,7 @@ class JacsClient {
         const requestedPath = configPath || './jacs.config.json';
         const resolvedConfigPath = path.resolve(requestedPath);
         const resolvedPassword = resolvePrivateKeyPassword(resolvedConfigPath, null, null);
-        this.agent = new index_1.JacsAgent();
-        configurePrivateKeyPassword(this.agent, resolvedPassword || null);
+        this.agent = this.newAgent(resolvedPassword || null);
         const infoJson = await this.agent.loadWithInfo(resolvedConfigPath);
         this.info = parseLoadedAgentInfo(infoJson);
         // Inline-text / image methods route through JacsSimpleAgent. Loading from
@@ -327,7 +328,7 @@ class JacsClient {
         // Best-effort: callers without a resolvable password (or running on a
         // partial config) should still get a working JacsClient — the inline-text
         // methods raise at call time instead of breaking the broader load() flow.
-        this.simpleAgent = tryLoadSimpleAgent(resolvedConfigPath, this._strict);
+        this.simpleAgent = this.newSimpleAgent(resolvedConfigPath);
         return this.info;
     }
     loadSync(configPath, options) {
@@ -337,11 +338,10 @@ class JacsClient {
         const requestedPath = configPath || './jacs.config.json';
         const resolvedConfigPath = path.resolve(requestedPath);
         const resolvedPassword = resolvePrivateKeyPassword(resolvedConfigPath, null, null);
-        this.agent = new index_1.JacsAgent();
-        configurePrivateKeyPassword(this.agent, resolvedPassword || null);
+        this.agent = this.newAgent(resolvedPassword || null);
         const infoJson = this.agent.loadWithInfoSync(resolvedConfigPath);
         this.info = parseLoadedAgentInfo(infoJson);
-        this.simpleAgent = tryLoadSimpleAgent(resolvedConfigPath, this._strict);
+        this.simpleAgent = this.newSimpleAgent(resolvedConfigPath);
         return this.info;
     }
     async create(options) {
@@ -356,14 +356,13 @@ class JacsClient {
         const resultJson = await (0, index_1.createAgent)(normalizedOptions.name, resolvedPassword, normalizedOptions.algorithm ?? null, normalizedOptions.dataDirectory ?? null, normalizedOptions.keyDirectory ?? null, normalizedOptions.configPath ?? null, normalizedOptions.agentType ?? null, normalizedOptions.description ?? null, normalizedOptions.domain ?? null, normalizedOptions.defaultStorage ?? null);
         const result = JSON.parse(resultJson);
         const cfgPath = result.config_path || normalizedOptions.configPath || './jacs.config.json';
-        this.agent = new index_1.JacsAgent();
-        configurePrivateKeyPassword(this.agent, resolvedPassword);
+        this.agent = this.newAgent(resolvedPassword);
         const infoJson = await this.agent.loadWithInfo(path.resolve(cfgPath));
         this.info = parseLoadedAgentInfo(infoJson);
         if (this.info && result.dns_record && !this.info.dnsRecord) {
             this.info.dnsRecord = result.dns_record;
         }
-        this.simpleAgent = tryLoadSimpleAgent(path.resolve(cfgPath), this._strict);
+        this.simpleAgent = this.newSimpleAgent(path.resolve(cfgPath));
         return this.info;
     }
     createSync(options) {
@@ -378,14 +377,13 @@ class JacsClient {
         const resultJson = (0, index_1.createAgentSync)(normalizedOptions.name, resolvedPassword, normalizedOptions.algorithm ?? null, normalizedOptions.dataDirectory ?? null, normalizedOptions.keyDirectory ?? null, normalizedOptions.configPath ?? null, normalizedOptions.agentType ?? null, normalizedOptions.description ?? null, normalizedOptions.domain ?? null, normalizedOptions.defaultStorage ?? null);
         const result = JSON.parse(resultJson);
         const cfgPath = result.config_path || normalizedOptions.configPath || './jacs.config.json';
-        this.agent = new index_1.JacsAgent();
-        configurePrivateKeyPassword(this.agent, resolvedPassword);
+        this.agent = this.newAgent(resolvedPassword);
         const infoJson = this.agent.loadWithInfoSync(path.resolve(cfgPath));
         this.info = parseLoadedAgentInfo(infoJson);
         if (this.info && result.dns_record && !this.info.dnsRecord) {
             this.info.dnsRecord = result.dns_record;
         }
-        this.simpleAgent = tryLoadSimpleAgent(path.resolve(cfgPath), this._strict);
+        this.simpleAgent = this.newSimpleAgent(path.resolve(cfgPath));
         return this.info;
     }
     reset() {
@@ -397,15 +395,10 @@ class JacsClient {
                 // Best-effort cleanup; the instance is being discarded anyway.
             }
         }
-        try {
-            // Now, and not only when the garbage collector frees the agent.
-            this.simpleAgent?.forgetUnlockedKey();
-        }
-        catch {
-            // Best-effort cleanup; the instance is being discarded anyway.
-        }
+        this.discardKeys();
         this.agent = null;
         this.simpleAgent = null;
+        this._keepKeyUnlocked = null;
         this.info = null;
         this._strict = false;
     }
@@ -414,6 +407,59 @@ class JacsClient {
     }
     [Symbol.dispose]() {
         this.reset();
+    }
+    /**
+     * Wipe the unlocked private key from memory at once.
+     *
+     * There is one only after `setKeepKeyUnlocked(true)` or with
+     * `JACS_KEEP_KEY_UNLOCKED=true`. The next signature unlocks the key from the
+     * password again.
+     */
+    forgetUnlockedKey() {
+        this.requireAgent().forgetUnlockedKey();
+        this.simpleAgent?.forgetUnlockedKey();
+    }
+    /**
+     * Keep the unlocked private key in memory between signatures, or not.
+     *
+     * It is off by default: the key is unlocked for each signature and wiped right
+     * after it. On, signing is much faster, but whoever can read the memory of the
+     * process can find the key there at any time. The password is still needed for
+     * every signature.
+     *
+     * It applies to this client until `reset()`, also when it loads another agent.
+     * `JACS_KEEP_KEY_UNLOCKED=true` switches it on for all agents of the process;
+     * any other value of that variable forbids it for all of them.
+     */
+    setKeepKeyUnlocked(keep) {
+        this.requireAgent().setKeepKeyUnlocked(keep);
+        this.simpleAgent?.setKeepKeyUnlocked(keep);
+        this._keepKeyUnlocked = keep;
+    }
+    /**
+     * The agents are not used any more. They forget their keys now, and not only
+     * when the garbage collector frees them, and calls that still run keep none.
+     */
+    discardKeys() {
+        this.agent?.setKeepKeyUnlocked(false);
+        this.simpleAgent?.setKeepKeyUnlocked(false);
+    }
+    /** The next agent of this client. */
+    newAgent(password) {
+        this.discardKeys();
+        const agent = new index_1.JacsAgent();
+        configurePrivateKeyPassword(agent, password);
+        if (this._keepKeyUnlocked !== null) {
+            agent.setKeepKeyUnlocked(this._keepKeyUnlocked);
+        }
+        return agent;
+    }
+    newSimpleAgent(configPath) {
+        const agent = tryLoadSimpleAgent(configPath, this._strict);
+        if (this._keepKeyUnlocked !== null) {
+            agent?.setKeepKeyUnlocked(this._keepKeyUnlocked);
+        }
+        return agent;
     }
     // ---------------------------------------------------------------------------
     // Getters
