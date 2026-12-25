@@ -820,6 +820,21 @@ class TestCreateAgreement:
             assert (result.valid, result.errors) == (True, [])
             assert result.unsigned_sections == ["jacsAgreement"]
 
+    def test_unsigned_sections_agree_with_the_native_library(self):
+        """The Python helper answers the same as the library for every case."""
+        from jacs._verification import unsigned_sections
+
+        cases = json.loads(
+            (
+                Path(__file__).parents[2]
+                / "binding-core/tests/fixtures/unsigned_sections.json"
+            ).read_text()
+        )
+        assert cases
+        for case in cases:
+            sections = unsigned_sections(case["document"], verified=True)
+            assert sections == case["sections"], case["about"]
+
     def test_create_agreement_with_dict(self, loaded_agent):
         """create_agreement() should accept a dict."""
         agreement = simple.create_agreement(

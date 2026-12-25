@@ -1,0 +1,32 @@
+[
+  {
+    "about": "every section is signed",
+    "document": { "jacsSignature": { "fields": ["amount", "jacsId"] }, "amount": 1, "jacsId": "a" },
+    "sections": []
+  },
+  {
+    "about": "a section was added after signing",
+    "document": { "jacsSignature": { "fields": ["amount"] }, "amount": 1, "note": 2, "jacsAgreement": {} },
+    "sections": ["jacsAgreement", "note"]
+  },
+  {
+    "about": "the signature does not list its fields",
+    "document": { "jacsSignature": {}, "amount": 1 },
+    "sections": ["amount"]
+  },
+  {
+    "about": "the list of fields is no list",
+    "document": { "jacsSignature": { "fields": "amount" }, "amount": 1 },
+    "sections": ["amount"]
+  },
+  {
+    "about": "the list holds something else than names",
+    "document": { "jacsSignature": { "fields": [1, null, ["amount"]] }, "amount": 1 },
+    "sections": ["amount"]
+  },
+  {
+    "about": "not a signed document",
+    "document": { "amount": 1 },
+    "sections": []
+  }
+]

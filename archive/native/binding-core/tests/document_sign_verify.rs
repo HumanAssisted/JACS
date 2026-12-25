@@ -166,3 +166,16 @@ fn test_sign_document_roundtrip() {
         .expect("verify_signature should succeed");
     assert!(valid, "roundtrip: signed document should verify");
 }
+
+/// The Node, Python and Go helpers are checked against the same cases.
+#[test]
+fn unsigned_sections_follow_the_shared_cases() {
+    let cases: Vec<serde_json::Value> =
+        serde_json::from_str(include_str!("fixtures/unsigned_sections.json")).unwrap();
+    assert!(!cases.is_empty());
+    for case in cases {
+        let mut sections = jacs_binding_core::unsigned_sections(&case["document"].to_string());
+        sections.sort();
+        assert_eq!(serde_json::json!(sections), case["sections"], "{case}");
+    }
+}
