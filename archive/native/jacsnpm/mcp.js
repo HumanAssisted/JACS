@@ -557,7 +557,7 @@ function getJacsMcpToolDefinitions() {
         },
         {
             name: 'jacs_verify_document',
-            description: 'Verify exact submitted JACS document bytes with a caller-selected raw public key and algorithm. Integrity only; does not establish identity or authorization.',
+            description: 'Verify exact submitted JACS document bytes with a caller-selected raw public key and algorithm. Integrity only; does not establish identity or authorization. `unsigned_sections` names top-level sections that the signature does not cover.',
             inputSchema: {
                 type: 'object',
                 properties: {
@@ -959,6 +959,7 @@ function verifyDocumentWithExactKey(args) {
             signer_id: signerId,
             message: valid ? 'Document verified successfully' : 'Document signature verification failed',
             error: errors.length > 0 ? errors.join('; ') : null,
+            ...(valid && report.unsigned_sections?.length > 0 ? { unsigned_sections: report.unsigned_sections } : {}),
         };
     }
     catch (e) {

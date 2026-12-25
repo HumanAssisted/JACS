@@ -1366,6 +1366,32 @@ describe('JACSTransportProxy', function () {
       expect(client.verify.called).to.equal(false);
     });
 
+    (available ? it : it.skip)('jacs_verify_document names the sections that the signature leaves out', async () => {
+      const { JacsSimpleAgent, hashString } = require('../index.js');
+      const signer = JacsSimpleAgent.ephemeral('ed25519');
+      const signed = signer.signMessage('{"amount":100}');
+      const { jacsSha256, ...extended } = JSON.parse(signed);
+      extended.jacsRegistration = extended.jacsSignature;
+      extended.jacsSha256 = hashString(signer.canonicalizeJson(JSON.stringify(extended)));
+      const changed = { ...extended, jacsType: 'changed' };
+
+      for (const [document, valid, sections] of [
+        [signed, true, undefined],
+        [JSON.stringify(extended), true, ['jacsRegistration']],
+        [JSON.stringify(changed), false, undefined],
+      ]) {
+        const answer = JSON.parse((await mcpModule.handleJacsMcpToolCall(
+          createMockJacsClient(), 'jacs_verify_document', {
+            document,
+            public_key: Array.from(Buffer.from(signer.getPublicKeyBase64(), 'base64')),
+            algorithm: 'ed25519',
+          },
+        )).content[0].text);
+        expect(answer.valid, answer.error).to.equal(valid);
+        expect(answer.unsigned_sections).to.deep.equal(sections);
+      }
+    });
+
     (available ? it : it.skip)('jacs_verify_document fails closed on malformed key selection', async () => {
       const client = createMockJacsClient();
       const cases = [
