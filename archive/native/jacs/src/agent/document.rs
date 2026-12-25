@@ -9,6 +9,7 @@ use crate::agent::loaders::{FileLoader, encode_document_content};
 use crate::agent::security::SecurityTraits;
 use crate::error::JacsError;
 use crate::keystore::KeyPaths;
+use crate::storage::jenv::get_env_var;
 use crate::storage::{MultiStorage, StorageDocumentTraits};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use jacs_core::signing::state_media_signature;
@@ -523,7 +524,8 @@ impl Agent {
     /// Returns the path that an embedded file is extracted to, below the data directory.
     ///
     /// Refuses a path that decides who this agent is or whom it trusts: stored agents, public and
-    /// private keys, the keyring, the configuration and the trust store.
+    /// private keys, the keyring, password files, the configuration and the trust store. The
+    /// database of stored documents is refused as well.
     fn attachment_export_path(&self, path: &str) -> Result<String, JacsError> {
         let export_path = self
             .make_data_directory_path(path)
@@ -536,14 +538,15 @@ impl Agent {
                 "Refused to extract an attachment to a reserved path"
             );
             return Err(JacsError::ValidationError(format!(
-                "Refusing to extract the attachment '{}': this path is reserved for an agent, a key, the configuration or the trust store",
+                "Refusing to extract the attachment '{}': this path is reserved for an agent, a key, a password, the configuration, the trust store or the document database",
                 path
             )));
         }
         Ok(export_path)
     }
 
-    /// True if a file at `path` could replace an identity, a key, the configuration or trust data.
+    /// True if a file at `path` could replace an identity, a key, a password, the configuration,
+    /// trust data or the document database.
     ///
     /// Another spelling of such a path and a link to it count as well.
     fn is_reserved_path(&self, path: &str, data_directory: &str) -> Result<bool, JacsError> {
@@ -566,7 +569,21 @@ impl Agent {
             PathBuf::from(format!("{data_directory}agent")),
             PathBuf::from(format!("{data_directory}public_keys")),
             std::path::absolute(crate::paths::trust_store_dir())?,
+            // The two files that the password of the private key is read from.
+            std::path::absolute("jacs_keys/.jacs_password")?,
         ];
+        // SQLite keeps recent writes in files beside the database.
+        reserved.extend(["", "-journal", "-wal", "-shm"].map(|suffix| {
+            let mut database =
+                crate::document::sqlite_database_path(Path::new(data_directory)).into_os_string();
+            database.push(suffix);
+            PathBuf::from(database)
+        }));
+        if let Some(password_file) = get_env_var("JACS_PASSWORD_FILE", false)?
+            && !password_file.trim().is_empty()
+        {
+            reserved.push(std::path::absolute(password_file.trim())?);
+        }
         if let Some(config) = &self.config {
             reserved.extend(config.source_path().map(Path::to_path_buf));
             // The configuration that is loaded when nobody names another one.
@@ -1417,6 +1434,56 @@ mod tests {
         for allowed in ["report.txt", "keys.txt", "notes/keys/a.public.pem"] {
             assert!(agent.attachment_export_path(allowed).is_ok(), "{allowed}");
         }
+    }
+
+    #[test]
+    #[serial_test::serial(jacs_env)]
+    fn extraction_protects_the_password_files_and_the_document_database() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let root = temp.path().canonicalize().expect("canonical temp dir");
+        let agent_with_data_in = |data: &Path| {
+            let mut agent = Agent::ephemeral("ring-Ed25519").expect("agent");
+            agent.config = Some(
+                crate::config::Config::builder()
+                    .data_directory(&data.to_string_lossy())
+                    .build(),
+            );
+            agent.set_storage(MultiStorage::_new("fs".to_string(), "/".into()).expect("storage"));
+            agent
+        };
+
+        // The file does not exist, so that no other test reads a password from it.
+        let password_file = root.join("secrets/password");
+        crate::storage::jenv::set_env_var("JACS_PASSWORD_FILE", &password_file.to_string_lossy())
+            .expect("set password file");
+        let agent = agent_with_data_in(&root);
+        let named_file = ["secrets/password", "Secrets/PASSWORD", "secrets"]
+            .map(|path| (path, agent.attachment_export_path(path).is_err()));
+        let beside_it = agent.attachment_export_path("secrets/note.txt").is_ok();
+        crate::storage::jenv::clear_env_var("JACS_PASSWORD_FILE").expect("clear password file");
+        assert_eq!(
+            named_file.map(|(_, refused)| refused),
+            [true; 3],
+            "{named_file:?}"
+        );
+        assert!(beside_it);
+
+        for database in ["jacs_documents.sqlite3", "jacs_documents.sqlite3-wal"] {
+            assert!(
+                agent.attachment_export_path(database).is_err(),
+                "{database}"
+            );
+        }
+        assert!(agent.attachment_export_path("secrets/password").is_ok());
+
+        let current = std::env::current_dir().expect("current folder");
+        let agent = agent_with_data_in(&current);
+        assert!(
+            agent
+                .attachment_export_path("jacs_keys/.jacs_password")
+                .is_err()
+        );
+        assert!(agent.attachment_export_path("jacs_keys.txt").is_ok());
     }
 
     #[test]
