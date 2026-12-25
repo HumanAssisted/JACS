@@ -7,10 +7,11 @@
 //! live in sibling modules: [`super::advanced`], [`super::batch`], etc.
 
 use crate::agent::boilerplate::BoilerPlate;
-use crate::agent::document::DocumentTraits;
+use crate::agent::document::{DocumentTraits, JACSDocument};
 use crate::agent::{Agent, DOCUMENT_AGENT_SIGNATURE_FIELDNAME};
 use crate::create_minimal_blank_agent;
 use crate::error::JacsError;
+use crate::media_signing::create_image_signature;
 use crate::mime::mime_from_extension;
 use crate::schema::utils::{ValueExt, check_document_size};
 use crate::validation::text_prefix;
@@ -1474,23 +1475,30 @@ impl SimpleAgent {
         let mut agent = self.agent.lock().map_err(|e| JacsError::Internal {
             message: format!("Failed to acquire agent lock: {}", e),
         })?;
-        Self::sign_message_locked(&mut agent, data)
+        Self::sign_message_locked(&mut agent, data, |agent, document| {
+            agent.create_document_and_load(document, None, None)
+        })
     }
 
-    /// Build key-bound content and sign it without allowing shared-handle
-    /// rotation to select a different key between those two operations.
-    pub(crate) fn sign_message_with_current_key(
+    /// Build the key-bound claim of an image and sign it without allowing
+    /// shared-handle rotation to select a different key between those two
+    /// operations. Only this makes a signature that counts for an image.
+    pub(crate) fn sign_image_claim_with_current_key(
         &self,
-        build_content: impl FnOnce(&[u8]) -> Result<Value, JacsError>,
+        build_claim: impl FnOnce(&[u8]) -> Result<Value, JacsError>,
     ) -> Result<SignedDocument, JacsError> {
         let mut agent = self.agent.lock().map_err(|e| JacsError::Internal {
             message: format!("Failed to acquire agent lock: {}", e),
         })?;
-        let content = build_content(&agent.get_public_key()?)?;
-        Self::sign_message_locked(&mut agent, &content)
+        let claim = build_claim(&agent.get_public_key()?)?;
+        Self::sign_message_locked(&mut agent, &claim, create_image_signature)
     }
 
-    fn sign_message_locked(agent: &mut Agent, data: &Value) -> Result<SignedDocument, JacsError> {
+    fn sign_message_locked(
+        agent: &mut Agent,
+        data: &Value,
+        create: impl FnOnce(&mut Agent, &str) -> Result<JACSDocument, JacsError>,
+    ) -> Result<SignedDocument, JacsError> {
         debug!("sign_message() called");
 
         // Preserve the long-standing sign_message type label for compatibility.
@@ -1504,14 +1512,12 @@ impl SimpleAgent {
         let doc_string = doc_content.to_string();
         check_document_size(&doc_string)?;
 
-        let jacs_doc = agent
-            .create_document_and_load(&doc_string, None, None)
-            .map_err(|e| JacsError::SigningFailed {
-                reason: format!(
-                    "{}. Ensure the agent is properly initialized with load() or create() and has valid keys.",
-                    e
-                ),
-            })?;
+        let jacs_doc = create(agent, &doc_string).map_err(|e| JacsError::SigningFailed {
+            reason: format!(
+                "{}. Ensure the agent is properly initialized with load() or create() and has valid keys.",
+                e
+            ),
+        })?;
 
         info!("Message signed: document_id={}", jacs_doc.id);
 

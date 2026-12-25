@@ -40,6 +40,8 @@ The embedded payload is **base64url-encoded JACS signed-document JSON** (deliber
 
 Wrapped in a JACS signed document, the same shape supplies the content claims inspected by `verify-image`. Successful checks do not independently establish signer identity or a trusted timestamp.
 
+The signed document also says `"jacsMediaSignature": true` next to `content`. Only image signing writes this value, so `verify-image` reports any other signed document in an image as malformed. Signatures made by version 0.17.0 and older do not have the field and still verify. Upgrade every agent that signs, so that its new signatures have the field.
+
 ## Inline text vs media — why the asymmetry
 
 Inline text uses YAML because humans skim it next to the markdown. Image payloads are read by tooling, not humans — JSON is what every JACS binding already canonicalises and signs. Both paths now carry full signed JACS documents; text renders that document as YAML between footer markers, while images embed the signed document JSON in the media container.

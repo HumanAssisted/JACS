@@ -1727,17 +1727,10 @@ fn verify_image_robust_covers_the_picture_size() {
 
 #[test]
 fn sign_image_robust_claim_states_the_picture_size() {
-    use base64::Engine;
     let agent = ephemeral_ed25519();
     for robust in [true, false] {
         let signed = sign_bytes(&agent, "in.png", &make_fixture_png(300, 200), robust);
-        let payload = jacs_media::extract_signature(&signed, true)
-            .unwrap()
-            .unwrap();
-        let document = base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .decode(payload)
-            .unwrap();
-        let document: serde_json::Value = serde_json::from_slice(&document).unwrap();
+        let document = signature_document(&signed);
         let claim = &document["content"];
         if robust {
             assert_eq!(claim["width"], 300);
@@ -1766,4 +1759,69 @@ fn verify_image_accepts_a_robust_signature_without_the_picture_size() {
     };
     let result = verify_image(&ephemeral_ed25519(), path.to_str().unwrap(), opts).unwrap();
     assert_eq!(result.status, MediaVerifyStatus::Valid);
+}
+
+// ============================================================================
+// Only an image signature counts as one
+// ============================================================================
+
+/// The signed document embedded in `image`.
+fn signature_document(image: &[u8]) -> serde_json::Value {
+    use base64::Engine;
+    let payload = jacs_media::extract_signature(image, true).unwrap().unwrap();
+    let document = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload)
+        .unwrap();
+    serde_json::from_slice(&document).unwrap()
+}
+
+/// `image` with `document` in the place of its signature.
+fn with_signature_document(image: &[u8], document: &str) -> Vec<u8> {
+    use base64::Engine;
+    let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(document);
+    jacs_media::embed_signature(image, &payload, false, false).unwrap()
+}
+
+/// A message can hold any JSON, also the claim of a picture. It is a genuine
+/// message, but its signer did not sign the picture.
+#[test]
+fn verify_image_refuses_an_ordinary_signed_message() {
+    let agent = ephemeral_ed25519();
+    for (name, image) in [
+        ("in.png", make_fixture_png(16, 16)),
+        ("in.jpg", make_fixture_jpeg(16, 16)),
+        ("in.webp", make_fixture_webp()),
+    ] {
+        let signed = sign_bytes(&agent, name, &image, false);
+        let document = signature_document(&signed);
+        let again = with_signature_document(&image, &document.to_string());
+        assert_eq!(verify_bytes(&agent, name, &again), MediaVerifyStatus::Valid);
+
+        let claim = &document["content"];
+        let message = agent.sign_message(claim).unwrap();
+        let batch = jacs::simple::batch::sign_messages(&agent, &[claim]).unwrap();
+        for message in [&message, &batch[0]] {
+            let result = agent.verify(&message.raw).unwrap();
+            assert!(result.valid, "{:?}", result.errors);
+            assert_eq!(result.data, *claim);
+            let status = verify_bytes(&agent, name, &with_signature_document(&image, &message.raw));
+            assert!(
+                matches!(status, MediaVerifyStatus::Malformed(_)),
+                "{name}: {status:?}"
+            );
+        }
+    }
+}
+
+/// Only messages that look like the signature of an image say what they are.
+#[test]
+fn sign_message_changes_no_other_message() {
+    let agent = ephemeral_ed25519();
+    let message = agent
+        .sign_message(&serde_json::json!({"note": "mediaSignatureVersion"}))
+        .unwrap();
+    let message: serde_json::Value = serde_json::from_str(&message.raw).unwrap();
+    assert!(message.get("jacsMediaSignature").is_none());
+    let signed = sign_bytes(&agent, "in.png", &make_fixture_png(16, 16), false);
+    assert_eq!(signature_document(&signed)["jacsMediaSignature"], true);
 }

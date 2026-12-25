@@ -11,6 +11,7 @@ use crate::error::JacsError;
 use crate::keystore::KeyPaths;
 use crate::storage::{MultiStorage, StorageDocumentTraits};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use jacs_core::signing::state_media_signature;
 
 use crate::crypt::hash::{hash_bytes, hash_string};
 use crate::schema::utils::ValueExt;
@@ -761,6 +762,7 @@ impl DocumentTraits for Agent {
             instance_map.insert("jacsFiles".to_string(), Value::Array(files_array));
         }
 
+        state_media_signature(&mut instance, false);
         // sign document
         instance[DOCUMENT_AGENT_SIGNATURE_FIELDNAME] =
             self.signing_procedure(&instance, None, DOCUMENT_AGENT_SIGNATURE_FIELDNAME)?;
@@ -1301,6 +1303,7 @@ impl DocumentTraits for Agent {
             // Validate and create the document structure
             let mut instance = self.schema.create(json)?;
 
+            state_media_signature(&mut instance, false);
             // Sign the document
             instance[DOCUMENT_AGENT_SIGNATURE_FIELDNAME] =
                 self.signing_procedure(&instance, None, DOCUMENT_AGENT_SIGNATURE_FIELDNAME)?;

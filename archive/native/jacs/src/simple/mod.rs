@@ -394,7 +394,7 @@ mod tests {
             advanced::rotate(&view, None).unwrap()
         });
         let signed = agent
-            .sign_message_with_current_key(|key| {
+            .sign_image_claim_with_current_key(|key| {
                 let claim = crate::media_signing::build_media_claim_v1(
                     &image_bytes,
                     jacs_media::MediaFormat::Png,

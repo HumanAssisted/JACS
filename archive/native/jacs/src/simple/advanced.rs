@@ -1252,7 +1252,7 @@ pub fn sign_image(
     // Shared providers can rotate their agent. Hold the same agent lock while
     // selecting the public-key commitment and signing the claim, so a single
     // image never binds the old key but carries the new key's signature.
-    let signed_doc = agent.sign_message_with_current_key(|public_key| {
+    let signed_doc = agent.sign_image_claim_with_current_key(|public_key| {
         let public_key_hash = crate::media_signing::media_public_key_hash(public_key);
         Ok(
             crate::media_signing::build_media_claim_v1(&bytes, fmt, opts.robust, &public_key_hash)?
@@ -1456,6 +1456,15 @@ pub fn verify_image(
                 "unsupported mediaSignatureVersion: {:?}",
                 media_sig_ver
             )),
+            signer_id: None,
+            algorithm: None,
+            format: Some(format_str.to_string()),
+            embedding_channels: None,
+        });
+    }
+    if let Err(e) = crate::media_signing::check_image_signature(&signed_doc_value) {
+        return Ok(MediaVerificationResult {
+            status: MediaVerifyStatus::Malformed(e.to_string()),
             signer_id: None,
             algorithm: None,
             format: Some(format_str.to_string()),

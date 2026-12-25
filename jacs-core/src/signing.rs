@@ -876,6 +876,12 @@ impl NativeMessageHeaderV1 {
         document.insert("jacsLevel".into(), Value::String(jacs_level.into()));
     }
 
+    fn into_message(self, content: &Value) -> Value {
+        let mut document = self.into_document(content);
+        state_media_signature(&mut document, false);
+        document
+    }
+
     fn into_document(self, content: &Value) -> Value {
         let mut document = Map::new();
         self.insert_common_fields(&mut document, "message", "raw");
@@ -946,6 +952,23 @@ pub enum MediaCanonicalizationV1 {
 pub enum MediaEmbeddingChannelV1 {
     Metadata,
     Lsb,
+}
+
+/// Signed top-level field that says whether a document with a media claim is the
+/// signature of an image. Image signing writes `true`. A message can hold any
+/// content, so every other way to sign a media claim writes `false`.
+///
+/// Signatures made by version 0.17.0 and older do not have the field. Prepared
+/// media claims leave it out too, because a stage that is rebuilt from stored
+/// values must keep its signature input.
+pub const MEDIA_SIGNATURE_FIELDNAME: &str = "jacsMediaSignature";
+
+/// Set [`MEDIA_SIGNATURE_FIELDNAME`] in a document that is about to be signed.
+/// Documents without a media claim stay as they are.
+pub fn state_media_signature(document: &mut Value, signs_image: bool) {
+    if document.pointer("/content/mediaSignatureVersion").is_some() {
+        document[MEDIA_SIGNATURE_FIELDNAME] = Value::Bool(signs_image);
+    }
 }
 
 /// Colour type of the decoded pixels that a robust claim covers.
@@ -1755,7 +1778,7 @@ pub fn prepare_native_message_v2(
     metadata: SignatureMetadataV2,
 ) -> Result<PreparedDocumentV2, CoreError> {
     header.validate()?;
-    prepare_document_v2(scope, &header.into_document(content), metadata)
+    prepare_document_v2(scope, &header.into_message(content), metadata)
 }
 
 /// Freeze an unchanged native message signature and attach its separate
@@ -1802,7 +1825,7 @@ pub fn prepare_native_message_v2_for_context(
     selection: SigningContextSelectionV1,
 ) -> Result<PreparedDocumentV2, CoreError> {
     header.validate()?;
-    prepare_document_v2_for_context(scope, &header.into_document(content), metadata, selection)
+    prepare_document_v2_for_context(scope, &header.into_message(content), metadata, selection)
 }
 
 /// Context-aware message constructor using an authoritative operation UUID.
@@ -2265,6 +2288,46 @@ mod tests {
     use super::*;
     use crate::sign::{DetachedSigner, Ed25519DalekSigner};
     use secrecy::SecretBox;
+
+    /// The content of a message can be a media claim that someone else wrote.
+    #[test]
+    fn prepared_messages_say_that_they_sign_no_image() {
+        let (_, scope, _) = material_and_scope(
+            [SigningPurpose::Document],
+            PurposeIsolationAssurance::SeparatePurposeKey,
+        );
+        let digest = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([7_u8; 32]);
+        let key_hash = format!("sha256-b64url:{digest}");
+        let claim = MediaClaimV1::standard(MediaClaimFormatV1::Png, &digest, &key_hash).unwrap();
+        let content = claim.to_value().unwrap();
+        let field = |prepared: &PreparedDocumentV2| {
+            prepared
+                .unsigned_envelope()
+                .get(MEDIA_SIGNATURE_FIELDNAME)
+                .cloned()
+        };
+
+        let header = NativeMessageHeaderV1::now();
+        let selection = local_document_v2_selection(scope.algorithm()).unwrap();
+        for message in [
+            prepare_message_v2(&scope, &content, SignatureMetadataV2::now()),
+            prepare_native_message_v2_for_context(
+                &scope,
+                &content,
+                header.clone(),
+                SignatureMetadataV2::now(),
+                selection,
+            ),
+        ] {
+            assert_eq!(field(&message.unwrap()), Some(json!(false)));
+        }
+        let other = json!({"note": "mediaSignatureVersion"});
+        let message = prepare_message_v2(&scope, &other, SignatureMetadataV2::now()).unwrap();
+        assert_eq!(field(&message), None);
+        let media =
+            prepare_media_claim_v2(&scope, &claim, header, SignatureMetadataV2::now()).unwrap();
+        assert_eq!(field(&media), None);
+    }
 
     #[test]
     fn media_claim_pixel_layout_is_optional_and_closed() {

@@ -7,15 +7,19 @@
 //! envelope. Final signing rechecks the bytes and consumes that frozen
 //! envelope; it does not regenerate identifiers, timestamps, or claim fields.
 
+use crate::agent::document::{DocumentTraits, JACSDocument};
+use crate::agent::{Agent, DOCUMENT_AGENT_SIGNATURE_FIELDNAME, SHA256_FIELDNAME};
 use crate::crypt::hash::{hash_bytes, hash_bytes_raw};
 use crate::error::JacsError;
 use base64::Engine as _;
 use jacs_core::signing::{
-    MediaClaimFormatV1, MediaClaimV1, MediaColorTypeV1, NativeMessageHeaderV1, PreparedDocumentV2,
-    SignatureMetadataV2, SigningKeyScope,
+    MEDIA_SIGNATURE_FIELDNAME, MediaClaimFormatV1, MediaClaimV1, MediaColorTypeV1,
+    NativeMessageHeaderV1, PreparedDocumentV2, SignatureMetadataV2, SigningKeyScope,
+    state_media_signature,
 };
 use jacs_core::signing_context::{AuthoritySigningClassificationV1, SigningContextSelectionV1};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// Serialized prepared-media profile.
 pub const PREPARED_MEDIA_V2_PROFILE: &str = "jacs-prepared-media-v2";
@@ -336,6 +340,50 @@ fn build_claim_without_layout(
     }
 }
 
+/// Create the signature document of an image. Only image signing may call this:
+/// [`DocumentTraits::create_document_and_load`] takes content that others chose.
+pub(crate) fn create_image_signature(
+    agent: &mut Agent,
+    json: &str,
+) -> Result<JACSDocument, JacsError> {
+    let mut document = agent.schema.create(json)?;
+    state_media_signature(&mut document, true);
+    document[DOCUMENT_AGENT_SIGNATURE_FIELDNAME] =
+        agent.signing_procedure(&document, None, DOCUMENT_AGENT_SIGNATURE_FIELDNAME)?;
+    document[SHA256_FIELDNAME] = agent.hash_doc(&document)?.into();
+    agent.store_jacs_document(&document)
+}
+
+/// Check that a signed document with a media claim was made to sign an image.
+/// A message can hold the same claim, and its signer did not sign the image.
+///
+/// Every release signs an image with a new `message` that holds the claim and no
+/// other application data. [`MEDIA_SIGNATURE_FIELDNAME`] tells it apart from an
+/// ordinary message with a media claim. Version 0.17.0 and older do not write
+/// the field, and then the two look the same.
+pub(crate) fn check_image_signature(document: &Value) -> Result<(), JacsError> {
+    let has_only_known_fields = document.as_object().is_some_and(|fields| {
+        fields
+            .keys()
+            .all(|name| name.starts_with("jacs") || name == "$schema" || name == "content")
+    });
+    let signs_image = document
+        .get(MEDIA_SIGNATURE_FIELDNAME)
+        .is_none_or(|stated| stated == true);
+    if document["jacsType"] == "message"
+        && document["jacsLevel"] == "raw"
+        && document.get("jacsPreviousVersion").is_none()
+        && has_only_known_fields
+        && signs_image
+    {
+        Ok(())
+    } else {
+        Err(JacsError::ValidationError(
+            "embedded document is not an image signature".into(),
+        ))
+    }
+}
+
 /// Existing media public-key commitment: normalized PEM, SHA-256, base64url.
 pub fn media_public_key_hash(public_key: &[u8]) -> String {
     let normalized = crate::crypt::normalize_public_key_pem(public_key);
@@ -417,6 +465,7 @@ mod tests {
     use jacs_core::verification_registry::{
         ContextRuleId, ProfileKind, SecurityProfileEntry, SignatureFamilyId, WireRuleId,
     };
+    use serde_json::json;
 
     #[test]
     fn media_claim_rejects_robust_webp_before_signing() {
@@ -478,6 +527,90 @@ mod tests {
         )
         .expect("authority selection");
         (signer, scope, authority_selection)
+    }
+
+    /// Every way to sign a document that others chose the content of says that
+    /// it signs no image, whatever the input states.
+    #[test]
+    fn only_image_signing_makes_an_image_signature() {
+        let (agent, _) = crate::simple::SimpleAgent::ephemeral(Some("ed25519")).unwrap();
+        let claim = json!({"mediaSignatureVersion": 1});
+        let document = json!({
+            "jacsType": "message",
+            "jacsLevel": "raw",
+            "content": claim,
+            MEDIA_SIGNATURE_FIELDNAME: true,
+        })
+        .to_string();
+        let mut created = Vec::new();
+        {
+            let mut inner = agent.agent.lock().unwrap();
+            let one = inner.create_document_and_load(&document, None, None);
+            created.push(one.unwrap());
+            created.extend(inner.create_documents_batch(&[&document]).unwrap());
+            let copied = inner.copy_document(&created[0].getkey());
+            created.push(copied.unwrap());
+        }
+        for document in &created {
+            assert_eq!(document.value[MEDIA_SIGNATURE_FIELDNAME], false);
+            assert!(check_image_signature(&document.value).is_err());
+        }
+
+        // The field is signed, so it cannot be changed or taken away.
+        for stated in [None, Some(json!(true))] {
+            let mut altered = created[0].value.clone();
+            let fields = altered.as_object_mut().unwrap();
+            fields.remove(MEDIA_SIGNATURE_FIELDNAME);
+            fields.extend(stated.map(|value| (MEDIA_SIGNATURE_FIELDNAME.to_string(), value)));
+            check_image_signature(&altered).unwrap();
+            altered["jacsSha256"] = {
+                let inner = agent.agent.lock().unwrap();
+                json!(inner.hash_doc(&altered).unwrap())
+            };
+            let key = agent.get_public_key().unwrap();
+            let result = agent.verify_with_key(&altered.to_string(), key).unwrap();
+            assert!(!result.valid);
+        }
+
+        let signed = agent
+            .sign_image_claim_with_current_key(|_| Ok(claim))
+            .unwrap();
+        let signed: Value = serde_json::from_str(&signed.raw).unwrap();
+        assert_eq!(signed[MEDIA_SIGNATURE_FIELDNAME], true);
+        check_image_signature(&signed).unwrap();
+    }
+
+    /// Older image signatures do not state what they sign. They are always new
+    /// messages with the claim and no other application data.
+    #[test]
+    fn older_image_signatures_have_one_form() {
+        let genuine = json!({
+            "$schema": "https://hai.ai/schemas/header/v1/header.schema.json",
+            "content": {"mediaSignatureVersion": 1},
+            "jacsId": "id",
+            "jacsLevel": "raw",
+            "jacsOriginalDate": "date",
+            "jacsOriginalVersion": "version",
+            "jacsSha256": "hash",
+            "jacsSignature": {},
+            "jacsType": "message",
+            "jacsVersion": "version",
+            "jacsVersionDate": "date",
+        });
+        check_image_signature(&genuine).unwrap();
+        for (field, value) in [
+            ("jacsType", json!("document")),
+            ("jacsType", Value::Null),
+            ("jacsLevel", json!("artifact")),
+            ("jacsPreviousVersion", json!("version")),
+            ("note", json!("an application field")),
+            (MEDIA_SIGNATURE_FIELDNAME, json!(false)),
+            (MEDIA_SIGNATURE_FIELDNAME, json!("true")),
+        ] {
+            let mut other = genuine.clone();
+            other[field] = value;
+            assert!(check_image_signature(&other).is_err(), "{field}");
+        }
     }
 
     /// Stages prepared by version 0.17.0 and older hold a robust claim without
