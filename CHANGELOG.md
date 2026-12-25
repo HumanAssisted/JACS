@@ -67,6 +67,10 @@
     `dns_record_name` and `dns_record_value` in Python and in the JSON of the
     bindings, `dnsRecordName` and `dnsRecordValue` in Node.js, `DNSRecordName` and
     `DNSRecordValue` in Go, and two methods of `AgentInfo` in Rust.
+  - In the document of `get_well_known_json()`, `getWellKnownJson()` and
+    `GetWellKnownJson()`, `algorithm` is now the signing algorithm, because verifiers
+    read it as that. It was always `SHA-256` before. The other fields keep their
+    meaning.
   - The portable CLI adds `jacs dns --public-identity FILE --domain DOMAIN [--json]`.
     It shows the name and the value and needs no password. `jacs-core` has the
     builder in `dns_record`.
@@ -86,8 +90,8 @@
     text. Verifiers never accepted the record they gave for it. Use
     `agent.example.com`. The configured domain of an agent may still be an origin or an
     address: the record is then that of the DNS name in it, if there is one.
-  - `jacs-compat agent dns` ends with an error message if the domain or the public key is
-    missing. Before, it panicked, or it used an empty domain from the configuration.
+  - `jacs-compat agent dns` ends with an error message if the domain, the agent or its
+    public key is missing. Before, it panicked, or it used an empty domain from the configuration.
   - The provider commands of the setup instructions and of `jacs-compat agent dns`
     quote every name and value for the shell. The commands for ordinary records do
     not change. The Azure zone never ends with a dot.

@@ -111,6 +111,19 @@ Ed25519, ML-DSA-87, ES256, and RFC 10073 composite (`mldsa87-ecdsa-p384-sha512`,
 2,710-byte SPKI DER with OID `1.3.6.1.5.5.7.6.49` → 2,689-byte raw public key)
 SPKI wrappers are decoded to their raw public keys.
 
+JACS writes the native document in two forms, and verifiers accept both:
+
+- `get_well_known_json()` in Python, `getWellKnownJson()` in Node.js and
+  `GetWellKnownJson()` in Go have `publicKey` as PEM text.
+- `well_known_json` in the setup instructions has `publicKey` as Base64 raw bytes. It
+  also has the three fields that it had up to 0.17.0, which verifiers ignore:
+  `jacs_agent_id`, `jacs_dns_record` (the name of the record, with a final dot) and
+  `jacs_public_key_hash`. The last one is the DNS digest in Base64. It is not
+  `publicKeyHash`, the native alias in hexadecimal.
+
+In both forms, `algorithm` is the signing algorithm. Up to 0.17.0 the helpers wrote
+`SHA-256` there, and verifiers refused the document. The field cannot hold both.
+
 Use `jacs-compat agent dns --domain agent.example.com --encoding hex` to generate
 the configured identity's fingerprint record. In the current source,
 `jacs dns --public-identity public-identity.json --domain agent.example.com` does
