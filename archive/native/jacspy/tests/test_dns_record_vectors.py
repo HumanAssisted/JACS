@@ -69,9 +69,18 @@ def records_match(records, agent_id, key):
     return None not in own and (agent_id, hashlib.sha256(key).digest()) in own
 
 
-@pytest.mark.parametrize("entry", VECTORS["valid"], ids=lambda entry: entry["algorithm"])
-def test_valid_vectors_are_built_and_accepted(entry):
-    agent_id, key = entry["agent_id"], KEYS[entry["algorithm"]]
+@pytest.mark.parametrize("form", ["valid", "valid_spki"])
+def test_valid_vectors_are_built_and_accepted(form):
+    assert VECTORS[form]
+    for entry in VECTORS[form]:
+        check_valid_vector(entry)
+
+
+def check_valid_vector(entry):
+    agent_id, key = entry["agent_id"], base64.b64decode(entry["public_key_raw_base64"])
+    assert KEYS.get(entry["algorithm"], key) == key
+    pem_body = "".join(entry["public_key_pem"].splitlines()[1:-1])
+    assert base64.b64decode(pem_body).endswith(key)
     uri = f"https://{VECTORS['domain']}/.well-known/jacs-pubkey.json"
     value = build_record(agent_id, key)
     assert entry["txt_value"] == value

@@ -29,6 +29,14 @@ fn raw_key(valid: &Value) -> Vec<u8> {
     B64.decode(text(valid, "public_key_raw_base64")).unwrap()
 }
 
+/// Every agent of the file: with the key in the armor that JACS writes, and as SPKI.
+fn agents(vectors: &Value) -> Vec<&Value> {
+    ["valid", "valid_spki"]
+        .into_iter()
+        .flat_map(|name| list(vectors, name))
+        .collect()
+}
+
 /// The raw key of the valid entry that `key_from` names.
 fn key_from(vectors: &Value, entry: &Value) -> Vec<u8> {
     list(vectors, "valid")
@@ -42,7 +50,7 @@ fn key_from(vectors: &Value, entry: &Value) -> Vec<u8> {
 fn the_shared_file_is_unchanged() {
     assert_eq!(
         hash_bytes(VECTORS.as_bytes()),
-        "a9bd2e58b61e35a7e63f7f3e9660b710fac000196c2a010f04b416d5f4a8b9e6",
+        "05b3fcee313fa776791c4812c916ab4c81d932198bf98f9093633ef1a78e7dd8",
         "haiai holds the same file: change both together, then update this digest"
     );
 }
@@ -55,7 +63,7 @@ fn valid_records_are_built_and_accepted() {
         dns::record_owner(domain),
         format!("{}.", text(&vectors, "record_name"))
     );
-    for valid in list(&vectors, "valid") {
+    for valid in agents(&vectors) {
         let (id, key) = (text(valid, "agent_id"), raw_key(valid));
         let digest = dns::pubkey_digest_b64(&key);
         let base64 = dns::build_agent_dns_txt(id, &digest, DigestEncoding::Base64);
@@ -138,11 +146,49 @@ fn a_record_for_other_key_bytes_does_not_match() {
     }
 }
 
+/// Other tools write a key as SPKI. It is the same key, so it has the same record.
+#[test]
+fn an_spki_entry_holds_the_raw_key_and_the_record_of_that_key() {
+    let vectors = vectors();
+    let mut seen = Vec::new();
+    for spki in list(&vectors, "valid_spki") {
+        let algorithm = text(spki, "algorithm");
+        let der = B64
+            .decode(text(spki, "public_key_spki_der_base64"))
+            .unwrap();
+        assert_eq!(
+            pem::parse(text(spki, "public_key_pem")).unwrap().contents(),
+            der
+        );
+        assert!(der.len() > raw_key(spki).len() && der.ends_with(&raw_key(spki)));
+        seen.push((algorithm, der.len()));
+        for valid in list(&vectors, "valid") {
+            if valid["algorithm"] == spki["algorithm"] {
+                for (field, value) in valid.as_object().unwrap() {
+                    assert!(
+                        field == "public_key_pem" || &spki[field] == value,
+                        "{algorithm} {field}"
+                    );
+                }
+            }
+        }
+    }
+    assert_eq!(
+        seen,
+        [
+            ("pq2025", 2614),
+            ("mldsa87-ecdsa-p384-sha512", 2710),
+            ("ed25519", 44),
+            ("es256", 91)
+        ]
+    );
+}
+
 /// A caller may hold the key as PEM text. The record still describes the raw key.
 #[test]
 fn a_key_as_pem_text_gives_the_answers_of_the_raw_key() {
     let vectors = vectors();
-    for valid in list(&vectors, "valid") {
+    for valid in agents(&vectors) {
         let (id, raw) = (text(valid, "agent_id"), raw_key(valid));
         let pem = text(valid, "public_key_pem");
         let records = [text(valid, "txt_value").to_string()];
@@ -167,7 +213,7 @@ fn a_key_as_pem_text_gives_the_answers_of_the_raw_key() {
                     .unwrap();
             }
         }
-        for other in list(&vectors, "valid") {
+        for other in agents(&vectors) {
             let key = text(other, "public_key_pem").as_bytes();
             let same = other["algorithm"] == valid["algorithm"];
             assert_eq!(

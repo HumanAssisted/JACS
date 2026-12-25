@@ -431,7 +431,8 @@ fn dns_shows_name_and_value_from_the_public_identity_alone() {
     let temp = private_directory();
     let path = temp.path().join("public.json");
     let name = vectors["record_name"].as_str().unwrap();
-    for valid in vectors["valid"].as_array().unwrap() {
+    let agents = ["valid", "valid_spki"].map(|name| vectors[name].as_array().unwrap());
+    for valid in agents.into_iter().flatten() {
         let identity = json!({
             "agent_id": valid["agent_id"],
             "algorithm": valid["algorithm"],

@@ -63,8 +63,11 @@ function rawKey(pem, algorithm) {
 
 describe('DNS record vectors shared with haiai', () => {
   it('builds and accepts every valid record', () => {
-    for (const entry of VECTORS.valid) {
-      const key = KEYS[entry.algorithm];
+    expect(VECTORS.valid_spki).to.not.be.empty;
+    for (const entry of [...VECTORS.valid, ...VECTORS.valid_spki]) {
+      const key = Buffer.from(entry.public_key_raw_base64, 'base64');
+      const pemBody = entry.public_key_pem.split('\n').slice(1, -2).join('');
+      expect(Buffer.from(pemBody, 'base64').subarray(-key.length).equals(key)).to.equal(true);
       const value = buildRecord(entry.agent_id, key);
       expect(entry.txt_value).to.equal(value);
       expect(entry.txt_value_hex).to.equal(buildRecord(entry.agent_id, key, 'hex'));

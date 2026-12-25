@@ -21,24 +21,28 @@ import (
 // refuse what the native code does.
 
 type dnsRecordVectors struct {
-	Domain     string `json:"domain"`
-	RecordName string `json:"record_name"`
-	Valid      []struct {
-		Algorithm       string `json:"algorithm"`
-		AgentID         string `json:"agent_id"`
-		PublicKey       []byte `json:"public_key_raw_base64"`
-		TXTValue        string `json:"txt_value"`
-		TXTValueHex     string `json:"txt_value_hex"`
-		TXTValueWithURI string `json:"txt_value_with_uri"`
-		ZoneLine        string `json:"zone_line"`
-	} `json:"valid"`
-	Invalid  []dnsRecordVector `json:"invalid"`
-	WrongKey []dnsRecordVector `json:"valid_form_but_wrong_key"`
-	Sets     []struct {
+	Domain     string            `json:"domain"`
+	RecordName string            `json:"record_name"`
+	Valid      []dnsAgentVector  `json:"valid"`
+	ValidSPKI  []dnsAgentVector  `json:"valid_spki"`
+	Invalid    []dnsRecordVector `json:"invalid"`
+	WrongKey   []dnsRecordVector `json:"valid_form_but_wrong_key"`
+	Sets       []struct {
 		dnsRecordVector
 		Records []string `json:"records"`
 		Matches bool     `json:"matches"`
 	} `json:"record_sets"`
+}
+
+type dnsAgentVector struct {
+	Algorithm       string `json:"algorithm"`
+	AgentID         string `json:"agent_id"`
+	PublicKey       []byte `json:"public_key_raw_base64"`
+	PublicKeyPEM    string `json:"public_key_pem"`
+	TXTValue        string `json:"txt_value"`
+	TXTValueHex     string `json:"txt_value_hex"`
+	TXTValueWithURI string `json:"txt_value_with_uri"`
+	ZoneLine        string `json:"zone_line"`
 }
 
 type dnsRecordVector struct {
@@ -62,7 +66,7 @@ func loadDNSRecordVectors(t *testing.T) dnsRecordVectors {
 	if err := json.Unmarshal(data, &vectors); err != nil {
 		t.Fatal(err)
 	}
-	if len(vectors.Valid) == 0 || len(vectors.Invalid) == 0 || len(vectors.WrongKey) == 0 || len(vectors.Sets) == 0 {
+	if len(vectors.Valid) == 0 || len(vectors.ValidSPKI) == 0 || len(vectors.Invalid) == 0 || len(vectors.WrongKey) == 0 || len(vectors.Sets) == 0 {
 		t.Fatal("the vector file has an empty list")
 	}
 	return vectors
@@ -138,7 +142,10 @@ func dnsRecordsMatch(records []string, agentID string, key []byte) bool {
 
 func TestDNSRecordVectors(t *testing.T) {
 	vectors := loadDNSRecordVectors(t)
-	for _, valid := range vectors.Valid {
+	for _, valid := range append(vectors.Valid, vectors.ValidSPKI...) {
+		if block, _ := pem.Decode([]byte(valid.PublicKeyPEM)); block == nil || !bytes.HasSuffix(block.Bytes, valid.PublicKey) {
+			t.Errorf("%s: the PEM text holds another key", valid.Algorithm)
+		}
 		value := buildDNSRecord(valid.AgentID, valid.PublicKey, "base64")
 		for _, pair := range [][2]string{
 			{valid.TXTValue, value},
