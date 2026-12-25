@@ -123,7 +123,7 @@ nonce until its message is no longer valid, and refuses new messages with an
 error when it has no room to do so.
 
 The in-memory store has room for 6,000,000 messages. A message needs at most
-about 200 bytes while it is valid, so a full store takes up to about 0.8 GB. The
+about 200 bytes while it is valid, so a full store takes up to about 1 GB. The
 store grows only with use and shrinks again when most messages have ended.
 
 - **One signer** gets no more room than is left free for all others, which is
