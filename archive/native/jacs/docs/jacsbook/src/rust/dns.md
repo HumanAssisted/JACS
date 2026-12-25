@@ -17,8 +17,10 @@ jacs-compat agent dns --domain agent.example.com --provider azure
 jacs-compat agent dns --domain agent.example.com --provider cloudflare
 ```
 
-These commands print records or provider-specific publication material. Review
-and publish it through your DNS operator; the CLI does not change DNS itself.
+These commands print records or provider-specific publication material. In the
+current source, each also prints the name and the bare value on their own lines, for
+the form of a DNS provider. Review and publish the record through your DNS operator;
+the CLI does not change DNS itself.
 `--ttl` selects the record TTL. The default digest encoding is standard Base64;
 `--encoding hex` selects hexadecimal. Both encode SHA-256 of the raw public key.
 

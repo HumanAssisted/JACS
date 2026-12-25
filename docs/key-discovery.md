@@ -112,9 +112,15 @@ Ed25519, ML-DSA-87, ES256, and RFC 10073 composite (`mldsa87-ecdsa-p384-sha512`,
 SPKI wrappers are decoded to their raw public keys.
 
 Use `jacs-compat agent dns --domain agent.example.com --encoding hex` to generate
-the configured identity's fingerprint record. The command prints publication
-material; it does not modify DNS. The Rust
-`dns::bootstrap::build_agent_dns_txt_with_uri` helper adds a validated URI.
+the configured identity's fingerprint record. In the current source,
+`jacs dns --public-identity public-identity.json --domain agent.example.com` does
+this for an identity of the portable CLI and needs no password. The commands print
+publication material; they do not modify DNS. In the form of a DNS provider, enter
+the bare value without quotation marks; in the current source, both commands show it
+on its own line. Many forms add the domain of the zone to the name themselves, so
+leave that part out there: in the zone `example.com`, the name above is entered as
+`_v1.agent.jacs.agent`. The Rust `dns::bootstrap::build_agent_dns_txt_with_uri`
+helper adds a validated URI.
 Keep historical keys available at explicit version locations if old documents
 must remain verifiable; a current-key-only well-known document is insufficient.
 

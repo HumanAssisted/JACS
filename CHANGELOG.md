@@ -46,6 +46,34 @@
   They now use embedded images. The Node development lockfile moves to
   `es-toolkit` 1.54.0, `hono` 4.13.28 and `semver` 7.8.6 to clear three
   advisories. Published packages don't include those versions.
+- JACS now gives the same DNS record and key document everywhere, the ones that
+  its verifiers accept: the TXT record `_v1.agent.jacs.<domain>` with the SHA-256
+  of the raw public key, and `/.well-known/jacs-pubkey.json`.
+  - **Publish again** if you used the record from `get_dns_record()` (Python),
+    `getDnsRecord()` (Node.js) or `GetDnsRecord()` (Go), or the document from
+    `get_well_known_json()`, `getWellKnownJson()` or `GetWellKnownJson()`. The
+    record held another hash of the key. The document named `SHA-256` as its
+    algorithm and lacked the agent version. No verifier accepted them. In Go,
+    `GetWellKnownJson()` never returned. Records from `get_setup_instructions()`,
+    from agent creation and from `jacs-compat agent dns` were right and stay valid.
+  - `get_setup_instructions()` contains the complete key document and names its
+    path. The three fields that were there before remain.
+  - `dns_record` of a new agent is still a whole zone-file line. The name and the
+    bare value, which the form of a DNS provider wants, are now beside it:
+    `dns_record_name` and `dns_record_value` in Python and in the JSON of the
+    bindings, `dnsRecordName` and `dnsRecordValue` in Node.js, `DNSRecordName` and
+    `DNSRecordValue` in Go, and two methods of `AgentInfo` in Rust.
+  - The portable CLI adds `jacs dns --public-identity FILE --domain DOMAIN [--json]`.
+    It shows the name and the value and needs no password. `jacs-core` has the
+    builder in `dns_record`.
+  - `jacs-compat agent dns` and `jacs-compat agent create` also print the name and
+    the value on their own lines. `agent create` prints the record after the agent
+    has its ID; before, the record had no agent ID.
+  - The Rust DNS functions that take a public key accept PEM text as well as raw
+    bytes. A record with the digest of the PEM text itself no longer matches a key
+    given as PEM. JACS never wrote such records.
+  - JACS and haiai share one [set of test vectors](tests/fixtures/README.md) for
+    the record.
 
 ## 0.17.0
 
