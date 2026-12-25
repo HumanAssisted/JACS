@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 )
@@ -369,12 +370,39 @@ func Verify(signedDocument string) (*VerificationResult, error) {
 
 	if err != nil {
 		result.Errors = []string{err.Error()}
-	} else if !legacySignature {
+		return result, nil
+	}
+	result.UnsignedSections = unsignedSections(doc)
+	if !legacySignature {
 		result.SignerID = getNestedStringField(doc, "jacsSignature", "agentID")
 		result.Timestamp = getNestedStringField(doc, "jacsSignature", "date")
 	}
 
 	return result, nil
+}
+
+// unsignedSections names the top-level sections of a verified document that its
+// signature does not cover. Verification already checked jacsSha256.
+func unsignedSections(doc map[string]interface{}) []string {
+	signature, _ := doc["jacsSignature"].(map[string]interface{})
+	fields, ok := signature["fields"].([]interface{})
+	if !ok {
+		return nil
+	}
+	covered := map[string]bool{"jacsSignature": true, "jacsSha256": true}
+	for _, field := range fields {
+		if name, ok := field.(string); ok {
+			covered[name] = true
+		}
+	}
+	var sections []string
+	for name := range doc {
+		if !covered[name] {
+			sections = append(sections, name)
+		}
+	}
+	sort.Strings(sections)
+	return sections
 }
 
 // VerifyById verifies a document by its storage ID.
@@ -626,7 +654,8 @@ func CreateAttestation(paramsJSON string) (string, error) {
 // VerifyAttestationJSON verifies an attestation and returns the raw JSON result.
 //
 // Parameters:
-//   - documentKey: Document key in "jacsId:jacsVersion" format
+//   - documentKey: The attestation JSON, which is checked as given, or the key
+//     of a stored attestation in "jacsId:jacsVersion" format
 //   - full: If true, performs full-tier verification (evidence + chain checks)
 //
 // Returns the verification result as a raw JSON string.
@@ -644,7 +673,8 @@ func VerifyAttestationJSON(documentKey string, full bool) (string, error) {
 // VerifyAttestationResult verifies an attestation and returns a typed result.
 //
 // Parameters:
-//   - documentKey: Document key in "jacsId:jacsVersion" format
+//   - documentKey: The attestation JSON, which is checked as given, or the key
+//     of a stored attestation in "jacsId:jacsVersion" format
 //   - full: If true, performs full-tier verification (evidence + chain checks)
 func VerifyAttestationResult(documentKey string, full bool) (*AttestationVerificationResult, error) {
 	jsonStr, err := VerifyAttestationJSON(documentKey, full)

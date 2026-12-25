@@ -155,7 +155,10 @@ func (a *JacsAgent) Load(configPath string) error {
 		return errAgentClosed
 	}
 
-	cPath, freePath := cString(configPath)
+	cPath, freePath, err := cString(configPath)
+	if err != nil {
+		return err
+	}
 	defer freePath()
 
 	result := C.jacs_agent_load(a.handle, cPath)
@@ -173,7 +176,10 @@ func (a *JacsAgent) SignString(data string) (string, error) {
 		return "", errAgentClosed
 	}
 
-	cData, freeData := cString(data)
+	cData, freeData, err := cString(data)
+	if err != nil {
+		return "", err
+	}
 	defer freeData()
 
 	return goStringResult(C.jacs_agent_sign_string(a.handle, cData), errors.New("failed to sign string"))
@@ -187,13 +193,22 @@ func (a *JacsAgent) VerifyString(data, signatureBase64 string, publicKey []byte,
 		return errAgentClosed
 	}
 
-	cData, freeData := cString(data)
+	cData, freeData, err := cString(data)
+	if err != nil {
+		return err
+	}
 	defer freeData()
 
-	cSig, freeSig := cString(signatureBase64)
+	cSig, freeSig, err := cString(signatureBase64)
+	if err != nil {
+		return err
+	}
 	defer freeSig()
 
-	cEncType, freeEncType := cString(publicKeyEncType)
+	cEncType, freeEncType, err := cString(publicKeyEncType)
+	if err != nil {
+		return err
+	}
 	defer freeEncType()
 
 	var cPubKey *C.uint8_t
@@ -221,7 +236,10 @@ func (a *JacsAgent) SignRequest(payload interface{}) (string, error) {
 		return "", err
 	}
 
-	cPayload, freePayload := cString(string(payloadJSON))
+	cPayload, freePayload, err := cString(string(payloadJSON))
+	if err != nil {
+		return "", err
+	}
 	defer freePayload()
 
 	return goStringResult(C.jacs_agent_sign_request(a.handle, cPayload), errors.New("failed to sign request"))
@@ -235,7 +253,10 @@ func (a *JacsAgent) VerifyResponse(documentString string) (map[string]interface{
 		return nil, errAgentClosed
 	}
 
-	cDoc, freeDoc := cString(documentString)
+	cDoc, freeDoc, err := cString(documentString)
+	if err != nil {
+		return nil, err
+	}
 	defer freeDoc()
 
 	result := C.jacs_agent_verify_response(a.handle, cDoc)
@@ -246,7 +267,7 @@ func (a *JacsAgent) VerifyResponse(documentString string) (map[string]interface{
 
 	resultStr := C.GoString(result)
 	var payload map[string]interface{}
-	err := json.Unmarshal([]byte(resultStr), &payload)
+	err = json.Unmarshal([]byte(resultStr), &payload)
 	if err != nil {
 		return nil, err
 	}
@@ -262,21 +283,36 @@ func (a *JacsAgent) CreateAgreement(documentString string, agentIDs []string, qu
 		return "", errAgentClosed
 	}
 
-	cDoc, freeDoc := cString(documentString)
+	cDoc, freeDoc, err := cString(documentString)
+	if err != nil {
+		return "", err
+	}
 	defer freeDoc()
 
 	agentIDsJSON, err := json.Marshal(agentIDs)
 	if err != nil {
 		return "", err
 	}
-	cAgentIDs, freeAgentIDs := cString(string(agentIDsJSON))
+	cAgentIDs, freeAgentIDs, err := cString(string(agentIDsJSON))
+	if err != nil {
+		return "", err
+	}
 	defer freeAgentIDs()
 
-	cQuestion, freeQuestion := cStringOpt(question)
+	cQuestion, freeQuestion, err := cStringOpt(question)
+	if err != nil {
+		return "", err
+	}
 	defer freeQuestion()
-	cContext, freeContext := cStringOpt(context)
+	cContext, freeContext, err := cStringOpt(context)
+	if err != nil {
+		return "", err
+	}
 	defer freeContext()
-	cFieldname, freeFieldname := cStringOpt(agreementFieldname)
+	cFieldname, freeFieldname, err := cStringOpt(agreementFieldname)
+	if err != nil {
+		return "", err
+	}
 	defer freeFieldname()
 
 	return goStringResult(C.jacs_agent_create_agreement(a.handle, cDoc, cAgentIDs, cQuestion, cContext, cFieldname), errors.New("failed to create agreement"))
@@ -290,10 +326,16 @@ func (a *JacsAgent) SignAgreement(documentString string, agreementFieldname *str
 		return "", errAgentClosed
 	}
 
-	cDoc, freeDoc := cString(documentString)
+	cDoc, freeDoc, err := cString(documentString)
+	if err != nil {
+		return "", err
+	}
 	defer freeDoc()
 
-	cFieldname, freeFieldname := cStringOpt(agreementFieldname)
+	cFieldname, freeFieldname, err := cStringOpt(agreementFieldname)
+	if err != nil {
+		return "", err
+	}
 	defer freeFieldname()
 
 	return goStringResult(C.jacs_agent_sign_agreement(a.handle, cDoc, cFieldname), errors.New("failed to sign agreement"))
@@ -307,10 +349,16 @@ func (a *JacsAgent) CheckAgreement(documentString string, agreementFieldname *st
 		return "", errAgentClosed
 	}
 
-	cDoc, freeDoc := cString(documentString)
+	cDoc, freeDoc, err := cString(documentString)
+	if err != nil {
+		return "", err
+	}
 	defer freeDoc()
 
-	cFieldname, freeFieldname := cStringOpt(agreementFieldname)
+	cFieldname, freeFieldname, err := cStringOpt(agreementFieldname)
+	if err != nil {
+		return "", err
+	}
 	defer freeFieldname()
 
 	return goStringResult(C.jacs_agent_check_agreement(a.handle, cDoc, cFieldname), errors.New("failed to check agreement"))
@@ -324,7 +372,10 @@ func (a *JacsAgent) VerifyAgent(agentFile *string) error {
 		return errAgentClosed
 	}
 
-	cFile, freeFile := cStringOpt(agentFile)
+	cFile, freeFile, err := cStringOpt(agentFile)
+	if err != nil {
+		return err
+	}
 	defer freeFile()
 
 	result := C.jacs_agent_verify_agent(a.handle, cFile)
@@ -342,14 +393,26 @@ func (a *JacsAgent) CreateDocument(documentString string, customSchema, outputFi
 		return "", errAgentClosed
 	}
 
-	cDoc, freeDoc := cString(documentString)
+	cDoc, freeDoc, err := cString(documentString)
+	if err != nil {
+		return "", err
+	}
 	defer freeDoc()
 
-	cSchema, freeSchema := cStringOpt(customSchema)
+	cSchema, freeSchema, err := cStringOpt(customSchema)
+	if err != nil {
+		return "", err
+	}
 	defer freeSchema()
-	cOutput, freeOutput := cStringOpt(outputFilename)
+	cOutput, freeOutput, err := cStringOpt(outputFilename)
+	if err != nil {
+		return "", err
+	}
 	defer freeOutput()
-	cAttach, freeAttach := cStringOpt(attachments)
+	cAttach, freeAttach, err := cStringOpt(attachments)
+	if err != nil {
+		return "", err
+	}
 	defer freeAttach()
 
 	noSaveVal := C.int(0)
@@ -377,7 +440,10 @@ func (a *JacsAgent) VerifyDocument(documentString string) error {
 		return errAgentClosed
 	}
 
-	cDoc, freeDoc := cString(documentString)
+	cDoc, freeDoc, err := cString(documentString)
+	if err != nil {
+		return err
+	}
 	defer freeDoc()
 
 	result := C.jacs_agent_verify_document(a.handle, cDoc)
@@ -395,7 +461,10 @@ func (a *JacsAgent) VerifyDocumentById(documentID string) error {
 		return errAgentClosed
 	}
 
-	cDocID, freeDocID := cString(documentID)
+	cDocID, freeDocID, err := cString(documentID)
+	if err != nil {
+		return err
+	}
 	defer freeDocID()
 
 	result := C.jacs_agent_verify_document_by_id(a.handle, cDocID)
@@ -413,10 +482,16 @@ func (a *JacsAgent) ReencryptKey(oldPassword, newPassword string) error {
 		return errAgentClosed
 	}
 
-	cOldPw, freeOldPw := cString(oldPassword)
+	cOldPw, freeOldPw, err := cString(oldPassword)
+	if err != nil {
+		return err
+	}
 	defer freeOldPw()
 
-	cNewPw, freeNewPw := cString(newPassword)
+	cNewPw, freeNewPw, err := cString(newPassword)
+	if err != nil {
+		return err
+	}
 	defer freeNewPw()
 
 	result := C.jacs_agent_reencrypt_key(a.handle, cOldPw, cNewPw)
@@ -459,14 +534,18 @@ func (a *JacsAgent) CreateAttestation(paramsJSON string) (string, error) {
 		return "", errAgentClosed
 	}
 
-	cParams, freeParams := cString(paramsJSON)
+	cParams, freeParams, err := cString(paramsJSON)
+	if err != nil {
+		return "", err
+	}
 	defer freeParams()
 
 	return goStringResult(C.jacs_agent_create_attestation(a.handle, cParams), errors.New("failed to create attestation (feature may not be available)"))
 }
 
 // VerifyAttestation verifies an attestation document.
-// documentKey is in "jacsId:jacsVersion" format.
+// documentKey is the attestation JSON, which is checked as given, or the key of
+// a stored attestation in "jacsId:jacsVersion" format.
 // If full is true, performs full-tier verification (evidence + chain checks).
 // If full is false, performs local-tier verification (signature + hash only).
 // Returns the verification result as a JSON string.
@@ -477,7 +556,10 @@ func (a *JacsAgent) VerifyAttestation(documentKey string, full bool) (string, er
 		return "", errAgentClosed
 	}
 
-	cKey, freeKey := cString(documentKey)
+	cKey, freeKey, err := cString(documentKey)
+	if err != nil {
+		return "", err
+	}
 	defer freeKey()
 
 	fullVal := C.int(0)
@@ -499,10 +581,16 @@ func (a *JacsAgent) LiftToAttestation(signedDocJSON, claimsJSON string) (string,
 		return "", errAgentClosed
 	}
 
-	cDoc, freeDoc := cString(signedDocJSON)
+	cDoc, freeDoc, err := cString(signedDocJSON)
+	if err != nil {
+		return "", err
+	}
 	defer freeDoc()
 
-	cClaims, freeClaims := cString(claimsJSON)
+	cClaims, freeClaims, err := cString(claimsJSON)
+	if err != nil {
+		return "", err
+	}
 	defer freeClaims()
 
 	return goStringResult(C.jacs_agent_lift_to_attestation(a.handle, cDoc, cClaims), errors.New("failed to lift to attestation (feature may not be available)"))
@@ -519,7 +607,10 @@ func (a *JacsAgent) ExportAttestationDSSE(attestationJSON string) (string, error
 		return "", errAgentClosed
 	}
 
-	cAtt, freeAtt := cString(attestationJSON)
+	cAtt, freeAtt, err := cString(attestationJSON)
+	if err != nil {
+		return "", err
+	}
 	defer freeAtt()
 
 	return goStringResult(C.jacs_agent_export_attestation_dsse(a.handle, cAtt), errors.New("failed to export attestation DSSE (feature may not be available)"))
@@ -548,10 +639,16 @@ func (a *JacsAgent) SignA2AArtifact(artifactJSON string, artifactType string) (s
 		return "", errAgentClosed
 	}
 
-	cArtifact, freeArtifact := cString(artifactJSON)
+	cArtifact, freeArtifact, err := cString(artifactJSON)
+	if err != nil {
+		return "", err
+	}
 	defer freeArtifact()
 
-	cType, freeType := cString(artifactType)
+	cType, freeType, err := cString(artifactType)
+	if err != nil {
+		return "", err
+	}
 	defer freeType()
 
 	return goStringResult(C.jacs_agent_sign_a2a_artifact(a.handle, cArtifact, cType), errors.New("failed to sign A2A artifact"))
@@ -565,7 +662,10 @@ func (a *JacsAgent) VerifyA2AArtifact(wrappedJSON string) (string, error) {
 		return "", errAgentClosed
 	}
 
-	cWrapped, freeWrapped := cString(wrappedJSON)
+	cWrapped, freeWrapped, err := cString(wrappedJSON)
+	if err != nil {
+		return "", err
+	}
 	defer freeWrapped()
 
 	return goStringResult(C.jacs_agent_verify_a2a_artifact(a.handle, cWrapped), errors.New("failed to verify A2A artifact"))
@@ -579,13 +679,22 @@ func (a *JacsAgent) VerifyA2AArtifactWithPolicy(wrappedJSON, agentCardJSON, poli
 		return "", errAgentClosed
 	}
 
-	cWrapped, freeWrapped := cString(wrappedJSON)
+	cWrapped, freeWrapped, err := cString(wrappedJSON)
+	if err != nil {
+		return "", err
+	}
 	defer freeWrapped()
 
-	cCard, freeCard := cString(agentCardJSON)
+	cCard, freeCard, err := cString(agentCardJSON)
+	if err != nil {
+		return "", err
+	}
 	defer freeCard()
 
-	cPolicy, freePolicy := cString(policy)
+	cPolicy, freePolicy, err := cString(policy)
+	if err != nil {
+		return "", err
+	}
 	defer freePolicy()
 
 	return goStringResult(C.jacs_agent_verify_a2a_artifact_with_policy(a.handle, cWrapped, cCard, cPolicy), errors.New("failed to verify A2A artifact with policy"))
@@ -599,10 +708,16 @@ func (a *JacsAgent) AssessA2AAgent(agentCardJSON, policy string) (string, error)
 		return "", errAgentClosed
 	}
 
-	cCard, freeCard := cString(agentCardJSON)
+	cCard, freeCard, err := cString(agentCardJSON)
+	if err != nil {
+		return "", err
+	}
 	defer freeCard()
 
-	cPolicy, freePolicy := cString(policy)
+	cPolicy, freePolicy, err := cString(policy)
+	if err != nil {
+		return "", err
+	}
 	defer freePolicy()
 
 	return goStringResult(C.jacs_agent_assess_a2a_agent(a.handle, cCard, cPolicy), errors.New("failed to assess A2A agent"))
@@ -635,11 +750,20 @@ func (a *JacsAgent) BuildRequestAuthHeader(method, requestURL string, body []byt
 		return "", errAgentClosed
 	}
 
-	cMethod, freeMethod := cString(method)
+	cMethod, freeMethod, err := cString(method)
+	if err != nil {
+		return "", err
+	}
 	defer freeMethod()
-	cURL, freeURL := cString(requestURL)
+	cURL, freeURL, err := cString(requestURL)
+	if err != nil {
+		return "", err
+	}
 	defer freeURL()
-	cAudience, freeAudience := cString(audience)
+	cAudience, freeAudience, err := cString(audience)
+	if err != nil {
+		return "", err
+	}
 	defer freeAudience()
 
 	var bodyPointer *C.uint8_t
@@ -668,7 +792,10 @@ func (a *JacsAgent) CanonicalizeJson(jsonStr string) (string, error) {
 		return "", errAgentClosed
 	}
 
-	cJSON, freeJSON := cString(jsonStr)
+	cJSON, freeJSON, err := cString(jsonStr)
+	if err != nil {
+		return "", err
+	}
 	defer freeJSON()
 
 	return goStringResult(C.jacs_agent_canonicalize_json(a.handle, cJSON), errors.New("failed to canonicalize JSON"))
@@ -684,7 +811,10 @@ func (a *JacsAgent) SignResponse(payloadJson string) (string, error) {
 		return "", errAgentClosed
 	}
 
-	cPayload, freePayload := cString(payloadJson)
+	cPayload, freePayload, err := cString(payloadJson)
+	if err != nil {
+		return "", err
+	}
 	defer freePayload()
 
 	return goStringResult(C.jacs_agent_sign_response(a.handle, cPayload), errors.New("failed to sign response"))
@@ -699,7 +829,10 @@ func (a *JacsAgent) EncodeVerifyPayload(document string) (string, error) {
 		return "", errAgentClosed
 	}
 
-	cDoc, freeDoc := cString(document)
+	cDoc, freeDoc, err := cString(document)
+	if err != nil {
+		return "", err
+	}
 	defer freeDoc()
 
 	return goStringResult(C.jacs_agent_encode_verify_payload(a.handle, cDoc), errors.New("failed to encode verify payload"))
@@ -713,7 +846,10 @@ func (a *JacsAgent) DecodeVerifyPayload(encoded string) (string, error) {
 		return "", errAgentClosed
 	}
 
-	cEncoded, freeEncoded := cString(encoded)
+	cEncoded, freeEncoded, err := cString(encoded)
+	if err != nil {
+		return "", err
+	}
 	defer freeEncoded()
 
 	return goStringResult(C.jacs_agent_decode_verify_payload(a.handle, cEncoded), errors.New("failed to decode verify payload"))
@@ -730,7 +866,10 @@ func (a *JacsAgent) ExtractDocumentId(document string) (string, error) {
 		return "", errAgentClosed
 	}
 
-	cDoc, freeDoc := cString(document)
+	cDoc, freeDoc, err := cString(document)
+	if err != nil {
+		return "", err
+	}
 	defer freeDoc()
 
 	return goStringResult(C.jacs_agent_extract_document_id(a.handle, cDoc), errors.New("failed to extract document ID"))
@@ -747,10 +886,16 @@ func (a *JacsAgent) UnwrapSignedEvent(eventJson, serverKeysJson string) (string,
 		return "", errAgentClosed
 	}
 
-	cEvent, freeEvent := cString(eventJson)
+	cEvent, freeEvent, err := cString(eventJson)
+	if err != nil {
+		return "", err
+	}
 	defer freeEvent()
 
-	cKeys, freeKeys := cString(serverKeysJson)
+	cKeys, freeKeys, err := cString(serverKeysJson)
+	if err != nil {
+		return "", err
+	}
 	defer freeKeys()
 
 	return goStringResult(C.jacs_agent_unwrap_signed_event(a.handle, cEvent, cKeys), errors.New("failed to unwrap signed event"))
@@ -767,9 +912,15 @@ func (a *JacsAgent) PrepareSignedEventReplay(eventJSON, serverKeysJSON string, m
 	if a.handle == nil {
 		return nil, errAgentClosed
 	}
-	cEvent, freeEvent := cString(eventJSON)
+	cEvent, freeEvent, err := cString(eventJSON)
+	if err != nil {
+		return nil, err
+	}
 	defer freeEvent()
-	cKeys, freeKeys := cString(serverKeysJSON)
+	cKeys, freeKeys, err := cString(serverKeysJSON)
+	if err != nil {
+		return nil, err
+	}
 	defer freeKeys()
 	// Keep the native call and thread-local error retrieval on the same OS
 	// thread. CGo does not otherwise promise affinity across consecutive calls.
@@ -941,7 +1092,10 @@ func getAgentErrorMessage(code int, operation string) string {
 // LegacyLoad initializes JACS with the given configuration file (legacy C API).
 // Deprecated: Use NewJacsAgent() and agent.Load() instead, or the simple API Load(configPath *string).
 func LegacyLoad(configPath string) error {
-	cPath, freePath := cString(configPath)
+	cPath, freePath, err := cString(configPath)
+	if err != nil {
+		return err
+	}
 	defer freePath()
 
 	result := C.jacs_load(cPath)
@@ -953,7 +1107,10 @@ func LegacyLoad(configPath string) error {
 
 // SignString signs a string using the loaded JACS agent
 func SignString(data string) (string, error) {
-	cData, freeData := cString(data)
+	cData, freeData, err := cString(data)
+	if err != nil {
+		return "", err
+	}
 	defer freeData()
 
 	return goStringResult(C.jacs_sign_string(cData), errors.New("failed to sign string"))
@@ -961,7 +1118,10 @@ func SignString(data string) (string, error) {
 
 // HashString hashes a string using JACS hashing
 func HashString(data string) (string, error) {
-	cData, freeData := cString(data)
+	cData, freeData, err := cString(data)
+	if err != nil {
+		return "", err
+	}
 	defer freeData()
 
 	return goStringResult(C.jacs_hash_string(cData), errors.New("failed to hash string"))
@@ -969,13 +1129,22 @@ func HashString(data string) (string, error) {
 
 // VerifyString verifies a string signature
 func VerifyString(data, signatureBase64 string, publicKey []byte, publicKeyEncType string) error {
-	cData, freeData := cString(data)
+	cData, freeData, err := cString(data)
+	if err != nil {
+		return err
+	}
 	defer freeData()
 
-	cSig, freeSig := cString(signatureBase64)
+	cSig, freeSig, err := cString(signatureBase64)
+	if err != nil {
+		return err
+	}
 	defer freeSig()
 
-	cEncType, freeEncType := cString(publicKeyEncType)
+	cEncType, freeEncType, err := cString(publicKeyEncType)
+	if err != nil {
+		return err
+	}
 	defer freeEncType()
 
 	var cPubKey *C.uint8_t
@@ -992,10 +1161,16 @@ func VerifyString(data, signatureBase64 string, publicKey []byte, publicKeyEncTy
 
 // SignAgent signs an external agent
 func SignAgent(agentString string, publicKey []byte, publicKeyEncType string) (string, error) {
-	cAgent, freeAgent := cString(agentString)
+	cAgent, freeAgent, err := cString(agentString)
+	if err != nil {
+		return "", err
+	}
 	defer freeAgent()
 
-	cEncType, freeEncType := cString(publicKeyEncType)
+	cEncType, freeEncType, err := cString(publicKeyEncType)
+	if err != nil {
+		return "", err
+	}
 	defer freeEncType()
 
 	var cPubKey *C.uint8_t
@@ -1009,23 +1184,50 @@ func SignAgent(agentString string, publicKey []byte, publicKeyEncType string) (s
 // CreateConfig creates a new JACS configuration
 func CreateConfig(config Config) (string, error) {
 	// Convert Go pointers to C strings
-	cUseSec, freeUseSec := cStringOpt(config.UseSecurity)
+	cUseSec, freeUseSec, err := cStringOpt(config.UseSecurity)
+	if err != nil {
+		return "", err
+	}
 	defer freeUseSec()
-	cDataDir, freeDataDir := cStringOpt(config.DataDirectory)
+	cDataDir, freeDataDir, err := cStringOpt(config.DataDirectory)
+	if err != nil {
+		return "", err
+	}
 	defer freeDataDir()
-	cKeyDir, freeKeyDir := cStringOpt(config.KeyDirectory)
+	cKeyDir, freeKeyDir, err := cStringOpt(config.KeyDirectory)
+	if err != nil {
+		return "", err
+	}
 	defer freeKeyDir()
-	cPrivKeyFile, freePrivKeyFile := cStringOpt(config.AgentPrivateKeyFile)
+	cPrivKeyFile, freePrivKeyFile, err := cStringOpt(config.AgentPrivateKeyFile)
+	if err != nil {
+		return "", err
+	}
 	defer freePrivKeyFile()
-	cPubKeyFile, freePubKeyFile := cStringOpt(config.AgentPublicKeyFile)
+	cPubKeyFile, freePubKeyFile, err := cStringOpt(config.AgentPublicKeyFile)
+	if err != nil {
+		return "", err
+	}
 	defer freePubKeyFile()
-	cKeyAlg, freeKeyAlg := cStringOpt(config.AgentKeyAlgorithm)
+	cKeyAlg, freeKeyAlg, err := cStringOpt(config.AgentKeyAlgorithm)
+	if err != nil {
+		return "", err
+	}
 	defer freeKeyAlg()
-	cPrivKeyPass, freePrivKeyPass := cStringOpt(config.PrivateKeyPassword)
+	cPrivKeyPass, freePrivKeyPass, err := cStringOpt(config.PrivateKeyPassword)
+	if err != nil {
+		return "", err
+	}
 	defer freePrivKeyPass()
-	cAgentID, freeAgentID := cStringOpt(config.AgentIDAndVersion)
+	cAgentID, freeAgentID, err := cStringOpt(config.AgentIDAndVersion)
+	if err != nil {
+		return "", err
+	}
 	defer freeAgentID()
-	cDefStorage, freeDefStorage := cStringOpt(config.DefaultStorage)
+	cDefStorage, freeDefStorage, err := cStringOpt(config.DefaultStorage)
+	if err != nil {
+		return "", err
+	}
 	defer freeDefStorage()
 
 	return goStringResult(C.jacs_create_config(cUseSec, cDataDir, cKeyDir, cPrivKeyFile, cPubKeyFile, cKeyAlg, cPrivKeyPass, cAgentID, cDefStorage), errors.New("failed to create config"))
@@ -1033,27 +1235,57 @@ func CreateConfig(config Config) (string, error) {
 
 // CreateAgent creates a JACS agent programmatically and returns its metadata as JSON.
 func CreateAgent(name, password string, algorithm, dataDirectory, keyDirectory, configPath, agentType, description, domain, defaultStorage *string) (string, error) {
-	cName, freeName := cString(name)
+	cName, freeName, err := cString(name)
+	if err != nil {
+		return "", err
+	}
 	defer freeName()
 
-	cPassword, freePassword := cString(password)
+	cPassword, freePassword, err := cString(password)
+	if err != nil {
+		return "", err
+	}
 	defer freePassword()
 
-	cAlgorithm, freeAlgorithm := cStringOpt(algorithm)
+	cAlgorithm, freeAlgorithm, err := cStringOpt(algorithm)
+	if err != nil {
+		return "", err
+	}
 	defer freeAlgorithm()
-	cDataDir, freeDataDir := cStringOpt(dataDirectory)
+	cDataDir, freeDataDir, err := cStringOpt(dataDirectory)
+	if err != nil {
+		return "", err
+	}
 	defer freeDataDir()
-	cKeyDir, freeKeyDir := cStringOpt(keyDirectory)
+	cKeyDir, freeKeyDir, err := cStringOpt(keyDirectory)
+	if err != nil {
+		return "", err
+	}
 	defer freeKeyDir()
-	cConfigPath, freeConfigPath := cStringOpt(configPath)
+	cConfigPath, freeConfigPath, err := cStringOpt(configPath)
+	if err != nil {
+		return "", err
+	}
 	defer freeConfigPath()
-	cAgentType, freeAgentType := cStringOpt(agentType)
+	cAgentType, freeAgentType, err := cStringOpt(agentType)
+	if err != nil {
+		return "", err
+	}
 	defer freeAgentType()
-	cDescription, freeDescription := cStringOpt(description)
+	cDescription, freeDescription, err := cStringOpt(description)
+	if err != nil {
+		return "", err
+	}
 	defer freeDescription()
-	cDomain, freeDomain := cStringOpt(domain)
+	cDomain, freeDomain, err := cStringOpt(domain)
+	if err != nil {
+		return "", err
+	}
 	defer freeDomain()
-	cDefaultStorage, freeDefaultStorage := cStringOpt(defaultStorage)
+	cDefaultStorage, freeDefaultStorage, err := cStringOpt(defaultStorage)
+	if err != nil {
+		return "", err
+	}
 	defer freeDefaultStorage()
 
 	return goStringResult(C.jacs_create_agent(
@@ -1072,7 +1304,10 @@ func CreateAgent(name, password string, algorithm, dataDirectory, keyDirectory, 
 
 // VerifyAgent verifies an agent's signature and hash
 func VerifyAgent(agentFile *string) error {
-	cFile, freeFile := cStringOpt(agentFile)
+	cFile, freeFile, err := cStringOpt(agentFile)
+	if err != nil {
+		return err
+	}
 	defer freeFile()
 
 	result := C.jacs_verify_agent(cFile)
@@ -1084,7 +1319,10 @@ func VerifyAgent(agentFile *string) error {
 
 // UpdateAgent updates the current agent
 func UpdateAgent(newAgentString string) (string, error) {
-	cAgent, freeAgent := cString(newAgentString)
+	cAgent, freeAgent, err := cString(newAgentString)
+	if err != nil {
+		return "", err
+	}
 	defer freeAgent()
 
 	return goStringResult(C.jacs_update_agent(cAgent), errors.New("failed to update agent"))
@@ -1092,7 +1330,10 @@ func UpdateAgent(newAgentString string) (string, error) {
 
 // VerifyDocument verifies a document's hash and signature
 func VerifyDocument(documentString string) error {
-	cDoc, freeDoc := cString(documentString)
+	cDoc, freeDoc, err := cString(documentString)
+	if err != nil {
+		return err
+	}
 	defer freeDoc()
 
 	result := C.jacs_verify_document(cDoc)
@@ -1104,10 +1345,16 @@ func VerifyDocument(documentString string) error {
 
 // UpdateDocument updates an existing document
 func UpdateDocument(documentKey, newDocumentString string, attachments []string, embed *bool) (string, error) {
-	cKey, freeKey := cString(documentKey)
+	cKey, freeKey, err := cString(documentKey)
+	if err != nil {
+		return "", err
+	}
 	defer freeKey()
 
-	cDoc, freeDoc := cString(newDocumentString)
+	cDoc, freeDoc, err := cString(newDocumentString)
+	if err != nil {
+		return "", err
+	}
 	defer freeDoc()
 
 	var cAttach *C.char
@@ -1117,7 +1364,10 @@ func UpdateDocument(documentKey, newDocumentString string, attachments []string,
 			return "", err
 		}
 		var freeAttach func()
-		cAttach, freeAttach = cString(string(attachJSON))
+		cAttach, freeAttach, err = cString(string(attachJSON))
+		if err != nil {
+			return "", err
+		}
 		defer freeAttach()
 	}
 
@@ -1135,14 +1385,26 @@ func UpdateDocument(documentKey, newDocumentString string, attachments []string,
 
 // CreateDocument creates a new JACS document
 func CreateDocument(documentString string, customSchema, outputFilename *string, noSave bool, attachments *string, embed *bool) (string, error) {
-	cDoc, freeDoc := cString(documentString)
+	cDoc, freeDoc, err := cString(documentString)
+	if err != nil {
+		return "", err
+	}
 	defer freeDoc()
 
-	cSchema, freeSchema := cStringOpt(customSchema)
+	cSchema, freeSchema, err := cStringOpt(customSchema)
+	if err != nil {
+		return "", err
+	}
 	defer freeSchema()
-	cOutput, freeOutput := cStringOpt(outputFilename)
+	cOutput, freeOutput, err := cStringOpt(outputFilename)
+	if err != nil {
+		return "", err
+	}
 	defer freeOutput()
-	cAttach, freeAttach := cStringOpt(attachments)
+	cAttach, freeAttach, err := cStringOpt(attachments)
+	if err != nil {
+		return "", err
+	}
 	defer freeAttach()
 
 	noSaveVal := C.int(0)
@@ -1164,21 +1426,36 @@ func CreateDocument(documentString string, customSchema, outputFilename *string,
 
 // CreateAgreement creates an agreement for a document
 func CreateAgreement(documentString string, agentIDs []string, question, context, agreementFieldname *string) (string, error) {
-	cDoc, freeDoc := cString(documentString)
+	cDoc, freeDoc, err := cString(documentString)
+	if err != nil {
+		return "", err
+	}
 	defer freeDoc()
 
 	agentIDsJSON, err := json.Marshal(agentIDs)
 	if err != nil {
 		return "", err
 	}
-	cAgentIDs, freeAgentIDs := cString(string(agentIDsJSON))
+	cAgentIDs, freeAgentIDs, err := cString(string(agentIDsJSON))
+	if err != nil {
+		return "", err
+	}
 	defer freeAgentIDs()
 
-	cQuestion, freeQuestion := cStringOpt(question)
+	cQuestion, freeQuestion, err := cStringOpt(question)
+	if err != nil {
+		return "", err
+	}
 	defer freeQuestion()
-	cContext, freeContext := cStringOpt(context)
+	cContext, freeContext, err := cStringOpt(context)
+	if err != nil {
+		return "", err
+	}
 	defer freeContext()
-	cFieldname, freeFieldname := cStringOpt(agreementFieldname)
+	cFieldname, freeFieldname, err := cStringOpt(agreementFieldname)
+	if err != nil {
+		return "", err
+	}
 	defer freeFieldname()
 
 	return goStringResult(C.jacs_create_agreement(cDoc, cAgentIDs, cQuestion, cContext, cFieldname), errors.New("failed to create agreement"))
@@ -1186,10 +1463,16 @@ func CreateAgreement(documentString string, agentIDs []string, question, context
 
 // SignAgreement signs an agreement
 func SignAgreement(documentString string, agreementFieldname *string) (string, error) {
-	cDoc, freeDoc := cString(documentString)
+	cDoc, freeDoc, err := cString(documentString)
+	if err != nil {
+		return "", err
+	}
 	defer freeDoc()
 
-	cFieldname, freeFieldname := cStringOpt(agreementFieldname)
+	cFieldname, freeFieldname, err := cStringOpt(agreementFieldname)
+	if err != nil {
+		return "", err
+	}
 	defer freeFieldname()
 
 	return goStringResult(C.jacs_sign_agreement(cDoc, cFieldname), errors.New("failed to sign agreement"))
@@ -1197,10 +1480,16 @@ func SignAgreement(documentString string, agreementFieldname *string) (string, e
 
 // CheckAgreement checks an agreement
 func CheckAgreement(documentString string, agreementFieldname *string) (string, error) {
-	cDoc, freeDoc := cString(documentString)
+	cDoc, freeDoc, err := cString(documentString)
+	if err != nil {
+		return "", err
+	}
 	defer freeDoc()
 
-	cFieldname, freeFieldname := cStringOpt(agreementFieldname)
+	cFieldname, freeFieldname, err := cStringOpt(agreementFieldname)
+	if err != nil {
+		return "", err
+	}
 	defer freeFieldname()
 
 	return goStringResult(C.jacs_check_agreement(cDoc, cFieldname), errors.New("failed to check agreement"))
@@ -1213,7 +1502,10 @@ func SignRequest(payload interface{}) (string, error) {
 		return "", err
 	}
 
-	cPayload, freePayload := cString(string(payloadJSON))
+	cPayload, freePayload, err := cString(string(payloadJSON))
+	if err != nil {
+		return "", err
+	}
 	defer freePayload()
 
 	return goStringResult(C.jacs_sign_request(cPayload), errors.New("failed to sign request"))
@@ -1221,7 +1513,10 @@ func SignRequest(payload interface{}) (string, error) {
 
 // VerifyResponse verifies a response (for MCP)
 func VerifyResponse(documentString string) (map[string]interface{}, error) {
-	cDoc, freeDoc := cString(documentString)
+	cDoc, freeDoc, err := cString(documentString)
+	if err != nil {
+		return nil, err
+	}
 	defer freeDoc()
 
 	result := C.jacs_verify_response(cDoc)
@@ -1232,7 +1527,7 @@ func VerifyResponse(documentString string) (map[string]interface{}, error) {
 
 	resultStr := C.GoString(result)
 	var payload map[string]interface{}
-	err := json.Unmarshal([]byte(resultStr), &payload)
+	err = json.Unmarshal([]byte(resultStr), &payload)
 	if err != nil {
 		return nil, err
 	}
@@ -1242,7 +1537,10 @@ func VerifyResponse(documentString string) (map[string]interface{}, error) {
 
 // VerifyResponseWithAgentID verifies a response and returns the agent ID (for MCP)
 func VerifyResponseWithAgentID(documentString string) (payload map[string]interface{}, agentID string, err error) {
-	cDoc, freeDoc := cString(documentString)
+	cDoc, freeDoc, err := cString(documentString)
+	if err != nil {
+		return nil, "", err
+	}
 	defer freeDoc()
 
 	var cAgentID *C.char
@@ -1268,10 +1566,16 @@ func VerifyResponseWithAgentID(documentString string) (payload map[string]interf
 
 // VerifySignature verifies a signature on a document
 func VerifySignature(documentString string, signatureField *string) error {
-	cDoc, freeDoc := cString(documentString)
+	cDoc, freeDoc, err := cString(documentString)
+	if err != nil {
+		return err
+	}
 	defer freeDoc()
 
-	cField, freeField := cStringOpt(signatureField)
+	cField, freeField, err := cStringOpt(signatureField)
+	if err != nil {
+		return err
+	}
 	defer freeField()
 
 	result := C.jacs_verify_signature(cDoc, cField)
@@ -1370,22 +1674,34 @@ func getErrorMessage(code int, operation string) string {
 // Optional keyResolution, dataDirectory, keyDirectory may be empty to use defaults.
 // Returns a VerificationResult; does not require Load() to have been called.
 func VerifyDocumentStandalone(signedDocument, keyResolution, dataDirectory, keyDirectory string) (*VerificationResult, error) {
-	cDoc, freeDoc := cString(signedDocument)
+	cDoc, freeDoc, err := cString(signedDocument)
+	if err != nil {
+		return nil, err
+	}
 	defer freeDoc()
 	var cKR, cDD, cKD *C.char
 	if keyResolution != "" {
 		var freeKR func()
-		cKR, freeKR = cString(keyResolution)
+		cKR, freeKR, err = cString(keyResolution)
+		if err != nil {
+			return nil, err
+		}
 		defer freeKR()
 	}
 	if dataDirectory != "" {
 		var freeDD func()
-		cDD, freeDD = cString(dataDirectory)
+		cDD, freeDD, err = cString(dataDirectory)
+		if err != nil {
+			return nil, err
+		}
 		defer freeDD()
 	}
 	if keyDirectory != "" {
 		var freeKD func()
-		cKD, freeKD = cString(keyDirectory)
+		cKD, freeKD, err = cString(keyDirectory)
+		if err != nil {
+			return nil, err
+		}
 		defer freeKD()
 	}
 	result := C.jacs_verify_document_standalone(cDoc, cKR, cDD, cKD)
@@ -1400,6 +1716,8 @@ func VerifyDocumentStandalone(signedDocument, keyResolution, dataDirectory, keyD
 		IdentityBound         bool   `json:"identity_bound"`
 		IdentityBindingStatus string `json:"identity_binding_status"`
 		PolicyAccepted        bool   `json:"policy_accepted"`
+
+		UnsignedSections []string `json:"unsigned_sections"`
 	}
 	if err := json.Unmarshal([]byte(resultStr), &out); err != nil {
 		return nil, fmt.Errorf("parse standalone result: %w", err)
@@ -1407,7 +1725,7 @@ func VerifyDocumentStandalone(signedDocument, keyResolution, dataDirectory, keyD
 	if !out.Valid || out.IdentityBindingStatus != "locally_enrolled" {
 		out.IdentityBindingStatus = "unavailable"
 	}
-	return &VerificationResult{Valid: out.Valid, SignerID: out.SignerID, IdentityBound: out.Valid && out.IdentityBindingStatus == "locally_enrolled", IdentityBindingStatus: out.IdentityBindingStatus, PolicyAccepted: out.PolicyAccepted}, nil
+	return &VerificationResult{Valid: out.Valid, SignerID: out.SignerID, IdentityBound: out.Valid && out.IdentityBindingStatus == "locally_enrolled", IdentityBindingStatus: out.IdentityBindingStatus, PolicyAccepted: out.PolicyAccepted, UnsignedSections: out.UnsignedSections}, nil
 }
 
 // RunAudit calls the jacs_audit FFI function and returns the JSON result string.
@@ -1416,7 +1734,11 @@ func RunAudit(configPath string, recentN int) (string, error) {
 	var cConfigPath *C.char
 	if configPath != "" {
 		var freeConfigPath func()
-		cConfigPath, freeConfigPath = cString(configPath)
+		var err error
+		cConfigPath, freeConfigPath, err = cString(configPath)
+		if err != nil {
+			return "", err
+		}
 		defer freeConfigPath()
 	}
 	return goStringResult(C.jacs_audit(cConfigPath, C.int(recentN)), errors.New("audit failed"))

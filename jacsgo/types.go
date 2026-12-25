@@ -66,6 +66,10 @@ type VerificationResult struct {
 	Attachments []Attachment `json:"attachments,omitempty"`
 	// Errors contains error messages if verification failed.
 	Errors []string `json:"errors,omitempty"`
+	// UnsignedSections names the top-level sections of a valid document that its
+	// signature does not cover, such as "jacsAgreement" and "jacsRegistration":
+	// others can add or change them. An agreement has its own signatures.
+	UnsignedSections []string `json:"unsigned_sections,omitempty"`
 }
 
 // UnmarshalJSON derives binding from its captured status; older results without
@@ -303,10 +307,19 @@ type SignatureEntry struct {
 
 // VerifyTextResult is returned by VerifyText / VerifyTextFile in permissive
 // mode. In strict mode missing-signature returns an error instead.
+//
+// Check Valid, and the SignerID of the entry whose own Status is "valid",
+// before relying on a file.
 type VerifyTextResult struct {
-	// Status is one of "signed" | "missing_signature" | "malformed".
+	// Status is one of "signed" | "hash_mismatch" | "invalid_signature" |
+	// "missing_signature" | "malformed" (a block cannot be read). "signed" alone
+	// is no proof: the signer's key can be unknown. A file with text that no
+	// signature covers is returned as an error.
 	Status     string           `json:"status"`
 	Signatures []SignatureEntry `json:"signatures"`
+	// Valid is true when at least one signature is valid for the text as it is
+	// now.
+	Valid bool `json:"valid"`
 }
 
 // SignImageOpts controls the behaviour of [JacsSimpleAgent.SignImage].
@@ -343,8 +356,9 @@ type VerifyImageOpts struct {
 
 // VerifyImageResult is returned by VerifyImage.
 type VerifyImageResult struct {
-	// Status is one of "valid" | "missing_signature" | "malformed" |
-	// "invalid_signature" | "hash_mismatch" | "key_not_found" | "unsupported_algorithm".
+	// Status is one of "valid" | "missing_signature" | "invalid_signature" |
+	// "hash_mismatch" | "key_not_found" | "unsupported_format". A malformed
+	// signature is an error of VerifyImage, not a status.
 	Status    string `json:"status"`
 	SignerID  string `json:"signer_id,omitempty"`
 	Algorithm string `json:"algorithm,omitempty"`
