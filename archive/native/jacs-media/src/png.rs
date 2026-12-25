@@ -25,12 +25,13 @@ pub(crate) fn parse_chunks(bytes: &[u8]) -> Result<ChunkList<'_>, MediaError> {
             as usize;
         let type_start = pos + 4;
         let type_end = type_start + 4;
-        if type_end + len + 4 > bytes.len() {
+        // The length can be too large for the 32-bit `usize` of some platforms.
+        let crc_end = type_end.checked_add(len).and_then(|end| end.checked_add(4));
+        let Some(crc_end) = crc_end.filter(|&end| end <= bytes.len()) else {
             return Err(MediaError::Parse("truncated PNG chunk".to_string()));
-        }
+        };
         let body_start = type_end;
         let body_end = body_start + len;
-        let crc_end = body_end + 4;
         let chunk_type = &bytes[type_start..type_end];
         let body = &bytes[body_start..body_end];
         let full = &bytes[pos..crc_end];
