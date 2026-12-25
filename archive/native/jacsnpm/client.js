@@ -629,7 +629,7 @@ class JacsClient {
     /**
      * Verify inline JACS signatures in a text/markdown file (PRD §4.1, C1).
      *
-     * Check `valid` on the result, and the `signer_id` of the entry in
+     * Check `valid` on the `VerifyTextResult`, and the `signer_id` of the entry in
      * `signatures` whose own status is `valid`. `valid` is true when at least one
      * signature is valid for the text as it is now. `status` is `signed`,
      * `hash_mismatch`, `invalid_signature`, `missing_signature` or `malformed`;

@@ -1072,7 +1072,8 @@ function signTextSync(filePath, opts) {
 }
 /**
  * Verify inline JACS signatures in a text/markdown file. Check `valid` on the
- * result, and who signed, not only `status`: see `JacsClient.verifyText`.
+ * result, a `VerifyTextResult`, and who signed, not only `status`: see
+ * `JacsClient.verifyText`.
  */
 async function verifyText(filePath, opts) {
     return requireSimpleAgent().verifyText(filePath, {

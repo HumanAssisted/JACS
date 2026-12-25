@@ -1351,6 +1351,27 @@ export interface VerifyTextOpts {
   keyDir?: string;
 }
 
+/**
+ * What `verifyText` answers. Check `valid`, and the `signer_id` of the entry in
+ * `signatures` whose own status is `valid`: see `JacsClient.verifyText`.
+ */
+export interface VerifyTextResult {
+  /** True when at least one signature is valid for the text as it is now. */
+  valid: boolean;
+  status: 'signed' | 'hash_mismatch' | 'invalid_signature' | 'missing_signature' | 'malformed';
+  /** One entry for each signature block. Absent when there is none to report. */
+  signatures?: Array<{
+    signer_id: string;
+    algorithm: string;
+    timestamp: string;
+    status: 'valid' | 'invalid_signature' | 'hash_mismatch' | 'key_not_found'
+      | 'unsupported_algorithm' | 'malformed';
+    error?: string;
+  }>;
+  /** Why the file is malformed. */
+  error?: string;
+}
+
 export interface SignImageOpts {
   /** PRD §4.2.4 LSB embedding. Default false (Q4). */
   robust?: boolean;
@@ -1578,7 +1599,8 @@ export function signTextSync(filePath: string, opts?: SignTextOpts): any {
 
 /**
  * Verify inline JACS signatures in a text/markdown file. Check `valid` on the
- * result, and who signed, not only `status`: see `JacsClient.verifyText`.
+ * result, a `VerifyTextResult`, and who signed, not only `status`: see
+ * `JacsClient.verifyText`.
  */
 export async function verifyText(filePath: string, opts?: VerifyTextOpts): Promise<any> {
   return requireSimpleAgent().verifyText(filePath, {
