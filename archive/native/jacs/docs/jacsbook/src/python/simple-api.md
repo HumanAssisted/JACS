@@ -380,6 +380,18 @@ Re-encrypt the loaded agent's private key with a new password.
 
 ---
 
+### set_keep_key_unlocked(keep) / forget_unlocked_key()
+
+`set_keep_key_unlocked(True)` keeps the unlocked private key in memory between
+signatures, which makes signing much faster. It is off by default. Read
+[Unlocked Key in Memory](../advanced/security.md#unlocked-key-in-memory) first.
+It applies to the loaded agent and to those loaded later, until `reset()`.
+`forget_unlocked_key()` wipes a kept key at once.
+
+**Raises:** `AgentNotLoadedError` if no agent loaded
+
+---
+
 ### audit(config_path=None, recent_n=None)
 
 Run a read-only security audit and health checks. Returns a dict with `risks`, `health_checks`, `summary`, and `overall_status`. Does not require a loaded agent; does not modify state.

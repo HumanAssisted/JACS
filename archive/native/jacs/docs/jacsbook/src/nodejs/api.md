@@ -76,6 +76,16 @@ console.log('Agent loaded:', JSON.parse(agentJson).jacsId);
 
 ---
 
+### agent.setKeepKeyUnlocked(keep) / agent.forgetUnlockedKey()
+
+`setKeepKeyUnlocked(true)` keeps the unlocked private key in memory between
+signatures, which makes signing much faster. It is off by default. Read
+[Unlocked Key in Memory](../advanced/security.md#unlocked-key-in-memory) first.
+`forgetUnlockedKey()` wipes a kept key at once. `JacsSimpleAgent`, `JacsClient`
+and the simple API have both as well.
+
+---
+
 ### agent.createDocument(...) / agent.createDocumentSync(...)
 
 Create and sign a new JACS document.

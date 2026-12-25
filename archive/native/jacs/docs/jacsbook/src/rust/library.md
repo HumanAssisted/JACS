@@ -270,9 +270,10 @@ use jacs::crypt::KeyManager;
 let signatures = agent.sign_batch(&["first", "second", "third"])?;
 ```
 
-After its first signature, a loaded agent [keeps its key unlocked](../advanced/security.md#unlocked-key-in-memory).
-With `JACS_KEEP_KEY_UNLOCKED=false`, single signatures derive the key from the
-password each time, and `sign_batch` is the fast way.
+Single signatures derive the key from the password each time. If you cannot
+collect the strings for one call, you can let the agent
+[keep its key unlocked](../advanced/security.md#unlocked-key-in-memory) between
+signatures. That is off by default.
 
 ### Verification
 

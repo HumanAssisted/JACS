@@ -46,33 +46,50 @@
   They now use embedded images. The Node development lockfile moves to
   `es-toolkit` 1.54.0, `hono` 4.13.28 and `semver` 7.8.6 to clear three
   advisories. Published packages don't include those versions.
-- **A loaded native agent now keeps its private key unlocked in memory.** Up to
-  now, every signature of a stored agent derived the key from the password
-  again. On a busy 16-core Mac, signing a 1 KB message with `pq2025` now takes
-  about 2 ms instead of 29 ms. The key stays in locked memory from the first
-  signature until the agent is dropped or its password or key changes. The
-  password is still read and needed for every signature. The key is not kept if
-  the system cannot lock the memory, which is always so on Windows. To switch
-  this off, set `JACS_KEEP_KEY_UNLOCKED=false`, or call
-  `Agent::set_keep_key_unlocked(false)` in Rust. `forget_unlocked_key` forgets
-  the key at once. See
-  [Unlocked Key in Memory](archive/native/jacs/docs/jacsbook/src/advanced/security.md#unlocked-key-in-memory).
+- A native agent can keep its private key unlocked between signatures, which
+  makes signing much faster. **This is off by default.** As before, an agent
+  derives the key from the password for each signature and wipes it afterwards.
+  Whoever can read the memory of the process can find a kept key there at any
+  time, so switch it on only where that is acceptable:
+  - Set `JACS_KEEP_KEY_UNLOCKED=true` for all agents of a process, or call
+    `set_keep_key_unlocked(true)` in Rust and Python, `setKeepKeyUnlocked(true)`
+    in Node.js or `SetKeepKeyUnlocked(true)` in Go for one agent. Any value other
+    than `true` or `1` forbids it for the whole process.
+  - `forget_unlocked_key`, `forgetUnlockedKey` or `ForgetUnlockedKey` wipes a kept
+    key at once. So does `reset()` of a client, of `jacs.simple` in Python and of
+    `@hai.ai/jacs/simple` in Node.js.
+  - On a busy 16-core Mac, signing a 1 KB message with `pq2025` takes 1 to 2 ms
+    with a kept key. Without it, it takes 15 to 23 ms, about as long as in 0.17.0.
+  - The password is still needed for every signature. An agent that has not been
+    given one in code asks its source each time, also the OS keychain, so a
+    locked keychain stops signing. A kept key is in locked memory that forked
+    child processes do not get. Where the system cannot do both, such as on
+    Windows, the key is not kept.
+
+  See [Unlocked Key in Memory](archive/native/jacs/docs/jacsbook/src/advanced/security.md#unlocked-key-in-memory).
+- A native signing call wipes more of what it leaves in memory: the copies of the
+  decrypted key that the signature works on, on the heap and on the stack, the
+  key that was derived from the password, and the contents of the password file.
+  The decrypted key of a running call is in locked memory that forked child
+  processes do not get.
+- `diagnostics()` of a native agent says in `private_key_in_memory` whether the
+  decrypted key is in memory.
+- `reset()` of `@hai.ai/jacs/simple` also unloads the agent that signs and checks
+  text and image files. They used to go on with the old agent.
 - In Python, signing, verifying, creating, loading and network calls release the
   interpreter lock, so other threads go on running. Eight threads with an agent
-  each made about 2,400 `pq2025` signatures a second instead of 38, together with
-  the change above. `os.fork()` waits for the native calls of other threads.
-  Calls that rewrite files, such as key rotation, still run one at a time.
+  each made about 240 `pq2025` signatures a second instead of 55, and about 3,300
+  with kept keys. As before, `os.fork()` waits for the native calls of other
+  threads, also for slow network calls. Calls that rewrite files, such as key
+  rotation, still run one at a time.
 - Several threads can call the Python `quickstart()` for the same new agent. One
   creates it, and the others load it.
-- Signing with Ed25519 and `pq2025` wipes its own copy of the decrypted key.
 - In Python and Node.js, a new password for a loaded `JacsAgent` applies to every
   call at once. Response signing, authorization headers, A2A artifacts and
   attestations used the old one until another signing call had run. It also
   applies to an agent that is just being loaded.
 - `verify_document_standalone` with its own `key_resolution` no longer changes
   the lookup order for other verifications that run at the same time.
-- Node.js adds `JacsSimpleAgent.forgetUnlockedKey()`. A client calls it on
-  `reset()` and `dispose()`.
 - `sign_batch`, which unlocks the key once for a list of strings, is now
   documented for Python and Rust.
 
