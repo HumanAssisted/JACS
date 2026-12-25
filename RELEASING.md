@@ -133,6 +133,12 @@ workflow publishes:
 | unset or `false` (default) | `@hai.ai/jacs` with the native libraries of all platforms, as in 0.17.0 |
 | `true` | `@hai.ai/jacs` without native libraries, and one package with one library each: `@hai.ai/jacs-darwin-arm64`, `-darwin-x64`, `-linux-arm64-gnu`, `-linux-x64-gnu`, `-linux-x64-musl` and, if its build succeeds, `-linux-arm64-musl` |
 
+With `true`, some users need one more step: those who copy `node_modules` to another
+platform, install without optional dependencies, or use an allowlist of packages.
+Tell them in the release notes; the
+[npm README](archive/native/jacsnpm/README.md#native-libraries) has the commands.
+The libraries of this layout carry no names of internal functions.
+
 As long as the six new names are not ready, leave the variable unset. The next
 release then goes out with the single package. With `true`, the workflow stops
 before it builds if a name is missing or npm already has this version, and before
