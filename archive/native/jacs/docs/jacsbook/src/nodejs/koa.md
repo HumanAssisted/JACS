@@ -88,8 +88,10 @@ also reject a missing payload, since body verification is not route authorizatio
 
 ## Auto-Sign Responses
 
+`verify: false` accepts unsigned requests:
+
 ```typescript
-app.use(jacsKoaMiddleware({ client, sign: true }));
+app.use(jacsKoaMiddleware({ client, sign: true, verify: false }));
 
 app.use(async (ctx) => {
   // This will be JACS-signed automatically after next()

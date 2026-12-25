@@ -149,7 +149,10 @@ policy. Agreement inspection does not establish application consent.
 
 File tools accept relative paths inside `JACS_MCP_BASE_DIR` (by default the
 working directory of the process) and refuse the agent's own configuration,
-keys, data and trust store.
+keys, data directory and trust store. If the base directory lies in the data
+directory, they refuse only what JACS has stored there. Set `embed` to `true`
+for `jacs_sign_file`: without it, verification looks for the file inside the
+data directory.
 
 ## Useful Helper APIs
 
