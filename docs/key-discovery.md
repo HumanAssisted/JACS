@@ -125,7 +125,13 @@ Keep historical keys available at explicit version locations if old documents
 must remain verifiable; a current-key-only well-known document is insufficient.
 
 Records are selected by `jacs_agent_id` and the candidate's raw-key digest.
-A domain can host multiple agents and overlapping old/new fingerprints.
+A domain can host multiple agents and overlapping old/new fingerprints. Without
+`uri`, every record at that name leads to the one `/.well-known/jacs-pubkey.json`,
+which describes one version of one agent. Give each further agent its own domain,
+such as `agent2.example.com`, or a record whose `uri` names its own document on the
+publisher origin. Serve the document again after every change of the agent, such as
+an update or a key rotation; documents signed by an earlier version then need the
+explicit version locations above.
 Conflicting URIs for the same agent and fingerprint are rejected. Publishing
 an old fingerprint does not mark it trusted or unrevoked. There is no built-in
 revocation feed, automatic DNS publication, transparency history, or universal
