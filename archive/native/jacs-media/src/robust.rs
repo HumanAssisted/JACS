@@ -301,6 +301,78 @@ pub fn pixel_hash_pre_lsb_jpeg(bytes: &[u8]) -> Result<[u8; 32], MediaError> {
     Ok(sha256_bytes(img.as_raw()))
 }
 
+/// Gamma and primaries of sRGB as PNG states them. Viewers use sRGB anyway for
+/// a picture without colour chunks.
+const SRGB_GAMMA: [u8; 4] = 45_455u32.to_be_bytes();
+const SRGB_PRIMARIES: [u32; 8] = [
+    31_270, 32_900, 64_000, 33_000, 30_000, 60_000, 15_000, 6_000,
+];
+
+/// Check that viewers show a PNG as its decoded pixels.
+///
+/// Signing writes no other chunks than those decoded into the pixels, but tools
+/// add some when they save the picture again. The harmless ones are listed
+/// here. Any other chunk may animate, recolour, rotate or stretch the picture,
+/// so it is refused, including chunks that are not known.
+pub fn check_display_png(bytes: &[u8]) -> Result<(), MediaError> {
+    for (kind, body, _) in crate::png::parse_chunks(bytes)? {
+        let harmless = match kind {
+            // Decoded into the pixels.
+            b"IHDR" | b"PLTE" | b"tRNS" | b"IDAT" | b"IEND" => true,
+            b"bKGD" | b"hIST" | b"sBIT" | b"sPLT" | b"sRGB" | b"tIME" => true,
+            b"iTXt" | b"tEXt" | b"zTXt" => !text_changes_display(kind, body),
+            b"gAMA" => body == SRGB_GAMMA,
+            b"cHRM" => body == SRGB_PRIMARIES.map(u32::to_be_bytes).as_flattened(),
+            // Square pixels.
+            b"pHYs" => body.len() == 9 && body[..4] == body[4..8],
+            b"eXIf" => exif_keeps_orientation(body),
+            _ => false,
+        };
+        if !harmless {
+            return Err(MediaError::Unsupported(format!(
+                "robust signature does not cover PNG chunk '{}'",
+                String::from_utf8_lossy(kind)
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Some viewers rotate or recolour a picture by metadata in text chunks: XMP,
+/// and EXIF or colour profiles under the keyword `Raw profile type ...`.
+fn text_changes_display(kind: &[u8], body: &[u8]) -> bool {
+    match body.strip_prefix(b"XML:com.adobe.xmp\0") {
+        // Uncompressed XMP that names no orientation is harmless.
+        Some([0, text @ ..]) if kind == b"iTXt" => {
+            text.windows(11).any(|word| word == b"Orientation")
+        }
+        Some(_) => true,
+        None => body.starts_with(b"Raw profile type"),
+    }
+}
+
+/// Whether an EXIF block names no orientation, or only the normal one.
+fn exif_keeps_orientation(exif: &[u8]) -> bool {
+    use image::metadata::Orientation;
+    // The number of the orientation tag, in either byte order.
+    let tags = exif
+        .windows(2)
+        .filter(|bytes| matches!(bytes, [0x01, 0x12] | [0x12, 0x01]))
+        .count();
+    tags == 0
+        || (tags == 1 && Orientation::from_exif_chunk(exif) == Some(Orientation::NoTransforms))
+}
+
+/// JPEG variant of [`check_display_png`].
+pub fn check_display_jpeg(bytes: &[u8]) -> Result<(), MediaError> {
+    if crate::jpeg::has_display_data(bytes)? {
+        return Err(MediaError::Unsupported(
+            "robust signature does not cover JPEG application data".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -369,5 +441,95 @@ mod tests {
             "expected no robust LSB payload in unsigned fixture; got Some({:?})",
             res
         );
+    }
+
+    /// An EXIF block with one entry.
+    fn exif(tag: u16, format: u16, value: [u8; 4]) -> Vec<u8> {
+        let mut out = b"MM\0\x2a\0\0\0\x08\0\x01".to_vec();
+        out.extend(tag.to_be_bytes());
+        out.extend(format.to_be_bytes());
+        out.extend(1u32.to_be_bytes());
+        out.extend(value);
+        out.extend([0; 4]);
+        out
+    }
+
+    /// The robust hash covers decoded pixels only, so a verifier refuses every
+    /// chunk that makes a viewer show something else.
+    #[test]
+    fn png_display_check_allows_only_harmless_chunks() {
+        let png = fixture_png_16();
+        let with = |kind: &[u8; 4], body: &[u8]| {
+            // After the PNG signature (8 bytes) and IHDR (25 bytes).
+            let chunk = crate::png::build_chunk(kind, body);
+            check_display_png(&[&png[..33], &chunk, &png[33..]].concat())
+        };
+        check_display_png(&png).expect("a robust-signed file has no other chunks");
+
+        let primaries = SRGB_PRIMARIES.map(u32::to_be_bytes);
+        let xmp = |text: &str| [b"XML:com.adobe.xmp\0\0\0\0\0", text.as_bytes()].concat();
+        let harmless: [(&[u8; 4], &[u8]); 11] = [
+            (b"sRGB", &[0]),
+            (b"gAMA", &45_455u32.to_be_bytes()),
+            (b"cHRM", primaries.as_flattened()),
+            (b"pHYs", &[0, 0, 11, 19, 0, 0, 11, 19, 1]),
+            (b"bKGD", &[0; 6]),
+            (b"tIME", &[7, 234, 12, 24, 0, 0, 0]),
+            (b"tEXt", b"Software\0editor"),
+            (b"iTXt", &xmp("<x:xmpmeta/>")),
+            (b"iTXt", b"JACS-Signature\0\0\0en\0\0payload"),
+            (b"eXIf", &exif(0xa001, 3, [0, 1, 0, 0])),
+            (b"eXIf", &exif(0x0112, 3, [0, 1, 0, 0])),
+        ];
+        for (kind, body) in harmless {
+            with(kind, body).unwrap_or_else(|e| panic!("{e}"));
+        }
+
+        let refused: [(&[u8; 4], &[u8]); 17] = [
+            (b"acTL", &[0, 0, 0, 1, 0, 0, 0, 0]),
+            (b"fcTL", &[0; 26]),
+            (b"fdAT", &[0; 4]),
+            (b"gAMA", &100_000u32.to_be_bytes()),
+            (b"cHRM", &[0; 32]),
+            (b"iCCP", b"profile\0\0"),
+            (b"cICP", &[9, 16, 0, 1]),
+            (b"pHYs", &[0, 0, 11, 19, 0, 0, 22, 38, 1]),
+            (b"eXIf", &exif(0x0112, 3, [0, 6, 0, 0])),
+            (b"eXIf", &exif(0x0112, 4, [0, 0, 0, 6])),
+            (
+                b"eXIf",
+                &[b"Exif\0\0", &exif(0x0112, 3, [0, 6, 0, 0])[..]].concat(),
+            ),
+            (b"iTXt", &xmp("<rdf:Description tiff:Orientation=\"6\"/>")),
+            (b"iTXt", b"XML:com.adobe.xmp\0\x01\0\0\0compressed"),
+            (b"zTXt", b"XML:com.adobe.xmp\0\0compressed"),
+            (b"tEXt", b"Raw profile type exif\0\nexif\n"),
+            (b"iDOT", &[0; 28]),
+            (b"abCd", b""),
+        ];
+        for (kind, body) in refused {
+            let kind_name = String::from_utf8_lossy(kind);
+            let error = with(kind, body).expect_err(&kind_name).to_string();
+            assert!(error.contains(&*kind_name), "{error}");
+        }
+    }
+
+    #[test]
+    fn jpeg_display_check_allows_only_the_jfif_header_and_the_signature() {
+        let picture = image::RgbImage::from_pixel(8, 8, image::Rgb([200, 150, 100]));
+        let jpeg = encode_jpeg(&picture).unwrap();
+        check_display_jpeg(&jpeg).expect("JFIF header");
+        let signed = crate::jpeg::embed(&jpeg, "payload", false, false).unwrap();
+        check_display_jpeg(&signed).expect("signature");
+
+        for segment in [
+            &b"\xff\xe1\x00\x08Exif\0\0"[..],
+            b"\xff\xe2\x00\x0eICC_PROFILE\0",
+            b"\xff\xe2\x00\x06MPF\0", // index of further pictures
+            b"\xff\xe0\x00\x10JFIF\0\x01\x01\x01\x00\x01\x00\x02\x00\x00",
+        ] {
+            let altered = [&jpeg[..2], segment, &jpeg[2..]].concat();
+            assert!(check_display_jpeg(&altered).is_err(), "{segment:02x?}");
+        }
     }
 }

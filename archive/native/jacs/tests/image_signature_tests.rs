@@ -1623,3 +1623,81 @@ fn sign_image_covers_the_file_it_writes() {
         }
     }
 }
+
+// ============================================================================
+// Robust signatures cover the decoded pixels
+// ============================================================================
+
+fn png_chunk(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    let mut crc = !0u32;
+    for &byte in kind.iter().chain(body) {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0xedb8_8320 & (crc & 1).wrapping_neg());
+        }
+    }
+    let length = (body.len() as u32).to_be_bytes();
+    [&length[..], kind, body, &(!crc).to_be_bytes()].concat()
+}
+
+/// `png` with chunks inserted before its first IDAT chunk.
+fn with_png_chunks(png: &[u8], chunks: &[Vec<u8>]) -> Vec<u8> {
+    // The PNG signature and the IHDR chunk take 8 + 25 bytes.
+    assert_eq!(png[37..41], *b"IDAT", "robust signing writes IHDR and IDAT");
+    [&png[..33], &chunks.concat(), &png[33..]].concat()
+}
+
+/// The robust hash covers the decoded pixels. A file that tells viewers to
+/// show something else does not verify.
+#[test]
+fn verify_image_robust_refuses_animation() {
+    let agent = ephemeral_ed25519();
+    let signed = sign_bytes(&agent, "in.png", &make_fixture_png(256, 256), true);
+    assert_eq!(
+        verify_bytes(&agent, "in.png", &signed),
+        MediaVerifyStatus::Valid
+    );
+
+    let animation = png_chunk(b"acTL", &[0, 0, 0, 1, 0, 0, 0, 0]);
+    let mut frame = vec![0u8; 26];
+    frame[6] = 1; // width 256
+    frame[10] = 1; // height 256
+    let frame = png_chunk(b"fcTL", &frame);
+    for chunks in [
+        vec![animation.clone()],
+        vec![frame.clone()],
+        vec![animation, frame],
+        vec![png_chunk(b"fdAT", &[0, 0, 0, 1])],
+    ] {
+        let status = verify_bytes(&agent, "in.png", &with_png_chunks(&signed, &chunks));
+        assert!(
+            matches!(status, MediaVerifyStatus::Malformed(_)),
+            "{status:?}"
+        );
+    }
+}
+
+/// Tools that save a picture again without changing it add such chunks.
+#[test]
+fn verify_image_robust_accepts_chunks_that_do_not_change_the_picture() {
+    let agent = ephemeral_ed25519();
+    let signed = sign_bytes(&agent, "in.png", &make_fixture_png(256, 256), true);
+    let saved_again = with_png_chunks(
+        &signed,
+        &[
+            png_chunk(b"sRGB", &[0]),
+            png_chunk(b"gAMA", &45_455u32.to_be_bytes()),
+            png_chunk(b"pHYs", &[0, 0, 11, 19, 0, 0, 11, 19, 1]),
+            // EXIF with a colour space (0xA001) and no orientation.
+            png_chunk(
+                b"eXIf",
+                b"MM\0\x2a\0\0\0\x08\0\x01\xa0\x01\0\x03\0\0\0\x01\0\x01\0\0\0\0\0\0",
+            ),
+            png_chunk(b"tEXt", b"Software\0editor"),
+        ],
+    );
+    assert_eq!(
+        verify_bytes(&agent, "in.png", &saved_again),
+        MediaVerifyStatus::Valid
+    );
+}

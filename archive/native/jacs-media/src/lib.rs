@@ -201,6 +201,19 @@ pub fn canonical_hash_robust_with_format(
     }
 }
 
+/// Check that viewers show a file as its decoded pixels, which are all that
+/// [`canonical_hash_robust`] covers. Verifiers of a robust claim MUST call this
+/// besides comparing the hash. It refuses animation frames, further pictures,
+/// colour profiles, a rotation and everything else that can change the picture.
+/// WebP has no robust mode, so there is nothing to check.
+pub fn check_robust_display(fmt: MediaFormat, bytes: &[u8]) -> Result<(), MediaError> {
+    match fmt {
+        MediaFormat::Png => robust::check_display_png(bytes),
+        MediaFormat::Jpeg => robust::check_display_jpeg(bytes),
+        MediaFormat::WebP => Ok(()),
+    }
+}
+
 /// REVIEW_005 (1): hash the decoded pixel buffer **before** LSB modification.
 /// This is the divergent `pixelHash` value the PRD §4.2.2 calls for — the
 /// pre-LSB pixel commitment that lets a verifier detect "metadata strip +

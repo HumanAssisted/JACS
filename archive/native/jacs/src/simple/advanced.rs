@@ -1514,6 +1514,16 @@ pub fn verify_image(
     let computed_hash = match canonicalization {
         "jacs-media-v1" => jacs_media::canonical_hash(&bytes).map_err(media_to_jacs_err)?,
         "jacs-media-v1-robust" => {
+            // This hash covers the decoded pixels alone.
+            if let Err(e) = jacs_media::check_robust_display(fmt, &bytes) {
+                return Ok(MediaVerificationResult {
+                    status: MediaVerifyStatus::Malformed(e.to_string()),
+                    signer_id: None,
+                    algorithm: None,
+                    format: Some(format_str.to_string()),
+                    embedding_channels: None,
+                });
+            }
             jacs_media::canonical_hash_robust(&bytes).map_err(media_to_jacs_err)?
         }
         other => {

@@ -9,9 +9,9 @@ const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 const IEND_TYPE: &[u8; 4] = b"IEND";
 const ITXT_TYPE: &[u8; 4] = b"iTXt";
 
-type ChunkList<'a> = Vec<(&'a [u8], &'a [u8], &'a [u8])>;
+pub(crate) type ChunkList<'a> = Vec<(&'a [u8], &'a [u8], &'a [u8])>;
 
-fn parse_chunks(bytes: &[u8]) -> Result<ChunkList<'_>, MediaError> {
+pub(crate) fn parse_chunks(bytes: &[u8]) -> Result<ChunkList<'_>, MediaError> {
     // Each entry: (type_bytes, body_bytes, full_chunk_range for rebuild).
     if !bytes.starts_with(PNG_SIGNATURE) {
         return Err(MediaError::Parse(
@@ -117,7 +117,7 @@ fn png_crc32(type_bytes: &[u8], body: &[u8]) -> u32 {
     crc ^ 0xffffffff
 }
 
-fn build_chunk(type_bytes: &[u8; 4], body: &[u8]) -> Vec<u8> {
+pub(crate) fn build_chunk(type_bytes: &[u8; 4], body: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(12 + body.len());
     out.extend_from_slice(&(body.len() as u32).to_be_bytes());
     out.extend_from_slice(type_bytes);
