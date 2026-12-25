@@ -27,22 +27,26 @@ function explainLoadError(error) {
     return error
   }
   const target = name.slice('@hai.ai/jacs-'.length)
-  let packages = []
+  let dependencies = {}
   let files = []
   try {
     files = readdirSync(__dirname).filter((file) => /^jacs\..+\.node$/.test(file))
     const manifest = JSON.parse(readFileSync(join(__dirname, 'package.json'), 'utf8'))
-    packages = Object.keys(manifest.optionalDependencies || {})
+    // In a bundle this file belongs to the application.
+    if (manifest.name === '@hai.ai/jacs') dependencies = manifest.optionalDependencies || {}
   } catch {}
+  const packages = Object.keys(dependencies).filter((dependency) => dependency.startsWith('@hai.ai/jacs-'))
   let message
   if (packages.includes(name)) {
+    const libc = platform === 'linux' ? ` --libc=${isMusl() ? 'musl' : 'glibc'}` : ''
     message =
       `The native library for ${target} is missing: the package ${name} is not installed.\n` +
-      'npm adds it as an optional dependency of @hai.ai/jacs. It leaves the package out when it runs with ' +
-      '--omit=optional, when node_modules or the lockfile comes from another platform, or when the ' +
-      'registry does not offer the package.\n' +
-      'Delete node_modules and run "npm install --include=optional" on this platform. If the package is ' +
-      'still missing, delete package-lock.json too and install again.'
+      'A package manager leaves it out with --omit=optional, or when node_modules or the lockfile comes from ' +
+      'another platform.\n' +
+      `To add it here:\n  npm install --no-save ${name}@${dependencies[name]}\n` +
+      `To install for this platform on another machine:\n  npm ci --os=${platform} --cpu=${arch}${libc}\n` +
+      'To keep it in a lockfile, or for pnpm, Yarn and Bun, see ' +
+      'https://github.com/HumanAssisted/JACS/blob/main/archive/native/jacsnpm/README.md#native-libraries'
   } else if (packages.length + files.length > 0) {
     const targets = [...packages, ...files].map((entry) => entry.replace(/^@hai\.ai\/jacs-|^jacs\.|\.node$/g, ''))
     message = `@hai.ai/jacs has no native library for ${target}. It has one for: ${targets.join(', ')}.`
@@ -134,15 +138,14 @@ switch (platform) {
     }
     break
   case 'darwin':
+    // Only a local build can have a universal library; npm has no package for it.
     localFileExisted = existsSync(join(__dirname, 'jacs.darwin-universal.node'))
-    try {
-      if (localFileExisted) {
+    if (localFileExisted) {
+      try {
         nativeBinding = require('./jacs.darwin-universal.node')
-      } else {
-        nativeBinding = require('@hai.ai/jacs-darwin-universal')
-      }
-      break
-    } catch {}
+        break
+      } catch {}
+    }
     switch (arch) {
       case 'x64':
         localFileExisted = existsSync(join(__dirname, 'jacs.darwin-x64.node'))

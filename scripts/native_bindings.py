@@ -23,9 +23,9 @@ import tempfile
 import tomllib
 
 try:
-    from native_bindings_npm_packages import PLATFORMS, library_name, split
+    from native_bindings_npm_packages import MAIN_PACKAGE, PLATFORMS, library_name, split
 except ModuleNotFoundError:  # Loaded by file path in tests.
-    from scripts.native_bindings_npm_packages import PLATFORMS, library_name, split
+    from scripts.native_bindings_npm_packages import MAIN_PACKAGE, PLATFORMS, library_name, split
 
 ROOT = Path(__file__).resolve().parents[1]
 NATIVE = ROOT / "archive/native"
@@ -225,7 +225,7 @@ def test_npm_platform_packages(artifact: Path, version: str, fixture: Path, env:
              str(tarballs[-1])], cwd=consumer, env=env)
         result = subprocess.run(["node", "-e", "require('@hai.ai/jacs')"], cwd=consumer, env=env,
                                 text=True, capture_output=True)
-        if result.returncode == 0 or "npm install --include=optional" not in result.stderr:
+        if result.returncode == 0 or f"npm install --no-save {MAIN_PACKAGE}-" not in result.stderr:
             raise ValueError(f"no helpful error without the platform package: {result.stderr}")
     print(f"OK: installed npm {version} platform packages verified", flush=True)
 
