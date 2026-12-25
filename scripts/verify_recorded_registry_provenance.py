@@ -9,6 +9,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -26,6 +27,7 @@ MATRIX_LIMIT_BYTES = 1024 * 1024
 COMMAND_TIMEOUT_SECONDS = 300
 DIAGNOSTIC_LIMIT_CHARS = 4096
 NPM_PACKAGES = ("@hai.ai/jacs", "@hai.ai/jacs-wasm")
+PROVENANCE = "https://slsa.dev/provenance/v1"
 
 
 def _run_command(
@@ -37,18 +39,22 @@ def _run_command(
             "npm_config_audit": "false",
             "npm_config_fund": "false",
             "npm_config_ignore_scripts": "true",
+            "npm_config_prefer_online": "true",
             "npm_config_update_notifier": "false",
         }
     )
-    return subprocess.run(
-        command,
-        cwd=cwd,
-        env=env,
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=timeout_seconds,
-    )
+    try:
+        return subprocess.run(
+            command,
+            cwd=cwd,
+            env=env,
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=timeout_seconds,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError(f"{' '.join(command[:3])} took over {timeout_seconds} seconds") from error
 
 
 def _require_success(result: subprocess.CompletedProcess[str], label: str) -> None:
@@ -86,19 +92,54 @@ def recorded_registry_releases(matrix: object) -> list[tuple[str, str, str]]:
     return releases
 
 
-def _installed_manifest(project: Path, package: str, version: str) -> dict:
-    manifest_path = project / "node_modules" / package / "package.json"
+def _require_identity(manifest: object, package: str, version: str) -> dict:
+    if (
+        not isinstance(manifest, dict)
+        or manifest.get("name") != package
+        or manifest.get("version") != version
+    ):
+        raise RuntimeError(f"npm package identity mismatch for {package}@{version}")
+    return manifest
+
+
+def _json(result: subprocess.CompletedProcess[str], label: str) -> dict:
     try:
-        installed = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
+        value = json.loads(result.stdout)
+    except json.JSONDecodeError as error:
+        raise RuntimeError(f"{label} returned no JSON") from error
+    if not isinstance(value, dict):
+        raise RuntimeError(f"{label} returned no JSON object")
+    return value
+
+
+def _require_attestations(
+    audit: subprocess.CompletedProcess[str], packages: list[str], version: str
+) -> None:
+    """Require a verified provenance attestation for every package.
+
+    npm itself reports a package without an attestation only by leaving it out
+    of `verified`, and still exits with 0.
+    """
+    label = f"npm signature audit for {packages[0]}@{version}"
+    if audit.returncode != 0 and not audit.stdout.strip():
+        _require_success(audit, label)
+    report = _json(audit, label)
+    for problem, meaning in (("invalid", "invalid"), ("missing", "missing registry")):
+        found = [f"{entry['name']}@{entry['version']}" for entry in report.get(problem) or []]
+        if found:
+            raise RuntimeError(f"{label} found {meaning} signatures: {', '.join(found)}")
+    _require_success(audit, label)
+    attested = {
+        (entry["name"], entry["version"])
+        for entry in report.get("verified") or []
+        if any(bundle.get("predicateType") == PROVENANCE
+               for bundle in entry.get("attestationBundles") or [])
+    }
+    unattested = [name for name in packages if (name, version) not in attested]
+    if unattested:
         raise RuntimeError(
-            f"installed {package}@{version} has no readable package manifest"
-        ) from error
-    if installed.get("name") != package or installed.get("version") != version:
-        raise RuntimeError(
-            f"installed npm package identity mismatch for {package}@{version}"
+            f"no verified provenance attestation for {', '.join(unattested)} at {version}"
         )
-    return installed
 
 
 def verify_npm_release(
@@ -122,31 +163,71 @@ def verify_npm_release(
             '{"name":"jacs-provenance-verifier","private":true,"version":"1.0.0"}\n',
             encoding="utf-8",
         )
-        command = ["npm", "install", "--ignore-scripts", "--no-audit", "--no-fund"]
-        install = run([*command, "--", f"{package}@{version}"], project, timeout_seconds)
-        _require_success(install, f"installing {package}@{version}")
-        installed = _installed_manifest(project, package, version)
-
-        platforms = released_platform_packages(installed)
-        if platforms:
-            # npm installed only this machine's package; --force adds the others.
-            install = run(
-                [*command, "--force", "--", *(f"{name}@{version}" for name in platforms)],
-                project,
-                timeout_seconds,
-            )
-            _require_success(install, f"installing platform packages of {package}@{version}")
-            for name, required in platforms.items():
-                if required != version:
-                    raise RuntimeError(f"{package}@{version} depends on {name}@{required}")
-                _installed_manifest(project, name, version)
-
-        audit = run(
-            ["npm", "audit", "signatures"],
+        # Check what the release names before any of it is installed.
+        view = run(
+            ["npm", "view", "--json", "--", f"{package}@{version}",
+             "name", "version", "optionalDependencies"],
             project,
             timeout_seconds,
         )
-        _require_success(audit, f"npm signature audit for {package}@{version}")
+        _require_success(view, f"reading {package}@{version}")
+        published = _require_identity(_json(view, f"npm view {package}"), package, version)
+        platforms = released_platform_packages(published, version)
+        packages = [package, *platforms]
+
+        # npm installs the packages of other platforms only with --force.
+        install = run(
+            ["npm", "install", "--ignore-scripts", "--no-audit", "--no-fund",
+             *(["--force"] if platforms else []), "--",
+             *(f"{name}@{version}" for name in packages)],
+            project,
+            timeout_seconds,
+        )
+        _require_success(install, f"installing {', '.join(packages)} at {version}")
+        for name in packages:
+            manifest_path = project / "node_modules" / name / "package.json"
+            try:
+                installed = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as error:
+                raise RuntimeError(
+                    f"installed {name}@{version} has no readable package manifest"
+                ) from error
+            _require_identity(installed, name, version)
+            if name == package and set(released_platform_packages(installed, version)) != set(platforms):
+                raise ValueError(
+                    f"{package}@{version} depends on other packages than npm shows for it"
+                )
+
+        audit = run(
+            ["npm", "audit", "signatures", "--json", "--include-attestations"],
+            project,
+            timeout_seconds,
+        )
+        _require_attestations(audit, packages, version)
+
+
+def verify_new_npm_release(
+    version: str,
+    wait_seconds: float,
+    *,
+    verify: Callable[[str, str], None] = verify_npm_release,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+    delay: float = 15,
+) -> None:
+    """Verify @hai.ai/jacs, and retry as long as npm may still be distributing it.
+
+    A release with wrong names or versions (ValueError) never gets better.
+    """
+    deadline = clock() + wait_seconds
+    while True:
+        try:
+            return verify("@hai.ai/jacs", version)
+        except RuntimeError as error:
+            if clock() + delay > deadline:
+                raise
+            print(f"waiting for npm: {error}", file=sys.stderr, flush=True)
+        sleep(delay)
 
 
 def verify_pypi_release(version: str) -> None:
@@ -182,10 +263,12 @@ def main() -> int:
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("matrix", type=Path, nargs="?", help="verify every recorded release")
     source.add_argument("--npm", metavar="VERSION", help="verify one release of @hai.ai/jacs")
+    parser.add_argument("--wait", metavar="SECONDS", type=float, default=0,
+                        help="with --npm: how long npm may need to serve the whole release")
     args = parser.parse_args()
     try:
         if args.npm is not None:
-            verify_npm_release("@hai.ai/jacs", args.npm)
+            verify_new_npm_release(args.npm, args.wait)
             print(f"npm verified the signatures and provenance of @hai.ai/jacs {args.npm}.")
         else:
             verify_recorded_releases(args.matrix)

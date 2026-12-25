@@ -323,5 +323,19 @@ class SourceTests(unittest.TestCase):
             self.assertEqual(sorted(listed), sorted(f'"jacs.{platform}.node"' for platform in platforms))
 
 
+class PublishedManifestTests(unittest.TestCase):
+    def test_only_platform_packages_at_the_same_version_are_accepted(self):
+        for dependencies in (None, {}, dict.fromkeys(map(packages.package_name, packages.PLATFORMS), VERSION)):
+            manifest = {} if dependencies is None else {"optionalDependencies": dependencies}
+            self.assertEqual(packages.released_platform_packages(manifest, VERSION), list(dependencies or {}))
+        for name, required in {
+            "@hai.ai/jacs-linux-x64-gnu": "^1.2.3", "@hai.ai/jacs-darwin-x64": "1.2.4", "@hai.ai/jacs-wasm": VERSION,
+            "other": VERSION, "@other/jacs-linux-x64-gnu": VERSION, "@hai.ai/jacs-linux-x64-gnu\n": VERSION,
+            "@hai.ai/jacs-linux-x64-gnu@npm:other": VERSION, "--registry": VERSION, "@hai.ai/jacs-../x-y": VERSION,
+        }.items():
+            with self.subTest(name=name, required=required), self.assertRaisesRegex(ValueError, "depends on"):
+                packages.released_platform_packages({"optionalDependencies": {name: required}}, VERSION)
+
+
 if __name__ == "__main__":
     unittest.main()

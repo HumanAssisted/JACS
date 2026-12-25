@@ -719,7 +719,7 @@ jobs:
   post-publish-smoke:
     needs: [verify-version, publish]
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -787,15 +787,11 @@ jobs:
       - name: ESM sign and verify
         working-directory: /tmp/jacs-node-release-smoke
         run: node --input-type=module -e 'import {JacsSimpleAgent} from "@hai.ai/jacs"; const a=JacsSimpleAgent.ephemeral("ed25519"); const signed=a.signMessage(JSON.stringify({release:true})); const result=JSON.parse(a.verify(signed)); if (!result.valid) process.exit(1);'
-      - name: Verify npm registry signatures and provenance
-        working-directory: /tmp/jacs-node-release-smoke
-        run: npm audit signatures
-
-      - name: Verify npm registry signatures and provenance of every platform package
-        if: needs.verify-version.outputs.platform_packages == 'true'
+      - name: Verify npm registry signatures and provenance of every published package
         env:
           VERSION: ${{ needs.verify-version.outputs.version }}
-        run: python3 scripts/verify_recorded_registry_provenance.py --npm "$VERSION"
+        # npm can serve a version some minutes before its attestation.
+        run: python3 scripts/verify_recorded_registry_provenance.py --npm "$VERSION" --wait 600
 
       - name: Verify public human approval using the installed release
         run: >-

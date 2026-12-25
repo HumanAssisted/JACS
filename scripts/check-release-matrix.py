@@ -325,9 +325,12 @@ def validate_online_asset_evidence(matrix: dict, failures: list[str]) -> None:
         version = artifact["version"]
         if version is not None and artifact["status"].startswith("published"):
             metadata = npm_release_with_provenance(package, version, label, failures)
-            for name, required in released_platform_packages(metadata).items():
-                if required != version:
-                    fail(f"{label} release {version} depends on {name}@{required}", failures)
+            try:
+                platform_packages = released_platform_packages(metadata, version)
+            except ValueError as error:
+                fail(str(error), failures)
+                continue
+            for name in platform_packages:
                 npm_release_with_provenance(
                     urllib.parse.quote(name, safe="@"), version, name, failures
                 )

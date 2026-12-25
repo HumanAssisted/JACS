@@ -153,6 +153,10 @@ class ReleaseCandidatePreflightTests(unittest.TestCase):
         split = publish.index("native_bindings_npm_publish.py publish ")
         self.assertIn("if: needs.verify-version.outputs.platform_packages == 'true'",
                       publish[publish.rindex("- name:", 0, split):split])
+        # Both layouts need a verified attestation of every package.
+        post_publish = job_block(workflow, "post-publish-smoke")
+        verify = post_publish.index('verify_recorded_registry_provenance.py --npm "$VERSION" --wait 600')
+        self.assertNotIn("if:", post_publish[post_publish.rindex("- name:", 0, verify):verify])
 
     def test_only_the_npm_platform_packages_are_built_without_function_names(self) -> None:
         build = job_block(workflow_text("release-npm.yml"), "build")
