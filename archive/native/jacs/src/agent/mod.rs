@@ -2942,7 +2942,7 @@ impl Agent {
             Some("verified-registry") | Some("verified-hai.ai")
         ) {
             let agent_id_for_registry = maybe_agent_id.or(self.id.as_deref()).unwrap_or_default();
-            let pk_hash = pubkey_digest_hex(&public_key);
+            let pk_hash = pubkey_digest_hex(&public_key)?;
 
             match verify_registry_registration_sync(agent_id_for_registry, &pk_hash) {
                 Ok(registration) => {

@@ -188,14 +188,14 @@ fn native_simple_agent_signs_verifies_interops_with_portable_and_publishes_dnsse
     );
 
     // 4. DNSSEC TXT hash-pin record fits cleanly and binds the exact 2689-byte composite key.
-    let digest_hex = pubkey_digest_hex(&public_key_raw);
+    let digest_hex = pubkey_digest_hex(&public_key_raw).unwrap();
     let txt = build_agent_dns_txt(&info.agent_id, &digest_hex, DigestEncoding::Hex);
     assert!(txt.len() < 255, "DNSSEC hash-pin TXT must fit 255 octets");
     let parsed = parse_agent_txt(&txt).unwrap();
     assert_eq!(parsed.jacs_agent_id, info.agent_id);
     assert_eq!(parsed.digest, digest_hex);
 
-    let digest_b64 = pubkey_digest_b64(&public_key_raw);
+    let digest_b64 = pubkey_digest_b64(&public_key_raw).unwrap();
     let txt_b64 = build_agent_dns_txt(&info.agent_id, &digest_b64, DigestEncoding::Base64);
     assert!(txt_b64.len() < 255);
     let parsed_b64 = parse_agent_txt(&txt_b64).unwrap();

@@ -950,7 +950,7 @@ impl SimpleAgent {
         if !params.domain.is_empty()
             && let Ok(pk) = agent.get_public_key()
         {
-            let digest = crate::dns::bootstrap::pubkey_digest_b64(&pk);
+            let digest = crate::dns::bootstrap::pubkey_digest_b64(&pk)?;
             let rr = crate::dns::bootstrap::build_dns_record(
                 &params.domain,
                 3600,

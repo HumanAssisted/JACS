@@ -538,7 +538,7 @@ fn handle_agent_create_inner(
             .filter(|s| !s.is_empty())
         && let Ok(pk) = agent.get_public_key()
     {
-        let digest = dns_bootstrap::pubkey_digest_b64(&pk);
+        let digest = dns_bootstrap::pubkey_digest_b64(&pk)?;
         let rr = dns_bootstrap::build_dns_record(
             &domain,
             3600,

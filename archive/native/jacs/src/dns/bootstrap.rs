@@ -1,8 +1,9 @@
 use crate::config::{NetworkCapability, ensure_network_access};
 use crate::crypt::hash::{hash_bytes_raw, hash_public_key};
 use crate::error::JacsError;
-use crate::key_resolution::decode_key_representation;
+use crate::key_resolution::{decode_key_representation, raw_key_from_bytes};
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
+use p256::pkcs8::{der::Decode as _, spki::SubjectPublicKeyInfoRef};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 
@@ -38,42 +39,58 @@ pub struct AgentTxtFields {
     pub uri: Option<String>,
 }
 
-/// The raw key in `public_key`, which holds that key or its PEM text. Any other bytes
-/// stay as they are.
-fn raw_public_key(public_key: &[u8]) -> Cow<'_, [u8]> {
-    let pem = std::str::from_utf8(public_key)
-        .ok()
-        .filter(|text| text.trim_start().starts_with("-----BEGIN"));
+/// The raw key in `public_key`, which holds that key, its SPKI DER or its PEM text.
+/// PEM text and SPKI without a key that JACS supports are an error, because the digest
+/// of the text or the DER is never the digest of the key. Any other bytes stay as they are.
+fn raw_public_key(public_key: &[u8]) -> Result<Cow<'_, [u8]>, JacsError> {
     // Every algorithm has its own key length, so at most one of them fits.
-    let raw = pem.and_then(|pem| {
-        [
-            "pq2025",
-            "mldsa87-ecdsa-p384-sha512",
-            "ring-Ed25519",
-            "es256",
-        ]
+    const ALGORITHMS: [&str; 4] = [
+        "pq2025",
+        "mldsa87-ecdsa-p384-sha512",
+        "ring-Ed25519",
+        "es256",
+    ];
+    let unusable = |form: &str| {
+        JacsError::CryptoError(format!(
+            "The {form} holds no public key that JACS supports (pq2025, \
+             mldsa87-ecdsa-p384-sha512, Ed25519 or ES256)"
+        ))
+    };
+    // This also reads files that start with a byte order mark, as some editors write them.
+    let (text, _, _) = encoding_rs::UTF_8.decode(public_key);
+    if let Some(start) = text.find("-----BEGIN") {
+        return ALGORITHMS
+            .into_iter()
+            .find_map(|algorithm| decode_key_representation(&text[start..], algorithm).ok())
+            .map(Cow::Owned)
+            .ok_or_else(|| unusable("PEM text"));
+    }
+    let raw = ALGORITHMS
         .into_iter()
-        .find_map(|algorithm| decode_key_representation(pem, algorithm).ok())
-    });
-    raw.map_or(Cow::Borrowed(public_key), Cow::Owned)
+        .find_map(|algorithm| raw_key_from_bytes(public_key, algorithm).ok());
+    match raw {
+        Some(raw) => Ok(Cow::Owned(raw)),
+        None if SubjectPublicKeyInfoRef::from_der(public_key).is_ok() => Err(unusable("SPKI")),
+        None => Ok(Cow::Borrowed(public_key)),
+    }
 }
 
 /// The SHA-256 that a DNS record holds, which is that of the raw public key.
-/// `pubkey` is the raw key or its PEM text; both give the same digest.
-pub fn pubkey_digest_sha256_bytes(pubkey: &[u8]) -> [u8; 32] {
-    hash_bytes_raw(&raw_public_key(pubkey))
+///
+/// `pubkey` is the raw key, its PEM text or its SPKI DER; all give the same digest. PEM
+/// text or SPKI without a key that JACS supports is an error.
+pub fn pubkey_digest_sha256_bytes(pubkey: &[u8]) -> Result<[u8; 32], JacsError> {
+    Ok(hash_bytes_raw(&raw_public_key(pubkey)?))
 }
 
 /// [`pubkey_digest_sha256_bytes`] as base64, for a record with `enc=base64`.
-pub fn pubkey_digest_b64(pubkey: &[u8]) -> String {
-    let bytes = pubkey_digest_sha256_bytes(pubkey);
-    B64.encode(bytes)
+pub fn pubkey_digest_b64(pubkey: &[u8]) -> Result<String, JacsError> {
+    pubkey_digest_sha256_bytes(pubkey).map(|digest| B64.encode(digest))
 }
 
 /// [`pubkey_digest_sha256_bytes`] as hex, for a record with `enc=hex`.
-pub fn pubkey_digest_hex(pubkey: &[u8]) -> String {
-    let bytes = pubkey_digest_sha256_bytes(pubkey);
-    hex::encode(bytes)
+pub fn pubkey_digest_hex(pubkey: &[u8]) -> Result<String, JacsError> {
+    pubkey_digest_sha256_bytes(pubkey).map(hex::encode)
 }
 
 pub fn build_agent_dns_txt(agent_id: &str, digest: &str, enc: DigestEncoding) -> String {
@@ -208,12 +225,18 @@ fn decode_dns_digest(digest: &str, encoding: &DigestEncoding) -> Result<[u8; 32]
     bytes.try_into().map_err(|_| invalid())
 }
 
-/// Whether a record holds the digest of `key`, the raw public key or its PEM text.
+/// Whether a record holds the digest of `key`: the raw public key, its PEM text or its
+/// SPKI DER. No record matches PEM text or SPKI without a key that JACS supports.
 pub fn record_matches_public_key(fields: &AgentTxtFields, key: &[u8]) -> bool {
     fields.v == "jacs"
         && fields.alg == "SHA-256"
-        && decode_dns_digest(&fields.digest, &fields.enc)
-            .is_ok_and(|digest| digest == pubkey_digest_sha256_bytes(key))
+        && match (
+            decode_dns_digest(&fields.digest, &fields.enc),
+            pubkey_digest_sha256_bytes(key),
+        ) {
+            (Ok(published), Ok(expected)) => published == expected,
+            _ => false,
+        }
 }
 
 fn is_jacs_record(record: &str) -> bool {
@@ -306,8 +329,8 @@ pub fn select_agent_txt_records(
     Ok(selected)
 }
 
-/// The record of `agent_id` for `key`, the raw public key or its PEM text. One broken
-/// record of that agent refuses the whole set.
+/// The record of `agent_id` for `key`: the raw public key, its PEM text or its SPKI DER.
+/// One broken record of that agent refuses the whole set.
 pub fn match_agent_txt_record(
     records: &[String],
     domain: &str,
@@ -768,9 +791,10 @@ fn txt_records_from_answers(
 /// Check a public key against the DNS record of the agent, or against a fingerprint
 /// that came with its document.
 ///
-/// `agent_public_key` is the raw key or its PEM text, which is decoded first, because
-/// the record holds the digest of the raw key. `embedded_fingerprint` is that digest in
-/// base64 or hex, or the older `publicKeyHash`. It counts without a domain, and without
+/// `agent_public_key` is the raw key, its PEM text or its SPKI DER. The last two are
+/// decoded first, because the record holds the digest of the raw key; without a key that
+/// JACS supports they are an error. `embedded_fingerprint` is that digest in base64 or
+/// hex, or the older `publicKeyHash`. It counts without a domain, and without
 /// `strict_dns` also when the lookup finds no record.
 pub fn verify_pubkey_via_dns_or_embedded(
     agent_public_key: &[u8],
@@ -797,9 +821,9 @@ fn verify_pubkey_via_records_or_embedded(
     strict_dns: bool,
     records: impl FnOnce(&str) -> Result<Vec<String>, JacsError>,
 ) -> Result<(), JacsError> {
-    let raw_key = raw_public_key(given_key);
+    let raw_key = raw_public_key(given_key)?;
     let agent_public_key = raw_key.as_ref();
-    // A fingerprint of the PEM text itself was accepted before, so it still is.
+    // A fingerprint of the PEM text or the DER itself was accepted before, so it still is.
     let embedded_matches = |embed: &str| {
         [agent_public_key, given_key].into_iter().any(|key| {
             let digest = hash_bytes_raw(key);
@@ -1174,8 +1198,8 @@ pub fn verify_agent_dns(
     }
 }
 
-/// Check a caller-selected public key, raw or as PEM text, against a signed v2 document
-/// and this DNS publisher. `require_secure` requires locally validated DNSSEC proofs.
+/// Check a caller-selected public key, raw, as PEM text or as SPKI DER, against a signed
+/// v2 document and this DNS publisher. `require_secure` requires locally validated DNSSEC proofs.
 /// The document's legacy key reference is never used as the DNS fingerprint.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn verify_agent_dns_with_key(
@@ -1199,9 +1223,9 @@ fn verify_agent_dns_with_records(
     records: impl FnOnce(&str) -> Result<Vec<AgentTxtFields>, JacsError>,
 ) -> Result<DnsVerificationResult, JacsError> {
     let (_, mut result) = dns_verification_input(agent_json, domain)?;
-    let public_key = &*raw_public_key(public_key);
     let attempt = (|| {
         validate_agent_domain(domain)?;
+        let public_key = &*raw_public_key(public_key)?;
         let report = crate::verification::NonSigningVerifier::new()?
             .verify_with_key(agent_json, public_key, algorithm, None)?;
         if !report.integrity_valid {
@@ -1421,8 +1445,16 @@ mod tests {
         use hickory_resolver::proto::dnssec::Proof;
         use hickory_resolver::proto::rr::{Name, RData, Record, rdata::TXT};
         let owner = "_v1.agent.jacs.example.test.";
-        let text = build_agent_dns_txt("agent", &pubkey_digest_b64(b"old"), DigestEncoding::Base64);
-        let other = build_agent_dns_txt("agent", &pubkey_digest_hex(b"new"), DigestEncoding::Hex);
+        let text = build_agent_dns_txt(
+            "agent",
+            &pubkey_digest_b64(b"old").unwrap(),
+            DigestEncoding::Base64,
+        );
+        let other = build_agent_dns_txt(
+            "agent",
+            &pubkey_digest_hex(b"new").unwrap(),
+            DigestEncoding::Hex,
+        );
         let mut first = Record::from_rdata(
             Name::from_ascii(owner).unwrap(),
             60,
@@ -1513,8 +1545,8 @@ mod tests {
         );
         for encoding in [DigestEncoding::Base64, DigestEncoding::Hex] {
             let digest = match encoding {
-                DigestEncoding::Base64 => pubkey_digest_b64(&key),
-                DigestEncoding::Hex => pubkey_digest_hex(&key),
+                DigestEncoding::Base64 => pubkey_digest_b64(&key).unwrap(),
+                DigestEncoding::Hex => pubkey_digest_hex(&key).unwrap(),
             };
             let fields =
                 parse_agent_txt(&build_agent_dns_txt(&info.agent_id, &digest, encoding)).unwrap();
@@ -1534,7 +1566,7 @@ mod tests {
         }
         let wrong_record = parse_agent_txt(&build_agent_dns_txt(
             &info.agent_id,
-            &pubkey_digest_b64(b"wrong key"),
+            &pubkey_digest_b64(b"wrong key").unwrap(),
             DigestEncoding::Base64,
         ))
         .unwrap();
@@ -1612,7 +1644,8 @@ mod tests {
                 records,
             )
         };
-        let fingerprint = build_agent_dns_txt(id, &pubkey_digest_b64(&raw), DigestEncoding::Base64);
+        let digest = pubkey_digest_b64(&raw).unwrap();
+        let fingerprint = build_agent_dns_txt(id, &digest, DigestEncoding::Base64);
         let inline_key = jacs_core::dns_pubkey::DnsInlinePublicKeyRecord {
             agent_id: id.into(),
             algorithm: "ed25519".into(),
@@ -1829,7 +1862,8 @@ mod tests {
 
     #[test]
     fn test_parse_agent_txt_accepts_jacs_version() {
-        let txt = build_agent_dns_txt("a1", &pubkey_digest_b64(b"key"), DigestEncoding::Base64);
+        let digest = pubkey_digest_b64(b"key").unwrap();
+        let txt = build_agent_dns_txt("a1", &digest, DigestEncoding::Base64);
         let result = parse_agent_txt(&txt).unwrap();
         assert_eq!(result.v, "jacs");
     }
@@ -1838,7 +1872,7 @@ mod tests {
     fn test_parse_agent_txt_rejects_hai_ai_version() {
         // "hai.ai" is no longer accepted as a version tag in DNS TXT records
         let pubkey = b"test-public-key-bytes-for-digest";
-        let digest = pubkey_digest_b64(pubkey);
+        let digest = pubkey_digest_b64(pubkey).unwrap();
         let agent_id = "test-agent-id";
 
         let txt = format!(
@@ -1992,7 +2026,7 @@ mod tests {
     fn test_verify_pubkey_embedded_fallback_no_hai_references() {
         // Test that embedded fingerprint verification works without any hai.ai involvement
         let pubkey = b"test-key-for-embedded-verification";
-        let digest = pubkey_digest_b64(pubkey);
+        let digest = pubkey_digest_b64(pubkey).unwrap();
 
         let result = verify_pubkey_via_dns_or_embedded(
             pubkey,

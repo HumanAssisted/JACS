@@ -630,8 +630,6 @@ pub(crate) fn decode_key_representation(
     representation: &str,
     algorithm: &str,
 ) -> Result<Vec<u8>, JacsError> {
-    let algorithm = crate::verification::matching_algorithm(Some(algorithm), None)?
-        .ok_or_else(|| JacsError::ValidationError("Missing key algorithm".into()))?;
     let bytes = if representation.trim_start().starts_with("-----BEGIN") {
         let blocks =
             pem::parse_many(representation).map_err(|e| JacsError::CryptoError(e.to_string()))?;
@@ -646,6 +644,13 @@ pub(crate) fn decode_key_representation(
             .decode(representation.trim())
             .map_err(|e| JacsError::CryptoError(e.to_string()))?
     };
+    raw_key_from_bytes(&bytes, algorithm)
+}
+
+/// The raw key of `algorithm` in `bytes`, which are that key or its SPKI DER.
+pub(crate) fn raw_key_from_bytes(bytes: &[u8], algorithm: &str) -> Result<Vec<u8>, JacsError> {
+    let algorithm = crate::verification::matching_algorithm(Some(algorithm), None)?
+        .ok_or_else(|| JacsError::ValidationError("Missing key algorithm".into()))?;
     let ed_spki = hex::decode("302a300506032b6570032100").expect("constant DER");
     let pq_spki =
         hex::decode("30820a32300b060960864801650304031303820a2100").expect("constant DER");
@@ -660,18 +665,18 @@ pub(crate) fn decode_key_representation(
             if bytes.len() == jacs_core::composite::COMPOSITE_MLDSA87_P384_SPKI_DER_SIZE
                 && bytes.starts_with(&jacs_core::composite::COMPOSITE_MLDSA87_P384_SPKI_PREFIX) =>
         {
-            jacs_core::composite::CompositeMldsa87P384Signer::decode_spki_der(&bytes)?
+            jacs_core::composite::CompositeMldsa87P384Signer::decode_spki_der(bytes)?
         }
         "es256" if bytes.len() != 65 => {
             use p256::elliptic_curve::sec1::ToSec1Point;
             use p256::pkcs8::DecodePublicKey;
-            p256::PublicKey::from_public_key_der(&bytes)
+            p256::PublicKey::from_public_key_der(bytes)
                 .map_err(|error| JacsError::CryptoError(error.to_string()))?
                 .to_sec1_point(false)
                 .as_bytes()
                 .to_vec()
         }
-        _ => bytes,
+        _ => bytes.to_vec(),
     };
     jacs_core::identity::canonical_key_id(&algorithm, &raw)?;
     Ok(raw)
@@ -708,7 +713,7 @@ mod tests {
     fn record(id: &str, raw: &[u8]) -> AgentTxtFields {
         parse_agent_txt(&build_agent_dns_txt(
             id,
-            &pubkey_digest_b64(raw),
+            &pubkey_digest_b64(raw).unwrap(),
             DigestEncoding::Base64,
         ))
         .unwrap()

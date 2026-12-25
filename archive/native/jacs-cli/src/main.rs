@@ -191,8 +191,8 @@ pub fn main() -> Result<(), Box<dyn Error>> {
                 let agent_id = agent_id_arg.unwrap_or_else(|| agent.get_id().unwrap_or_default());
                 let pk = agent.get_public_key().expect("public key");
                 let digest = match enc {
-                    "hex" => dns_bootstrap::pubkey_digest_hex(&pk),
-                    _ => dns_bootstrap::pubkey_digest_b64(&pk),
+                    "hex" => dns_bootstrap::pubkey_digest_hex(&pk)?,
+                    _ => dns_bootstrap::pubkey_digest_b64(&pk)?,
                 };
                 let domain_final = domain
                     .or_else(|| {

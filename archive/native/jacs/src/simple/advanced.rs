@@ -110,7 +110,7 @@ pub fn setup_instructions_for_agent(
     let pk = agent.get_public_key().map_err(|e| JacsError::Internal {
         message: format!("Failed to get public key: {}", e),
     })?;
-    let digest = crate::dns::bootstrap::pubkey_digest_b64(&pk);
+    let digest = crate::dns::bootstrap::pubkey_digest_b64(&pk)?;
     let rr = build_dns_record(domain, ttl, &agent_id, &digest, DigestEncoding::Base64);
 
     let dns_record_bind = emit_plain_bind(&rr);

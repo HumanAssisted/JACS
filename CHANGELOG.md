@@ -73,9 +73,14 @@
   - `jacs-compat agent dns` and `jacs-compat agent create` also print the name and
     the value on their own lines. `agent create` prints the record after the agent
     has its ID; before, the record had no agent ID.
-  - The Rust DNS functions that take a public key accept PEM text as well as raw
-    bytes. A record with the digest of the PEM text itself no longer matches a key
+  - The Rust DNS functions that take a public key accept PEM text and SPKI DER, the
+    form of OpenSSL and other tools, as well as raw bytes. All give the digest of the
+    raw key. A record with the digest of the PEM text itself no longer matches a key
     given as PEM. JACS never wrote such records.
+  - PEM text or SPKI without a key that JACS supports is now an error. Before, the
+    result was a digest that no verifier accepts. The Rust functions
+    `pubkey_digest_b64`, `pubkey_digest_hex` and `pubkey_digest_sha256_bytes` return a
+    `Result` for this; add `?` to calls in your code.
   - JACS and haiai share one [set of test vectors](tests/fixtures/README.md) for
     the record.
 

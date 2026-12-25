@@ -65,9 +65,13 @@ fn valid_records_are_built_and_accepted() {
     );
     for valid in agents(&vectors) {
         let (id, key) = (text(valid, "agent_id"), raw_key(valid));
-        let digest = dns::pubkey_digest_b64(&key);
+        let digest = dns::pubkey_digest_b64(&key).unwrap();
         let base64 = dns::build_agent_dns_txt(id, &digest, DigestEncoding::Base64);
-        let hex = dns::build_agent_dns_txt(id, &dns::pubkey_digest_hex(&key), DigestEncoding::Hex);
+        let hex = dns::build_agent_dns_txt(
+            id,
+            &dns::pubkey_digest_hex(&key).unwrap(),
+            DigestEncoding::Hex,
+        );
         let uri = format!("https://{domain}/.well-known/jacs-pubkey.json");
         let with_uri =
             dns::build_agent_dns_txt_with_uri(id, &digest, DigestEncoding::Base64, Some(&uri))
@@ -184,28 +188,43 @@ fn an_spki_entry_holds_the_raw_key_and_the_record_of_that_key() {
     );
 }
 
-/// A caller may hold the key as PEM text. The record still describes the raw key.
+/// A caller may hold the key as PEM text or as SPKI DER. The record still describes the
+/// raw key.
 #[test]
-fn a_key_as_pem_text_gives_the_answers_of_the_raw_key() {
+fn a_key_in_another_form_gives_the_answers_of_the_raw_key() {
     let vectors = vectors();
     for valid in agents(&vectors) {
         let (id, raw) = (text(valid, "agent_id"), raw_key(valid));
         let pem = text(valid, "public_key_pem");
         let records = [text(valid, "txt_value").to_string()];
-        for pem in [
-            pem.to_string(),
-            pem.replace('\n', "\r\n"),
-            format!("\n  {pem}\n"),
-        ] {
-            let key = pem.as_bytes();
-            assert_eq!(dns::pubkey_digest_b64(key), dns::pubkey_digest_b64(&raw));
-            assert_eq!(dns::pubkey_digest_hex(key), dns::pubkey_digest_hex(&raw));
+        let der = valid["public_key_spki_der_base64"]
+            .as_str()
+            .map(|der| B64.decode(der).unwrap());
+        let utf_16 = format!("\u{feff}{pem}").encode_utf16().collect::<Vec<_>>();
+        let forms = [
+            pem.as_bytes().to_vec(),
+            pem.replace('\n', "\r\n").into_bytes(),
+            format!("\n  {pem}\n").into_bytes(),
+            // Some editors start a file with a byte order mark, and some tools with text.
+            format!("\u{feff}{pem}").into_bytes(),
+            utf_16.iter().flat_map(|unit| unit.to_le_bytes()).collect(),
+            format!("subject=agent\n{pem}").into_bytes(),
+        ];
+        for key in forms.iter().chain(&der) {
+            assert_eq!(
+                dns::pubkey_digest_b64(key).unwrap(),
+                dns::pubkey_digest_b64(&raw).unwrap()
+            );
+            assert_eq!(
+                dns::pubkey_digest_hex(key).unwrap(),
+                dns::pubkey_digest_hex(&raw).unwrap()
+            );
             dns::match_agent_txt_record(&records, "agent.example.com", id, key).unwrap();
             for fingerprint in [
-                dns::pubkey_digest_b64(&raw),
-                dns::pubkey_digest_hex(&raw).to_uppercase(),
+                dns::pubkey_digest_b64(&raw).unwrap(),
+                dns::pubkey_digest_hex(&raw).unwrap().to_uppercase(),
                 hash_public_key(&raw),
-                // Fingerprints of the PEM text itself, as in earlier versions.
+                // Fingerprints of the given form itself, as in earlier versions.
                 hash_public_key(key),
                 hash_bytes(key),
             ] {
@@ -220,7 +239,7 @@ fn a_key_as_pem_text_gives_the_answers_of_the_raw_key() {
                 dns::match_agent_txt_record(&records, "agent.example.com", id, key).is_ok(),
                 same
             );
-            let fingerprint = dns::pubkey_digest_b64(&raw);
+            let fingerprint = dns::pubkey_digest_b64(&raw).unwrap();
             assert_eq!(
                 dns::verify_pubkey_via_dns_or_embedded(key, id, None, Some(&fingerprint), false)
                     .is_ok(),
@@ -239,6 +258,68 @@ fn a_key_as_pem_text_gives_the_answers_of_the_raw_key() {
             "{}",
             text(wrong, "name")
         );
+    }
+}
+
+/// PEM text or SPKI without a usable key is an error. Its own digest would give a record
+/// that no verifier accepts.
+#[test]
+fn a_key_that_cannot_be_decoded_is_an_error() {
+    let vectors = vectors();
+    let mut refused: Vec<(&str, Vec<u8>)> = list(&vectors, "refused_keys")
+        .iter()
+        .map(|key| {
+            (
+                text(key, "name"),
+                text(key, "public_key_pem").as_bytes().to_vec(),
+            )
+        })
+        .collect();
+    let pq2025 = text(&vectors["valid_spki"][0], "public_key_pem");
+    let certificate = pq2025.replace("PUBLIC KEY", "CERTIFICATE");
+    refused.extend([
+        ("another label", certificate.into_bytes()),
+        ("two keys", pq2025.repeat(2).into_bytes()),
+        ("no key", b"-----BEGIN PUBLIC KEY-----".to_vec()),
+        (
+            "SPKI of a kind that cannot sign",
+            pem::parse(&refused[0].1).unwrap().into_contents(),
+        ),
+    ]);
+    for (name, key) in &refused {
+        assert!(dns::pubkey_digest_sha256_bytes(key).is_err(), "{name}");
+        assert!(dns::pubkey_digest_b64(key).is_err(), "{name}");
+        assert!(dns::pubkey_digest_hex(key).is_err(), "{name}");
+        // Not even a record or a fingerprint of the text itself matches.
+        let digest = B64.encode(jacs::crypt::hash::hash_bytes_raw(key));
+        let record = dns::build_agent_dns_txt("agent", &digest, DigestEncoding::Base64);
+        let fields = dns::parse_agent_txt(&record).unwrap();
+        assert!(!dns::record_matches_public_key(&fields, key), "{name}");
+        assert!(
+            dns::match_agent_txt_record(&[record], "agent.example.com", "agent", key).is_err(),
+            "{name}"
+        );
+        assert!(
+            dns::verify_pubkey_via_dns_or_embedded(key, "agent", None, Some(&digest), false)
+                .is_err(),
+            "{name}"
+        );
+    }
+}
+
+/// Bytes that are neither PEM text nor SPKI are the key itself, as in earlier versions.
+#[test]
+fn other_bytes_are_hashed_as_they_are() {
+    for key in [
+        b"key".as_slice(),
+        b"",
+        &[0xff; 32],
+        &[0xff, 0xfe, 0x30],
+        &[0x30; 44],
+        &[0x80; 2592],
+        "J3nTS01CycHG0C+hfSWcRlmVxcLUOYaty5b/244uf48=".as_bytes(),
+    ] {
+        assert_eq!(dns::pubkey_digest_hex(key).unwrap(), hash_bytes(key));
     }
 }
 
@@ -269,7 +350,7 @@ fn the_portable_builder_takes_the_same_domains_and_gives_the_same_record() {
     let valid = &vectors["valid"][0];
     let (id, key) = (text(valid, "agent_id"), raw_key(valid));
     let algorithm = SigningAlgorithm::from_wire_str(text(valid, "algorithm")).unwrap();
-    let digest = dns::pubkey_digest_b64(&key);
+    let digest = dns::pubkey_digest_b64(&key).unwrap();
     let label = "a".repeat(63);
     // "_v1.agent.jacs." takes 15 of the 253 bytes that a name can have.
     let longest = [label.as_str(), &label, &label, &"a".repeat(46)].join(".");

@@ -3,8 +3,8 @@ use jacs::dns::bootstrap as dns;
 #[test]
 fn test_pubkey_digest_encoding() {
     let pk: Vec<u8> = b"test-public-key-bytes".to_vec();
-    let b64 = dns::pubkey_digest_b64(&pk);
-    let hex = dns::pubkey_digest_hex(&pk);
+    let b64 = dns::pubkey_digest_b64(&pk).unwrap();
+    let hex = dns::pubkey_digest_hex(&pk).unwrap();
     // Precomputed SHA-256 for input (raw bytes)
     assert_eq!(
         hex,
@@ -78,7 +78,7 @@ fn test_emitters() {
 #[test]
 fn test_verify_pubkey_via_embedded_fallback() {
     let pk: Vec<u8> = b"test-public-key-bytes".to_vec();
-    let hex = dns::pubkey_digest_hex(&pk);
+    let hex = dns::pubkey_digest_hex(&pk).unwrap();
     // No domain -> fallback to embedded hex
     dns::verify_pubkey_via_dns_or_embedded(
         &pk,
@@ -110,7 +110,7 @@ fn test_verify_pubkey_via_embedded_fallback() {
 fn legacy_version_cannot_be_used_for_discovery() {
     let txt = dns::build_agent_dns_txt(
         "agent",
-        &dns::pubkey_digest_b64(b"key"),
+        &dns::pubkey_digest_b64(b"key").unwrap(),
         dns::DigestEncoding::Base64,
     )
     .replace("v=jacs", "v=hai.ai");
@@ -122,11 +122,14 @@ fn legacy_version_cannot_be_used_for_discovery() {
 fn fingerprints_decode_to_exact_raw_key_digest() {
     let key = [0xff, 0xfe, b'\r', b'k'];
     let legacy = jacs::crypt::hash::hash_public_key(&key);
-    assert_ne!(legacy, dns::pubkey_digest_hex(&key));
+    assert_ne!(legacy, dns::pubkey_digest_hex(&key).unwrap());
     for (digest, encoding) in [
-        (dns::pubkey_digest_b64(&key), dns::DigestEncoding::Base64),
         (
-            dns::pubkey_digest_hex(&key).to_uppercase(),
+            dns::pubkey_digest_b64(&key).unwrap(),
+            dns::DigestEncoding::Base64,
+        ),
+        (
+            dns::pubkey_digest_hex(&key).unwrap().to_uppercase(),
             dns::DigestEncoding::Hex,
         ),
     ] {
@@ -148,7 +151,7 @@ fn fingerprints_decode_to_exact_raw_key_digest() {
 fn malformed_or_ambiguous_txt_tags_are_rejected() {
     let valid = dns::build_agent_dns_txt(
         "agent",
-        &dns::pubkey_digest_b64(b"key"),
+        &dns::pubkey_digest_b64(b"key").unwrap(),
         dns::DigestEncoding::Base64,
     );
     for invalid in [
@@ -160,7 +163,7 @@ fn malformed_or_ambiguous_txt_tags_are_rejected() {
         format!("{valid}; v=jacs"),
         format!("{valid}; uri="),
         format!("{valid}; malformed"),
-        valid.replace(&dns::pubkey_digest_b64(b"key"), "AAAA"),
+        valid.replace(&dns::pubkey_digest_b64(b"key").unwrap(), "AAAA"),
         valid.trim_end_matches('=').to_string(),
         valid.replace("enc=base64", "enc=hex"),
         format!("{valid}\n"),
@@ -187,7 +190,7 @@ fn optional_uri_is_validated_and_rotation_keeps_exact_identity_and_key() {
     let record = |id, key: &[u8], uri| {
         dns::build_agent_dns_txt_with_uri(
             id,
-            &dns::pubkey_digest_b64(key),
+            &dns::pubkey_digest_b64(key).unwrap(),
             dns::DigestEncoding::Base64,
             uri,
         )
@@ -226,7 +229,7 @@ fn optional_uri_is_validated_and_rotation_keeps_exact_identity_and_key() {
     let mut conflict = records.clone();
     conflict.push(dns::build_agent_dns_txt(
         "agent",
-        &dns::pubkey_digest_hex(b"old"),
+        &dns::pubkey_digest_hex(b"old").unwrap(),
         dns::DigestEncoding::Hex,
     ));
     assert!(dns::select_agent_txt_records(&conflict, "example.test", "agent").is_err());
@@ -240,7 +243,7 @@ fn optional_uri_is_validated_and_rotation_keeps_exact_identity_and_key() {
         assert!(
             dns::build_agent_dns_txt_with_uri(
                 "agent",
-                &dns::pubkey_digest_b64(b"key"),
+                &dns::pubkey_digest_b64(b"key").unwrap(),
                 dns::DigestEncoding::Base64,
                 Some(uri)
             )
