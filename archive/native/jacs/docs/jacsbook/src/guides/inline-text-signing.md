@@ -75,6 +75,8 @@ The bytes hashed by `content.signedContentHash` are derived from the file conten
 
 The file *on disk* is NOT modified by canonicalization — the original bytes are preserved. Canonicalization only affects the hash input.
 
+Only white space may follow the first signature marker outside the blocks. Any other text there, or in a block outside its signed YAML values, is covered by no signature: the file is `malformed`, and `sign-text` refuses it. Move such text above the first marker and sign again.
+
 ## Permissive vs strict verification
 
 By default, verification is **permissive**: a missing signature is a typed status, not an error. Strict mode opts in to treating missing signatures as a real failure.
@@ -139,7 +141,7 @@ Use independently authenticated keys in `--key-dir` for remote signers. A matchi
 
 ## Marker collision — what happens if your file mentions the marker
 
-`sign-text` refuses (hard error) to sign input that already contains a column-zero `-----BEGIN JACS SIGNATURE-----` line outside a valid block. Authors writing about the format in a markdown file have three workarounds:
+`sign-text` refuses (hard error) to sign input that already contains a column-zero `-----BEGIN JACS SIGNATURE-----` line outside a valid block, or text below its first signature block. Authors writing about the format in a markdown file have three workarounds:
 
 1. **Indent the marker** by two spaces — the parser only matches column-zero markers.
 2. **Use a zero-width space prefix** — the literal string differs by one byte.

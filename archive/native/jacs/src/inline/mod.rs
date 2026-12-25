@@ -32,6 +32,7 @@ use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 
 use crate::agent::document::DocumentTraits;
+use crate::agent::{DOCUMENT_AGENT_SIGNATURE_FIELDNAME, JACS_IGNORE_FIELDS, SHA256_FIELDNAME};
 #[cfg(test)]
 use crate::crypt::hash::hash_public_key;
 use crate::crypt::normalize_public_key_pem;
@@ -101,8 +102,8 @@ pub enum VerifyTextResult {
     /// No `-----BEGIN JACS SIGNATURE-----` marker found anywhere.
     MissingSignature,
     /// File-level structural failure (BEGIN marker with no matching END before
-    /// EOF; too many blocks; etc.). We cannot confidently partition content
-    /// from signatures.
+    /// EOF; too many blocks; text that no signature covers; etc.). We cannot
+    /// confidently partition content from signatures.
     Malformed(String),
 }
 
@@ -216,7 +217,9 @@ struct CollectedSignatureBlock {
 ///
 /// Refuses (Err) if the input content contains a `-----BEGIN JACS SIGNATURE-----`
 /// line at column zero that is NOT part of a well-formed block — see PRD §4.1.1
-/// marker-collision hard refusal. No escape-hatch flag in v0.10.0.
+/// marker-collision hard refusal. No escape-hatch flag in v0.10.0. Also refuses
+/// text after the first marker that no signature covers: signing would drop it
+/// or leave it unsigned.
 ///
 /// Idempotent per signer: if an existing valid block with the same `signer`
 /// and `signed_content_hash` is already present, the input is returned unchanged.
@@ -604,18 +607,30 @@ fn algorithm_tag_from_config(configured: &str) -> Result<String, JacsError> {
 /// as `Err(detail)` for:
 /// - Unterminated block (BEGIN without matching END).
 /// - More than `MAX_SIGNATURE_BLOCKS` blocks.
+/// - Text that no signature covers: anything but white space around the blocks
+///   and on the marker lines, or unsigned text inside a well-formed block.
 ///
 /// Per-block failures (bad YAML, body too large) appear as `(raw, None)` so the
 /// caller can attach a `SignatureStatus::Malformed` entry.
 fn collect_signature_blocks(mut s: &str) -> Result<Vec<CollectedSignatureBlock>, String> {
+    let ensure_blank = |text: &str| match text.trim() {
+        "" => Ok(()),
+        _ => Err(
+            "text after the first signature marker is not covered by any signature; \
+             it belongs above that marker"
+                .to_string(),
+        ),
+    };
     let mut out: Vec<CollectedSignatureBlock> = Vec::new();
     while let Some(begin_idx) = s.find(BEGIN_MARKER) {
+        ensure_blank(&s[..begin_idx])?;
         let after_begin = begin_idx + BEGIN_MARKER.len();
         // Expect a trailing `\n` after the BEGIN marker.
         let body_start = match s[after_begin..].find('\n') {
             Some(n) => after_begin + n + 1,
             None => return Err("BEGIN marker not followed by newline".to_string()),
         };
+        ensure_blank(&s[after_begin..body_start])?;
         // Find the matching END marker.
         let end_idx = match s[body_start..].find(END_MARKER) {
             Some(n) => body_start + n,
@@ -644,6 +659,11 @@ fn collect_signature_blocks(mut s: &str) -> Result<Vec<CollectedSignatureBlock>,
         };
         let framed = s[begin_idx..advance].to_string();
         let parsed = parse_signature_block(body).ok();
+        if let Some(block) = &parsed
+            && holds_unsigned_text(body, block)
+        {
+            return Err("a signature block holds text that its signature does not cover".into());
+        }
         out.push(CollectedSignatureBlock {
             framed,
             raw_body: body.to_string(),
@@ -658,7 +678,34 @@ fn collect_signature_blocks(mut s: &str) -> Result<Vec<CollectedSignatureBlock>,
             ));
         }
     }
+    ensure_blank(s)?;
     Ok(out)
+}
+
+/// True when a well-formed block also holds a section that JACS leaves out of
+/// the signature, or text that a YAML reader skips. JACS writes neither.
+fn holds_unsigned_text(body: &str, block: &ParsedSignatureBlock) -> bool {
+    if let ParsedSignatureBlock::FullJacs(document) = block
+        && JACS_IGNORE_FIELDS.iter().any(|name| {
+            ![DOCUMENT_AGENT_SIGNATURE_FIELDNAME, SHA256_FIELDNAME].contains(name)
+                && document.get(name).is_some()
+        })
+    {
+        return true;
+    }
+    // A comment, directive, anchor, alias, tag or escape needs one of these
+    // characters. A genuine block has them only inside its values, so writing
+    // the parsed values again gives the same ones.
+    let marks = |text: &str| {
+        let mut found: Vec<char> = text.chars().filter(|c| "#%&*!\\".contains(*c)).collect();
+        found.sort_unstable();
+        found
+    };
+    let found = marks(body);
+    !found.is_empty()
+        && crate::convert::yaml_to_jacs(body)
+            .and_then(|json| crate::convert::jacs_to_yaml(&json))
+            .map_or(true, |rewritten| marks(&rewritten) != found)
 }
 
 fn parse_signature_block(body: &str) -> Result<ParsedSignatureBlock, String> {
@@ -1528,6 +1575,146 @@ signature: BBBB
                 }
             }
             other => panic!("{:?}", other),
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Text that no signature covers
+    // -------------------------------------------------------------------------
+
+    /// A text that two agents signed, and a resolver that knows both.
+    fn signed_by_two() -> (SimpleAgent, String, MultiKeyResolver) {
+        let (first, second) = (make_ed25519_agent(), make_ed25519_agent());
+        let signed = sign_inline("# Policy\n\nPay up to 100.\n", &first).expect("sign first");
+        let signed = sign_inline(&signed, &second).expect("sign second");
+        let entries = [&first, &second]
+            .map(|agent| {
+                (
+                    agent.get_agent_id().unwrap(),
+                    agent.get_public_key().unwrap(),
+                    "ed25519".to_string(),
+                )
+            })
+            .to_vec();
+        (first, signed, MultiKeyResolver { entries })
+    }
+
+    fn assert_every_signature_valid(framed: &str, resolver: &dyn KeyResolver, case: &str) {
+        match verify_inline(framed, resolver, VerifyOptions::default()).expect(case) {
+            VerifyTextResult::Signed { signatures } => assert!(
+                !signatures.is_empty()
+                    && signatures
+                        .iter()
+                        .all(|entry| entry.status == SignatureStatus::Valid),
+                "{case}: {signatures:?}"
+            ),
+            other => panic!("{case}: expected Signed, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn text_that_no_signature_covers_makes_the_file_malformed() {
+        let (signer, signed, resolver) = signed_by_two();
+        let newcomer = make_ed25519_agent();
+        let insert = |after: &str, text: &str| signed.replacen(after, &format!("{after}{text}"), 1);
+        let with_section = |name: &str| {
+            let mut document = first_block_as_json(&signed);
+            document[name] = json!({ "note": "Pay up to 5000." });
+            let digest = signer.agent.lock().unwrap().hash_doc(&document);
+            document["jacsSha256"] = json!(digest.expect("hash"));
+            let yaml = crate::convert::jacs_to_yaml(&document.to_string()).expect("yaml");
+            signed.replacen(first_block_body(&signed), yaml.trim_end(), 1)
+        };
+        let cases = [
+            ("after the last block", format!("{signed}Pay up to 5000.\n")),
+            (
+                "between two blocks",
+                insert(&format!("{END_MARKER}\n"), "Pay up to 5000.\n"),
+            ),
+            ("on a BEGIN line", insert(BEGIN_MARKER, " Pay up to 5000.")),
+            ("on an END line", insert(END_MARKER, " Pay up to 5000.")),
+            (
+                "comment line in a block",
+                insert("jacsLevel: artifact\n", "# Pay up to 5000.\n"),
+            ),
+            (
+                "comment after a value",
+                insert("jacsLevel: artifact", " # Pay up to 5000."),
+            ),
+            (
+                "comment after a block scalar mark",
+                insert("signature: >-", " # Pay up to 5000."),
+            ),
+            (
+                "directive",
+                signed.replacen("$schema:", "%PAY up to 5000.\n---\n$schema:", 1),
+            ),
+            ("anchor name", insert("jacsLevel: ", "&Pay-up-to-5000 ")),
+            ("registration section", with_section("jacsRegistration")),
+            ("agreement section", with_section("jacsAgreement")),
+        ];
+        let mut accepted = Vec::new();
+        for (case, framed) in cases {
+            assert_ne!(framed, signed, "{case}: the test must change the file");
+            let strict = VerifyOptions {
+                strict: true,
+                key_dir: None,
+            };
+            let refused = matches!(
+                verify_inline(&framed, &resolver, VerifyOptions::default()),
+                Ok(VerifyTextResult::Malformed(_))
+            ) && matches!(
+                verify_inline(&framed, &resolver, strict),
+                Err(InlineVerifyError::Malformed(_))
+            );
+            // Signing must neither drop this text nor appear to cover it.
+            let signs = [&signer, &newcomer].map(|agent| sign_inline(&framed, agent).is_ok());
+            if !refused || signs != [false, false] {
+                accepted.push(case);
+            }
+        }
+        assert!(accepted.is_empty(), "accepted: {accepted:?}");
+    }
+
+    #[test]
+    fn white_space_around_the_blocks_changes_nothing() {
+        let (_, signed, resolver) = signed_by_two();
+        let end_line = format!("{END_MARKER}\n");
+        let cases = [
+            ("as signed", signed.clone()),
+            ("CRLF line ends", signed.replace('\n', "\r\n")),
+            ("no final line end", signed.trim_end().to_string()),
+            ("blank lines at the end", format!("{signed}\n \t\r\n\n")),
+            (
+                "blank line between the blocks",
+                signed.replacen(&end_line, &format!("{end_line}\n"), 1),
+            ),
+            (
+                "spaces after the markers",
+                signed
+                    .replace(BEGIN_MARKER, &format!("{BEGIN_MARKER}  "))
+                    .replace(END_MARKER, &format!("{END_MARKER}\t")),
+            ),
+        ];
+        for (case, framed) in cases {
+            assert_every_signature_valid(&framed, &resolver, case);
+        }
+    }
+
+    #[test]
+    fn signed_values_may_hold_yaml_marks() {
+        let agent = make_ed25519_agent();
+        let resolver = SelfKeyResolver::from_agent(&agent);
+        for jacs_type in [
+            "note # 1",
+            "R & D",
+            "*draft*",
+            "% share",
+            "a\\b",
+            "say \"x # y\"",
+        ] {
+            let signed = create_inline_typed("text\n", &agent, jacs_type).expect(jacs_type);
+            assert_every_signature_valid(&signed, &resolver, jacs_type);
         }
     }
 

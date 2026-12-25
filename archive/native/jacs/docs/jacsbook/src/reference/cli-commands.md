@@ -444,7 +444,7 @@ Append a YAML-bodied JACS signature block to the end of a markdown or text file.
 jacs-compat sign-text <file>
 ```
 
-The command refuses (hard error) to sign input that contains a column-zero `-----BEGIN JACS SIGNATURE-----` line outside a valid block — see the inline-text-signing guide for documented workarounds.
+The command refuses (hard error) to sign input that contains a column-zero `-----BEGIN JACS SIGNATURE-----` line outside a valid block, or text below its first signature block — see the inline-text-signing guide for documented workarounds.
 
 The agent in `./jacs.config.json` signs, or else the agent of the configuration that `JACS_CONFIG` names. If that agent cannot be loaded, the command fails with the reason. Without any configuration, the command signs with a temporary key and warns on stderr: the key is not kept, so nobody can verify that signature later.
 

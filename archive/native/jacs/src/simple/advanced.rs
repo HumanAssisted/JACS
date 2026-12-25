@@ -1099,6 +1099,9 @@ pub(crate) fn write_backup_or_err(
 /// from this agent over the unchanged content, the call is a no-op (no second
 /// block written, no error, no .bak update). The returned `SignTextOutcome.signers_added`
 /// is 0 in that case.
+///
+/// Text below the first signature block is refused, not signed: it belongs above
+/// that block.
 pub fn sign_text_file(
     agent: &SimpleAgent,
     path: &str,
@@ -1162,8 +1165,9 @@ pub fn sign_text_file(
 ///
 /// Strict (`opts.strict == true`): missing-signature returns
 /// `Err(JacsError::MissingSignature)`. File-level malformed (BEGIN with no
-/// matching END) returns `Err(JacsError::ValidationError(...))` with a
-/// `"malformed signature block"` prefix.
+/// matching END, or text that no signature covers) returns
+/// `Err(JacsError::ValidationError(...))` with a `"malformed signature block"`
+/// prefix.
 ///
 /// Per-block failures (bad YAML, invalid signature, unknown signer) NEVER
 /// escalate to `Err` — they appear as `SignatureStatus` entries inside the
