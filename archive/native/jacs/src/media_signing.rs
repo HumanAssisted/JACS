@@ -281,16 +281,20 @@ pub fn build_media_claim_v1(
     robust: bool,
     public_key_hash: &str,
 ) -> Result<MediaClaimV1, JacsError> {
+    // Hash the image as it is written around the signature: without an existing
+    // signature or bytes that embedding drops.
+    let image = jacs_media::unsigned_image(format, bytes).map_err(media_to_jacs_error)?;
     let content_hash = if robust {
-        jacs_media::canonical_hash_robust_with_format(format, bytes).map_err(media_to_jacs_error)?
+        jacs_media::canonical_hash_robust_with_format(format, &image)
     } else {
-        jacs_media::canonical_hash_with_format(format, bytes).map_err(media_to_jacs_error)?
-    };
+        jacs_media::canonical_hash_with_format(format, &image)
+    }
+    .map_err(media_to_jacs_error)?;
     let content_hash = base64url_no_pad(&content_hash);
     let claim_format = media_format_to_claim(format);
     if robust {
         let pixel_hash =
-            jacs_media::pixel_hash_pre_lsb(format, bytes).map_err(media_to_jacs_error)?;
+            jacs_media::pixel_hash_pre_lsb(format, &image).map_err(media_to_jacs_error)?;
         Ok(MediaClaimV1::robust(
             claim_format,
             content_hash,

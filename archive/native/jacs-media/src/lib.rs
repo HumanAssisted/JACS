@@ -141,9 +141,22 @@ pub fn extract_signature_with_format(
     }
 }
 
-/// Non-robust canonicalisation: metadata-stripped image bytes. Matches claims
-/// tagged `"jacs-media-v1"`. Verifiers MUST pick between this and
-/// [`canonical_hash_robust`] by reading the claim's `canonicalization` tag.
+/// The image that [`embed_signature_with_format`] writes around the signature,
+/// without an existing signature. Signers hash this, not the input file: the
+/// input can hold bytes that embedding drops.
+pub fn unsigned_image(fmt: MediaFormat, bytes: &[u8]) -> Result<Vec<u8>, MediaError> {
+    match fmt {
+        MediaFormat::Png => png::bytes_without_jacs_chunk(bytes),
+        MediaFormat::Jpeg => jpeg::unsigned_image(bytes),
+        MediaFormat::WebP => webp::bytes_without_jacs_chunk(bytes),
+    }
+}
+
+/// Non-robust canonicalisation: every byte of a signed file except its
+/// signature. Matches claims tagged `"jacs-media-v1"`. Verifiers MUST pick
+/// between this and [`canonical_hash_robust`] by reading the claim's
+/// `canonicalization` tag. For an unsigned file this is the hash of
+/// [`unsigned_image`].
 pub fn canonical_hash(bytes: &[u8]) -> Result<[u8; 32], MediaError> {
     let fmt = detect_format(bytes)?;
     canonical_hash_with_format(fmt, bytes)

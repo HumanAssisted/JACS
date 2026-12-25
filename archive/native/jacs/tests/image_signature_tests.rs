@@ -1510,3 +1510,81 @@ fn sign_image_format_hint_overrides_magic_byte_detection() {
         "PNG hint over JPEG bytes must error; got Ok — the hint is being silently ignored"
     );
 }
+
+// ============================================================================
+// Only the signed picture verifies
+// ============================================================================
+
+fn sign_bytes(agent: &SimpleAgent, name: &str, image: &[u8], robust: bool) -> Vec<u8> {
+    let dir = TempDir::new().unwrap();
+    let in_path = write_fixture(&dir, name, image);
+    let out_path = dir.path().join(format!("signed-{name}"));
+    let opts = SignImageOptions {
+        robust,
+        ..Default::default()
+    };
+    sign_image(
+        agent,
+        in_path.to_str().unwrap(),
+        out_path.to_str().unwrap(),
+        opts,
+    )
+    .expect("sign ok");
+    fs::read(out_path).unwrap()
+}
+
+fn verify_bytes(agent: &SimpleAgent, name: &str, image: &[u8]) -> MediaVerifyStatus {
+    let dir = TempDir::new().unwrap();
+    let path = write_fixture(&dir, name, image);
+    let opts = VerifyImageOptions {
+        scan_robust: true,
+        ..Default::default()
+    };
+    verify_image(agent, path.to_str().unwrap(), opts)
+        .expect("verify returns a status")
+        .status
+}
+
+#[test]
+fn verify_image_refuses_data_added_to_a_jpeg_header() {
+    let agent = ephemeral_ed25519();
+    let signed = sign_bytes(&agent, "in.jpg", &make_fixture_jpeg(32, 32), false);
+    assert_eq!(
+        verify_bytes(&agent, "in.jpg", &signed),
+        MediaVerifyStatus::Valid
+    );
+
+    let after_signature = 4 + u16::from_be_bytes([signed[4], signed[5]]) as usize;
+    let added: [&[u8]; 6] = [
+        b"\xff\xeb\x00\x08JACS\x00\xfe", // second signature segment
+        b"\xeb\x00\x08JACS\x00\xfe",     // the same without the 0xFF byte
+        b"\xff",                         // fill byte
+        b"\xff\x00\x00\x02",
+        b"\x00\x00\x02",
+        b"\xff\xfe\x00\x03x", // comment
+    ];
+    for data in added {
+        for at in [2, after_signature] {
+            let altered = [&signed[..at], data, &signed[at..]].concat();
+            assert_ne!(
+                verify_bytes(&agent, "in.jpg", &altered),
+                MediaVerifyStatus::Valid,
+                "{data:02x?} at {at}"
+            );
+        }
+    }
+}
+
+/// Signing drops fill bytes and an older signature, so the new signature has
+/// to cover the file that is written, not the file that was read.
+#[test]
+fn sign_image_covers_the_file_it_writes() {
+    let agent = ephemeral_ed25519();
+    let signed = sign_bytes(&agent, "in.jpg", &make_fixture_jpeg(32, 32), false);
+    let filled = [&signed[..2], b"\xff\xff", &signed[2..]].concat();
+    let again = sign_bytes(&agent, "in.jpg", &filled, false);
+    assert_eq!(
+        verify_bytes(&agent, "in.jpg", &again),
+        MediaVerifyStatus::Valid
+    );
+}
