@@ -75,6 +75,159 @@ fn test_emitters() {
     assert!(cf.contains("client/v4/zones/ZONE/dns_records"));
 }
 
+/// The commands for an ordinary record, byte for byte as JACS 0.17.0 prints them.
+#[test]
+fn commands_for_an_ordinary_record_do_not_change() {
+    let rr = dns::build_dns_record(
+        "example.com",
+        600,
+        "id",
+        "a/b+c=",
+        dns::DigestEncoding::Base64,
+    );
+    let txt = "v=jacs; jacs_agent_id=id; alg=SHA-256; enc=base64; jac_public_key_hash=a/b+c=";
+    assert_eq!(
+        dns::emit_gcloud_dns(&rr, "YOUR_ZONE_NAME"),
+        format!(
+            "gcloud dns record-sets transaction start --zone YOUR_ZONE_NAME\n\
+             gcloud dns record-sets transaction add --zone YOUR_ZONE_NAME \\\n  \
+             --name _v1.agent.jacs.example.com. --ttl 600 --type TXT \\\n  '\"{txt}\"'\n\
+             gcloud dns record-sets transaction execute --zone YOUR_ZONE_NAME"
+        )
+    );
+    for (group, zone) in [
+        ("$RESOURCE_GROUP", "example.com"),
+        ("YOUR_RG", "example.com."),
+    ] {
+        assert_eq!(
+            dns::emit_azure_cli(&rr, group, zone, "_v1.agent.jacs"),
+            format!(
+                "az network dns record-set txt create -g {group} -z example.com \
+                 -n _v1.agent.jacs --ttl 600\n\
+                 az network dns record-set txt add-record -g {group} -z example.com \
+                 -n _v1.agent.jacs \\\n  --value \"{txt}\""
+            )
+        );
+    }
+    for zone_id in ["YOUR_ZONE_ID", "$ZONE_ID"] {
+        assert_eq!(
+            dns::emit_cloudflare_curl(&rr, zone_id),
+            format!(
+                "curl -X POST \"https://api.cloudflare.com/client/v4/zones/{zone_id}/dns_records\" \\\n  \
+                 -H \"Authorization: Bearer ${{API_TOKEN}}\" -H \"Content-Type: application/json\" \\\n  \
+                 --data '{{\n    \"type\":\"TXT\",\n    \"name\":\"_v1.agent.jacs.example.com\",\n    \
+                 \"content\":\"\\\"{txt}\\\"\",\n    \"ttl\":600,\n    \"proxied\":false\n  }}'"
+            )
+        );
+    }
+    assert_eq!(
+        dns::emit_route53_change_batch(&rr),
+        format!(
+            r#"{{
+  "Comment": "UPSERT JACS agent TXT",
+  "Changes": [{{
+    "Action": "UPSERT",
+    "ResourceRecordSet": {{
+      "Name": "_v1.agent.jacs.example.com.",
+      "Type": "TXT",
+      "TTL": 600,
+      "ResourceRecords": [{{ "Value": "\"{txt}\"" }}]
+    }}
+  }}]
+}}"#
+        )
+    );
+}
+
+/// The commands that a shell runs for `script`, each as the list of its arguments.
+#[cfg(unix)]
+fn shell_commands(script: &str) -> Vec<Vec<String>> {
+    let recorder = "record() { printf '%s\\001' \"$@\"; printf '\\002'; }\n\
+                    az() { record \"$@\"; }\ngcloud() { record \"$@\"; }\ncurl() { record \"$@\"; }\n";
+    let output = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg(format!("{recorder}{script}"))
+        .env("ZONE", "my-zone")
+        .env("API_TOKEN", "token")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success() && output.stderr.is_empty(),
+        "{output:?}\n{script}"
+    );
+    let output = String::from_utf8(output.stdout).unwrap();
+    let commands = output.split_terminator('\u{2}');
+    commands
+        .map(|command| {
+            command
+                .split_terminator('\u{1}')
+                .map(String::from)
+                .collect()
+        })
+        .collect()
+}
+
+/// A shell passes every name and text on as it is, whatever characters it has.
+#[cfg(unix)]
+#[test]
+fn a_shell_reads_nothing_in_the_values_of_the_commands() {
+    let text = "it's \"$(echo run)\" `echo run` $HOME ${HOME} \\ \\\\ !x ; echo run # 'y'";
+    for (txt, zone, zone_value) in [
+        (text.to_string(), text, text),
+        (format!("{text} {}", "long ".repeat(80)), "$ZONE", "my-zone"),
+        ("plain".to_string(), "${ZONE}", "my-zone"),
+        ("plain".to_string(), "${ZONE}${ZONE}", "${ZONE}${ZONE}"),
+        ("plain".to_string(), "zone", "zone"),
+        ("plain".to_string(), "$(echo run)", "$(echo run)"),
+        ("plain".to_string(), "$ZONE;echo run", "$ZONE;echo run"),
+    ] {
+        let rr = dns::DnsRecord {
+            owner: format!("{text}."),
+            ttl: 600,
+            txt: txt.clone(),
+        };
+        let line = dns::emit_plain_bind(&rr);
+        let zone_file_text = line.split_once(" IN TXT ").unwrap().1;
+        let commands = shell_commands(&dns::emit_gcloud_dns(&rr, zone));
+        assert_eq!(commands.len(), 3);
+        assert!(
+            commands
+                .iter()
+                .all(|command| command[4..6] == ["--zone", zone_value])
+        );
+        assert_eq!(commands[1][6..8], ["--name", &rr.owner]);
+        assert_eq!(commands[1].last().unwrap(), zone_file_text);
+
+        let commands = shell_commands(&dns::emit_azure_cli(&rr, zone, "example.com", zone));
+        assert_eq!(commands.len(), 2);
+        for command in &commands {
+            let from_group = &command[command.iter().position(|a| a == "-g").unwrap()..];
+            assert_eq!(
+                from_group[..6],
+                ["-g", zone_value, "-z", "example.com", "-n", zone_value]
+            );
+        }
+        assert_eq!(commands[1][commands[1].len() - 2..], ["--value", &txt]);
+
+        let commands = shell_commands(&dns::emit_cloudflare_curl(&rr, zone));
+        assert_eq!(commands.len(), 1);
+        assert_eq!(
+            commands[0][2],
+            format!("https://api.cloudflare.com/client/v4/zones/{zone_value}/dns_records")
+        );
+        assert_eq!(commands[0][4], "Authorization: Bearer token");
+        let data: serde_json::Value = serde_json::from_str(commands[0].last().unwrap()).unwrap();
+        assert_eq!(data["name"], text);
+        assert_eq!(data["content"], zone_file_text);
+
+        let batch: serde_json::Value =
+            serde_json::from_str(&dns::emit_route53_change_batch(&rr)).unwrap();
+        let set = &batch["Changes"][0]["ResourceRecordSet"];
+        assert_eq!(set["Name"], rr.owner.as_str());
+        assert_eq!(set["ResourceRecords"][0]["Value"], zone_file_text);
+    }
+}
+
 #[test]
 fn test_verify_pubkey_via_embedded_fallback() {
     let pk: Vec<u8> = b"test-public-key-bytes".to_vec();

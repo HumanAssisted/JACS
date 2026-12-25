@@ -81,6 +81,9 @@
     result was a digest that no verifier accepts. The Rust functions
     `pubkey_digest_b64`, `pubkey_digest_hex` and `pubkey_digest_sha256_bytes` return a
     `Result` for this; add `?` to calls in your code.
+  - The provider commands of the setup instructions and of `jacs-compat agent dns`
+    quote every name and value for the shell. The commands for ordinary records do
+    not change. The Azure zone never ends with a dot.
   - JACS and haiai share one [set of test vectors](tests/fixtures/README.md) for
     the record.
 

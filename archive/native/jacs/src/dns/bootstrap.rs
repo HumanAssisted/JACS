@@ -499,12 +499,12 @@ fn split_txt_chunks(txt: &str) -> Vec<String> {
 }
 
 pub fn emit_plain_bind(rr: &DnsRecord) -> String {
-    let chunks = split_txt_chunks(&rr.txt)
-        .into_iter()
-        .map(|chunk| format!("\"{chunk}\""))
-        .collect::<Vec<_>>()
-        .join(" ");
-    format!("{} {} IN TXT {}", rr.owner, rr.ttl, chunks)
+    format!(
+        "{} {} IN TXT {}",
+        rr.owner,
+        rr.ttl,
+        quoted_txt_chunks(&rr.txt)
+    )
 }
 
 /// The name and the bare value on their own lines, for the form of a DNS provider.
@@ -533,7 +533,8 @@ pub(crate) fn split_plain_bind(line: &str) -> (String, String) {
     while let Some(c) = chars.next() {
         match c {
             '"' => in_chunk = !in_chunk,
-            '\\' => value.extend(chars.next()),
+            // Only a chunk has escaped characters.
+            '\\' if in_chunk => value.extend(chars.next()),
             c if in_chunk => value.push(c),
             _ => {}
         }
@@ -541,81 +542,136 @@ pub(crate) fn split_plain_bind(line: &str) -> (String, String) {
     (name.trim_end_matches('.').to_string(), value)
 }
 
-pub fn emit_route53_change_batch(rr: &DnsRecord) -> String {
-    // Route53 TXT values represent multiple RFC 1035 character-strings as
-    // space-separated quoted strings inside a single JSON string value.
-    let quoted = split_txt_chunks(&rr.txt)
+/// The chunks of a TXT value as quoted strings on one line, which is how zone files,
+/// Route 53, Cloud DNS and Cloudflare write them.
+fn quoted_txt_chunks(txt: &str) -> String {
+    split_txt_chunks(txt)
         .into_iter()
         .map(|chunk| format!("\"{chunk}\""))
         .collect::<Vec<_>>()
-        .join(" ");
-    let json_val =
-        serde_json::to_string(&quoted).unwrap_or_else(|_| format!("\"\\\"{}\\\"\"", rr.txt));
+        .join(" ")
+}
+
+fn json_string(text: &str) -> String {
+    serde_json::Value::from(text).to_string()
+}
+
+/// `text` as one argument of a POSIX shell, which reads nothing in it.
+fn shell_quoted(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
+/// `text` as it is if a shell has nothing to read in it, otherwise quoted.
+fn shell_word(text: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "._-/:".contains(c);
+    if !text.is_empty() && text.chars().all(plain) {
+        text.to_string()
+    } else {
+        shell_quoted(text)
+    }
+}
+
+/// Whether `text` is one shell variable, `$ZONE_ID` or `${ZONE_ID}`, which the reader of
+/// a command sets.
+fn is_shell_variable(text: &str) -> bool {
+    text.strip_prefix('$').is_some_and(|name| {
+        let braced = name
+            .strip_prefix('{')
+            .and_then(|name| name.strip_suffix('}'));
+        let name = braced.unwrap_or(name);
+        name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
+/// [`shell_word`] for an argument that may also be a shell variable.
+fn shell_word_or_variable(text: &str) -> String {
+    if is_shell_variable(text) {
+        text.to_string()
+    } else {
+        shell_word(text)
+    }
+}
+
+pub fn emit_route53_change_batch(rr: &DnsRecord) -> String {
+    // Route53 TXT values represent multiple RFC 1035 character-strings as
+    // space-separated quoted strings inside a single JSON string value.
     format!(
         r#"{{
   "Comment": "UPSERT JACS agent TXT",
   "Changes": [{{
     "Action": "UPSERT",
     "ResourceRecordSet": {{
-      "Name": "{}",
+      "Name": {},
       "Type": "TXT",
       "TTL": {},
       "ResourceRecords": [{{ "Value": {} }}]
     }}
   }}]
 }}"#,
-        rr.owner, rr.ttl, json_val
+        json_string(&rr.owner),
+        rr.ttl,
+        json_string(&quoted_txt_chunks(&rr.txt))
     )
 }
 
+/// Commands for a POSIX shell. `zone` is a name or a shell variable such as `$ZONE`.
 pub fn emit_gcloud_dns(rr: &DnsRecord, zone: &str) -> String {
-    let chunks = split_txt_chunks(&rr.txt)
-        .into_iter()
-        .map(|chunk| format!("\"{chunk}\""))
-        .collect::<Vec<_>>()
-        .join(" ")
-        .replace('\'', "'\\''");
     format!(
         "gcloud dns record-sets transaction start --zone {zone}\n\
-gcloud dns record-sets transaction add --zone {zone} \\\n  --name {owner} --ttl {ttl} --type TXT \\\n  '{txt}'\n\
+gcloud dns record-sets transaction add --zone {zone} \\\n  --name {owner} --ttl {ttl} --type TXT \\\n  {txt}\n\
 gcloud dns record-sets transaction execute --zone {zone}",
-        zone = zone,
-        owner = rr.owner,
+        zone = shell_word_or_variable(zone),
+        owner = shell_word(&rr.owner),
         ttl = rr.ttl,
-        txt = chunks
+        txt = shell_quoted(&quoted_txt_chunks(&rr.txt))
     )
 }
 
+/// Commands for a POSIX shell. `resource_group`, `dns_zone` and `short_name` are names or
+/// shell variables such as `$RESOURCE_GROUP`. A final dot of the zone is left out,
+/// because Azure has none in the name of a zone.
 pub fn emit_azure_cli(
     rr: &DnsRecord,
     resource_group: &str,
     dns_zone: &str,
     short_name: &str,
 ) -> String {
+    // Double quotes also work in the Windows shells, so keep them while they are enough.
+    let txt = if rr.txt.contains(['"', '$', '`', '\\', '!']) {
+        shell_quoted(&rr.txt)
+    } else {
+        format!("\"{}\"", rr.txt)
+    };
     format!(
         "az network dns record-set txt create -g {rg} -z {zone} -n {short} --ttl {ttl}\n\
-az network dns record-set txt add-record -g {rg} -z {zone} -n {short} \\\n  --value \"{txt}\"",
-        rg = resource_group,
-        zone = dns_zone,
-        short = short_name,
+az network dns record-set txt add-record -g {rg} -z {zone} -n {short} \\\n  --value {txt}",
+        rg = shell_word_or_variable(resource_group),
+        zone = shell_word_or_variable(dns_zone.trim_end_matches('.')),
+        short = shell_word_or_variable(short_name),
         ttl = rr.ttl,
-        txt = rr.txt
     )
 }
 
+/// A command for a POSIX shell. `zone_id_hint` is an ID or a shell variable such as
+/// `$ZONE_ID`.
 pub fn emit_cloudflare_curl(rr: &DnsRecord, zone_id_hint: &str) -> String {
-    let owner_no_dot = rr.owner.trim_end_matches('.');
-    let content = split_txt_chunks(&rr.txt)
-        .into_iter()
-        .map(|chunk| format!("\\\"{chunk}\\\""))
-        .collect::<Vec<_>>()
-        .join(" ");
-    format!(
-        "curl -X POST \"https://api.cloudflare.com/client/v4/zones/{zone_id}/dns_records\" \\\n  -H \"Authorization: Bearer ${{API_TOKEN}}\" -H \"Content-Type: application/json\" \\\n  --data '{{\n    \"type\":\"TXT\",\n    \"name\":\"{name}\",\n    \"content\":\"{content}\",\n    \"ttl\":{ttl},\n    \"proxied\":false\n  }}'",
-        zone_id = zone_id_hint,
-        name = owner_no_dot,
-        content = content,
+    let zone_id = shell_word_or_variable(zone_id_hint);
+    // The URL is in double quotes. A quoted ID ends them and starts them again.
+    let zone_id = if zone_id.starts_with('\'') {
+        format!("\"{zone_id}\"")
+    } else {
+        zone_id
+    };
+    let data = format!(
+        "{{\n    \"type\":\"TXT\",\n    \"name\":{name},\n    \"content\":{content},\n    \"ttl\":{ttl},\n    \"proxied\":false\n  }}",
+        name = json_string(rr.owner.trim_end_matches('.')),
+        content = json_string(&quoted_txt_chunks(&rr.txt)),
         ttl = rr.ttl
+    );
+    format!(
+        "curl -X POST \"https://api.cloudflare.com/client/v4/zones/{zone_id}/dns_records\" \\\n  -H \"Authorization: Bearer ${{API_TOKEN}}\" -H \"Content-Type: application/json\" \\\n  --data {data}",
+        data = shell_quoted(&data)
     )
 }
 
@@ -1901,6 +1957,11 @@ mod tests {
             );
         }
         assert_eq!(split_plain_bind(""), Default::default());
+        // Only a quoted chunk has escaped characters.
+        assert_eq!(
+            split_plain_bind(r#"name. 60 IN TXT "a" \"b\"c""#),
+            ("name".to_string(), "ab\"c".to_string())
+        );
     }
 
     #[test]
