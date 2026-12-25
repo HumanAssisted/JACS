@@ -37,8 +37,7 @@ fn after<'a>(output: &'a str, label: &str) -> &'a str {
         .trim()
 }
 
-/// Create an agent whose configuration holds `domain`. Returns what the CLI printed.
-fn create(directory: &TempDir, domain: &str) -> String {
+fn write_config(directory: &TempDir, domain: &str) {
     let config = json!({
         "jacs_agent_domain": domain,
         "jacs_dns_validate": false,
@@ -55,6 +54,11 @@ fn create(directory: &TempDir, domain: &str) -> String {
         config.to_string(),
     )
     .unwrap();
+}
+
+/// Create an agent whose configuration holds `domain`. Returns what the CLI printed.
+fn create(directory: &TempDir, domain: &str) -> String {
+    write_config(directory, domain);
     // Four defaults, then "yes": this agent becomes the one in the configuration.
     run(
         directory,
@@ -135,6 +139,14 @@ fn without_a_domain_the_message_says_where_to_give_one() {
     refused(&directory, &[], "use --domain or set jacs_agent_domain");
     let shown = run(&directory, "", &["agent", "dns", "--domain", "example.com"]);
     assert_eq!(after(&shown, "Name:"), "_v1.agent.jacs.example.com");
+}
+
+#[test]
+fn without_an_agent_the_command_says_so() {
+    let directory = TempDir::new().unwrap();
+    write_config(&directory, "agent.example.com");
+    refused(&directory, &[], "Agent ID is not set");
+    refused(&directory, &["--agent-id", "an-id"], "public key");
 }
 
 /// `agent dns` ends with an error message: no panic, and no record that no verifier accepts.
