@@ -53,7 +53,10 @@ domain confirms the key of an agent:
 jacs dns --public-identity public-identity.json --domain agent.example.com
 ```
 
-It reads only the public identity, needs no password and sends nothing. Enter the
+It reads only the public identity, needs no password and sends nothing. That file
+is not signed, so the record vouches for whatever key and agent ID it holds: use the
+public identity that `create` or `rotate` printed for your own agent. A changed or
+foreign file gives a record for another key, without a warning. Enter the
 printed name and value in the form of your DNS provider. If the form adds the domain
 of the zone to the name itself, leave that part out. Add the record of a new key after
 `rotate`. Verifiers that look up keys also fetch a key document from the domain; see
