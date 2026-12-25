@@ -356,8 +356,9 @@ type VerifyImageOpts struct {
 
 // VerifyImageResult is returned by VerifyImage.
 type VerifyImageResult struct {
-	// Status is one of "valid" | "missing_signature" | "malformed" |
-	// "invalid_signature" | "hash_mismatch" | "key_not_found" | "unsupported_algorithm".
+	// Status is one of "valid" | "missing_signature" | "invalid_signature" |
+	// "hash_mismatch" | "key_not_found" | "unsupported_format". A malformed
+	// signature is an error of VerifyImage, not a status.
 	Status    string `json:"status"`
 	SignerID  string `json:"signer_id,omitempty"`
 	Algorithm string `json:"algorithm,omitempty"`

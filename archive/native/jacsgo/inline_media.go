@@ -287,6 +287,17 @@ func (a *JacsSimpleAgent) VerifyImage(filePath string, opts *VerifyImageOpts) (*
 		return nil, err
 	}
 
+	// The status of a malformed signature is an object that holds the reason.
+	var bad struct {
+		Status struct {
+			Malformed string `json:"malformed"`
+		} `json:"status"`
+	}
+	if json.Unmarshal([]byte(payload), &bad) == nil && bad.Status.Malformed != "" {
+		return nil, NewSimpleError("verify_image",
+			fmt.Errorf("malformed image signature: %s", bad.Status.Malformed))
+	}
+
 	var out VerifyImageResult
 	if err := json.Unmarshal([]byte(payload), &out); err != nil {
 		return nil, NewSimpleError("verify_image", err)

@@ -180,6 +180,30 @@ func runPermissiveMissing(t *testing.T, fc struct {
 	}
 }
 
+// A malformed image is an error that names the reason, also without Strict.
+func TestVerifyImageMalformedErrorNamesTheReason(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "image.png")
+	formatCases[0].writer(t, path)
+	agent := newEphemeralAgent(t, "ed25519")
+	if _, err := agent.SignImage(path, path, nil); err != nil {
+		t.Fatal(err)
+	}
+	signed, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, signed[:len(signed)/2], 0o644); err != nil {
+		t.Fatal(err)
+	}
+	result, err := agent.VerifyImage(path, nil)
+	if err == nil {
+		t.Fatalf("a truncated image was accepted: %+v", result)
+	}
+	if !strings.Contains(err.Error(), "malformed image signature: ") {
+		t.Fatalf("the error must name the reason, got %v", err)
+	}
+}
+
 func TestVerifyImageStrictMissingSignaturePng(t *testing.T)  { runStrictMissing(t, formatCases[0]) }
 func TestVerifyImageStrictMissingSignatureJpeg(t *testing.T) { runStrictMissing(t, formatCases[1]) }
 func TestVerifyImageStrictMissingSignatureWebp(t *testing.T) { runStrictMissing(t, formatCases[2]) }
