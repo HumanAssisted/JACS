@@ -407,6 +407,44 @@ chmod 700 ./jacs_keys
 chmod 600 ./jacs_keys/private.pem
 ```
 
+### Unlocked Key in Memory
+
+After its first signature, a stored agent keeps its decrypted private key in
+memory for as long as it is loaded. Later signatures then skip the slow
+derivation of the key from the password.
+
+- **The password is still needed for every signature.** JACS reads it from its
+  source each time. A wrong or missing password fails, even right after a
+  successful signature.
+- **The memory is locked.** The system does not write it to swap, and Linux
+  leaves it out of core dumps. If the system cannot lock it, the agent does not
+  keep the key. This is always so on Windows.
+- **The agent forgets the key** when its password or key changes, on rotation,
+  re-encryption and loading, after a failed unlock, and when it is dropped. In
+  Node.js that is when the garbage collector frees it, so call `reset()` or
+  `dispose()` on a client that you no longer need.
+- **A forked child process unlocks the key again.** On Linux it gets no copy of
+  the kept key. On other systems it has one until its first signature.
+
+Anyone who can read the memory of the process can find the key there between
+signatures, too, and not only during one. To switch this off for all agents of a
+process, set:
+
+```bash
+export JACS_KEEP_KEY_UNLOCKED=false
+```
+
+Only `true` and `1` leave it on. JACS reads the variable at every signature, so
+a change in a running process applies from the next signature on.
+
+In Rust, `Agent::set_keep_key_unlocked(false)` switches it off for one agent, and
+`Agent::forget_unlocked_key()` forgets the key at once. For a `SimpleAgent`, use
+the functions of the same names in `jacs::simple::advanced`. In Python and
+Node.js, setting the password of a `JacsAgent` again also forgets its key. A
+Node.js `JacsSimpleAgent` has `forgetUnlockedKey()`.
+
+Ephemeral agents have no password and always hold their key in memory.
+
 ### Key Rotation
 
 Update agent version to rotate keys:
@@ -668,6 +706,9 @@ jacs-compat keychain set --agent-id <AGENT_UUID>  # stores password securely in 
 # Option C: Disable keychain for headless/CI environments
 export JACS_KEYCHAIN_BACKEND=disabled
 ```
+
+A loaded agent keeps its private key [unlocked in memory](#unlocked-key-in-memory)
+after the first signature. Set `JACS_KEEP_KEY_UNLOCKED=false` to switch that off.
 
 ### 3. Transport Security
 

@@ -80,6 +80,8 @@ assert agent.verify_agent(None)
 | Native method | Return |
 | --- | --- |
 | `load(config_path)` | JSON string |
+| `sign_string(data)` | Base64 signature of the text |
+| `sign_batch(messages)` | List of Base64 signatures, one per string |
 | `create_document(document_string, custom_schema, outputfilename, no_save, attachments, embed)` | Signed JSON string |
 | `verify_document(document_string)` | Boolean |
 | `verify_signature(document_string, signature_field)` | Boolean; `None` selects default field |
@@ -94,6 +96,14 @@ assert agent.verify_agent(None)
 `create_document.attachments` accepts an optional string through the native
 attachment parser; `update_document.attachments` accepts an optional list of
 paths. Use `sign_file()` for the common single-file workflow.
+
+Use `sign_batch()` to sign many strings at once. It unlocks the private key only
+once for the whole list, also when the agent does not
+[keep it unlocked](../advanced/security.md#unlocked-key-in-memory):
+
+```python
+signatures = agent.sign_batch(["first", "second", "third"])
+```
 
 Document updates require the original to be available in the agent's document
 store. Parse the complete document, derive `jacsId:jacsVersion`, modify its
@@ -120,6 +130,17 @@ create_config(jacs_use_security, jacs_data_directory, jacs_key_directory,
 
 Prefer `JacsClient.quickstart()` for setup. Keep passwords in host secret
 handling rather than examples, logs or persisted config.
+
+## Threads
+
+Signing, verifying, loading and network calls release Python's interpreter lock,
+so other threads go on running. One agent can be shared between threads; its
+calls run one after the other. To sign on several cores at the same time, load
+one agent for each thread.
+
+While another thread uses an agent, do not call `os.fork()` and do not change
+`os.environ`. A forked child could wait forever for that agent, and the system
+functions that read and change the environment are not safe at the same time.
 
 ## Native SimpleAgent
 

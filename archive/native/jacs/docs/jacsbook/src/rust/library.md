@@ -259,6 +259,21 @@ let signature = agent.signing_procedure(
 )?;
 ```
 
+### Signing Many Strings
+
+`sign_batch` unlocks the private key once for the whole list and returns one
+Base64 signature for each string:
+
+```rust
+use jacs::crypt::KeyManager;
+
+let signatures = agent.sign_batch(&["first", "second", "third"])?;
+```
+
+After its first signature, a loaded agent [keeps its key unlocked](../advanced/security.md#unlocked-key-in-memory).
+With `JACS_KEEP_KEY_UNLOCKED=false`, single signatures derive the key from the
+password each time, and `sign_batch` is the fast way.
+
 ### Verification
 
 ```rust
