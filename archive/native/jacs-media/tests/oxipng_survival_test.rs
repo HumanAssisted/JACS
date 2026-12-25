@@ -80,3 +80,31 @@ fn png_signature_lost_through_oxipng_strip_all() {
         extracted
     );
 }
+
+/// An optimiser may store the same pixels with a palette, with or without
+/// transparency. A robust signature still counts for such a file.
+#[test]
+fn robust_signature_survives_oxipng_colour_reduction() {
+    for alpha in [255, 120] {
+        let picture = image::RgbaImage::from_fn(96, 96, |x, y| {
+            image::Rgba([if x < y { 200 } else { 10 }, 60, 90, alpha])
+        });
+        let mut png = Vec::new();
+        picture
+            .write_to(&mut Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let signed = embed_signature(&png, "payload", true, false).unwrap();
+
+        let optimised = oxipng::optimize_from_memory(&signed, &oxipng::Options::default()).unwrap();
+
+        // Colour type 3: the picture has a palette now.
+        assert_eq!((signed[25], optimised[25]), (6, 3));
+        let has_transparency = optimised.windows(4).any(|kind| kind == b"tRNS");
+        assert_eq!(has_transparency, alpha != 255);
+        jacs_media::check_robust_display(jacs_media::MediaFormat::Png, &optimised).unwrap();
+        assert_eq!(
+            jacs_media::canonical_hash_robust(&optimised).unwrap(),
+            jacs_media::canonical_hash_robust(&signed).unwrap()
+        );
+    }
+}

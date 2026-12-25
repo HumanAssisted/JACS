@@ -342,11 +342,31 @@ const SRGB_PRIMARIES: [u32; 8] = [
 /// add some when they save the picture again. The harmless ones are listed
 /// here. Any other chunk may animate, recolour, rotate or stretch the picture,
 /// so it is refused, including chunks that are not known.
+///
+/// Decoders disagree about a chunk with a wrong checksum, and about a palette
+/// or transparency that is repeated, in the wrong place or too long. Those are
+/// refused too.
 pub fn check_display_png(bytes: &[u8]) -> Result<(), MediaError> {
-    for (kind, body, _) in crate::png::parse_chunks(bytes)? {
+    let chunks = crate::png::parse_chunks(bytes)?;
+    let position = |kind: &[u8]| chunks.iter().position(|chunk| chunk.0 == kind);
+    let color_type = png_color_type(&chunks);
+    let palette = position(b"PLTE").map(|at| (at, chunks[at].1.len() / 3));
+    let data = position(b"IDAT");
+    // Asked for PLTE and tRNS only: a file can have very many other chunks.
+    let once_before_data = |kind: &[u8], index| data > Some(index) && position(kind) == Some(index);
+    for (index, &(kind, body, chunk)) in chunks.iter().enumerate() {
+        let checksum = crate::png::png_crc32(kind, body).to_be_bytes();
         let harmless = match kind {
+            _ if !chunk.ends_with(&checksum) => false,
             // Decoded into the pixels.
-            b"IHDR" | b"PLTE" | b"tRNS" | b"IDAT" | b"IEND" => true,
+            b"IHDR" | b"IDAT" | b"IEND" => true,
+            b"PLTE" => once_before_data(kind, index),
+            b"tRNS" => {
+                // Without a palette it makes one colour transparent. A signed
+                // picture has no such colour: the alpha channel has the signature.
+                let fits = |(at, colors)| at < index && body.len() <= colors;
+                once_before_data(kind, index) && color_type == Some(3) && palette.is_some_and(fits)
+            }
             b"bKGD" | b"hIST" | b"sBIT" | b"sPLT" | b"sRGB" | b"tIME" => true,
             b"iTXt" | b"tEXt" | b"zTXt" => !text_changes_display(kind, body),
             b"gAMA" => body == SRGB_GAMMA,
@@ -363,7 +383,28 @@ pub fn check_display_png(bytes: &[u8]) -> Result<(), MediaError> {
             )));
         }
     }
+    if color_type == Some(3) && !pixels_fit_palette(bytes, &chunks)? {
+        return Err(MediaError::Unsupported(
+            "PNG has a pixel without a colour in the palette".to_string(),
+        ));
+    }
     Ok(())
+}
+
+/// Viewers disagree about a pixel without a colour in the palette. The decoder
+/// makes it black, so it changes when white fills up the palette.
+fn pixels_fit_palette(bytes: &[u8], chunks: &[(&[u8], &[u8], &[u8])]) -> Result<bool, MediaError> {
+    let mut filled = crate::png::PNG_SIGNATURE.to_vec();
+    for &(kind, body, chunk) in chunks {
+        if kind == b"PLTE" {
+            let mut colors = body.to_vec();
+            colors.resize(3 * 256, 255);
+            filled.extend(crate::png::build_chunk(b"PLTE", &colors));
+        } else {
+            filled.extend_from_slice(chunk);
+        }
+    }
+    Ok(decode_png(bytes)? == decode_png(&filled)?)
 }
 
 /// Some viewers rotate or recolour a picture by metadata in text chunks: XMP,
@@ -375,7 +416,13 @@ fn text_changes_display(kind: &[u8], body: &[u8]) -> bool {
             text.windows(11).any(|word| word == b"Orientation")
         }
         Some(_) => true,
-        None => body.starts_with(b"Raw profile type"),
+        // Some tools ignore the case of a keyword.
+        None => [&b"XML:com.adobe.xmp"[..], b"Raw profile type"]
+            .iter()
+            .any(|keyword| {
+                body.get(..keyword.len())
+                    .is_some_and(|start| start.eq_ignore_ascii_case(keyword))
+            }),
     }
 }
 
@@ -513,7 +560,9 @@ mod tests {
             with(kind, body).unwrap_or_else(|e| panic!("{e}"));
         }
 
-        let refused: [(&[u8; 4], &[u8]); 17] = [
+        let refused: [(&[u8; 4], &[u8]); 19] = [
+            (b"tRNS", &[0; 6]), // The picture has an alpha channel.
+            (b"tEXt", b"raw profile type exif\0\nexif\n"),
             (b"acTL", &[0, 0, 0, 1, 0, 0, 0, 0]),
             (b"fcTL", &[0; 26]),
             (b"fdAT", &[0; 4]),
@@ -544,6 +593,8 @@ mod tests {
 
     /// Image data of one row: no filter, first colour (zlib, stored).
     const FIRST_COLOR: [u8; 13] = [0x78, 1, 1, 2, 0, 0xfd, 0xff, 0, 0, 0, 2, 0, 1];
+    /// The same with the second colour.
+    const SECOND_COLOR: [u8; 13] = [0x78, 1, 1, 2, 0, 0xfd, 0xff, 0, 1, 0, 3, 0, 2];
 
     /// A PNG of one pixel with 8 bits for each value.
     fn small_png(color_type: u8, chunks: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
@@ -555,6 +606,49 @@ mod tests {
         }
         png.extend(crate::png::build_chunk(b"IEND", b""));
         png
+    }
+
+    /// The time grows with the size of the file, not with its square.
+    #[test]
+    fn png_display_check_is_quick_for_a_file_of_many_chunks() {
+        let chunks = vec![(b"tEXt", &b""[..]); 300_000];
+        let png = small_png(2, &chunks);
+        let start = std::time::Instant::now();
+        check_display_png(&png).unwrap();
+        assert!(start.elapsed() < std::time::Duration::from_secs(20));
+    }
+
+    /// Decoders disagree about the pixels of the refused files.
+    #[test]
+    fn png_display_check_allows_one_clear_form_of_transparency() {
+        let check = |color_type, chunks: &[(&[u8; 4], &[u8])]| {
+            check_display_png(&small_png(color_type, chunks))
+        };
+        let (data, palette): ((&[u8; 4], &[u8]), (&[u8; 4], &[u8])) =
+            ((b"IDAT", &FIRST_COLOR), (b"PLTE", &[1, 2, 3, 4, 5, 6]));
+
+        check(3, &[palette, (b"tRNS", &[0]), data, (b"IDAT", b"")]).unwrap();
+        check(3, &[palette, (b"tRNS", &[0, 9]), data]).unwrap();
+
+        // Repeated, in the wrong place, or too long.
+        assert!(check(3, &[palette, palette, data]).is_err());
+        assert!(check(3, &[palette, (b"tRNS", &[0]), (b"tRNS", &[0]), data]).is_err());
+        assert!(check(3, &[palette, data, (b"tRNS", &[0])]).is_err());
+        assert!(check(3, &[(b"tRNS", &[0]), palette, data]).is_err());
+        assert!(check(3, &[palette, (b"tRNS", &[0; 3]), data]).is_err());
+        // A pixel with the second colour of a palette with two or one.
+        let second: (&[u8; 4], &[u8]) = (b"IDAT", &SECOND_COLOR);
+        check(3, &[palette, second]).unwrap();
+        assert!(check(3, &[(b"PLTE", &[1, 2, 3]), second]).is_err());
+        // The picture has no palette.
+        assert!(check(2, &[(b"tRNS", &[0, 1, 0, 2, 0, 3]), data]).is_err());
+        assert!(check(0, &[(b"tRNS", &[0, 1]), data]).is_err());
+
+        // A wrong checksum.
+        let mut png = small_png(3, &[palette, (b"tRNS", &[0]), data]);
+        let clear = png.windows(4).position(|kind| kind == b"tRNS").unwrap();
+        png[clear + 5] ^= 1;
+        assert!(check_display_png(&png).is_err());
     }
 
     #[test]

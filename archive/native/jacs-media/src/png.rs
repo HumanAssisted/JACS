@@ -5,7 +5,7 @@
 
 use crate::{MAX_PAYLOAD_BYTES_PNG, MediaError, PNG_KEYWORD};
 
-const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+pub(crate) const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 const IEND_TYPE: &[u8; 4] = b"IEND";
 const ITXT_TYPE: &[u8; 4] = b"iTXt";
 
@@ -91,7 +91,7 @@ fn build_itxt_body(payload: &str) -> Vec<u8> {
 /// CRC-32 of PNG chunks. Implements the CRC-32-IEEE polynomial with the PNG
 /// reference table. Implemented from the PNG 1.2 spec Annex D to avoid pulling
 /// a crc32 crate.
-fn png_crc32(type_bytes: &[u8], body: &[u8]) -> u32 {
+pub(crate) fn png_crc32(type_bytes: &[u8], body: &[u8]) -> u32 {
     // Precompute the table once.
     static TABLE: std::sync::OnceLock<[u32; 256]> = std::sync::OnceLock::new();
     let table = TABLE.get_or_init(|| {
