@@ -27,9 +27,30 @@ enum LsbTarget {
 /// Decode PNG bytes to an `RgbaImage`. For robust-mode we always work in RGBA
 /// (the `image` crate promotes RGB inputs to RGBA).
 fn decode_png(bytes: &[u8]) -> Result<image::RgbaImage, MediaError> {
+    check_palette_size(bytes)?;
     let img = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
         .map_err(|e| MediaError::Parse(format!("PNG decode failed: {e}")))?;
     Ok(img.to_rgba8())
+}
+
+/// The decoder panics on a palette that is not 1 to 256 whole colours.
+fn check_palette_size(bytes: &[u8]) -> Result<(), MediaError> {
+    let chunks = crate::png::parse_chunks(bytes)?;
+    let broken = |body: &[u8]| body.len() % 3 != 0 || body.len() > 3 * 256;
+    if png_color_type(&chunks) == Some(3) && chunks.iter().any(|c| c.0 == b"PLTE" && broken(c.1)) {
+        return Err(MediaError::Parse(
+            "PNG palette has a wrong size".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Colour type in the header of a PNG. 3 is a picture with a palette.
+fn png_color_type(chunks: &[(&[u8], &[u8], &[u8])]) -> Option<u8> {
+    match chunks.first() {
+        Some((b"IHDR", header, _)) => header.get(9).copied(),
+        _ => None,
+    }
 }
 
 fn encode_png(img: &image::RgbaImage) -> Result<Vec<u8>, MediaError> {
@@ -518,6 +539,37 @@ mod tests {
             let kind_name = String::from_utf8_lossy(kind);
             let error = with(kind, body).expect_err(&kind_name).to_string();
             assert!(error.contains(&*kind_name), "{error}");
+        }
+    }
+
+    /// Image data of one row: no filter, first colour (zlib, stored).
+    const FIRST_COLOR: [u8; 13] = [0x78, 1, 1, 2, 0, 0xfd, 0xff, 0, 0, 0, 2, 0, 1];
+
+    /// A PNG of one pixel with 8 bits for each value.
+    fn small_png(color_type: u8, chunks: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
+        let header = [0, 0, 0, 1, 0, 0, 0, 1, 8, color_type, 0, 0, 0];
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend(crate::png::build_chunk(b"IHDR", &header));
+        for (kind, body) in chunks {
+            png.extend(crate::png::build_chunk(kind, body));
+        }
+        png.extend(crate::png::build_chunk(b"IEND", b""));
+        png
+    }
+
+    #[test]
+    fn a_broken_png_palette_is_an_error_and_no_panic() {
+        let decode = |palette: &[u8]| {
+            decode_png(&small_png(
+                3,
+                &[(b"PLTE", palette), (b"IDAT", &FIRST_COLOR)],
+            ))
+        };
+
+        assert_eq!(decode(&[1, 2, 3]).unwrap().as_raw(), &[1, 2, 3, 255]);
+        decode(&[7; 768]).unwrap();
+        for length in [1, 2, 4, 5, 767, 769, 771] {
+            assert!(decode(&vec![7; length]).is_err(), "{length}");
         }
     }
 
