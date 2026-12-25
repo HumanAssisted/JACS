@@ -9,6 +9,8 @@ import http.server
 import json
 import os
 import re
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -198,6 +200,70 @@ def test_all_kinds_of_calls_on_one_agent_finish(work):
     _in_threads(4, use)
 
 
+# Only signatures of a text: on macOS the storage does not work in a forked child.
+FORK = """
+import os, signal, sys, threading, time
+from jacs import JacsAgent
+
+agent = JacsAgent()
+agent.load(sys.argv[1])
+stop = False
+
+def sign():
+    while not stop:
+        agent.sign_string("x" * 200000)
+
+threads = [threading.Thread(target=sign) for _ in range(2)]
+for thread in threads:
+    thread.start()
+time.sleep(0.2)
+codes = []
+for _ in range(10):
+    child = os.fork()
+    if child == 0:
+        # Ends the child if it waits for ever.
+        signal.alarm(60)
+        try:
+            agent.sign_string("text")
+            os._exit(0)
+        finally:
+            os._exit(1)
+    codes.append(os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]))
+    if codes[-1]:
+        break
+stop = True
+for thread in threads:
+    thread.join()
+sys.exit(f"exit codes of the children: {codes}" if any(codes) else 0)
+"""
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
+def test_a_child_can_use_an_agent_that_other_threads_used_at_the_fork(work):
+    command = [sys.executable, "-W", "ignore", "-c", FORK, work.config]
+    done = subprocess.run(command, capture_output=True, text=True, timeout=300)
+    assert done.returncode == 0, done.stderr
+
+
+def test_a_fork_handler_can_use_jacs(work):
+    """Handlers that were there first run while the calls of others wait."""
+    code = (
+        "import os, sys\n"
+        "agents = []\n"
+        "sign = lambda: agents and agents[0].sign_string('text')\n"
+        "os.register_at_fork(before=sign, after_in_parent=sign, after_in_child=sign)\n"
+        "from jacs import JacsAgent\n"
+        "agents.append(JacsAgent())\n"
+        "agents[0].load(sys.argv[1])\n"
+        "child = os.fork()\n"
+        "if child == 0: os._exit(0)\n"
+        "sys.exit(os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]))\n"
+    )
+    if hasattr(os, "fork"):
+        command = [sys.executable, "-W", "ignore", "-c", code, work.config]
+        assert subprocess.run(command, timeout=300).returncode == 0
+
+
 def test_agent_card_can_come_from_a_server_in_the_same_program(monkeypatch):
     monkeypatch.setenv("JACS_ALLOW_AGENT_CARD_FETCH", "true")
     card = b'{"name": "Local Bot"}'
@@ -263,7 +329,8 @@ def test_every_other_function_releases_the_lock():
     source = (Path(__file__).resolve().parents[1] / "src" / "lib.rs").read_text()
     functions = re.findall(r"^( *)fn (\w+)(.*?)^\1\}", source, re.MULTILINE | re.DOTALL)
     native = re.compile(r"self\s*\.inner\b|AgentWrapper::|jacs_binding_core::\w+\(")
-    keep = {name for _, name, body in functions if native.search(body) and "detach(" not in body}
+    keep = {name for _, name, body in functions if native.search(body) and ".native" not in body}
     assert keep == KEEP_THE_LOCK, (
-        "wrap native work in py.detach(), or add the function here with the reason"
+        "wrap native work in py.native(), or add the function here with the reason"
     )
+    assert "detach(" not in source, "py.detach() alone does not make os.fork() wait"

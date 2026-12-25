@@ -138,8 +138,11 @@ so other threads go on running. One agent can be shared between threads; its
 calls run one after the other. To sign on several cores at the same time, load
 one agent for each thread.
 
-While another thread uses an agent, do not call `os.fork()` and do not change
-`os.environ`. A forked child could wait forever for that agent, and the system
+`os.fork()` waits until the native calls of other threads have finished, so a
+forked child can use the agents that it inherits. A slow network call therefore
+delays a fork.
+
+Do not change `os.environ` while another thread uses an agent. The system
 functions that read and change the environment are not safe at the same time.
 
 ## Native SimpleAgent

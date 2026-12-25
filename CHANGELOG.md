@@ -60,7 +60,7 @@
 - In Python, signing, verifying, creating, loading and network calls release the
   interpreter lock, so other threads go on running. Eight threads with an agent
   each made about 2,400 `pq2025` signatures a second instead of 38, together with
-  the change above.
+  the change above. `os.fork()` waits for the native calls of other threads.
 - In Python and Node.js, a new password for a loaded `JacsAgent` applies to every
   call at once. Response signing, authorization headers, A2A artifacts and
   attestations used the old one until another signing call had run.
