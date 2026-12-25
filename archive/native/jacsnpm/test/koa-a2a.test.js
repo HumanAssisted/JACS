@@ -205,4 +205,50 @@ describe('Koa Middleware A2A Route Injection - [2.9.2]', function () {
       expect(ctx.body).to.be.undefined;
     });
   });
+
+  // -------------------------------------------------------------------------
+  // 3. Documents that cannot be built do not stop the server
+  // -------------------------------------------------------------------------
+  describe('a2aSkills that differ from the signed card', () => {
+    const CARD = '/.well-known/agent-card.json';
+    const skills = [{ id: 'other', name: 'Other', description: '', tags: ['x'] }];
+    let clock;
+
+    beforeEach(() => {
+      sinon.stub(console, 'error');
+      clock = sinon.useFakeTimers({ now: Date.now(), toFake: ['Date'] });
+    });
+
+    afterEach(() => {
+      clock.restore();
+      console.error.restore();
+    });
+
+    it('should answer 500 on the A2A routes only, log it once and try again', async () => {
+      const client = createMockClient();
+      const mw = koaModule.jacsKoaMiddleware({ client, verify: false, a2a: true, a2aSkills: skills });
+      const request = async (method, path) => {
+        const ctx = mockCtx(method, path);
+        const next = mockNext();
+        await mw(ctx, next);
+        return { ctx, passed: next.called };
+      };
+
+      for (const method of ['GET', 'OPTIONS', 'GET']) {
+        const { ctx, passed } = await request(method, CARD);
+        expect(ctx.status).to.equal(500);
+        expect(ctx.body).to.deep.equal({ error: 'A2A discovery unavailable' });
+        expect(passed).to.equal(false);
+      }
+      for (const path of ['/.well-known/security.txt', '/api/health']) {
+        expect((await request('GET', path)).passed).to.equal(true);
+      }
+      expect(console.error.callCount).to.equal(1);
+      expect(console.error.firstCall.args[0]).to.match(/^\[jacs\/koa\] A2A discovery is unavailable: .*skills/);
+
+      configureNativeGenerator(client._agent, { skills });
+      clock.tick(60_000);
+      expect((await request('GET', CARD)).ctx.body.skills).to.deep.equal(skills);
+    });
+  });
 });

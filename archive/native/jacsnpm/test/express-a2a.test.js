@@ -241,4 +241,68 @@ describe('Express Middleware A2A Route Injection - [2.9.1]', function () {
       expect(status).to.equal(404);
     });
   });
+
+  // -------------------------------------------------------------------------
+  // 3. Documents that cannot be built do not stop the server
+  // -------------------------------------------------------------------------
+  describe('a2aSkills that differ from the signed card', () => {
+    const CARD = '/.well-known/agent-card.json';
+    const skills = [{ id: 'other', name: 'Other', description: '', tags: ['x'] }];
+    let clock;
+    let testServer;
+
+    beforeEach(() => {
+      sinon.stub(console, 'error');
+      clock = sinon.useFakeTimers({ now: Date.now(), toFake: ['Date'] });
+    });
+
+    afterEach(async () => {
+      clock.restore();
+      console.error.restore();
+      if (testServer) await testServer.close();
+      testServer = null;
+    });
+
+    it('should answer 500 on the A2A routes only and log it once', async () => {
+      const app = express();
+      app.use(expressModule.jacsMiddleware({
+        client: createMockClient(), verify: false, a2a: true, a2aSkills: skills,
+      }));
+      app.get('/.well-known/security.txt', (_req, res) => res.json({ ok: true }));
+      app.get('/api/health', (_req, res) => res.json({ ok: true }));
+      testServer = await new Promise((resolve) => {
+        const server = app.listen(0, () => resolve({
+          port: server.address().port, close: () => new Promise((r) => server.close(r)),
+        }));
+      });
+
+      for (let i = 0; i < 2; i += 1) {
+        const { status, body } = await httpGet(testServer.port, CARD);
+        expect(status).to.equal(500);
+        expect(body).to.deep.equal({ error: 'A2A discovery unavailable' });
+      }
+      expect((await httpOptions(testServer.port, CARD)).status).to.equal(500);
+      expect((await httpGet(testServer.port, '/.well-known/security.txt')).status).to.equal(200);
+      expect((await httpGet(testServer.port, '/api/health')).status).to.equal(200);
+      expect(console.error.callCount).to.equal(1);
+      expect(console.error.firstCall.args[0]).to.match(/^\[jacs\/express\] A2A discovery is unavailable: .*skills/);
+    });
+
+    // Express 4 does not catch a rejected promise, which ends the process.
+    it('should never reject, and try again after a minute', async () => {
+      const client = createMockClient();
+      const mw = expressModule.jacsMiddleware({ client, verify: false, a2a: true, a2aSkills: skills });
+      const get = async () => {
+        const res = { set() {}, status(code) { res.code = code; return res; }, json(body) { res.body = body; } };
+        await mw({ method: 'GET', path: CARD, headers: {} }, res, sinon.stub());
+        return res;
+      };
+
+      expect((await get()).code).to.equal(500);
+      configureNativeGenerator(client._agent, { skills });
+      expect((await get()).code).to.equal(500);
+      clock.tick(60_000);
+      expect((await get()).body.skills).to.deep.equal(skills);
+    });
+  });
 });

@@ -59,7 +59,7 @@ export interface JacsKoaMiddlewareOptions {
   optional?: boolean;
   /** Enable A2A discovery endpoints at /.well-known/*. Default: false. */
   a2a?: boolean;
-  /** A2A skills to advertise in the agent card. */
+  /** Must match the skills in the signed agent card; other skills make discovery unavailable. */
   a2aSkills?: Array<{ id: string; name: string; description: string; tags: string[] }>;
   /** Base URL / domain for the A2A agent card. */
   a2aUrl?: string;
@@ -146,8 +146,10 @@ export function jacsKoaMiddleware(options: JacsKoaMiddlewareOptions = {}) {
     clientPromise = Promise.resolve(options.client);
   }
 
-  // A2A well-known documents are built once and cached.
+  // A2A well-known documents are built once and cached. A failed build must not
+  // stop the server or its other routes; it is tried again after a minute.
   let a2aDocuments: Record<string, any> | null = null;
+  let a2aRetryAt = 0;
   const A2A_CORS: Record<string, string> = {
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, OPTIONS',
@@ -155,15 +157,22 @@ export function jacsKoaMiddleware(options: JacsKoaMiddlewareOptions = {}) {
     'Access-Control-Max-Age': '86400',
   };
 
-  function getA2ADocuments(client: JacsClient): Record<string, any> {
-    if (!a2aDocuments) {
+  function getA2ADocuments(client: JacsClient): Record<string, any> | null {
+    if (!a2aDocuments && Date.now() >= a2aRetryAt) {
       const { buildWellKnownDocuments } = require('./src/a2a-server');
-      a2aDocuments = buildWellKnownDocuments(client, {
-        skills: options.a2aSkills,
-        url: options.a2aUrl,
-      });
+      try {
+        a2aDocuments = buildWellKnownDocuments(client, {
+          skills: options.a2aSkills,
+          url: options.a2aUrl,
+        });
+      } catch (error) {
+        a2aRetryAt = Date.now() + 60_000;
+        console.error(
+          `[jacs/koa] A2A discovery is unavailable: ${error instanceof Error ? error.message : error}`,
+        );
+      }
     }
-    return a2aDocuments!;
+    return a2aDocuments;
   }
 
   return async function jacsKoaMiddlewareHandler(ctx: KoaContext, next: () => Promise<void>): Promise<void> {
@@ -182,8 +191,18 @@ export function jacsKoaMiddleware(options: JacsKoaMiddlewareOptions = {}) {
     // ----- A2A well-known endpoints -----
     if (enableA2A && ctx.path && ctx.path.startsWith('/.well-known/')) {
       const documents = getA2ADocuments(client);
+      const document = documents?.[ctx.path];
 
-      if (ctx.method === 'OPTIONS' && documents[ctx.path]) {
+      if (
+        !documents && (ctx.method === 'GET' || ctx.method === 'OPTIONS')
+        && require('./src/a2a-server').WELL_KNOWN_PATHS.includes(ctx.path)
+      ) {
+        ctx.status = 500;
+        ctx.body = { error: 'A2A discovery unavailable' };
+        return;
+      }
+
+      if (ctx.method === 'OPTIONS' && document) {
         for (const [key, value] of Object.entries(A2A_CORS)) {
           ctx.set(key, value);
         }
@@ -192,12 +211,12 @@ export function jacsKoaMiddleware(options: JacsKoaMiddlewareOptions = {}) {
         return;
       }
 
-      if (ctx.method === 'GET' && documents[ctx.path]) {
+      if (ctx.method === 'GET' && document) {
         for (const [key, value] of Object.entries(A2A_CORS)) {
           ctx.set(key, value);
         }
         ctx.type = 'application/json';
-        ctx.body = documents[ctx.path];
+        ctx.body = document;
         return;
       }
     }

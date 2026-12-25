@@ -40,6 +40,16 @@ const CORS_HEADERS = {
   'Access-Control-Max-Age': '86400',
 };
 
+/** Paths of all documents. Only ES256 compatibility has a binding document. */
+const WELL_KNOWN_PATHS = [
+  '/.well-known/agent-card.json',
+  '/.well-known/jwks.json',
+  '/.well-known/jacs-compat-binding.json',
+  '/.well-known/jacs-agent.json',
+  '/.well-known/jacs-pubkey.json',
+  '/.well-known/jacs-extension.json',
+];
+
 /**
  * Build native identity-bound well-known document payloads from a JacsClient.
  *
@@ -295,4 +305,5 @@ module.exports = {
   jacsA2AMiddleware,
   buildWellKnownDocuments,
   CORS_HEADERS,
+  WELL_KNOWN_PATHS,
 };

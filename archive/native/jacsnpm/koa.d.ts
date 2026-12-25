@@ -47,7 +47,7 @@ export interface JacsKoaMiddlewareOptions {
     optional?: boolean;
     /** Enable A2A discovery endpoints at /.well-known/*. Default: false. */
     a2a?: boolean;
-    /** A2A skills to advertise in the agent card. */
+    /** Must match the skills in the signed agent card; other skills make discovery unavailable. */
     a2aSkills?: Array<{
         id: string;
         name: string;

@@ -79,8 +79,10 @@ function jacsKoaMiddleware(options = {}) {
     if (options.client) {
         clientPromise = Promise.resolve(options.client);
     }
-    // A2A well-known documents are built once and cached.
+    // A2A well-known documents are built once and cached. A failed build must not
+    // stop the server or its other routes; it is tried again after a minute.
     let a2aDocuments = null;
+    let a2aRetryAt = 0;
     const A2A_CORS = {
         'Access-Control-Allow-Origin': '*',
         'Access-Control-Allow-Methods': 'GET, OPTIONS',
@@ -88,12 +90,18 @@ function jacsKoaMiddleware(options = {}) {
         'Access-Control-Max-Age': '86400',
     };
     function getA2ADocuments(client) {
-        if (!a2aDocuments) {
+        if (!a2aDocuments && Date.now() >= a2aRetryAt) {
             const { buildWellKnownDocuments } = require('./src/a2a-server');
-            a2aDocuments = buildWellKnownDocuments(client, {
-                skills: options.a2aSkills,
-                url: options.a2aUrl,
-            });
+            try {
+                a2aDocuments = buildWellKnownDocuments(client, {
+                    skills: options.a2aSkills,
+                    url: options.a2aUrl,
+                });
+            }
+            catch (error) {
+                a2aRetryAt = Date.now() + 60000;
+                console.error(`[jacs/koa] A2A discovery is unavailable: ${error instanceof Error ? error.message : error}`);
+            }
         }
         return a2aDocuments;
     }
@@ -112,7 +120,14 @@ function jacsKoaMiddleware(options = {}) {
         // ----- A2A well-known endpoints -----
         if (enableA2A && ctx.path && ctx.path.startsWith('/.well-known/')) {
             const documents = getA2ADocuments(client);
-            if (ctx.method === 'OPTIONS' && documents[ctx.path]) {
+            const document = documents?.[ctx.path];
+            if (!documents && (ctx.method === 'GET' || ctx.method === 'OPTIONS')
+                && require('./src/a2a-server').WELL_KNOWN_PATHS.includes(ctx.path)) {
+                ctx.status = 500;
+                ctx.body = { error: 'A2A discovery unavailable' };
+                return;
+            }
+            if (ctx.method === 'OPTIONS' && document) {
                 for (const [key, value] of Object.entries(A2A_CORS)) {
                     ctx.set(key, value);
                 }
@@ -120,12 +135,12 @@ function jacsKoaMiddleware(options = {}) {
                 ctx.body = '';
                 return;
             }
-            if (ctx.method === 'GET' && documents[ctx.path]) {
+            if (ctx.method === 'GET' && document) {
                 for (const [key, value] of Object.entries(A2A_CORS)) {
                     ctx.set(key, value);
                 }
                 ctx.type = 'application/json';
-                ctx.body = documents[ctx.path];
+                ctx.body = document;
                 return;
             }
         }

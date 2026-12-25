@@ -83,7 +83,7 @@ export interface JacsMiddlewareOptions {
   optional?: boolean;
   /** Enable A2A discovery endpoints at /.well-known/*. Default: false. */
   a2a?: boolean;
-  /** A2A skills to advertise in the agent card. */
+  /** Must match the skills in the signed agent card; other skills make discovery unavailable. */
   a2aSkills?: Array<{ id: string; name: string; description: string; tags: string[] }>;
   /** Base URL / domain for the A2A agent card. */
   a2aUrl?: string;
@@ -168,8 +168,10 @@ export function jacsMiddleware(options: JacsMiddlewareOptions = {}) {
     clientPromise = Promise.resolve(options.client);
   }
 
-  // A2A well-known documents are built once and cached.
+  // A2A well-known documents are built once and cached. A failed build must not
+  // stop the server or its other routes; it is tried again after a minute.
   let a2aDocuments: Record<string, any> | null = null;
+  let a2aRetryAt = 0;
   const A2A_CORS: Record<string, string> = {
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, OPTIONS',
@@ -177,15 +179,22 @@ export function jacsMiddleware(options: JacsMiddlewareOptions = {}) {
     'Access-Control-Max-Age': '86400',
   };
 
-  function getA2ADocuments(client: JacsClient): Record<string, any> {
-    if (!a2aDocuments) {
+  function getA2ADocuments(client: JacsClient): Record<string, any> | null {
+    if (!a2aDocuments && Date.now() >= a2aRetryAt) {
       const { buildWellKnownDocuments } = require('./src/a2a-server');
-      a2aDocuments = buildWellKnownDocuments(client, {
-        skills: options.a2aSkills,
-        url: options.a2aUrl,
-      });
+      try {
+        a2aDocuments = buildWellKnownDocuments(client, {
+          skills: options.a2aSkills,
+          url: options.a2aUrl,
+        });
+      } catch (error) {
+        a2aRetryAt = Date.now() + 60_000;
+        console.error(
+          `[jacs/express] A2A discovery is unavailable: ${error instanceof Error ? error.message : error}`,
+        );
+      }
     }
-    return a2aDocuments!;
+    return a2aDocuments;
   }
 
   return async function jacsExpressMiddleware(
@@ -207,8 +216,17 @@ export function jacsMiddleware(options: JacsMiddlewareOptions = {}) {
     // ----- A2A well-known endpoints -----
     if (enableA2A && req.path && req.path.startsWith('/.well-known/')) {
       const documents = getA2ADocuments(client);
+      const document = documents?.[req.path];
 
-      if (req.method === 'OPTIONS' && documents[req.path]) {
+      if (
+        !documents && (req.method === 'GET' || req.method === 'OPTIONS')
+        && require('./src/a2a-server').WELL_KNOWN_PATHS.includes(req.path)
+      ) {
+        res.status(500).json({ error: 'A2A discovery unavailable' });
+        return;
+      }
+
+      if (req.method === 'OPTIONS' && document) {
         for (const [key, value] of Object.entries(A2A_CORS)) {
           res.set(key, value);
         }
@@ -216,11 +234,11 @@ export function jacsMiddleware(options: JacsMiddlewareOptions = {}) {
         return;
       }
 
-      if (req.method === 'GET' && documents[req.path]) {
+      if (req.method === 'GET' && document) {
         for (const [key, value] of Object.entries(A2A_CORS)) {
           res.set(key, value);
         }
-        res.json(documents[req.path]);
+        res.json(document);
         return;
       }
     }
