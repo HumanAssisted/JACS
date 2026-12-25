@@ -161,59 +161,13 @@ pub fn resolve_for_agent(
     agent: &AgentStorage,
 ) -> Result<PathBuf, JacsError> {
     let path = resolve(raw, kind)?;
-    refuse_agent_file(&path, agent)?;
+    let protects = agent
+        .protects(&path)
+        .map_err(|e| JacsError::ValidationError(format!("MCP path policy failed: {e}")))?;
+    if protects {
+        return Err(protected_storage_error());
+    }
     Ok(path)
-}
-
-/// Check a file that the agent may sign wherever it lies: it must be an
-/// existing regular file and, as in [`resolve_for_agent`], none of the agent's
-/// own. There is no base directory.
-///
-/// Returns the name to give to the agent. That is `raw` itself, which the
-/// signed document records, or the full path if the agent does not find the
-/// file by that name.
-pub fn resolve_anywhere(raw: &str, agent: &AgentStorage) -> Result<PathBuf, JacsError> {
-    // The agent's storage ignores `.` and a slash at the end, and so do the
-    // components of a path.
-    let locate = |root: &Path| root.join(raw).components().collect::<PathBuf>();
-    let roots = agent.storage_roots();
-    let files: Vec<PathBuf> = roots
-        .iter()
-        .map(|root| locate(root))
-        .filter(|path| path.is_file())
-        .collect();
-    let file = files.first().ok_or_else(|| {
-        JacsError::ValidationError(format!(
-            "MCP path policy rejected '{raw}': it is not an existing regular file"
-        ))
-    })?;
-    for file in &files {
-        refuse_agent_file(file, agent)?;
-    }
-    // The storage does not open a path with `..` in it.
-    let has_parent = Path::new(raw)
-        .components()
-        .any(|part| part == Component::ParentDir);
-    if !has_parent && *file == locate(roots[0]) {
-        return Ok(raw.into());
-    }
-    // Keep the name of the file, also of a link: the document records it.
-    let folder = file.parent().unwrap_or(file).to_path_buf();
-    absolute_with_existing_parent(folder)
-        .map(|folder| folder.join(file.file_name().unwrap_or_default()))
-        .map_err(policy_failure)
-}
-
-fn refuse_agent_file(path: &Path, agent: &AgentStorage) -> Result<(), JacsError> {
-    match agent.protects(path) {
-        Ok(false) => Ok(()),
-        Ok(true) => Err(protected_storage_error()),
-        Err(e) => Err(policy_failure(e)),
-    }
-}
-
-fn policy_failure(error: anyhow::Error) -> JacsError {
-    JacsError::ValidationError(format!("MCP path policy failed: {error}"))
 }
 
 /// Resolve an optional `key_dir` override for non-Rust MCP adapters (e.g., Python).
@@ -977,96 +931,6 @@ mod tests {
                 assert!(error.to_string().contains("protected"), "{name}: {error}");
             }
             assert!(resolve_for_agent("report-copy.txt", PathKind::Input, &agent).is_ok());
-        });
-    }
-
-    #[test]
-    #[cfg(unix)]
-    #[serial_test::serial(mcp_path_policy_env)]
-    fn a_file_to_sign_may_lie_anywhere_but_is_none_of_the_agents_own() {
-        let dir = TempDir::new().unwrap();
-        let root = dir.path().canonicalize().unwrap().join("project");
-        let outside = root.with_file_name("outside");
-        let key = root.join("jacs_keys/jacs.private.pem.enc");
-        for name in [
-            "docs/report.txt",
-            "jacs.config.json",
-            "jacs_data/report.pdf",
-        ] {
-            write(&root, name);
-        }
-        write(&outside, "report.txt");
-        fs::create_dir(root.join("jacs_keys")).unwrap();
-        fs::write(&key, b"key").unwrap();
-        std::os::unix::fs::symlink(&key, outside.join("symlink.txt")).unwrap();
-        std::os::unix::fs::symlink(&root, outside.join("project")).unwrap();
-        std::os::unix::fs::symlink(outside.join("report.txt"), root.join("link.txt")).unwrap();
-        fs::hard_link(&key, outside.join("hardlink.txt")).unwrap();
-        let agent = agent_storage(&root, "jacs_data");
-        let full = |folder: &Path, name: &str| folder.join(name).display().to_string();
-
-        // The content folder of the other tools makes no difference.
-        with_agent_folder(&root.join("docs"), || {
-            // Relative paths start at the folder of the configuration.
-            for raw in [
-                "docs/report.txt",
-                "./docs/report.txt",
-                "docs//report.txt/",
-                "link.txt",
-                "jacs_data/report.pdf",
-                &full(&root, "docs/report.txt"),
-                &full(&outside, "report.txt"),
-                &full(&outside, "project/docs/report.txt"),
-            ] {
-                assert_eq!(resolve_anywhere(raw, &agent).unwrap(), Path::new(raw));
-            }
-            for (raw, file) in [
-                ("docs/../docs/report.txt", root.join("docs/report.txt")),
-                ("../outside/report.txt", outside.join("report.txt")),
-                ("docs/../link.txt", root.join("link.txt")),
-            ] {
-                assert_eq!(resolve_anywhere(raw, &agent).unwrap(), file);
-            }
-            for raw in [
-                "jacs.config.json",
-                "JACS.CONFIG.JSON",
-                "docs/../jacs_keys/jacs.private.pem.enc",
-                &full(&root, "jacs_keys/jacs.private.pem.enc"),
-                &full(&outside, "project/jacs_keys/jacs.private.pem.enc"),
-                &full(&outside, "symlink.txt"),
-                &full(&outside, "hardlink.txt"),
-            ] {
-                // Another spelling only names the file on some disks.
-                let error = resolve_anywhere(raw, &agent).unwrap_err().to_string();
-                let expected = if root.join(raw).exists() {
-                    "protected"
-                } else {
-                    "regular"
-                };
-                assert!(error.contains(expected), "{raw}: {error}");
-            }
-            for raw in [
-                "",
-                ".",
-                "docs",
-                "missing.txt",
-                "report.txt",
-                "/dev/null",
-                "a\0b",
-            ] {
-                let error = resolve_anywhere(raw, &agent).unwrap_err().to_string();
-                assert!(error.contains("regular file"), "{raw}: {error}");
-            }
-            // With its keys elsewhere, the agent starts relative paths at `/`.
-            let agent = AgentStorage {
-                key_directory: outside.join("keys"),
-                ..agent.clone()
-            };
-            let raw = full(&root, "docs/report.txt");
-            for (raw, name) in [(&raw[1..], &raw[1..]), ("docs/report.txt", &raw[..])] {
-                assert_eq!(resolve_anywhere(raw, &agent).unwrap(), Path::new(name));
-            }
-            assert!(resolve_anywhere("jacs.config.json", &agent).is_err());
         });
     }
 

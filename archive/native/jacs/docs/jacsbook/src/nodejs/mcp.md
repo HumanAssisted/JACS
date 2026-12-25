@@ -115,11 +115,13 @@ agreement and trust-store mutations as well as inspection; it does not inherit
 the portable server's verify-only profile. Expose only operations authorized
 for your callers.
 
-The text and image tools accept files inside `JACS_MCP_BASE_DIR` (by default
-the working directory of the process). `jacs_sign_file` signs any regular file
-that the process can read; a relative path starts at the folder of the agent's
-configuration file. All of them refuse the agent's own configuration and keys,
+File tools accept files inside `JACS_MCP_BASE_DIR` (by default the working
+directory of the process) and refuse the agent's own configuration and keys,
 the agents and documents that JACS has stored, and the trust store.
+`jacs_sign_file` signs regular files only. It also takes an absolute path inside
+that directory, and looks for a relative path beside the agent's configuration
+file first. To sign files elsewhere, set `JACS_MCP_BASE_DIR` to a directory that
+contains them.
 
 For a selected tool list, use `getJacsMcpToolDefinitions()` and
 `handleJacsMcpToolCall(client, name, args)` behind your own SDK schema handlers

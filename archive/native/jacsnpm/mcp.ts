@@ -13,7 +13,9 @@
 import { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { JSONRPCMessage, JSONRPCMessageSchema } from "@modelcontextprotocol/sdk/types.js";
 import { randomUUID } from 'node:crypto';
-import { JacsAgent, JacsSimpleAgent, fetchRemoteKeyLookup, jacsMcpResolveAnywhere, jacsMcpResolveInputPath } from './index.js';
+import * as fs from 'fs';
+import * as path from 'path';
+import { JacsAgent, JacsSimpleAgent, fetchRemoteKeyLookup, jacsMcpResolveInputPath } from './index.js';
 import { JacsClient } from './client.js';
 import { allowUnsignedOutput, requireSignedEnvelope } from './output-policy.js';
 
@@ -36,6 +38,46 @@ function resolveMcpPath(
  */
 function verifySucceeded(valid: boolean, status: unknown): boolean {
   return valid || status === 'missing_signature';
+}
+
+/** Path of an existing `file` below `folder`, however the two are spelled. */
+function pathBelow(folder: string, file: string): string | undefined {
+  const target = fs.statSync(folder, { bigint: true });
+  for (let parent = path.dirname(file); ; parent = path.dirname(parent)) {
+    const found = fs.statSync(parent, { bigint: true });
+    if (found.dev === target.dev && found.ino === target.ino) return path.relative(parent, file);
+    if (parent === path.dirname(parent)) return undefined;
+  }
+}
+
+/**
+ * Check the file for `jacs_sign_file` and return the path to sign.
+ *
+ * Unlike the other tools, this one has always taken absolute paths, and has
+ * started relative ones at the folder of the configuration. Both still work
+ * for a file inside the base directory.
+ */
+function resolveFileToSign(client: JacsClient, raw: string): string {
+  const { configPath, keyDirectory, dataDirectory } = (client as any).info ?? {};
+  const base = process.env.JACS_MCP_BASE_DIR?.trim() || process.cwd();
+  const home = configPath ? path.dirname(configPath) : base;
+  for (const folder of [home, base]) {
+    const named = path.resolve(folder, raw);
+    const relative = fs.existsSync(named) ? pathBelow(base, named) : undefined;
+    if (relative === undefined) continue;
+    const file = resolveMcpPath(client, relative);
+    if (!fs.lstatSync(file).isFile()) {
+      throw new Error('jacs_sign_file requires a regular file (directories and special files are not allowed)');
+    }
+    // The signed document records a relative path as it is given. The native
+    // layer starts it at the configuration's folder too, unless the agent
+    // keeps its keys or data elsewhere, and it does not resolve `..`.
+    const nativeFindsIt = folder === home && !path.isAbsolute(raw)
+      && !raw.split(/[\\/]/).includes('..')
+      && [keyDirectory, dataDirectory].every((dir) => dir?.startsWith(home + path.sep));
+    return nativeFindsIt ? raw : file;
+  }
+  throw new Error(`MCP path policy rejected '${raw}': no such file inside the base directory`);
 }
 
 // ---------------------------------------------------------------------------
@@ -1271,9 +1313,7 @@ export async function handleJacsMcpToolCall(
       }
 
       case 'jacs_sign_file': {
-        // Unlike the other tools, this one also signs files outside the base
-        // directory, but none of the agent's own.
-        const filePath = jacsMcpResolveAnywhere(args.file_path, (client as any).info ?? {});
+        const filePath = resolveFileToSign(client, args.file_path);
         const signed = await client.signFile(filePath, args.embed || false);
         return text(JSON.stringify({
           success: true, documentId: signed.documentId,

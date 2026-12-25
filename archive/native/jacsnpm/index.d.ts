@@ -153,12 +153,6 @@ export interface JacsMcpAgentStorage {
  */
 export declare function jacsMcpResolveInputPath(raw: string, kind?: string | undefined | null, agent?: JacsMcpAgentStorage | undefined | null): string
 /**
- * Check a file that `agent` may sign outside the base directory too: it must
- * be an existing regular file and none of the agent's own. Returns the name to
- * give to the agent, which is `raw` unless it would not find the file.
- */
-export declare function jacsMcpResolveAnywhere(raw: string, agent: JacsMcpAgentStorage): string
-/**
  * JacsAgent is a handle to a JACS agent instance.
  * Each instance maintains its own loaded state and can be used independently.
  * This allows multiple agents to be used in the same process.

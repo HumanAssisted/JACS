@@ -5,7 +5,6 @@ import gzip
 import hashlib
 import json
 import os
-from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -21,7 +20,6 @@ from jacs.adapters.mcp import (  # noqa: E402
     _is_untrust_allowed,
 )
 from jacs.client import JacsClient  # noqa: E402
-from jacs.jacs import jacs_mcp_resolve_anywhere  # noqa: E402
 from jacs.types import VerifyImageResult  # noqa: E402
 from conftest import TEST_ALGORITHM, TEST_ALGORITHM_INTERNAL  # noqa: E402
 
@@ -873,26 +871,6 @@ class TestFileToolsAndTheAgentsOwnFiles:
             (attachment,) = signed["jacsFiles"]
             content = gzip.decompress(base64.b64decode(attachment["contents"]))
             assert content.decode() == name
-
-    def test_a_file_anywhere_can_be_checked(self, folder):
-        """The FastMCP example signs files outside the base directory too."""
-        info = SimpleNamespace(
-            config_path=str(folder / "jacs.config.json"),
-            key_directory=str(folder / "jacs_keys"),
-            data_directory=str(folder / "jacs_data"),
-            private_key_path=None,
-            public_key_path=None,
-        )
-        for name in ("jacs.config.json", "jacs_keys/key.pem"):
-            (folder / name).parent.mkdir(exist_ok=True)
-            (folder / name).write_text(name)
-        for path in ("docs/report.txt", str(folder / "docs/report.txt"), __file__):
-            assert jacs_mcp_resolve_anywhere(path, info) == path
-        for path in ("jacs.config.json", str(folder / "jacs_keys/key.pem")):
-            with pytest.raises(ValueError, match="protected"):
-                jacs_mcp_resolve_anywhere(path, info)
-        with pytest.raises(ValueError, match="regular file"):
-            jacs_mcp_resolve_anywhere("docs", info)
 
     def test_no_file_tool_touches_them(self, folder, tools):
         stored = [name for name in os.listdir(folder / "documents") if ":" in name]

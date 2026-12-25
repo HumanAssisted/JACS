@@ -1,4 +1,37 @@
 "use strict";
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.JACSTransportProxy = exports.JACS_MCP_SIGNED_CARRIER_VERSION = exports.JACS_MCP_SIGNED_CARRIER_METHOD = void 0;
 exports.createJACSTransportProxy = createJACSTransportProxy;
@@ -8,6 +41,8 @@ exports.handleJacsMcpToolCall = handleJacsMcpToolCall;
 exports.registerJacsTools = registerJacsTools;
 const types_js_1 = require("@modelcontextprotocol/sdk/types.js");
 const node_crypto_1 = require("node:crypto");
+const fs = __importStar(require("fs"));
+const path = __importStar(require("path"));
 const index_js_1 = require("./index.js");
 const output_policy_js_1 = require("./output-policy.js");
 // PRD §4.2.6 / Issue 022 — single source of truth for MCP file-path
@@ -24,6 +59,47 @@ function resolveMcpPath(client, raw, kind = 'input') {
  */
 function verifySucceeded(valid, status) {
     return valid || status === 'missing_signature';
+}
+/** Path of an existing `file` below `folder`, however the two are spelled. */
+function pathBelow(folder, file) {
+    const target = fs.statSync(folder, { bigint: true });
+    for (let parent = path.dirname(file);; parent = path.dirname(parent)) {
+        const found = fs.statSync(parent, { bigint: true });
+        if (found.dev === target.dev && found.ino === target.ino)
+            return path.relative(parent, file);
+        if (parent === path.dirname(parent))
+            return undefined;
+    }
+}
+/**
+ * Check the file for `jacs_sign_file` and return the path to sign.
+ *
+ * Unlike the other tools, this one has always taken absolute paths, and has
+ * started relative ones at the folder of the configuration. Both still work
+ * for a file inside the base directory.
+ */
+function resolveFileToSign(client, raw) {
+    const { configPath, keyDirectory, dataDirectory } = client.info ?? {};
+    const base = process.env.JACS_MCP_BASE_DIR?.trim() || process.cwd();
+    const home = configPath ? path.dirname(configPath) : base;
+    for (const folder of [home, base]) {
+        const named = path.resolve(folder, raw);
+        const relative = fs.existsSync(named) ? pathBelow(base, named) : undefined;
+        if (relative === undefined)
+            continue;
+        const file = resolveMcpPath(client, relative);
+        if (!fs.lstatSync(file).isFile()) {
+            throw new Error('jacs_sign_file requires a regular file (directories and special files are not allowed)');
+        }
+        // The signed document records a relative path as it is given. The native
+        // layer starts it at the configuration's folder too, unless the agent
+        // keeps its keys or data elsewhere, and it does not resolve `..`.
+        const nativeFindsIt = folder === home && !path.isAbsolute(raw)
+            && !raw.split(/[\\/]/).includes('..')
+            && [keyDirectory, dataDirectory].every((dir) => dir?.startsWith(home + path.sep));
+        return nativeFindsIt ? raw : file;
+    }
+    throw new Error(`MCP path policy rejected '${raw}': no such file inside the base directory`);
 }
 // ---------------------------------------------------------------------------
 // Helpers
@@ -1028,9 +1104,7 @@ async function handleJacsMcpToolCall(client, toolName, args) {
                 return text(JSON.stringify({ success: true, ...status }));
             }
             case 'jacs_sign_file': {
-                // Unlike the other tools, this one also signs files outside the base
-                // directory, but none of the agent's own.
-                const filePath = (0, index_js_1.jacsMcpResolveAnywhere)(args.file_path, client.info ?? {});
+                const filePath = resolveFileToSign(client, args.file_path);
                 const signed = await client.signFile(filePath, args.embed || false);
                 return text(JSON.stringify({
                     success: true, documentId: signed.documentId,

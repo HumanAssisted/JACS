@@ -2911,16 +2911,6 @@ fn jacs_mcp_resolve_input_path(
     .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(format!("{}", e)))
 }
 
-/// Check a file that the agent may sign outside the base directory too: it must
-/// be an existing regular file and none of the agent's own. Returns the name to
-/// give to the agent, which is `raw` unless it would not find the file.
-#[pyfunction]
-fn jacs_mcp_resolve_anywhere(raw: &str, agent_info: McpAgentStorage) -> PyResult<String> {
-    jacs_mcp::path_policy::resolve_anywhere(raw, &agent_info.into())
-        .map(|p| p.display().to_string())
-        .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(format!("{}", e)))
-}
-
 /// Where a loaded agent keeps its own files, read from the attributes of the
 /// client's `AgentInfo`. `None` and empty values are ignored.
 #[derive(FromPyObject)]
@@ -3056,7 +3046,6 @@ fn jacs(_py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     // MCP path policy delegate (PRD §4.2.6, Issue 022).
     m.add_function(wrap_pyfunction!(jacs_mcp_resolve_input_path, m)?)?;
-    m.add_function(wrap_pyfunction!(jacs_mcp_resolve_anywhere, m)?)?;
     m.add_function(wrap_pyfunction!(jacs_mcp_resolve_key_dir, m)?)?;
 
     Ok(())
