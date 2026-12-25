@@ -121,6 +121,9 @@ directory and trust store. `jacs_sign_file` signs regular files only. It also
 takes an absolute path inside the base directory, and looks for a relative path
 beside the agent's configuration file first. To sign files elsewhere, set
 `JACS_MCP_BASE_DIR` to a directory that contains them.
+The verify tools accept a `key_dir` from the caller only when the operator starts
+the server with `JACS_MCP_ALLOW_KEY_DIR=true`, and only as a relative path inside
+the base directory.
 
 For a selected tool list, use `getJacsMcpToolDefinitions()` and
 `handleJacsMcpToolCall(client, name, args)` behind your own SDK schema handlers

@@ -15,7 +15,9 @@ import { JSONRPCMessage, JSONRPCMessageSchema } from "@modelcontextprotocol/sdk/
 import { randomUUID } from 'node:crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { JacsAgent, JacsSimpleAgent, fetchRemoteKeyLookup, jacsMcpResolveInputPath } from './index.js';
+import {
+  JacsAgent, JacsSimpleAgent, fetchRemoteKeyLookup, jacsMcpResolveInputPath, jacsMcpResolveKeyDir,
+} from './index.js';
 import { JacsClient } from './client.js';
 import { allowUnsignedOutput, requireSignedEnvelope } from './output-policy.js';
 
@@ -30,6 +32,12 @@ function resolveMcpPath(
   kind: 'input' | 'output' = 'input',
 ): string {
   return jacsMcpResolveInputPath(raw, kind, (client as any).info ?? {});
+}
+
+// Keys in a caller's directory count before the trust store, so a caller may
+// only choose one when the operator allows it (`JACS_MCP_ALLOW_KEY_DIR=true`).
+function resolveMcpKeyDir(raw?: string | null): string | null {
+  return jacsMcpResolveKeyDir(raw);
 }
 
 /**
@@ -1109,7 +1117,7 @@ export function getJacsMcpToolDefinitions(): JacsMcpToolDef[] {
         properties: {
           file_path: { type: 'string', description: 'Path to the file to verify' },
           strict: { type: 'boolean', description: 'Treat missing-signature as a hard failure' },
-          key_dir: { type: 'string', description: 'Directory of <signer>.public.pem files' },
+          key_dir: { type: 'string', description: 'Directory of <signer>.public.pem files, if the operator allows it' },
         },
         required: ['file_path'],
       },
@@ -1137,7 +1145,7 @@ export function getJacsMcpToolDefinitions(): JacsMcpToolDef[] {
         properties: {
           file_path: { type: 'string', description: 'Path to the image to verify' },
           strict: { type: 'boolean', description: 'Treat missing-signature as a hard failure' },
-          key_dir: { type: 'string', description: 'Directory of <signer>.public.pem files' },
+          key_dir: { type: 'string', description: 'Directory of <signer>.public.pem files, if the operator allows it' },
           robust: { type: 'boolean', description: 'Scan LSB channel for robust-mode payload when metadata is absent' },
         },
         required: ['file_path'],
@@ -1502,7 +1510,8 @@ export async function handleJacsMcpToolCall(
         const filePath = resolveMcpPath(client, args.file_path, 'input');
         const opts: any = {};
         if (typeof args.strict === 'boolean') opts.strict = args.strict;
-        if (typeof args.key_dir === 'string') opts.keyDir = args.key_dir;
+        const keyDir = resolveMcpKeyDir(args.key_dir);
+        if (keyDir) opts.keyDir = keyDir;
         const result = await client.verifyText(filePath, opts);
         const signatures: any[] = result?.signatures ?? [];
         const valid = result?.valid ?? signatures.some((entry) => entry?.status === 'valid');
@@ -1536,7 +1545,8 @@ export async function handleJacsMcpToolCall(
         const filePath = resolveMcpPath(client, args.file_path, 'input');
         const opts: any = {};
         if (typeof args.strict === 'boolean') opts.strict = args.strict;
-        if (typeof args.key_dir === 'string') opts.keyDir = args.key_dir;
+        const keyDir = resolveMcpKeyDir(args.key_dir);
+        if (keyDir) opts.keyDir = keyDir;
         if (typeof args.robust === 'boolean') opts.robust = args.robust;
         const result = await client.verifyImage(filePath, opts);
         return text(JSON.stringify({

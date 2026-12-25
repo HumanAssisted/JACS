@@ -148,6 +148,11 @@ export interface JacsMcpAgentStorage {
   publicKeyPath?: string
 }
 /**
+ * Resolve the `key_dir` of an MCP verify tool. Throws unless the operator
+ * allows callers to choose one (`JACS_MCP_ALLOW_KEY_DIR=true`).
+ */
+export declare function jacsMcpResolveKeyDir(raw?: string | undefined | null): string | null
+/**
  * Resolve a path for an MCP file tool. With `agent`, also refuse that agent's
  * configuration, keys and data and the trust store.
  */

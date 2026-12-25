@@ -53,6 +53,11 @@ const output_policy_js_1 = require("./output-policy.js");
 function resolveMcpPath(client, raw, kind = 'input') {
     return (0, index_js_1.jacsMcpResolveInputPath)(raw, kind, client.info ?? {});
 }
+// Keys in a caller's directory count before the trust store, so a caller may
+// only choose one when the operator allows it (`JACS_MCP_ALLOW_KEY_DIR=true`).
+function resolveMcpKeyDir(raw) {
+    return (0, index_js_1.jacsMcpResolveKeyDir)(raw);
+}
 /**
  * `success` of a verify tool: a valid signature, or no signature at all, which
  * `strict` turns into an error. A changed file is no success.
@@ -921,7 +926,7 @@ function getJacsMcpToolDefinitions() {
                 properties: {
                     file_path: { type: 'string', description: 'Path to the file to verify' },
                     strict: { type: 'boolean', description: 'Treat missing-signature as a hard failure' },
-                    key_dir: { type: 'string', description: 'Directory of <signer>.public.pem files' },
+                    key_dir: { type: 'string', description: 'Directory of <signer>.public.pem files, if the operator allows it' },
                 },
                 required: ['file_path'],
             },
@@ -949,7 +954,7 @@ function getJacsMcpToolDefinitions() {
                 properties: {
                     file_path: { type: 'string', description: 'Path to the image to verify' },
                     strict: { type: 'boolean', description: 'Treat missing-signature as a hard failure' },
-                    key_dir: { type: 'string', description: 'Directory of <signer>.public.pem files' },
+                    key_dir: { type: 'string', description: 'Directory of <signer>.public.pem files, if the operator allows it' },
                     robust: { type: 'boolean', description: 'Scan LSB channel for robust-mode payload when metadata is absent' },
                 },
                 required: ['file_path'],
@@ -1262,8 +1267,9 @@ async function handleJacsMcpToolCall(client, toolName, args) {
                 const opts = {};
                 if (typeof args.strict === 'boolean')
                     opts.strict = args.strict;
-                if (typeof args.key_dir === 'string')
-                    opts.keyDir = args.key_dir;
+                const keyDir = resolveMcpKeyDir(args.key_dir);
+                if (keyDir)
+                    opts.keyDir = keyDir;
                 const result = await client.verifyText(filePath, opts);
                 const signatures = result?.signatures ?? [];
                 const valid = result?.valid ?? signatures.some((entry) => entry?.status === 'valid');
@@ -1299,8 +1305,9 @@ async function handleJacsMcpToolCall(client, toolName, args) {
                 const opts = {};
                 if (typeof args.strict === 'boolean')
                     opts.strict = args.strict;
-                if (typeof args.key_dir === 'string')
-                    opts.keyDir = args.key_dir;
+                const keyDir = resolveMcpKeyDir(args.key_dir);
+                if (keyDir)
+                    opts.keyDir = keyDir;
                 if (typeof args.robust === 'boolean')
                     opts.robust = args.robust;
                 const result = await client.verifyImage(filePath, opts);
