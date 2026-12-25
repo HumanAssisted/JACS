@@ -193,3 +193,37 @@ fn long_non_ascii_header_values_are_rejected_without_a_panic() {
         assert!(reader.verify(&not_json).is_err());
     }
 }
+
+#[test]
+#[serial]
+fn long_non_ascii_file_hashes_are_rejected_without_a_panic() {
+    let mut agent = load_test_agent_one_ed25519();
+    let signed = agent
+        .create_document_and_load(r#"{"amount":1}"#, None, None)
+        .expect("document signing should succeed");
+    let (reader, _) =
+        jacs::simple::SimpleAgent::ephemeral(Some("ed25519")).expect("in-memory agent");
+    for ascii_prefix in 0..4 {
+        let mut value = signed.value.clone();
+        value["jacsFiles"] = json!([{
+            "mimetype": "text/plain",
+            "path": "report.txt",
+            "embed": true,
+            "contents": "",
+            "sha256": "a".repeat(ascii_prefix) + &"\u{20ac}".repeat(30),
+        }]);
+        value["jacsSha256"] = json!(agent.hash_doc(&value).expect("recompute document hash"));
+        let result = reader
+            .verify(&value.to_string())
+            .expect("a wrong file hash is a verification result");
+        assert!(!result.valid);
+        assert!(
+            result
+                .errors
+                .iter()
+                .any(|error| error.contains("Hash mismatch")),
+            "unexpected errors: {:?}",
+            result.errors
+        );
+    }
+}

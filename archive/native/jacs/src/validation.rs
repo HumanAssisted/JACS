@@ -337,6 +337,16 @@ pub fn require_relative_path_safe(path: &str) -> Result<(), JacsError> {
     Ok(())
 }
 
+/// Returns the start of `text`: at most `max_bytes` bytes, cut at a character boundary.
+///
+/// Use this to shorten a value for a message. The value can come from a document
+/// that somebody else wrote, and slicing it at a fixed byte position panics when
+/// that position falls inside a multi-byte character.
+#[must_use]
+pub fn text_prefix(text: &str, max_bytes: usize) -> &str {
+    &text[..text.floor_char_boundary(max_bytes)]
+}
+
 fn follow_symlinks_allowed() -> bool {
     matches!(
         std::env::var("JACS_FOLLOW_SYMLINKS").as_deref(),
@@ -350,6 +360,19 @@ mod tests {
 
     const VALID_UUID_1: &str = "550e8400-e29b-41d4-a716-446655440000";
     const VALID_UUID_2: &str = "550e8400-e29b-41d4-a716-446655440001";
+
+    #[test]
+    fn text_prefix_never_splits_a_character() {
+        assert_eq!(text_prefix("abcdef", 4), "abcd");
+        assert_eq!(text_prefix("abc", 4), "abc");
+        assert_eq!(text_prefix("", 4), "");
+        // One, two, three and four bytes per character.
+        let text = "a\u{e9}\u{20ac}\u{1f600}";
+        let prefixes: Vec<&str> = (0..=text.len() + 1).map(|n| text_prefix(text, n)).collect();
+        assert!(prefixes.iter().enumerate().all(|(n, p)| p.len() <= n));
+        assert!(prefixes.iter().all(|p| text.starts_with(p)));
+        assert_eq!(prefixes.last(), Some(&text));
+    }
 
     #[test]
     fn test_validate_agent_id_success() {

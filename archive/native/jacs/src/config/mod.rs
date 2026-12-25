@@ -14,7 +14,7 @@ use std::fmt;
 use std::str::FromStr;
 use tracing::{error, info, warn};
 
-use crate::validation::split_agent_id;
+use crate::validation::{split_agent_id, text_prefix};
 
 /// Source for resolving public keys during signature verification.
 ///
@@ -1375,7 +1375,7 @@ fn format_validation_error(error: &jsonschema::ValidationError, instance: &Value
         if current != instance {
             let s = current.to_string();
             if s.len() > 50 {
-                Some(format!("{}...", &s[..s.floor_char_boundary(47)]))
+                Some(format!("{}...", text_prefix(&s, 47)))
             } else {
                 Some(s)
             }

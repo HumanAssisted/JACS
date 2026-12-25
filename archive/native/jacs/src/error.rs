@@ -32,6 +32,7 @@
 //! }
 //! ```
 
+use crate::validation::text_prefix;
 use std::error::Error;
 use std::fmt;
 
@@ -334,8 +335,8 @@ impl fmt::Display for JacsError {
                 write!(
                     f,
                     "Invalid signature: expected '{}...', got '{}...'",
-                    &expected[..expected.len().min(16)],
-                    &got[..got.len().min(16)]
+                    text_prefix(expected, 16),
+                    text_prefix(got, 16)
                 )
             }
             JacsError::SignatureVerificationFailed { reason } => {
@@ -345,8 +346,8 @@ impl fmt::Display for JacsError {
                 write!(
                     f,
                     "Hash mismatch: document may have been tampered with. Expected '{}...', got '{}...'",
-                    &expected[..expected.len().min(16)],
-                    &got[..got.len().min(16)]
+                    text_prefix(expected, 16),
+                    text_prefix(got, 16)
                 )
             }
             JacsError::DocumentMalformed { field, reason } => {
@@ -856,6 +857,24 @@ mod tests {
         assert!(msg.contains("quickstart"));
         assert!(msg.contains("create"));
         assert!(msg.contains("load"));
+    }
+
+    #[test]
+    fn test_error_display_shortens_any_text() {
+        // Both values can be copied from a document that somebody else wrote.
+        for ascii_prefix in 0..4 {
+            let value = || "a".repeat(ascii_prefix) + &"\u{20ac}".repeat(10);
+            let mismatch = JacsError::HashMismatch {
+                expected: value(),
+                got: value(),
+            };
+            assert!(mismatch.to_string().contains("Hash mismatch"));
+            let invalid = JacsError::SignatureInvalid {
+                expected: value(),
+                got: value(),
+            };
+            assert!(invalid.to_string().contains("Invalid signature"));
+        }
     }
 
     #[test]

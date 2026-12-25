@@ -13,6 +13,7 @@ use crate::create_minimal_blank_agent;
 use crate::error::JacsError;
 use crate::mime::mime_from_extension;
 use crate::schema::utils::{ValueExt, check_document_size};
+use crate::validation::text_prefix;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -2140,11 +2141,7 @@ impl SimpleAgent {
                     "Input does not appear to be a JSON document. \
                     If you have a document ID (e.g., 'uuid:version'), use verify_by_id() instead. \
                     Received: '{}'",
-                    if trimmed.len() > 60 {
-                        &trimmed[..trimmed.floor_char_boundary(60)]
-                    } else {
-                        trimmed
-                    }
+                    text_prefix(trimmed, 60)
                 ),
             });
         }

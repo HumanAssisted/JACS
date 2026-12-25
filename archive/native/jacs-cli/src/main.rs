@@ -19,6 +19,7 @@ use jacs::cli_utils::document::{
 };
 use jacs::dns::bootstrap as dns_bootstrap;
 use jacs::shutdown::{ShutdownGuard, install_signal_handler};
+use jacs::validation::text_prefix;
 use jacs_cli::password_bootstrap::{
     ensure_cli_private_key_password, quickstart_password_bootstrap_help,
     wrap_quickstart_error_with_password_help,
@@ -383,7 +384,7 @@ pub fn main() -> Result<(), Box<dyn Error>> {
                                     if let Some(pk) = json.get("publicKey").and_then(|v| v.as_str())
                                     {
                                         let preview = if pk.len() > 60 {
-                                            format!("{}...", &pk[..pk.floor_char_boundary(60)])
+                                            format!("{}...", text_prefix(pk, 60))
                                         } else {
                                             pk.to_string()
                                         };
