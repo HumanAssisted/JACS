@@ -508,10 +508,9 @@ impl Agent {
         document_string: &str,
     ) -> Result<JACSDocument, JacsError> {
         let document = self.load_document(document_string)?;
-        // Compare with what storing gives, because numbers can change when they are written.
-        let written = serde_json::to_string_pretty(&document.value)?;
-        let expected = crate::storage::common::document_from_raw_json(&written)?;
-        if self.get_document(&document.getkey())?.value != expected.value {
+        // Compare what is signed: 1 and 1.0 are the same number there.
+        let stored = self.get_document(&document.getkey())?;
+        if canonicalize_json(&stored.value)? != canonicalize_json(&document.value)? {
             return Err(JacsError::DocumentError(format!(
                 "The given document differs from the stored document with the same id and version, {}",
                 document.getkey()

@@ -417,3 +417,33 @@ fn no_agreement_is_created_on_a_document_that_differs_from_the_stored_one() {
     assert!(error.to_string().contains("differs from"), "{error}");
     assert!(create(&unsigned).is_ok());
 }
+
+#[test]
+fn an_agreement_is_created_on_a_document_with_numbers_written_in_another_way() {
+    let (mut agent, _) = agent_with_unsigned_agreement();
+    let document = agent
+        .create_document_and_load(
+            r#"{"jacsType":"artifact","jacsLevel":"artifact","price":1.0}"#,
+            None,
+            None,
+        )
+        .expect("document");
+    // JavaScript writes 1.0 as 1. The signature covers both in the same way.
+    let mut rewritten = document.value.clone();
+    rewritten["price"] = 1.into();
+    assert_ne!(document.value, rewritten);
+    let created = jacs::shared::document_add_agreement(
+        &mut agent,
+        &rewritten.to_string(),
+        vec!["someone".to_string()],
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        true,
+        None,
+    );
+    assert!(created.is_ok(), "{created:?}");
+}
