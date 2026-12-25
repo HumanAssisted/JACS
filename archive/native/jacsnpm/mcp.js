@@ -1179,8 +1179,8 @@ async function handleJacsMcpToolCall(client, toolName, args) {
                 return text(JSON.stringify({
                     success: true,
                     file_path: outcome?.path ?? filePath,
-                    signers_added: outcome?.signersAdded ?? 1,
-                    backup_path: outcome?.backupPath ?? null,
+                    signers_added: outcome?.signers_added ?? 1,
+                    backup_path: outcome?.backup_path ?? null,
                 }));
             }
             case 'jacs_verify_text': {
@@ -1214,8 +1214,8 @@ async function handleJacsMcpToolCall(client, toolName, args) {
                 const outcome = await client.signImage(inputPath, outputPath, opts);
                 return text(JSON.stringify({
                     success: true,
-                    out_path: outcome?.outPath ?? outputPath,
-                    signer_id: outcome?.signerId ?? '',
+                    out_path: outcome?.out_path ?? outputPath,
+                    signer_id: outcome?.signer_id ?? '',
                     format: outcome?.format ?? '',
                     robust: outcome?.robust ?? Boolean(args.robust),
                 }));
@@ -1234,7 +1234,7 @@ async function handleJacsMcpToolCall(client, toolName, args) {
                     success: verifySucceeded(result?.status === 'valid', result?.status),
                     file_path: filePath,
                     status: result?.status ?? null,
-                    signer_id: result?.signerId ?? null,
+                    signer_id: result?.signer_id ?? null,
                     format: result?.format ?? null,
                 }));
             }

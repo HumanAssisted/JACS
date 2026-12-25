@@ -93,6 +93,20 @@ describe('MCP verify tools (Node)', function () {
     expect(await answer({ status: 'malformed', error: 'bad block' })).to.deep.equal([false, false]);
   });
 
+  it('the tools name the signer and the backup', async function () {
+    fs.writeFileSync(path.join(root, 'note.md'), 'Pay 10 to Bob.\n');
+    const note = await call('jacs_sign_text', { file_path: 'note.md' });
+    expect(note).to.include({ signers_added: 1, backup_path: path.join(root, 'note.md.bak') });
+    const { signatures: [{ signer_id: signer }] } = await call('jacs_verify_text', { file_path: 'note.md' });
+
+    fs.copyFileSync(PNG, path.join(root, 'photo.png'));
+    const signed = await call('jacs_sign_image', { input_path: 'photo.png', output_path: 'signed.png' });
+    expect(signed).to.include({ signer_id: signer, out_path: path.join(root, 'signed.png') });
+    expect(await call('jacs_verify_image', { file_path: 'signed.png' })).to.include({
+      success: true, status: 'valid', signer_id: signer,
+    });
+  });
+
   it('jacs_verify_image succeeds only for a valid signature or none', async function () {
     fs.copyFileSync(PNG, path.join(root, 'plain.png'));
     const { success, status } = await call('jacs_verify_image', { file_path: 'plain.png' });

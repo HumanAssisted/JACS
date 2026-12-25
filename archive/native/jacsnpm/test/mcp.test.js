@@ -144,22 +144,22 @@ function createMockJacsClient(agent) {
     // the JacsClient, NOT on the native JacsAgent which does not have them).
     signText: sinon.stub().resolves({
       path: '/base/file.md',
-      signersAdded: 1,
-      backupPath: '/base/file.md.bak',
+      signers_added: 1,
+      backup_path: '/base/file.md.bak',
     }),
     verifyText: sinon.stub().resolves({
       status: 'signed',
       signatures: [{ signer_id: 'agent-b', status: 'valid' }],
     }),
     signImage: sinon.stub().resolves({
-      outPath: '/base/out.png',
-      signerId: 'client-agent-123',
+      out_path: '/base/out.png',
+      signer_id: 'client-agent-123',
       format: 'png',
       robust: false,
     }),
     verifyImage: sinon.stub().resolves({
       status: 'valid',
-      signerId: 'agent-b',
+      signer_id: 'agent-b',
       format: 'png',
     }),
     extractMediaSignature: sinon.stub().resolves('{"jacsId":"img-1:1"}'),
