@@ -1,8 +1,10 @@
 use crate::config::{NetworkCapability, ensure_network_access};
 use crate::crypt::hash::{hash_bytes_raw, hash_public_key};
 use crate::error::JacsError;
+use crate::key_resolution::decode_key_representation;
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DnsRecord {
@@ -36,15 +38,39 @@ pub struct AgentTxtFields {
     pub uri: Option<String>,
 }
 
-pub fn pubkey_digest_sha256_bytes(pubkey: &[u8]) -> [u8; 32] {
-    hash_bytes_raw(pubkey)
+/// The raw key in `public_key`, which holds that key or its PEM text. Any other bytes
+/// stay as they are.
+fn raw_public_key(public_key: &[u8]) -> Cow<'_, [u8]> {
+    let pem = std::str::from_utf8(public_key)
+        .ok()
+        .filter(|text| text.trim_start().starts_with("-----BEGIN"));
+    // Every algorithm has its own key length, so at most one of them fits.
+    let raw = pem.and_then(|pem| {
+        [
+            "pq2025",
+            "mldsa87-ecdsa-p384-sha512",
+            "ring-Ed25519",
+            "es256",
+        ]
+        .into_iter()
+        .find_map(|algorithm| decode_key_representation(pem, algorithm).ok())
+    });
+    raw.map_or(Cow::Borrowed(public_key), Cow::Owned)
 }
 
+/// The SHA-256 that a DNS record holds, which is that of the raw public key.
+/// `pubkey` is the raw key or its PEM text; both give the same digest.
+pub fn pubkey_digest_sha256_bytes(pubkey: &[u8]) -> [u8; 32] {
+    hash_bytes_raw(&raw_public_key(pubkey))
+}
+
+/// [`pubkey_digest_sha256_bytes`] as base64, for a record with `enc=base64`.
 pub fn pubkey_digest_b64(pubkey: &[u8]) -> String {
     let bytes = pubkey_digest_sha256_bytes(pubkey);
     B64.encode(bytes)
 }
 
+/// [`pubkey_digest_sha256_bytes`] as hex, for a record with `enc=hex`.
 pub fn pubkey_digest_hex(pubkey: &[u8]) -> String {
     let bytes = pubkey_digest_sha256_bytes(pubkey);
     hex::encode(bytes)
@@ -182,6 +208,7 @@ fn decode_dns_digest(digest: &str, encoding: &DigestEncoding) -> Result<[u8; 32]
     bytes.try_into().map_err(|_| invalid())
 }
 
+/// Whether a record holds the digest of `key`, the raw public key or its PEM text.
 pub fn record_matches_public_key(fields: &AgentTxtFields, key: &[u8]) -> bool {
     fields.v == "jacs"
         && fields.alg == "SHA-256"
@@ -279,6 +306,8 @@ pub fn select_agent_txt_records(
     Ok(selected)
 }
 
+/// The record of `agent_id` for `key`, the raw public key or its PEM text. One broken
+/// record of that agent refuses the whole set.
 pub fn match_agent_txt_record(
     records: &[String],
     domain: &str,
@@ -702,6 +731,13 @@ fn txt_records_from_answers(
     Ok(records)
 }
 
+/// Check a public key against the DNS record of the agent, or against a fingerprint
+/// that came with its document.
+///
+/// `agent_public_key` is the raw key or its PEM text, which is decoded first, because
+/// the record holds the digest of the raw key. `embedded_fingerprint` is that digest in
+/// base64 or hex, or the older `publicKeyHash`. It counts without a domain, and without
+/// `strict_dns` also when the lookup finds no record.
 pub fn verify_pubkey_via_dns_or_embedded(
     agent_public_key: &[u8],
     agent_id: &str,
@@ -709,12 +745,40 @@ pub fn verify_pubkey_via_dns_or_embedded(
     embedded_fingerprint: Option<&str>,
     strict_dns: bool,
 ) -> Result<(), JacsError> {
-    let local_b64 = pubkey_digest_b64(agent_public_key);
-    let local_hex = pubkey_digest_hex(agent_public_key);
+    verify_pubkey_via_records_or_embedded(
+        agent_public_key,
+        agent_id,
+        jacs_agent_domain,
+        embedded_fingerprint,
+        strict_dns,
+        |owner| resolve_txt_records(owner, strict_dns),
+    )
+}
+
+fn verify_pubkey_via_records_or_embedded(
+    given_key: &[u8],
+    agent_id: &str,
+    jacs_agent_domain: Option<&str>,
+    embedded_fingerprint: Option<&str>,
+    strict_dns: bool,
+    records: impl FnOnce(&str) -> Result<Vec<String>, JacsError>,
+) -> Result<(), JacsError> {
+    let raw_key = raw_public_key(given_key);
+    let agent_public_key = raw_key.as_ref();
+    // A fingerprint of the PEM text itself was accepted before, so it still is.
+    let embedded_matches = |embed: &str| {
+        [agent_public_key, given_key].into_iter().any(|key| {
+            let digest = hash_bytes_raw(key);
+            // Accept either the new byte-based digest or the legacy normalized-string hex
+            embed == B64.encode(digest)
+                || embed.eq_ignore_ascii_case(&hex::encode(digest))
+                || embed.eq_ignore_ascii_case(&hash_public_key(key))
+        })
+    };
 
     if let Some(domain) = jacs_agent_domain {
         let owner = record_owner(domain);
-        let lookup = resolve_txt_records(&owner, strict_dns).and_then(|records| {
+        let lookup = records(&owner).and_then(|records| {
             if records.iter().any(|record| is_any_jacs_txt_record(record)) {
                 Ok(records)
             } else {
@@ -754,12 +818,7 @@ pub fn verify_pubkey_via_dns_or_embedded(
                 }
                 // Fallback to embedded if provided
                 if let Some(embed) = embedded_fingerprint {
-                    // Accept either the new byte-based digest or the legacy normalized-string hex
-                    let legacy_hex = hash_public_key(agent_public_key);
-                    if embed == local_b64
-                        || embed.eq_ignore_ascii_case(&local_hex)
-                        || embed.eq_ignore_ascii_case(&legacy_hex)
-                    {
+                    if embedded_matches(embed) {
                         return Ok(());
                     }
                     return Err(JacsError::DnsRecordInvalid {
@@ -776,11 +835,7 @@ pub fn verify_pubkey_via_dns_or_embedded(
     }
 
     if let Some(embed) = embedded_fingerprint {
-        let legacy_hex = hash_public_key(agent_public_key);
-        if embed == local_b64
-            || embed.eq_ignore_ascii_case(&local_hex)
-            || embed.eq_ignore_ascii_case(&legacy_hex)
-        {
+        if embedded_matches(embed) {
             return Ok(());
         }
         return Err(JacsError::SignatureVerificationFailed {
@@ -1085,8 +1140,8 @@ pub fn verify_agent_dns(
     }
 }
 
-/// Check a caller-selected raw public key against a signed v2 document and this
-/// DNS publisher. `require_secure` requires locally validated DNSSEC proofs.
+/// Check a caller-selected public key, raw or as PEM text, against a signed v2 document
+/// and this DNS publisher. `require_secure` requires locally validated DNSSEC proofs.
 /// The document's legacy key reference is never used as the DNS fingerprint.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn verify_agent_dns_with_key(
@@ -1110,6 +1165,7 @@ fn verify_agent_dns_with_records(
     records: impl FnOnce(&str) -> Result<Vec<AgentTxtFields>, JacsError>,
 ) -> Result<DnsVerificationResult, JacsError> {
     let (_, mut result) = dns_verification_input(agent_json, domain)?;
+    let public_key = &*raw_public_key(public_key);
     let attempt = (|| {
         validate_agent_domain(domain)?;
         let report = crate::verification::NonSigningVerifier::new()?
@@ -1385,6 +1441,7 @@ mod tests {
             "keys.example.test"
         );
         let key = signer.get_public_key().unwrap();
+        let pem = signer.get_public_key_pem().unwrap();
         for source in [
             include_str!("../../schemas/components/signature/v1/signature.schema.json"),
             jacs_core::schema::EmbeddedSchemaResolver::lookup(
@@ -1427,17 +1484,19 @@ mod tests {
             };
             let fields =
                 parse_agent_txt(&build_agent_dns_txt(&info.agent_id, &digest, encoding)).unwrap();
-            let result = verify_agent_dns_with_records(
-                &signed.raw,
-                "keys.example.test",
-                &key,
-                "ed25519",
-                |_| Ok(vec![fields]),
-            )
-            .unwrap();
-            assert!(result.verified, "{}", result.message);
-            assert_eq!(result.dns_hash, digest);
-            assert_eq!(result.document_hash, hash_public_key(&key));
+            for key_text in [key.as_slice(), pem.as_bytes()] {
+                let result = verify_agent_dns_with_records(
+                    &signed.raw,
+                    "keys.example.test",
+                    key_text,
+                    "ed25519",
+                    |_| Ok(vec![fields.clone()]),
+                )
+                .unwrap();
+                assert!(result.verified, "{}", result.message);
+                assert_eq!(result.dns_hash, digest);
+                assert_eq!(result.document_hash, hash_public_key(&key));
+            }
         }
         let wrong_record = parse_agent_txt(&build_agent_dns_txt(
             &info.agent_id,
@@ -1497,6 +1556,47 @@ mod tests {
                     .integrity_valid
             );
         }
+    }
+
+    #[test]
+    fn a_pem_key_is_checked_against_the_records_of_its_raw_key() {
+        let (agent, info) = crate::simple::SimpleAgent::ephemeral(Some("ed25519")).unwrap();
+        let id = info.agent_id.as_str();
+        let raw = agent.get_public_key().unwrap();
+        let pem = agent.get_public_key_pem().unwrap();
+        let check = |key: &[u8], record: &str| {
+            let records = |owner: &str| {
+                assert_eq!(owner, "_v1.agent.jacs.example.test.");
+                Ok(vec![record.to_string()])
+            };
+            verify_pubkey_via_records_or_embedded(
+                key,
+                id,
+                Some("example.test"),
+                None,
+                true,
+                records,
+            )
+        };
+        let fingerprint = build_agent_dns_txt(id, &pubkey_digest_b64(&raw), DigestEncoding::Base64);
+        let inline_key = jacs_core::dns_pubkey::DnsInlinePublicKeyRecord {
+            agent_id: id.into(),
+            algorithm: "ed25519".into(),
+            public_key: raw.clone(),
+            genesis_digest: None,
+        }
+        .encode_txt()
+        .unwrap();
+        for record in [&fingerprint, &inline_key] {
+            check(&raw, record).unwrap();
+            check(pem.as_bytes(), record).unwrap();
+            check(b"another key", record).unwrap_err();
+        }
+        // The digest of the PEM text is wrong, however the caller holds the key.
+        let digest = B64.encode(hash_bytes_raw(pem.as_bytes()));
+        let of_text = build_agent_dns_txt(id, &digest, DigestEncoding::Base64);
+        check(&raw, &of_text).unwrap_err();
+        check(pem.as_bytes(), &of_text).unwrap_err();
     }
 
     #[test]

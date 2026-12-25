@@ -137,6 +137,64 @@ fn a_record_for_other_key_bytes_does_not_match() {
     }
 }
 
+/// A caller may hold the key as PEM text. The record still describes the raw key.
+#[test]
+fn a_key_as_pem_text_gives_the_answers_of_the_raw_key() {
+    let vectors = vectors();
+    for valid in list(&vectors, "valid") {
+        let (id, raw) = (text(valid, "agent_id"), raw_key(valid));
+        let pem = text(valid, "public_key_pem");
+        let records = [text(valid, "txt_value").to_string()];
+        for pem in [
+            pem.to_string(),
+            pem.replace('\n', "\r\n"),
+            format!("\n  {pem}\n"),
+        ] {
+            let key = pem.as_bytes();
+            assert_eq!(dns::pubkey_digest_b64(key), dns::pubkey_digest_b64(&raw));
+            assert_eq!(dns::pubkey_digest_hex(key), dns::pubkey_digest_hex(&raw));
+            dns::match_agent_txt_record(&records, "agent.example.com", id, key).unwrap();
+            for fingerprint in [
+                dns::pubkey_digest_b64(&raw),
+                dns::pubkey_digest_hex(&raw).to_uppercase(),
+                hash_public_key(&raw),
+                // Fingerprints of the PEM text itself, as in earlier versions.
+                hash_public_key(key),
+                hash_bytes(key),
+            ] {
+                dns::verify_pubkey_via_dns_or_embedded(key, id, None, Some(&fingerprint), false)
+                    .unwrap();
+            }
+        }
+        for other in list(&vectors, "valid") {
+            let key = text(other, "public_key_pem").as_bytes();
+            let same = other["algorithm"] == valid["algorithm"];
+            assert_eq!(
+                dns::match_agent_txt_record(&records, "agent.example.com", id, key).is_ok(),
+                same
+            );
+            let fingerprint = dns::pubkey_digest_b64(&raw);
+            assert_eq!(
+                dns::verify_pubkey_via_dns_or_embedded(key, id, None, Some(&fingerprint), false)
+                    .is_ok(),
+                same
+            );
+        }
+    }
+    for wrong in list(&vectors, "valid_form_but_wrong_key") {
+        let fields = dns::parse_agent_txt(text(wrong, "txt_value")).unwrap();
+        let of = list(&vectors, "valid")
+            .iter()
+            .find(|valid| valid["algorithm"] == wrong["key_from"])
+            .unwrap();
+        assert!(
+            !dns::record_matches_public_key(&fields, text(of, "public_key_pem").as_bytes()),
+            "{}",
+            text(wrong, "name")
+        );
+    }
+}
+
 #[test]
 fn record_sets_give_the_stated_answer() {
     let vectors = vectors();
