@@ -168,6 +168,10 @@ class VerificationResult:
         timestamp: When the document was signed (ISO 8601)
         errors: List of error messages if verification failed
         attachments: List of file attachments in the document
+        unsigned_sections: Names of the top-level sections of a valid document
+            that its signature does not cover, such as ``jacsAgreement`` and
+            ``jacsRegistration``: others can add or change them. An agreement
+            has its own signatures, see ``check_agreement``.
     """
     valid: bool
     signer_id: str = ""
@@ -178,6 +182,7 @@ class VerificationResult:
     errors: List[str] = field(default_factory=list)
     attachments: List[Attachment] = field(default_factory=list)
     identity_binding_status: str = "unavailable"
+    unsigned_sections: List[str] = field(default_factory=list)
 
     @property
     def identity_bound(self) -> bool:
@@ -215,6 +220,7 @@ class VerificationResult:
             timestamp=data.get("timestamp", "") if valid else "",
             errors=errors,
             attachments=attachments,
+            unsigned_sections=(data.get("unsigned_sections") or []) if valid else [],
         )
 
     @classmethod

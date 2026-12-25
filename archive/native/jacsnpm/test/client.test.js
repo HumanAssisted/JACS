@@ -762,6 +762,11 @@ describe('JacsClient', function () {
           const status = client.checkAgreementSync(signed);
           expect(status.complete).to.equal(false); // v1 inspection never reconstructs completion
           expect(status.pending).to.be.an('array').that.is.empty;
+
+          // The agreement is added after signing and has its own signatures.
+          const verified = client.verifySync(signed.raw);
+          expect([verified.valid, verified.errors]).to.deep.equal([true, []]);
+          expect(verified.unsignedSections).to.deep.equal(['jacsAgreement']);
         } finally {
           process.chdir(originalCwd);
         }

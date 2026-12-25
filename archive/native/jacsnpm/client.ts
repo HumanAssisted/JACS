@@ -44,6 +44,7 @@ import {
   normalizeAgreementStatus,
   normalizeAttestationVerificationResult,
   requireLiteralTrueVerification,
+  unsignedSections,
 } from './verification';
 
 import type {
@@ -676,7 +677,7 @@ export class JacsClient {
       requireLiteralTrueVerification(verified, 'Native document verification');
       const attachments: Attachment[] = extractAttachmentsFromDocument(doc);
       const metadata = authenticatedSignatureMetadata(doc);
-      return { valid: true, data: doc.content, signerId: metadata.signerId, timestamp: metadata.timestamp, attachments, errors: [] };
+      return { valid: true, data: doc.content, signerId: metadata.signerId, timestamp: metadata.timestamp, attachments, errors: [], ...unsignedSections(doc) };
     } catch (e) {
       if (this._strict) throw new Error(`Verification failed (strict mode): ${e}`);
       return { valid: false, signerId: '', timestamp: '', attachments: [], errors: [String(e)] };
@@ -698,7 +699,7 @@ export class JacsClient {
       requireLiteralTrueVerification(verified, 'Native document verification');
       const attachments: Attachment[] = extractAttachmentsFromDocument(doc);
       const metadata = authenticatedSignatureMetadata(doc);
-      return { valid: true, data: doc.content, signerId: metadata.signerId, timestamp: metadata.timestamp, attachments, errors: [] };
+      return { valid: true, data: doc.content, signerId: metadata.signerId, timestamp: metadata.timestamp, attachments, errors: [], ...unsignedSections(doc) };
     } catch (e) {
       if (this._strict) throw new Error(`Verification failed (strict mode): ${e}`);
       return { valid: false, signerId: '', timestamp: '', attachments: [], errors: [String(e)] };
@@ -746,6 +747,7 @@ export class JacsClient {
         timestamp: metadata.timestamp,
         attachments: extractAttachmentsFromDocument(stored || {}),
         errors: [],
+        ...unsignedSections(stored),
       };
     } catch (e) {
       if (this._strict) throw new Error(`Verification failed (strict mode): ${e}`);
@@ -770,6 +772,7 @@ export class JacsClient {
         timestamp: metadata.timestamp,
         attachments: extractAttachmentsFromDocument(stored || {}),
         errors: [],
+        ...unsignedSections(stored),
       };
     } catch (e) {
       if (this._strict) throw new Error(`Verification failed (strict mode): ${e}`);

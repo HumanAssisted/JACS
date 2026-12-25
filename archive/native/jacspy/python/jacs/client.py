@@ -37,6 +37,7 @@ from ._runtime import EphemeralAgentAdapter
 from ._verification import (
     authenticated_signature_metadata,
     normalize_attestation_verification_result,
+    unsigned_sections,
 )
 
 logger = logging.getLogger("jacs.client")
@@ -574,6 +575,7 @@ class JacsClient:
                 content_hash_valid=is_valid is True,
                 signature_valid=is_valid is True,
                 timestamp=timestamp,
+                unsigned_sections=unsigned_sections(doc_data, verified=is_valid is True),
             )
         except Exception as e:
             if self._strict:
@@ -625,6 +627,7 @@ class JacsClient:
                 content_hash_valid=is_valid is True,
                 signature_valid=is_valid is True,
                 timestamp=timestamp,
+                unsigned_sections=unsigned_sections(doc_data, verified=is_valid is True),
             )
         except Exception as e:
             if self._strict:

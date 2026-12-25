@@ -1,3 +1,4 @@
+import hashlib
 import json
 
 import pytest
@@ -173,3 +174,20 @@ def test_verify_with_key_returns_exact_shape_and_types():
     assert isinstance(result["signer_id"], str)
     assert isinstance(result["timestamp"], str)
     assert isinstance(result["errors"], list)
+
+
+def test_verify_names_the_sections_that_the_signature_leaves_out():
+    agent = _ephemeral()
+    document = json.loads(agent.sign_message({"amount": 100})["raw"])
+    document["jacsRegistration"] = document["jacsSignature"]
+    del document["jacsSha256"]
+    canonical = json.dumps(document, sort_keys=True, separators=(",", ":"))
+    document["jacsSha256"] = hashlib.sha256(canonical.encode()).hexdigest()
+    raw = json.dumps(document)
+
+    for result in (
+        agent.verify(raw),
+        agent.verify_with_key(raw, agent.get_public_key_base64()),
+    ):
+        assert result["valid"] is True, result
+        assert result["unsigned_sections"] == ["jacsRegistration"]

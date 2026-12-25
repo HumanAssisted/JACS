@@ -885,7 +885,7 @@
     },
     {
       "name": "jacs_verify_document",
-      "description": "Verify exact submitted JACS document bytes with an explicit caller-selected raw public key and algorithm. This checks integrity only; it does not establish signer identity, trust, authorization, freshness, or revocation status.",
+      "description": "Verify exact submitted JACS document bytes with an explicit caller-selected raw public key and algorithm. This checks integrity only; it does not establish signer identity, trust, authorization, freshness, or revocation status. `unsigned_sections`, when present, names top-level sections that the signature does not cover, such as an agreement added later: others can add or change them.",
       "input_schema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,

@@ -529,7 +529,7 @@ These result types provide attributes for common operations:
 | --- | --- |
 | `AgentInfo` | `agent_id`, `version`, `config_path`, `public_key_path` |
 | `SignedDocument` | `document_id`, `version`, `signer_id`, `payload`, `raw_json`; `raw` aliases `raw_json` |
-| `VerificationResult` | `valid`, `signer_id`, `timestamp`, `errors`, `attachments` |
+| `VerificationResult` | `valid`, `signer_id`, `timestamp`, `errors`, `attachments`, [`unsigned_sections`](../getting-started/verification.md#sections-that-the-signature-does-not-cover) |
 | `Attachment` | `filename`, `mime_type`, `content_hash`, optional `content`, `size_bytes` |
 
 See the [type definitions](https://github.com/HumanAssisted/JACS/blob/main/archive/native/jacspy/python/jacs/types.py)

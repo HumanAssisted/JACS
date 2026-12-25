@@ -904,6 +904,34 @@ describe('JACS Simple API', function() {
       expect(result.valid).to.be.true;
       expect(result.signerId).to.be.a('string');
       expect(result.errors).to.be.an('array').that.is.empty;
+      expect(result).to.not.have.property('unsignedSections');
+    });
+
+    (simpleExists && fixturesExist ? it : it.skip)('names the sections that the signature leaves out', async () => {
+      const freshSimple = loadSimpleInFixtures();
+      const agentId = freshSimple.getAgentInfo().agentId;
+      const agreement = freshSimple.createAgreementSync({ amount: 100 }, [agentId]);
+
+      for (const result of [
+        freshSimple.verifySync(agreement.raw),
+        await freshSimple.verify(agreement.raw),
+      ]) {
+        expect(result.valid).to.be.true;
+        expect(result.unsignedSections).to.deep.equal(['jacsAgreement']);
+      }
+
+      const cache = buildStandaloneKeyCacheFromSigned(agreement.raw);
+      try {
+        const result = freshSimple.verifyStandalone(agreement.raw, {
+          keyResolution: 'local',
+          dataDirectory: cache.relPath,
+          keyDirectory: cache.relPath,
+        });
+        expect(result.valid).to.be.true;
+        expect(result.unsignedSections).to.deep.equal(['jacsAgreement']);
+      } finally {
+        fs.rmSync(cache.cacheDir, { recursive: true, force: true });
+      }
     });
 
     (simpleExists && fixturesExist ? it : it.skip)('should reject invalid JSON', () => {

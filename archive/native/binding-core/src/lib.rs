@@ -2717,6 +2717,16 @@ pub fn diagnostics_standalone() -> String {
 // Standalone verification (no agent required)
 // =============================================================================
 
+/// Names of the top-level sections of a signed document that its signature does
+/// not cover, such as `jacsAgreement` and `jacsRegistration`. Others can add or
+/// change them. Empty for text that is not a signed JSON document.
+/// See [`jacs_core::verify::unsigned_sections`].
+pub fn unsigned_sections(signed_document: &str) -> Vec<String> {
+    jacs_core::strict_json::parse_strict_json(signed_document)
+        .map(|document| jacs_core::verify::unsigned_sections(&document))
+        .unwrap_or_default()
+}
+
 /// Result of verifying a signed JACS document (used by verify_document_standalone).
 #[derive(Debug, Clone)]
 pub struct VerificationResult {

@@ -338,8 +338,24 @@ pub fn verify_documents(
         // Stored only now: a rejected document must not take the place of the genuine one.
         let document = agent.store_jacs_document(&value)?;
         println!("{}", document);
+        if let Some(note) = unsigned_sections_note(&document.value) {
+            eprintln!("{note}");
+        }
     }
     Ok(())
+}
+
+/// One line for stderr when a verified document holds sections that its
+/// signature does not cover.
+pub fn unsigned_sections_note(document: &serde_json::Value) -> Option<String> {
+    let sections = jacs_core::verify::unsigned_sections(document);
+    (!sections.is_empty()).then(|| {
+        format!(
+            "Note: the signature does not cover these sections, which others can add or change: \
+             {sections:?}. An agreement has its own signatures: check them with \
+             `jacs-compat document check-agreement`."
+        )
+    })
 }
 
 pub fn sign_documents(

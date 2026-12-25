@@ -96,6 +96,8 @@ export interface VerifyStandaloneResult {
   timestamp: string
   /** Signer agent version from jacsSignature.agentVersion. */
   agentVersion: string
+  /** Top-level sections that the signature does not cover, if there are any. */
+  unsignedSections?: Array<string>
 }
 /**
  * Verify a signed JACS document without loading an agent.

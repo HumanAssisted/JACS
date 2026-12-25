@@ -55,6 +55,12 @@ export interface VerificationResult {
     timestamp: string;
     attachments: Attachment[];
     errors: string[];
+    /**
+     * Top-level sections of a valid document that its signature does not cover,
+     * such as `jacsAgreement` and `jacsRegistration`: others can add or change
+     * them. An agreement has its own signatures: see `checkAgreement`.
+     */
+    unsignedSections?: string[];
 }
 export type SignedEventReplayErrorCode = 'replay_duplicate' | 'replay_store_unavailable' | 'replay_store_timeout' | 'replay_store_invalid_result' | 'replay_store_not_shared' | 'signed_event_expired';
 export type SignedEventReplayPreparer = JacsAgent | JacsSimpleAgent;

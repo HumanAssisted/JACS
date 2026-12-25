@@ -532,6 +532,37 @@ fn test_verify_json_ffi() {
     assert_eq!(parsed["valid"], true);
 }
 
+/// A valid result names the sections that somebody added after signing.
+#[test]
+fn verify_json_names_the_sections_that_the_signature_leaves_out() {
+    let wrapper = ephemeral_wrapper();
+    let signed = wrapper.sign_message_json(r#"{"amount": 100}"#).unwrap();
+    let key = wrapper.get_public_key_base64().unwrap();
+    let mut extended: Value = serde_json::from_str(&signed).unwrap();
+    extended["jacsRegistration"] = extended["jacsSignature"].clone();
+    extended["jacsSha256"] = jacs_core::document_hash_v1(&extended).unwrap().into();
+    let extended = extended.to_string();
+
+    for (document, sections) in [
+        (&signed, Value::Null),
+        (&extended, serde_json::json!(["jacsRegistration"])),
+    ] {
+        for result in [
+            wrapper.verify_json(document),
+            wrapper.verify_with_key_json(document, &key),
+        ] {
+            let result: Value = serde_json::from_str(&result.unwrap()).unwrap();
+            assert_eq!(result["valid"], true, "{result}");
+            assert_eq!(result["unsigned_sections"], sections, "{result}");
+        }
+    }
+    let changed = extended.replacen("100", "5000", 1);
+    let result: Value =
+        serde_json::from_str(&wrapper.verify_with_key_json(&changed, &key).unwrap()).unwrap();
+    assert_eq!(result["valid"], false, "{result}");
+    assert_eq!(result.get("unsigned_sections"), None, "{result}");
+}
+
 // =============================================================================
 // 17. verify_with_key_json roundtrip
 // =============================================================================

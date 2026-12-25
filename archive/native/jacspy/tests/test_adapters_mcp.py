@@ -1,5 +1,6 @@
 """Tests for jacs.adapters.mcp — MCP tool registration and middleware."""
 
+import hashlib
 import json
 import os
 from unittest.mock import MagicMock
@@ -190,6 +191,21 @@ class TestVerifyDocumentTool:
         assert result["success"] is True
         assert result["valid"] is True
         assert result["signer_id"] == client.agent_id
+        assert "unsigned_sections" not in result
+
+    def test_names_the_sections_that_the_signature_leaves_out(self, client):
+        document = json.loads(client.sign_message({"amount": 100}).raw)
+        document["jacsRegistration"] = document["jacsSignature"]
+        del document["jacsSha256"]
+        canonical = json.dumps(document, sort_keys=True, separators=(",", ":"))
+        document["jacsSha256"] = hashlib.sha256(canonical.encode()).hexdigest()
+
+        mcp = FakeMCP()
+        register_jacs_tools(mcp, client=client)
+        result = json.loads(mcp.tools["jacs_verify_document"]["fn"](json.dumps(document)))
+
+        assert result["valid"] is True, result
+        assert result["unsigned_sections"] == ["jacsRegistration"]
 
     def test_rejects_invalid_json(self, client):
         mcp = FakeMCP()

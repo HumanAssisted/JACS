@@ -228,20 +228,26 @@ def _make_sign_document(mcp, cl, *, strict=False):
 def _make_verify_document(mcp, cl, *, strict=False):
     @mcp.tool(
         name="jacs_verify_document",
-        description="Verify a signed JACS document's hash and cryptographic signature.",
+        description=(
+            "Verify a signed JACS document's hash and cryptographic signature. "
+            "`unsigned_sections`, when present, names top-level sections that the "
+            "signature does not cover: others can add or change them."
+        ),
     )
     def jacs_verify_document(signed_json: str) -> str:
         """Verify a signed JACS document. Returns verification result as JSON."""
         try:
             result = cl.verify(signed_json)
-            return json.dumps(
-                {
-                    "success": True,
-                    "valid": result.valid,
-                    "signer_id": result.signer_id,
-                    "errors": result.errors,
-                }
-            )
+            answer = {
+                "success": True,
+                "valid": result.valid,
+                "signer_id": result.signer_id,
+                "errors": result.errors,
+            }
+            sections = getattr(result, "unsigned_sections", None)
+            if isinstance(sections, list) and sections:
+                answer["unsigned_sections"] = sections
+            return json.dumps(answer)
         except Exception as e:
             logger.warning("jacs_verify_document failed: %s", e)
             return _err(str(e), strict=strict, exception=e)

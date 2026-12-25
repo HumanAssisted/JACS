@@ -66,6 +66,10 @@ type VerificationResult struct {
 	Attachments []Attachment `json:"attachments,omitempty"`
 	// Errors contains error messages if verification failed.
 	Errors []string `json:"errors,omitempty"`
+	// UnsignedSections names the top-level sections of a valid document that its
+	// signature does not cover, such as "jacsAgreement" and "jacsRegistration":
+	// others can add or change them. An agreement has its own signatures.
+	UnsignedSections []string `json:"unsigned_sections,omitempty"`
 }
 
 // UnmarshalJSON derives binding from its captured status; older results without

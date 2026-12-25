@@ -54,6 +54,7 @@ import {
   normalizeAgreementStatus,
   normalizeAttestationVerificationResult,
   requireLiteralTrueVerification,
+  unsignedSections,
 } from './verification';
 
 // =============================================================================
@@ -98,6 +99,12 @@ export interface VerificationResult {
   timestamp: string;
   attachments: Attachment[];
   errors: string[];
+  /**
+   * Top-level sections of a valid document that its signature does not cover,
+   * such as `jacsAgreement` and `jacsRegistration`: others can add or change
+   * them. An agreement has its own signatures: see `checkAgreement`.
+   */
+  unsignedSections?: string[];
 }
 
 export type SignedEventReplayErrorCode =
@@ -1011,6 +1018,7 @@ function verifyImpl(signedDocument: string, agent: JacsAgent, isSync: boolean): 
     timestamp: signatureMetadata.timestamp,
     attachments: extractAttachments(),
     errors: [],
+    ...unsignedSections(doc),
   });
 
   const makeFailure = (e: any): VerificationResult => {
@@ -1812,6 +1820,7 @@ export function verifyStandalone(
     timestamp: valid && typeof r.timestamp === 'string' ? r.timestamp : '',
     attachments: [],
     errors: valid ? [] : ['Native standalone verification did not return literal true'],
+    ...(valid && r.unsignedSections ? { unsignedSections: r.unsignedSections } : {}),
   };
 }
 
@@ -1835,6 +1844,7 @@ export async function verifyById(documentId: string): Promise<VerificationResult
       ...makeVerificationSuccess(metadata.signerId),
       timestamp: metadata.timestamp,
       attachments: extractAttachmentsFromDocument(stored || {}),
+      ...unsignedSections(stored),
     };
   } catch (e) {
     return makeVerificationFailure(e, 'Verification failed');
@@ -1861,6 +1871,7 @@ export function verifyByIdSync(documentId: string): VerificationResult {
       ...makeVerificationSuccess(metadata.signerId),
       timestamp: metadata.timestamp,
       attachments: extractAttachmentsFromDocument(stored || {}),
+      ...unsignedSections(stored),
     };
   } catch (e) {
     return makeVerificationFailure(e, 'Verification failed');

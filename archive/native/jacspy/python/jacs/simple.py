@@ -82,7 +82,7 @@ from .types import (
 from ._runtime import (
     EphemeralAgentAdapter as _EphemeralAgentAdapter,
 )
-from ._verification import authenticated_signature_metadata
+from ._verification import authenticated_signature_metadata, unsigned_sections
 
 # Import the Rust bindings
 try:
@@ -1155,6 +1155,7 @@ def verify(document: Union[str, dict, SignedDocument]) -> VerificationResult:
             content_hash_valid=is_valid is True,
             signature_valid=is_valid is True,
             timestamp=timestamp,
+            unsigned_sections=unsigned_sections(doc_data, verified=is_valid is True),
         )
 
     except Exception as e:
@@ -1218,6 +1219,7 @@ def verify_by_id(document_id: str) -> VerificationResult:
             content_hash_valid=is_valid is True,
             signature_valid=is_valid is True,
             timestamp=timestamp,
+            unsigned_sections=unsigned_sections(doc_data, verified=is_valid is True),
         )
     except Exception as e:
         logger.warning("verify_by_id failed: %s", e)

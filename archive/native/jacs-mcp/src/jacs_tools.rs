@@ -1544,7 +1544,7 @@ impl JacsMcpServer {
     /// Verify a signed JACS document given its full JSON string.
     #[tool(
         name = "jacs_verify_document",
-        description = "Verify exact submitted JACS document bytes with a caller-selected raw public key and algorithm. Integrity only; does not establish identity or authorization."
+        description = "Verify exact submitted JACS document bytes with a caller-selected raw public key and algorithm. Integrity only; does not establish identity or authorization. `unsigned_sections` names top-level sections that the signature does not cover."
     )]
     pub async fn jacs_verify_document(
         &self,
@@ -1590,14 +1590,17 @@ impl JacsMcpServer {
                     );
                 }
                 // Try to extract signer ID from the document
-                let signer_id = jacs::strict_json::parse_strict_json(&params.document)
-                    .ok()
-                    .and_then(|v| {
-                        v.get("jacsSignature")
-                            .and_then(|sig| sig.get("agentId").or_else(|| sig.get("agentID")))
-                            .and_then(|id| id.as_str())
-                            .map(String::from)
-                    });
+                let document = jacs::strict_json::parse_strict_json(&params.document).ok();
+                let signer_id = document.as_ref().and_then(|v| {
+                    v.get("jacsSignature")
+                        .and_then(|sig| sig.get("agentId").or_else(|| sig.get("agentID")))
+                        .and_then(|id| id.as_str())
+                        .map(String::from)
+                });
+                let unsigned = document
+                    .filter(|_| report.integrity_valid)
+                    .map(|v| jacs::verification::unsigned_sections(&v))
+                    .unwrap_or_default();
 
                 let result = VerifyDocumentResult {
                     success: true,
@@ -1610,7 +1613,14 @@ impl JacsMcpServer {
                     },
                     error: (!report.errors.is_empty()).then(|| report.errors.join("; ")),
                 };
-                serde_json::to_string_pretty(&result).unwrap_or_else(|e| format!("Error: {}", e))
+                if unsigned.is_empty() {
+                    return serde_json::to_string_pretty(&result)
+                        .unwrap_or_else(|e| format!("Error: {}", e));
+                }
+                // Added to the JSON only: outside code can build the struct.
+                let mut value = serde_json::to_value(&result).unwrap_or_default();
+                value["unsigned_sections"] = serde_json::json!(unsigned);
+                serde_json::to_string_pretty(&value).unwrap_or_else(|e| format!("Error: {}", e))
             }
             Err(e) => {
                 tracing::warn!(

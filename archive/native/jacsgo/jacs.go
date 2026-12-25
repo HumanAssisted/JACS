@@ -1401,6 +1401,8 @@ func VerifyDocumentStandalone(signedDocument, keyResolution, dataDirectory, keyD
 		IdentityBound         bool   `json:"identity_bound"`
 		IdentityBindingStatus string `json:"identity_binding_status"`
 		PolicyAccepted        bool   `json:"policy_accepted"`
+
+		UnsignedSections []string `json:"unsigned_sections"`
 	}
 	if err := json.Unmarshal([]byte(resultStr), &out); err != nil {
 		return nil, fmt.Errorf("parse standalone result: %w", err)
@@ -1408,7 +1410,7 @@ func VerifyDocumentStandalone(signedDocument, keyResolution, dataDirectory, keyD
 	if !out.Valid || out.IdentityBindingStatus != "locally_enrolled" {
 		out.IdentityBindingStatus = "unavailable"
 	}
-	return &VerificationResult{Valid: out.Valid, SignerID: out.SignerID, IdentityBound: out.Valid && out.IdentityBindingStatus == "locally_enrolled", IdentityBindingStatus: out.IdentityBindingStatus, PolicyAccepted: out.PolicyAccepted}, nil
+	return &VerificationResult{Valid: out.Valid, SignerID: out.SignerID, IdentityBound: out.Valid && out.IdentityBindingStatus == "locally_enrolled", IdentityBindingStatus: out.IdentityBindingStatus, PolicyAccepted: out.PolicyAccepted, UnsignedSections: out.UnsignedSections}, nil
 }
 
 // RunAudit calls the jacs_audit FFI function and returns the JSON result string.

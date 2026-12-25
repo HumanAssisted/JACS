@@ -2934,6 +2934,8 @@ pub struct VerifyStandaloneResult {
     pub timestamp: String,
     /// Signer agent version from jacsSignature.agentVersion.
     pub agent_version: String,
+    /// Top-level sections that the signature does not cover, if there are any.
+    pub unsigned_sections: Option<Vec<String>>,
 }
 
 /// Verify a signed JACS document without loading an agent.
@@ -2960,6 +2962,10 @@ pub fn verify_document_standalone(
         signer_id: r.signer_id,
         timestamp: r.timestamp,
         agent_version: r.agent_version,
+        unsigned_sections: r
+            .valid
+            .then(|| jacs_binding_core::unsigned_sections(&signed_document))
+            .filter(|sections| !sections.is_empty()),
     })
 }
 

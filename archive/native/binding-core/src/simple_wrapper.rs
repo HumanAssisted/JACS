@@ -31,6 +31,29 @@ fn serialize_json<T: Serialize>(value: &T, context: &str) -> BindingResult<Strin
     })
 }
 
+/// JSON of a `VerificationResult`. A valid result also names the sections of the
+/// submitted document that the signature does not cover, when there are any.
+fn verification_json(
+    result: &jacs::simple::VerificationResult,
+    signed_document: &str,
+) -> BindingResult<String> {
+    let sections = if result.valid {
+        crate::unsigned_sections(signed_document)
+    } else {
+        Vec::new()
+    };
+    if sections.is_empty() {
+        return serialize_json(result, "VerificationResult");
+    }
+    let mut value = serde_json::to_value(result).map_err(|e| {
+        BindingCoreError::serialization_failed(format!(
+            "Failed to serialize VerificationResult: {e}"
+        ))
+    })?;
+    value["unsigned_sections"] = serde_json::json!(sections);
+    serialize_json(&value, "VerificationResult")
+}
+
 fn encode_base64(bytes: &[u8]) -> String {
     STANDARD.encode(bytes)
 }
@@ -311,7 +334,7 @@ impl SimpleAgentWrapper {
         let result = self.inner.verify(signed_document).map_err(|e| {
             BindingCoreError::verification_failed(format!("Verification failed: {}", e))
         })?;
-        serialize_json(&result, "VerificationResult")
+        verification_json(&result, signed_document)
     }
 
     /// Verify a signed document with an explicit public key (base64-encoded).
@@ -332,7 +355,7 @@ impl SimpleAgentWrapper {
                     e
                 ))
             })?;
-        serialize_json(&result, "VerificationResult")
+        verification_json(&result, signed_document)
     }
 
     /// Verify a complete authority-mapped human approval without an agent,

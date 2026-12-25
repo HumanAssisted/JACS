@@ -15,7 +15,7 @@ use jacs::cli_utils::create::{
 use jacs::cli_utils::default_set_file_list;
 use jacs::cli_utils::document::{
     check_agreement, create_agreement, create_documents, extract_documents, sign_documents,
-    update_documents, verify_documents,
+    unsigned_sections_note, update_documents, verify_documents,
 };
 use jacs::dns::bootstrap as dns_bootstrap;
 use jacs::shutdown::{ShutdownGuard, install_signal_handler};
@@ -2078,12 +2078,24 @@ pub fn main() -> Result<(), Box<dyn Error>> {
 
             match agent.verify(&document) {
                 Ok(r) => {
+                    let parsed = if r.valid {
+                        jacs::strict_json::parse_strict_json(&document).unwrap_or_default()
+                    } else {
+                        Default::default()
+                    };
+                    let unsigned = jacs::verification::unsigned_sections(&parsed);
+                    if let Some(note) = unsigned_sections_note(&parsed) {
+                        eprintln!("{note}");
+                    }
                     if json_output {
-                        let out = json!({
+                        let mut out = json!({
                             "valid": r.valid,
                             "signerId": r.signer_id,
                             "timestamp": r.timestamp,
                         });
+                        if !unsigned.is_empty() {
+                            out["unsignedSections"] = json!(unsigned);
+                        }
                         println!("{}", serde_json::to_string_pretty(&out).unwrap());
                     } else {
                         println!("Status:    {}", if r.valid { "VALID" } else { "INVALID" });

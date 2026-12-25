@@ -92,6 +92,22 @@ fi
 
 If a `jacs.config.json` and agent keys exist in the current directory, the CLI uses them automatically. Otherwise, it creates a temporary ephemeral verifier internally.
 
+## Sections that the signature does not cover
+
+A document signature covers every top-level field except the sections that are added after signing, such as `jacsAgreement` and `jacsRegistration`. Others can add or change those sections, and the document stays `valid`. After 0.17.0, a valid result names them:
+
+| Surface | Field, when there are any |
+|---------|---------------------------|
+| `jacs verify`, MCP `jacs_verify_document` | `unsigned_sections` |
+| `jacs-compat verify --json` | `unsignedSections` |
+| Python `VerificationResult` | `unsigned_sections` (empty list when there are none) |
+| Node `VerificationResult` | `unsignedSections` |
+| Go `VerificationResult` | `UnsignedSections` |
+
+The command-line tools also write one line on stderr. This is no error: a genuine agreement always appears here, because it carries its own signatures. Check those with `check_agreement` (Python), `checkAgreement` (Node) or `jacs-compat document check-agreement`. Do not take the content of any other listed section as signed.
+
+`verify_by_id` on `SimpleAgent` objects and Go's `VerifyById` do not report the names. In Rust, call `jacs_core::verify::unsigned_sections` with the document.
+
 ## Python
 
 ### With an agent loaded

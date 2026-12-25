@@ -976,6 +976,12 @@ fn verification_result_json_to_pydict(
         })
         .unwrap_or_default();
     dict.set_item("errors", errors)?;
+    if let Some(sections) = result.get("unsigned_sections") {
+        dict.set_item(
+            "unsigned_sections",
+            conversion_utils::value_to_pyobject(py, sections)?,
+        )?;
+    }
 
     if include_data {
         let data_value = result
@@ -2264,6 +2270,12 @@ fn verify_document_standalone(
     dict.set_item("signer_id", r.signer_id)?;
     dict.set_item("timestamp", r.timestamp)?;
     dict.set_item("agent_version", r.agent_version)?;
+    if r.valid {
+        dict.set_item(
+            "unsigned_sections",
+            jacs_binding_core::unsigned_sections(signed_document),
+        )?;
+    }
     Ok(dict.into())
 }
 

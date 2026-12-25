@@ -760,6 +760,7 @@ function verifyImpl(signedDocument, agent, isSync) {
         timestamp: signatureMetadata.timestamp,
         attachments: extractAttachments(),
         errors: [],
+        ...(0, verification_1.unsignedSections)(doc),
     });
     const makeFailure = (e) => {
         if (strictMode) {
@@ -1223,6 +1224,7 @@ function verifyStandalone(signedDocument, options) {
         timestamp: valid && typeof r.timestamp === 'string' ? r.timestamp : '',
         attachments: [],
         errors: valid ? [] : ['Native standalone verification did not return literal true'],
+        ...(valid && r.unsignedSections ? { unsignedSections: r.unsignedSections } : {}),
     };
 }
 /**
@@ -1243,6 +1245,7 @@ async function verifyById(documentId) {
             ...makeVerificationSuccess(metadata.signerId),
             timestamp: metadata.timestamp,
             attachments: extractAttachmentsFromDocument(stored || {}),
+            ...(0, verification_1.unsignedSections)(stored),
         };
     }
     catch (e) {
@@ -1267,6 +1270,7 @@ function verifyByIdSync(documentId) {
             ...makeVerificationSuccess(metadata.signerId),
             timestamp: metadata.timestamp,
             attachments: extractAttachmentsFromDocument(stored || {}),
+            ...(0, verification_1.unsignedSections)(stored),
         };
     }
     catch (e) {

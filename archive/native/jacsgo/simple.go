@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 )
@@ -369,12 +370,39 @@ func Verify(signedDocument string) (*VerificationResult, error) {
 
 	if err != nil {
 		result.Errors = []string{err.Error()}
-	} else if !legacySignature {
+		return result, nil
+	}
+	result.UnsignedSections = unsignedSections(doc)
+	if !legacySignature {
 		result.SignerID = getNestedStringField(doc, "jacsSignature", "agentID")
 		result.Timestamp = getNestedStringField(doc, "jacsSignature", "date")
 	}
 
 	return result, nil
+}
+
+// unsignedSections names the top-level sections of a verified document that its
+// signature does not cover. Verification already checked jacsSha256.
+func unsignedSections(doc map[string]interface{}) []string {
+	signature, _ := doc["jacsSignature"].(map[string]interface{})
+	fields, ok := signature["fields"].([]interface{})
+	if !ok {
+		return nil
+	}
+	covered := map[string]bool{"jacsSignature": true, "jacsSha256": true}
+	for _, field := range fields {
+		if name, ok := field.(string); ok {
+			covered[name] = true
+		}
+	}
+	var sections []string
+	for name := range doc {
+		if !covered[name] {
+			sections = append(sections, name)
+		}
+	}
+	sort.Strings(sections)
+	return sections
 }
 
 // VerifyById verifies a document by its storage ID.

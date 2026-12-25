@@ -43,6 +43,24 @@ def authenticated_signature_metadata(
     )
 
 
+def unsigned_sections(
+    document: Mapping[str, Any] | None,
+    *,
+    verified: bool,
+) -> list[str]:
+    """Name the top-level sections of a verified document that its signature
+    does not cover. Verification already checked ``jacsSha256``.
+    """
+    if verified is not True or not isinstance(document, Mapping):
+        return []
+    signature = document.get("jacsSignature")
+    fields = signature.get("fields") if isinstance(signature, Mapping) else None
+    if not isinstance(fields, list):
+        return []
+    covered = {"jacsSignature", "jacsSha256", *(f for f in fields if isinstance(f, str))}
+    return sorted(name for name in document if name not in covered)
+
+
 def normalize_attestation_verification_result(result: Any) -> dict[str, Any]:
     """Normalize an attestation result without trusting JSON truthiness.
 

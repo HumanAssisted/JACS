@@ -10,6 +10,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.V2_SIGNATURE_CONTENT_VERSION = void 0;
 exports.requireLiteralTrueVerification = requireLiteralTrueVerification;
 exports.authenticatedSignatureMetadata = authenticatedSignatureMetadata;
+exports.unsignedSections = unsignedSections;
 exports.normalizeAgreementStatus = normalizeAgreementStatus;
 exports.normalizeAttestationVerificationResult = normalizeAttestationVerificationResult;
 exports.V2_SIGNATURE_CONTENT_VERSION = 'jacs-signature-v2';
@@ -41,6 +42,21 @@ function authenticatedSignatureMetadata(document) {
         publicKeyHash: typeof metadata.publicKeyHash === 'string' ? metadata.publicKeyHash : '',
         timestamp: typeof metadata.date === 'string' ? metadata.date : '',
     };
+}
+/**
+ * `{ unsignedSections }` with the names of the top-level sections of a verified
+ * document that its signature does not cover, or `{}` when there are none.
+ * Verification already checked `jacsSha256`.
+ */
+function unsignedSections(document) {
+    if (!isRecord(document) || !isRecord(document.jacsSignature))
+        return {};
+    const { fields } = document.jacsSignature;
+    if (!Array.isArray(fields))
+        return {};
+    const covered = new Set(['jacsSignature', 'jacsSha256', ...fields]);
+    const sections = Object.keys(document).filter((name) => !covered.has(name)).sort();
+    return sections.length > 0 ? { unsignedSections: sections } : {};
 }
 function isRecord(value) {
     return !!value && typeof value === 'object' && !Array.isArray(value);

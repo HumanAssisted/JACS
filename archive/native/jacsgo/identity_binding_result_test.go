@@ -1,7 +1,10 @@
 package jacs
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
+	"reflect"
 	"testing"
 )
 
@@ -29,4 +32,43 @@ func TestVerificationResultBindingBooleanIsDerived(t *testing.T) {
 	if !result.IdentityBound || result.PolicyAccepted {
 		t.Fatal("local binding evidence must not become policy acceptance")
 	}
+}
+
+// A valid result names the sections that somebody added after signing.
+func TestVerifyNamesTheSectionsThatTheSignatureLeavesOut(t *testing.T) {
+	agent := newEphemeralAgent(t, "ed25519")
+	signed, err := agent.SignMessage(map[string]interface{}{"amount": 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document map[string]interface{}
+	if err := json.Unmarshal([]byte(signed.Raw), &document); err != nil {
+		t.Fatal(err)
+	}
+	check := func(raw string, want []string) {
+		t.Helper()
+		result, err := agent.Verify(raw)
+		if err != nil || !result.Valid {
+			t.Fatalf("Verify: %v %+v", err, result)
+		}
+		if !reflect.DeepEqual(result.UnsignedSections, want) ||
+			!reflect.DeepEqual(unsignedSections(document), want) {
+			t.Fatalf("got %v and %v, want %v",
+				result.UnsignedSections, unsignedSections(document), want)
+		}
+	}
+	check(signed.Raw, nil)
+
+	document["jacsRegistration"] = document["jacsSignature"]
+	delete(document, "jacsSha256")
+	canonical, err := json.Marshal(document) // sorted keys, no special characters
+	if err != nil {
+		t.Fatal(err)
+	}
+	document["jacsSha256"] = fmt.Sprintf("%x", sha256.Sum256(canonical))
+	extended, err := json.Marshal(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(string(extended), []string{"jacsRegistration"})
 }

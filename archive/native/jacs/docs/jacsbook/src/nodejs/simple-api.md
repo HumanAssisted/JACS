@@ -580,6 +580,7 @@ interface VerificationResult {
   timestamp: string;    // When it was signed
   attachments: Attachment[];  // File attachments
   errors: string[];     // Error messages if invalid
+  unsignedSections?: string[];  // Top-level sections that the signature does not cover
 }
 ```
 

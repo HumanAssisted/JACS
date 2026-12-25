@@ -476,7 +476,7 @@ class JacsClient {
             (0, verification_1.requireLiteralTrueVerification)(verified, 'Native document verification');
             const attachments = extractAttachmentsFromDocument(doc);
             const metadata = (0, verification_1.authenticatedSignatureMetadata)(doc);
-            return { valid: true, data: doc.content, signerId: metadata.signerId, timestamp: metadata.timestamp, attachments, errors: [] };
+            return { valid: true, data: doc.content, signerId: metadata.signerId, timestamp: metadata.timestamp, attachments, errors: [], ...(0, verification_1.unsignedSections)(doc) };
         }
         catch (e) {
             if (this._strict)
@@ -502,7 +502,7 @@ class JacsClient {
             (0, verification_1.requireLiteralTrueVerification)(verified, 'Native document verification');
             const attachments = extractAttachmentsFromDocument(doc);
             const metadata = (0, verification_1.authenticatedSignatureMetadata)(doc);
-            return { valid: true, data: doc.content, signerId: metadata.signerId, timestamp: metadata.timestamp, attachments, errors: [] };
+            return { valid: true, data: doc.content, signerId: metadata.signerId, timestamp: metadata.timestamp, attachments, errors: [], ...(0, verification_1.unsignedSections)(doc) };
         }
         catch (e) {
             if (this._strict)
@@ -553,6 +553,7 @@ class JacsClient {
                 timestamp: metadata.timestamp,
                 attachments: extractAttachmentsFromDocument(stored || {}),
                 errors: [],
+                ...(0, verification_1.unsignedSections)(stored),
             };
         }
         catch (e) {
@@ -578,6 +579,7 @@ class JacsClient {
                 timestamp: metadata.timestamp,
                 attachments: extractAttachmentsFromDocument(stored || {}),
                 errors: [],
+                ...(0, verification_1.unsignedSections)(stored),
             };
         }
         catch (e) {

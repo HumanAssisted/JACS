@@ -614,3 +614,35 @@ fn mismatched_encrypted_private_key_cannot_authorize_startup() {
         "{error}"
     );
 }
+
+#[tokio::test]
+async fn document_verification_names_the_sections_that_the_signature_leaves_out() {
+    let (agent, _) = jacs::simple::SimpleAgent::ephemeral(Some("pq2025")).unwrap();
+    let signed = agent.sign_message(&json!({"amount": 100})).unwrap().raw;
+    let key = agent.get_public_key().unwrap();
+    let mut extended: Value = serde_json::from_str(&signed).unwrap();
+    extended["jacsRegistration"] = extended["jacsSignature"].clone();
+    extended.as_object_mut().unwrap().remove("jacsSha256");
+    let canonical = jacs::protocol::canonicalize_json(&extended);
+    extended["jacsSha256"] = json!(jacs::crypt::hash::hash_string(&canonical));
+
+    let server = JacsMcpServer::verification_only();
+    for (document, sections) in [
+        (signed, Value::Null),
+        (extended.to_string(), json!(["jacsRegistration"])),
+    ] {
+        let params = json!({
+            "document": document,
+            "public_key": key,
+            "algorithm": "pq2025",
+        });
+        let result: Value = serde_json::from_str(
+            &server
+                .jacs_verify_document(Parameters(serde_json::from_value(params).unwrap()))
+                .await,
+        )
+        .unwrap();
+        assert_eq!(result["valid"], true, "{result}");
+        assert_eq!(result["unsigned_sections"], sections, "{result}");
+    }
+}
