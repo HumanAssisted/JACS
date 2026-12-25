@@ -70,7 +70,7 @@ func provenanceCLIBinary(t *testing.T) string {
 		return candidate
 	}
 	t.Skipf(
-		"prebuilt JACS CLI not found; run `cargo build -p jacs-cli --bin jacs` and set JACS_CLI_BIN (looked for %s)",
+		"prebuilt JACS CLI not found; run `cargo build -p jacs-cli-compat` and set JACS_CLI_BIN (looked for %s)",
 		candidate,
 	)
 	return ""

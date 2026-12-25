@@ -13,6 +13,7 @@ help:
 	@echo 'make build | test | check | third-party-notices | plan-release-everything'
 	@echo 'make build-bindings | build-jacsnpm | build-jacspy | build-jacsgo'
 	@echo 'make test-bindings  Build and smoke-test installed Node, Python and Go packages'
+	@echo 'make test-binding-suite-node | -python | -go  Run one binding'"'"'s full test suite'
 	@echo 'make versions          Show and check all active package and contract versions'
 	@echo 'make check-versions    Fail if active source versions are out of sync'
 	@echo 'make plan-bump-patch | plan-bump-minor | plan-bump-major  Preview a version bump'
@@ -66,6 +67,10 @@ build-jacsgo:
 
 test-bindings:
 	bash scripts/native_bindings.sh verify all
+
+# Full test suite of one binding against a debug build from this checkout.
+test-binding-suite-node test-binding-suite-python test-binding-suite-go: test-binding-suite-%:
+	bash scripts/native_binding_suites.sh $*
 
 test-jacsnpm:
 	bash scripts/native_bindings.sh verify npm

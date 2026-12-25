@@ -171,7 +171,7 @@ class TestServe:
         body = resp.json()
         assert body["uri"] == "urn:jacs:provenance-v1"
         assert body["capabilities"]["documentSigning"]["algorithms"] == [
-            "ring-Ed25519", "pq2025"
+            "ring-Ed25519", "pq2025", "mldsa87-ecdsa-p384-sha512"
         ]
 
     def test_serve_calls_uvicorn_run(self):
