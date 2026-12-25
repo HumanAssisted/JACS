@@ -16,6 +16,7 @@ Example:
 import json
 import logging
 import os
+import threading
 from typing import TYPE_CHECKING, Any, List, Optional, Union
 
 if TYPE_CHECKING:
@@ -72,6 +73,20 @@ except ImportError:
     _audit = _jacs_module.audit
     _quickstart_private_key_password_native = _jacs_module.quickstart_private_key_password
     _resolve_private_key_password_native = _jacs_module.resolve_private_key_password
+
+
+# Only one quickstart() at a time looks for a config and creates the agent.
+_quickstart_lock = threading.Lock()
+
+
+def _renew_quickstart_lock() -> None:
+    """A forked child does not have the thread that held the lock."""
+    global _quickstart_lock
+    _quickstart_lock = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_renew_quickstart_lock)
 
 
 def _resolve_strict(explicit: Optional[bool]) -> bool:
@@ -219,34 +234,35 @@ class JacsClient:
         instance._agent = _JacsAgent()
         instance._agent_info = None
 
-        try:
-            instance._load_from_config(cfg_path)
+        with _quickstart_lock:
+            try:
+                instance._load_from_config(cfg_path)
+                return instance
+            except Exception as e:
+                if not _is_config_not_found_error(e):
+                    raise
+
+            data_dir, key_dir = _resolve_create_directories(cfg_path)
+
+            password = _quickstart_private_key_password(cfg_path, key_dir)
+
+            algo = algorithm or "pq2025"
+            _SimpleAgent.create_agent(
+                name=name,
+                password=password,
+                algorithm=algo,
+                data_directory=data_dir,
+                key_directory=key_dir,
+                config_path=cfg_path,
+                description=description or "",
+                domain=domain,
+                default_storage="fs",
+            )
+
+            instance._private_key_password = password
+            instance._load_from_config(cfg_path, password=password)
+
             return instance
-        except Exception as e:
-            if not _is_config_not_found_error(e):
-                raise
-
-        data_dir, key_dir = _resolve_create_directories(cfg_path)
-
-        password = _quickstart_private_key_password(cfg_path, key_dir)
-
-        algo = algorithm or "pq2025"
-        _SimpleAgent.create_agent(
-            name=name,
-            password=password,
-            algorithm=algo,
-            data_directory=data_dir,
-            key_directory=key_dir,
-            config_path=cfg_path,
-            description=description or "",
-            domain=domain,
-            default_storage="fs",
-        )
-
-        instance._private_key_password = password
-        instance._load_from_config(cfg_path, password=password)
-
-        return instance
 
     @classmethod
     def ephemeral(

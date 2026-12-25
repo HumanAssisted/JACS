@@ -21,6 +21,7 @@ import pytest
 jacs = pytest.importorskip("jacs")
 
 from jacs import JacsAgent, SimpleAgent
+from jacs.client import JacsClient
 
 MEGABYTE = 1024 * 1024
 
@@ -298,6 +299,26 @@ def test_two_signatures_at_the_same_time_both_stay_in_a_text_file(work):
 
         _in_threads(2, sign)
         assert len(signers[0].verify_text_file(str(file))["signatures"]) == 2
+
+
+def test_quickstart_in_many_threads_gives_one_agent(work):
+    folder = work.root / "quickstart"
+    folder.mkdir()
+    ids = []
+    start = threading.Barrier(6)
+
+    def begin(_):
+        start.wait()
+        client = JacsClient.quickstart(
+            name="first",
+            domain="first.example.com",
+            algorithm="ed25519",
+            config_path=str(folder / "jacs.config.json"),
+        )
+        ids.append(client.agent_id)
+
+    _in_threads(6, begin)
+    assert len(ids) == 6 and len(set(ids)) == 1
 
 
 def test_agent_card_can_come_from_a_server_in_the_same_program(monkeypatch):
