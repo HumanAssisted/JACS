@@ -50,12 +50,14 @@
   its verifiers accept: the TXT record `_v1.agent.jacs.<domain>` with the SHA-256
   of the raw public key, and `/.well-known/jacs-pubkey.json`.
   - **Publish again** if you used the record from `get_dns_record()` (Python),
-    `getDnsRecord()` (Node.js) or `GetDnsRecord()` (Go), or the document from
-    `get_well_known_json()`, `getWellKnownJson()` or the setup instructions. The
-    record held another hash of the key. The documents lacked the agent version and
-    the signing algorithm. JACS verifiers refused them. In Go, `GetWellKnownJson()`
-    never returned. Records from the setup instructions, from agent creation through
-    a library and from `jacs-compat agent dns` were right and stay valid.
+    `getDnsRecord()` (Node.js), `GetDnsRecord()` (Go) or `jacs-compat agent create`,
+    or the document from `get_well_known_json()`, `getWellKnownJson()` or the setup
+    instructions. The records of the helpers held another hash of the key, and the
+    record of `agent create` had no agent ID. The documents lacked the agent version
+    and the signing algorithm. JACS verifiers refused them. In Go,
+    `GetWellKnownJson()` never returned. Records from the setup instructions, from
+    agent creation through a library and from `jacs-compat agent dns` were right and
+    stay valid.
   - The setup instructions now contain the complete key document and name its path,
     `/.well-known/jacs-pubkey.json`. The three fields that were there before remain.
   - `dns_record` of a new agent is still a whole zone-file line. The name and the
