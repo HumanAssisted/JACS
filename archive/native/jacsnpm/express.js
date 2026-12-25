@@ -29,6 +29,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.jacsMiddleware = jacsMiddleware;
 const auth_replay_js_1 = require("./auth-replay.js");
 const output_policy_js_1 = require("./output-policy.js");
+const unsigned_paths_js_1 = require("./unsigned-paths.js");
 // =============================================================================
 // Internal helpers
 // =============================================================================
@@ -60,6 +61,7 @@ async function resolveClient(options) {
  * The returned middleware attaches `req.jacsClient` on every request.
  * When `verify` is true (default), POST/PUT/PATCH bodies are verified as
  * JACS-signed documents and the extracted payload is set on `req.jacsPayload`.
+ * `unsignedPaths` names the paths where other requests are accepted, too.
  * When `sign` is true, `res.json()` is intercepted to auto-sign the response.
  */
 function jacsMiddleware(options = {}) {
@@ -67,6 +69,7 @@ function jacsMiddleware(options = {}) {
     const shouldSign = options.sign === true;
     const unsignedOutputAllowed = (0, output_policy_js_1.allowUnsignedOutput)(options.allowUnsignedOutput, options.strict);
     const isOptional = options.optional === true;
+    const needsNoSignature = (0, unsigned_paths_js_1.unsignedPathMatcher)(options.unsignedPaths, (req) => req.path);
     const enableA2A = options.a2a === true;
     const authReplay = (0, auth_replay_js_1.normalizeAuthReplayOptions)(options.authReplay);
     const replayCache = new auth_replay_js_1.InMemoryReplayCache();
@@ -144,12 +147,12 @@ function jacsMiddleware(options = {}) {
             }
         }
         // ----- Verify incoming body -----
-        if (shouldVerify && BODY_METHODS.has(req.method)) {
+        if (shouldVerify && BODY_METHODS.has(req.method) && !(await needsNoSignature(req))) {
             const rawBody = typeof req.body === 'string'
                 ? req.body
                 : Buffer.isBuffer(req.body)
                     ? req.body.toString('utf8')
-                    : req.body && typeof req.body === 'object'
+                    : typeof req.body === 'object' && !(0, unsigned_paths_js_1.isMissingBody)(req.body)
                         ? (() => {
                             try {
                                 return JSON.stringify(req.body);
@@ -189,14 +192,10 @@ function jacsMiddleware(options = {}) {
                 }
             }
             else if (!isOptional) {
-                // Express 5 leaves req.body undefined when no parser handled the body.
+                // Without a parsed body, Express 4 has `{}` here and Express 5 nothing.
                 res.status(401).json({
                     error: 'JACS verification failed',
-                    details: [
-                        req.body === undefined || req.body === null
-                            ? 'No request body to verify. A body parser that accepts its content type must run before the JACS middleware'
-                            : 'Request body could not be serialized for verification',
-                    ],
+                    details: (0, unsigned_paths_js_1.unverifiableBodyDetails)(req.body),
                 });
                 return;
             }

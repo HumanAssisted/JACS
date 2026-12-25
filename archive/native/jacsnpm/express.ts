@@ -33,6 +33,12 @@ import {
   type AuthReplayOptions,
 } from './auth-replay.js';
 import { allowUnsignedOutput, requireSignedRaw } from './output-policy.js';
+import {
+  isMissingBody,
+  unsignedPathMatcher,
+  unverifiableBodyDetails,
+  type UnsignedPaths,
+} from './unsigned-paths.js';
 
 // =============================================================================
 // Express-compatible types (avoids requiring @types/express as a dependency)
@@ -79,11 +85,22 @@ export interface JacsMiddlewareOptions {
   strict?: boolean;
   /**
    * Verify incoming POST/PUT/PATCH bodies as JACS documents. Default: true.
-   * A body parser must run before this middleware.
+   * A body parser must run before this middleware. A request without a body
+   * is refused, too: use `unsignedPaths` for uploads, webhooks, forms or a logout.
    */
   verify?: boolean;
   /** Allow unsigned/invalid requests to pass through instead of returning 401. Default: false. */
   optional?: boolean;
+  /**
+   * Paths whose requests need no signature, for uploads, webhooks, forms or a
+   * logout beside signed routes. Their body is not verified, and `req.jacsPayload`
+   * stays unset. Every other request is checked as usual.
+   *
+   * A prefix such as `'/webhooks'` stands for that path and all paths below it.
+   * It is compared with `req.path`, which starts where the middleware is mounted;
+   * upper and lower case count. A function gets the request and returns `true`.
+   */
+  unsignedPaths?: UnsignedPaths<JacsRequest>;
   /** Enable A2A discovery endpoints at /.well-known/*. Default: false. */
   a2a?: boolean;
   /** Must match the skills in the signed agent card; other skills make discovery unavailable. */
@@ -142,6 +159,7 @@ async function resolveClient(options: JacsMiddlewareOptions): Promise<JacsClient
  * The returned middleware attaches `req.jacsClient` on every request.
  * When `verify` is true (default), POST/PUT/PATCH bodies are verified as
  * JACS-signed documents and the extracted payload is set on `req.jacsPayload`.
+ * `unsignedPaths` names the paths where other requests are accepted, too.
  * When `sign` is true, `res.json()` is intercepted to auto-sign the response.
  */
 export function jacsMiddleware(options: JacsMiddlewareOptions = {}) {
@@ -152,6 +170,7 @@ export function jacsMiddleware(options: JacsMiddlewareOptions = {}) {
     options.strict,
   );
   const isOptional = options.optional === true;
+  const needsNoSignature = unsignedPathMatcher(options.unsignedPaths, (req: JacsRequest) => req.path);
   const enableA2A = options.a2a === true;
   const authReplay = normalizeAuthReplayOptions(options.authReplay);
   const replayCache = new InMemoryReplayCache();
@@ -247,13 +266,13 @@ export function jacsMiddleware(options: JacsMiddlewareOptions = {}) {
     }
 
     // ----- Verify incoming body -----
-    if (shouldVerify && BODY_METHODS.has(req.method)) {
+    if (shouldVerify && BODY_METHODS.has(req.method) && !(await needsNoSignature(req))) {
       const rawBody =
         typeof req.body === 'string'
           ? req.body
           : Buffer.isBuffer(req.body)
             ? req.body.toString('utf8')
-            : req.body && typeof req.body === 'object'
+            : typeof req.body === 'object' && !isMissingBody(req.body)
               ? (() => {
                   try {
                     return JSON.stringify(req.body);
@@ -290,14 +309,10 @@ export function jacsMiddleware(options: JacsMiddlewareOptions = {}) {
           }
         }
       } else if (!isOptional) {
-        // Express 5 leaves req.body undefined when no parser handled the body.
+        // Without a parsed body, Express 4 has `{}` here and Express 5 nothing.
         res.status(401).json({
           error: 'JACS verification failed',
-          details: [
-            req.body === undefined || req.body === null
-              ? 'No request body to verify. A body parser that accepts its content type must run before the JACS middleware'
-              : 'Request body could not be serialized for verification',
-          ],
+          details: unverifiableBodyDetails(req.body),
         });
         return;
       }

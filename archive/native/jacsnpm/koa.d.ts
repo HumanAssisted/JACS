@@ -27,6 +27,7 @@
  */
 import type { JacsClient } from './client.js';
 import { type AuthReplayOptions } from './auth-replay.js';
+import { type UnsignedPaths } from './unsigned-paths.js';
 export interface JacsKoaMiddlewareOptions {
     /** Pre-initialized JacsClient instance (preferred). */
     client?: JacsClient;
@@ -43,11 +44,22 @@ export interface JacsKoaMiddlewareOptions {
     strict?: boolean;
     /**
      * Verify incoming POST/PUT/PATCH bodies as JACS documents. Default: true.
-     * A body parser must run before this middleware.
+     * A body parser must run before this middleware. A request without a body
+     * is refused, too: use `unsignedPaths` for uploads, webhooks, forms or a logout.
      */
     verify?: boolean;
     /** Allow unsigned/invalid requests to pass through instead of returning 401. Default: false. */
     optional?: boolean;
+    /**
+     * Paths whose requests need no signature, for uploads, webhooks, forms or a
+     * logout beside signed routes. Their body is not verified, and `ctx.state.jacsPayload`
+     * stays unset. Every other request is checked as usual.
+     *
+     * A prefix such as `'/webhooks'` stands for that path and all paths below it.
+     * It is compared with `ctx.path`, which starts where the middleware is mounted;
+     * upper and lower case count. A function gets the context and returns `true`.
+     */
+    unsignedPaths?: UnsignedPaths<KoaContext>;
     /** Enable A2A discovery endpoints at /.well-known/*. Default: false. */
     a2a?: boolean;
     /** Must match the skills in the signed agent card; other skills make discovery unavailable. */
@@ -65,7 +77,8 @@ export interface JacsKoaMiddlewareOptions {
      */
     authReplay?: boolean | AuthReplayOptions;
 }
-interface KoaContext {
+/** Minimal Koa context shape so we don't force a koa dependency. */
+export interface KoaContext {
     request: {
         method: string;
         body?: any;
@@ -84,8 +97,8 @@ interface KoaContext {
  *
  * Attaches `ctx.state.jacsClient` on every request.
  * When `verify` is true (default), POST/PUT/PATCH bodies are verified and
- * extracted payload is set on `ctx.state.jacsPayload`.
+ * extracted payload is set on `ctx.state.jacsPayload`. `unsignedPaths` names the
+ * paths where other requests are accepted, too.
  * When `sign` is true, `ctx.body` is auto-signed after downstream middleware runs.
  */
 export declare function jacsKoaMiddleware(options?: JacsKoaMiddlewareOptions): (ctx: KoaContext, next: () => Promise<void>) => Promise<void>;
-export {};

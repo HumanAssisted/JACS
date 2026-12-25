@@ -78,6 +78,7 @@ interface JacsMiddlewareOptions {
   sign?: boolean;            // Auto-sign res.json() responses (default: false)
   verify?: boolean;          // Verify incoming POST/PUT/PATCH bodies (default: true)
   optional?: boolean;        // Allow unsigned/invalid bodies through (default: false)
+  unsignedPaths?: string[] | ((req) => boolean); // Paths that need no signature (default: none)
   authReplay?: boolean | {   // Signed-body freshness/deduplication (default: false)
     enabled?: boolean;
     maxAgeSeconds?: number;    // default: 30
@@ -93,7 +94,7 @@ If neither `client` nor `configPath` is provided, the middleware initializes a c
 
 **Every request** gets `req.jacsClient` -- a `JacsClient` instance you can use for manual signing/verification in route handlers.
 
-**POST/PUT/PATCH with `verify: true`** (default): A supplied body is verified as a JACS document. On success, `req.jacsPayload` contains the extracted payload. On failure, a 401 is returned (unless `optional: true`). A request without a parsed body also gets a 401, so a body parser that accepts its content type must run first.
+**POST/PUT/PATCH with `verify: true`** (default): A supplied body is verified as a JACS document. On success, `req.jacsPayload` contains the extracted payload. On failure, a 401 is returned (unless `optional: true`). A request without a parsed body also gets a 401, even if it is empty, because the handlers behind the middleware count on the check. So a body parser that accepts its content type must run first, or `unsignedPaths` must name the path.
 
 **With `sign: true`**: `res.json()` is intercepted to auto-sign the response body before sending.
 
@@ -128,6 +129,29 @@ app.post('/api/mixed', (req, res) => {
   }
 });
 ```
+
+## Unsigned Requests in the Same App
+
+Uploads, webhooks, forms and a logout usually come without a JACS document. Name their paths in `unsignedPaths`, and put their own parser on the route:
+
+```typescript
+app.use(express.text({ type: 'application/json' }));
+app.use(jacsMiddleware({ client, unsignedPaths: ['/webhooks', '/upload', '/logout'] }));
+
+app.post('/upload', multer().single('file'), (req, res) => {
+  // Nobody verified this request: req.jacsPayload is undefined
+  res.json({ size: req.file.size });
+});
+```
+
+- A prefix stands for that path and all paths below it: `'/webhooks'` matches `/webhooks`, `/webhooks/` and `/webhooks/stripe`, not `/webhooks-old`.
+- It is compared with `req.path`, which starts where the middleware is mounted: with `app.use('/api', jacsMiddleware(...))`, `'/logout'` is `/api/logout`.
+- Upper and lower case count, although Express routes ignore them by default. A path with `.` or `..` segments, encoded or not, always needs a signature.
+- For other rules, pass a function: `unsignedPaths: (req) => req.path.endsWith('/upload')`. It must return `true`, or a promise of it.
+
+The middleware does not look at the body of such a request, and `req.jacsPayload` stays unset even if it is a valid JACS document. Use another check there, such as the signature that a webhook sender adds.
+
+To accept unsigned requests on every path, use `optional: true`, which still verifies the documents that it finds, or `verify: false`.
 
 ## Signed-body replay checks
 

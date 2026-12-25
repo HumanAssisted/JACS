@@ -34,6 +34,12 @@ import {
   type AuthReplayOptions,
 } from './auth-replay.js';
 import { allowUnsignedOutput, requireSignedRaw } from './output-policy.js';
+import {
+  isMissingBody,
+  unsignedPathMatcher,
+  unverifiableBodyDetails,
+  type UnsignedPaths,
+} from './unsigned-paths.js';
 
 // =============================================================================
 // Types
@@ -55,11 +61,22 @@ export interface JacsKoaMiddlewareOptions {
   strict?: boolean;
   /**
    * Verify incoming POST/PUT/PATCH bodies as JACS documents. Default: true.
-   * A body parser must run before this middleware.
+   * A body parser must run before this middleware. A request without a body
+   * is refused, too: use `unsignedPaths` for uploads, webhooks, forms or a logout.
    */
   verify?: boolean;
   /** Allow unsigned/invalid requests to pass through instead of returning 401. Default: false. */
   optional?: boolean;
+  /**
+   * Paths whose requests need no signature, for uploads, webhooks, forms or a
+   * logout beside signed routes. Their body is not verified, and `ctx.state.jacsPayload`
+   * stays unset. Every other request is checked as usual.
+   *
+   * A prefix such as `'/webhooks'` stands for that path and all paths below it.
+   * It is compared with `ctx.path`, which starts where the middleware is mounted;
+   * upper and lower case count. A function gets the context and returns `true`.
+   */
+  unsignedPaths?: UnsignedPaths<KoaContext>;
   /** Enable A2A discovery endpoints at /.well-known/*. Default: false. */
   a2a?: boolean;
   /** Must match the skills in the signed agent card; other skills make discovery unavailable. */
@@ -73,8 +90,8 @@ export interface JacsKoaMiddlewareOptions {
   authReplay?: boolean | AuthReplayOptions;
 }
 
-// Minimal Koa context shape so we don't force a koa dependency.
-interface KoaContext {
+/** Minimal Koa context shape so we don't force a koa dependency. */
+export interface KoaContext {
   request: { method: string; body?: any };
   state: Record<string, any>;
   body: any;
@@ -121,7 +138,8 @@ async function resolveClient(options: JacsKoaMiddlewareOptions): Promise<JacsCli
  *
  * Attaches `ctx.state.jacsClient` on every request.
  * When `verify` is true (default), POST/PUT/PATCH bodies are verified and
- * extracted payload is set on `ctx.state.jacsPayload`.
+ * extracted payload is set on `ctx.state.jacsPayload`. `unsignedPaths` names the
+ * paths where other requests are accepted, too.
  * When `sign` is true, `ctx.body` is auto-signed after downstream middleware runs.
  */
 export function jacsKoaMiddleware(options: JacsKoaMiddlewareOptions = {}) {
@@ -132,6 +150,7 @@ export function jacsKoaMiddleware(options: JacsKoaMiddlewareOptions = {}) {
     options.strict,
   );
   const isOptional = options.optional === true;
+  const needsNoSignature = unsignedPathMatcher(options.unsignedPaths, (ctx: KoaContext) => ctx.path);
   const enableA2A = options.a2a === true;
   const authReplay = normalizeAuthReplayOptions(options.authReplay);
   const replayCache = new InMemoryReplayCache();
@@ -225,7 +244,7 @@ export function jacsKoaMiddleware(options: JacsKoaMiddlewareOptions = {}) {
     }
 
     // ----- Verify incoming body -----
-    if (shouldVerify && BODY_METHODS.has(ctx.method)) {
+    if (shouldVerify && BODY_METHODS.has(ctx.method) && !(await needsNoSignature(ctx))) {
       // koa-bodyparser puts parsed body on ctx.request.body
       const verificationInput =
         ctx.request.body !== undefined
@@ -238,7 +257,7 @@ export function jacsKoaMiddleware(options: JacsKoaMiddlewareOptions = {}) {
           ? verificationInput
           : Buffer.isBuffer(verificationInput)
             ? verificationInput.toString('utf8')
-            : verificationInput && typeof verificationInput === 'object'
+            : typeof verificationInput === 'object' && !isMissingBody(verificationInput)
               ? (() => {
                   try {
                     return JSON.stringify(verificationInput);
@@ -280,11 +299,7 @@ export function jacsKoaMiddleware(options: JacsKoaMiddlewareOptions = {}) {
         ctx.status = 401;
         ctx.body = {
           error: 'JACS verification failed',
-          details: [
-            verificationInput === undefined || verificationInput === null
-              ? 'No request body to verify. A body parser that accepts its content type must run before the JACS middleware'
-              : 'Request body could not be serialized for verification',
-          ],
+          details: unverifiableBodyDetails(verificationInput),
         };
         return;
       }

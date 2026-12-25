@@ -2,12 +2,13 @@
  * Tests for JACS Express Middleware
  *
  * Uses mock req/res/next objects and a stubbed JacsClient.
- * Only one test starts a real Express server.
+ * Some tests start a real Express server.
  */
 
 const { expect } = require('chai');
 const sinon = require('sinon');
 const express = require('express');
+const http = require('http');
 const { signedResult } = require('./helpers/signed-document');
 
 // The compiled middleware — skip entire suite if not compiled yet.
@@ -810,7 +811,8 @@ describe('JACS Express Middleware', function () {
       const mw = expressModule.jacsMiddleware({ client });
 
       for (const method of ['POST', 'PUT', 'PATCH']) {
-        for (const body of [undefined, null]) {
+        // Without a parsed body, Express 4 has `{}` here and Express 5 nothing.
+        for (const body of [undefined, null, '', Buffer.alloc(0), {}]) {
           const res = mockRes();
           const next = mockNext();
 
@@ -819,7 +821,9 @@ describe('JACS Express Middleware', function () {
           expect(next.called, method).to.be.false;
           expect(res.statusCode).to.equal(401);
           expect(res._jsonBody.error).to.equal('JACS verification failed');
-          expect(res._jsonBody.details[0]).to.include('body parser');
+          expect(res._jsonBody.details[0]).to.include('No request body to verify').and.include('body parser');
+          expect(res._jsonBody.details[1]).to.include('unsignedPaths')
+            .and.include('optional: true').and.include('verify: false');
         }
       }
       expect(client.verify.called).to.be.false;
@@ -854,6 +858,139 @@ describe('JACS Express Middleware', function () {
         expect(await signed.json()).to.deep.equal({ payload: { message: 'hello' } });
       } finally {
         await new Promise((resolve) => server.close(resolve));
+      }
+    });
+
+    (available ? it : it.skip)('should say why a body that is no document cannot be verified', async () => {
+      const cyclic = {};
+      cyclic.self = cyclic;
+      for (const body of [cyclic, 0, false]) {
+        const res = mockRes();
+        await expressModule.jacsMiddleware({ client: createMockClient() })(mockReq({ method: 'POST', body }), res, mockNext());
+        expect(res.statusCode).to.equal(401);
+        expect(res._jsonBody.details[0]).to.include('could not be serialized');
+      }
+    });
+  });
+
+  describe('unsignedPaths', () => {
+    const signedBody = '{"jacsId":"x"}';
+    let server;
+
+    /** Sends `path` as it is: `fetch` would resolve `..` first. */
+    function post(path, body, type) {
+      return new Promise((resolve, reject) => {
+        const request = http.request({
+          port: server.address().port, method: 'POST', path, headers: type ? { 'content-type': type } : {},
+        }, (response) => {
+          let text = '';
+          response.on('data', (chunk) => { text += chunk; });
+          response.on('end', () => resolve({ status: response.statusCode, text }));
+        });
+        request.on('error', reject);
+        request.end(body);
+      });
+    }
+
+    async function serve(unsignedPaths, { mount = '/', client = createMockClient() } = {}) {
+      const app = express();
+      const router = express.Router();
+      router.use(express.text({ type: 'application/json' }));
+      router.use(expressModule.jacsMiddleware({ client, unsignedPaths }));
+      router.post('/webhooks/raw', express.raw({ type: '*/*' }), (req, res) => {
+        res.json({ handler: 'webhook', payload: req.jacsPayload, bytes: req.body.length });
+      });
+      router.post('/form', express.urlencoded({ extended: false }), (req, res) => {
+        res.json({ handler: 'form', payload: req.jacsPayload, name: req.body.name });
+      });
+      router.use((req, res) => res.json({ handler: 'signed', payload: req.jacsPayload }));
+      app.use(mount, router);
+      server = await new Promise((resolve) => {
+        const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
+      });
+    }
+
+    afterEach(async () => {
+      if (server) await new Promise((resolve) => server.close(resolve));
+      server = undefined;
+    });
+
+    (available ? it : it.skip)('should accept unsigned requests below the named paths only', async () => {
+      const client = createMockClient();
+      await serve(['/webhooks', '/form/', '/logout'], { client });
+      const accepted = async (...args) => {
+        const { status, text } = await post(...args);
+        expect(status, args[0]).to.equal(200);
+        return JSON.parse(text);
+      };
+      expect(await accepted('/webhooks/raw?a=1', 'raw', 'text/xml')).to.deep.equal({ handler: 'webhook', bytes: 3 });
+      expect(await accepted('/form', 'name=Bob', 'application/x-www-form-urlencoded')).to.deep.equal({ handler: 'form', name: 'Bob' });
+      for (const path of ['/logout', '/logout/', '/logout/all', '/webhooks/caf%C3%A9', '/webhooks/100%25', '/webhooks/v1..2']) {
+        expect(await accepted(path), path).to.deep.equal({ handler: 'signed' });
+      }
+      // Nobody checked a document on such a path, so there is no payload.
+      expect(await accepted('/logout', signedBody, 'application/json')).to.deep.equal({ handler: 'signed' });
+      expect(client.verify.called).to.be.false;
+      expect(await accepted('/orders', signedBody, 'application/json')).to.deep.equal({
+        handler: 'signed', payload: { message: 'hello' },
+      });
+    });
+
+    (available ? it : it.skip)('should check a request when the path leaves room for doubt', async () => {
+      await serve(['/webhooks', '/logout']);
+      for (const path of [
+        '/', '/orders', '/orders?next=/webhooks/raw', '/orders/webhooks/raw',
+        '/webhooks-old', '/webhooks.json', '/webhooks;a=1/raw', '/Webhooks/raw', '//webhooks/raw',
+        '/%77ebhooks/raw', '/webhooks%2Fraw',
+        '/webhooks/../orders', '/webhooks/./raw', '/webhooks/%2e%2e/orders', '/webhooks/.%2E%2Forders',
+        '/webhooks/%252e%252e/orders', '/webhooks/..\\orders', '/webhooks/..%5Corders', '/webhooks/%zz',
+        '/logout/..',
+      ]) {
+        const { status, text } = await post(path);
+        expect(status, path).to.equal(401);
+        expect(JSON.parse(text).details[1], path).to.include('unsignedPaths');
+      }
+    });
+
+    (available ? it : it.skip)('should start paths where the middleware is mounted', async () => {
+      await serve(['/logout'], { mount: '/api' });
+      expect((await post('/api/logout')).status).to.equal(200);
+      expect((await post('/api/orders')).status).to.equal(401);
+      expect((await post('/api/api/logout')).status).to.equal(401);
+      await new Promise((resolve) => server.close(resolve));
+      await serve(['/api/logout'], { mount: '/api' });
+      expect((await post('/api/logout')).status).to.equal(401);
+    });
+
+    (available ? it : it.skip)('should take a function that returns true', async () => {
+      const failure = sinon.stub(console, 'error');
+      try {
+        for (const [unsignedPaths, status] of [
+          [(req) => req.path.toLowerCase() === '/logout', 200],
+          [async (req) => req.headers['content-type'] === undefined, 200],
+          [() => false, 401],
+          [async () => false, 401],
+          [() => 'yes', 401],
+          [() => { throw new Error('broken'); }, 401],
+        ]) {
+          await serve(unsignedPaths);
+          expect((await post('/Logout')).status, String(unsignedPaths)).to.equal(status);
+          await new Promise((resolve) => server.close(resolve));
+          server = undefined;
+        }
+        expect(failure.calledOnce).to.be.true;
+      } finally {
+        failure.restore();
+      }
+    });
+
+    (available ? it : it.skip)('should refuse a list that would not do what it says', () => {
+      for (const unsignedPaths of [['/'], [''], ['webhooks'], ['/a?b'], ['/a/../b'], [/x/], [undefined], '/webhooks', {}, true]) {
+        expect(() => expressModule.jacsMiddleware({ client: createMockClient(), unsignedPaths }), String(unsignedPaths))
+          .to.throw(TypeError, 'unsignedPaths');
+      }
+      for (const unsignedPaths of [undefined, null, []]) {
+        expect(expressModule.jacsMiddleware({ client: createMockClient(), unsignedPaths })).to.be.a('function');
       }
     });
   });

@@ -774,15 +774,20 @@ describe('JACS Koa Middleware', function () {
       const mw = koaModule.jacsKoaMiddleware({ client });
 
       for (const method of ['POST', 'PUT', 'PATCH']) {
-        const ctx = mockCtx({ method });
-        const next = mockNext();
+        // Some body parsers leave `{}` for a body that they do not read.
+        for (const body of [undefined, null, '', Buffer.alloc(0), {}]) {
+          const ctx = mockCtx({ method, request: { body } });
+          const next = mockNext();
 
-        await mw(ctx, next);
+          await mw(ctx, next);
 
-        expect(next.called, method).to.be.false;
-        expect(ctx.status).to.equal(401);
-        expect(ctx.body.error).to.equal('JACS verification failed');
-        expect(ctx.body.details[0]).to.include('body parser');
+          expect(next.called, method).to.be.false;
+          expect(ctx.status).to.equal(401);
+          expect(ctx.body.error).to.equal('JACS verification failed');
+          expect(ctx.body.details[0]).to.include('No request body to verify').and.include('body parser');
+          expect(ctx.body.details[1]).to.include('unsignedPaths')
+            .and.include('optional: true').and.include('verify: false');
+        }
       }
       expect(client.verify.called).to.be.false;
     });
@@ -794,6 +799,32 @@ describe('JACS Koa Middleware', function () {
         await koaModule.jacsKoaMiddleware({ client, ...options })(mockCtx({ method: 'POST' }), next);
         expect(next.calledOnce).to.be.true;
       }
+    });
+
+    (available ? it : it.skip)('should accept unsigned requests on unsignedPaths only', async () => {
+      const run = async (unsignedPaths, path, body) => {
+        const client = createMockClient();
+        const ctx = mockCtx({ method: 'POST', path, request: { body } });
+        const next = mockNext();
+        await koaModule.jacsKoaMiddleware({ client, unsignedPaths })(ctx, next);
+        expect(next.called).to.equal(ctx.status !== 401);
+        return { accepted: next.called, checked: client.verify.called, payload: ctx.state.jacsPayload };
+      };
+      const unsigned = { accepted: true, checked: false, payload: undefined };
+      const refused = { accepted: false, checked: false, payload: undefined };
+      for (const path of ['/webhooks', '/webhooks/', '/webhooks/a']) {
+        expect(await run(['/webhooks'], path), path).to.deep.equal(unsigned);
+      }
+      expect(await run(['/webhooks'], '/webhooks/a', '{"jacsId":"x"}')).to.deep.equal(unsigned);
+      for (const path of ['/', '/orders', '/webhooks-old', '/Webhooks', '/webhooks/../orders', '/webhooks/%2e%2e/orders', undefined]) {
+        expect(await run(['/webhooks'], path), path).to.deep.equal(refused);
+      }
+      expect(await run((ctx) => ctx.path.endsWith('/upload'), '/7/upload')).to.deep.equal(unsigned);
+      expect(await run(async () => 'yes', '/7/upload')).to.deep.equal(refused);
+      expect(await run(['/webhooks'], '/orders', '{"jacsId":"x"}')).to.deep.equal({
+        accepted: true, checked: true, payload: { message: 'hello' },
+      });
+      expect(() => koaModule.jacsKoaMiddleware({ client: createMockClient(), unsignedPaths: ['/'] })).to.throw(TypeError);
     });
   });
 });
