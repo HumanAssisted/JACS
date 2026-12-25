@@ -333,6 +333,7 @@ jacs-compat document extract -d ./documents/
 
 The command does not check the signature; use `jacs-compat document verify` for that. It refuses a
 document with a file for a reserved path: a stored agent, a key, the configuration or the trust store.
+It also refuses a document that differs from the stored document with the same id and version.
 
 ### Agreement Commands
 

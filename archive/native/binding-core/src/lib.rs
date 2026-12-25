@@ -7,7 +7,6 @@
 //! to convert errors to their native format.
 
 use base64::{Engine as _, engine::general_purpose};
-use jacs::agent::agreement::Agreement;
 use jacs::agent::boilerplate::BoilerPlate;
 use jacs::agent::document::{DocumentTraits, JACSDocument};
 use jacs::agent::payloads::PayloadTraits;
@@ -858,7 +857,7 @@ fn ensure_editable_agreement_document(
     agent: &mut Agent,
     document_string: &str,
 ) -> BindingResult<JACSDocument> {
-    match agent.load_document(document_string) {
+    match agent.load_document_as_stored(document_string) {
         Ok(doc) => {
             let level = doc
                 .value
@@ -1470,9 +1469,8 @@ impl AgentWrapper {
             let doc = agent.load_document(document_string).map_err(|e| {
                 BindingCoreError::document_failed(format!("Failed to load document: {}", e))
             })?;
-            let document_key = doc.getkey();
             let signed_doc = agent
-                .sign_agreement(&document_key, agreement_fieldname)
+                .sign_agreement_document(&doc, agreement_fieldname)
                 .map_err(|e| {
                     BindingCoreError::agreement_failed(format!("Failed to sign agreement: {}", e))
                 })?;
@@ -1653,13 +1651,12 @@ impl AgentWrapper {
         let doc = agent.load_document(document_string).map_err(|e| {
             BindingCoreError::document_failed(format!("Failed to load document: {}", e))
         })?;
-        let document_key = doc.getkey();
         let agreement_fieldname_key = agreement_fieldname
             .clone()
             .unwrap_or_else(|| AGENT_AGREEMENT_FIELDNAME.to_string());
 
         let inspection = agent
-            .check_agreement(&document_key, Some(agreement_fieldname_key.clone()))
+            .check_agreement_document(&doc, Some(agreement_fieldname_key.clone()))
             .map_err(|e| {
                 BindingCoreError::agreement_failed(format!("Failed to check agreement: {}", e))
             })?;

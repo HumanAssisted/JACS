@@ -1,4 +1,5 @@
 use assert_cmd::Command;
+use jacs::agent::document::DocumentTraits;
 use predicates::prelude::*;
 use serial_test::serial;
 use tempfile::TempDir;
@@ -244,6 +245,63 @@ fn document_extract_does_not_replace_identities_keys_or_trust() {
             .stderr(predicate::str::contains("panicked").not());
         assert!(!agent_folder.join("jacs_data").join(name).exists());
     }
+}
+
+#[test]
+#[serial]
+fn document_extract_writes_the_files_of_the_given_document() {
+    let directory = TempDir::new().expect("temp dir");
+    bootstrap_agent(&directory);
+    let folder = directory.path();
+    let run = |action: &str, file: &str| {
+        cmd()
+            .current_dir(folder)
+            .args(["document", action, "-f", file])
+            .assert()
+    };
+    let attached = folder.join("jacs_data/report.txt");
+    let mut documents = Vec::new();
+    for content in ["genuine", "changed"] {
+        std::fs::write(&attached, content).expect("write file");
+        let signed = cmd()
+            .current_dir(folder)
+            .args(["document", "create", "--no-save", "--embed", "true"])
+            .arg("--attach")
+            .arg(&attached)
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        let document: serde_json::Value = serde_json::from_slice(&signed).expect("document");
+        documents.push(document);
+    }
+    let (genuine, mut changed) = (documents.remove(0), documents.remove(0));
+    for name in ["jacsId", "jacsVersion"] {
+        changed[name] = genuine[name].clone();
+    }
+    // The checksum needs no key.
+    let anybody = jacs::agent::Agent::ephemeral("ring-Ed25519").expect("in-memory agent");
+    changed["jacsSha256"] = anybody.hash_doc(&changed).expect("hash").into();
+    // Start without a stored copy of the genuine document.
+    std::fs::remove_dir_all(folder.join("documents")).expect("remove documents");
+    std::fs::write(folder.join("genuine.json"), genuine.to_string()).expect("write document");
+    std::fs::write(folder.join("changed.json"), changed.to_string()).expect("write document");
+    let extracted = || std::fs::read_to_string(&attached).expect("read file");
+    std::fs::remove_file(&attached).expect("remove file");
+
+    // A rejected document does not take the place of the genuine one.
+    run("verify", "changed.json").failure();
+    run("verify", "genuine.json").success();
+    run("extract", "genuine.json").success();
+    assert_eq!(extracted(), "genuine");
+
+    run("extract", "changed.json")
+        .failure()
+        .stderr(predicate::str::contains("differs from"))
+        .stderr(predicate::str::contains("panicked").not());
+    run("extract", "genuine.json").success();
+    assert_eq!(extracted(), "genuine");
 }
 
 #[test]

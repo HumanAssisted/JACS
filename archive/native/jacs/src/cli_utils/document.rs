@@ -4,7 +4,7 @@ use crate::agent::document::DocumentTraits;
 use crate::agent::loaders::FileLoader;
 use crate::cli_utils::get_storage_default_for_cli;
 use crate::cli_utils::set_file_list;
-use crate::document::verify_document_with_agent;
+use crate::document::verify_document_value_with_agent;
 use crate::error::JacsError;
 use crate::shared::document_add_agreement;
 use crate::shared::document_check_agreement;
@@ -331,8 +331,12 @@ pub fn verify_documents(
             let schemas = [schema_file.clone()];
             agent.load_custom_schemas(&schemas)?;
         }
-        let document = agent.load_document(&document_string)?;
-        verify_document_with_agent(agent, &document)?;
+        let value = agent
+            .validate_header(&document_string)
+            .map_err(|e| JacsError::from(e.to_string()))?;
+        verify_document_value_with_agent(agent, &value)?;
+        // Stored only now: a rejected document must not take the place of the genuine one.
+        let document = agent.store_jacs_document(&value)?;
         println!("{}", document);
     }
     Ok(())

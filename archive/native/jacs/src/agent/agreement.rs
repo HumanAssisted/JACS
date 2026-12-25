@@ -448,20 +448,76 @@ impl Agreement for Agent {
         Ok(updated_document)
     }
 
-    // TODO Check if signing agent is already in agent_ids
-    // if not ???
     fn sign_agreement(
         &mut self,
         document_key: &str,
         agreement_fieldname: Option<String>,
     ) -> Result<JACSDocument, JacsError> {
+        let document = self.get_document(document_key)?;
+        self.sign_agreement_document(&document, agreement_fieldname)
+    }
+
+    /// get human readable fields
+    fn agreement_get_question_and_context(
+        &self,
+        document_key: &str,
+        agreement_fieldname: Option<String>,
+    ) -> Result<(String, String), JacsError> {
+        let agreement_fieldname_key = match agreement_fieldname {
+            Some(key) => key,
+            _ => AGENT_AGREEMENT_FIELDNAME.to_string(),
+        };
+
+        let document = self.get_document(document_key)?;
+        let error_message = format!("{} missing", DOCUMENT_AGREEMENT_HASH_FIELDNAME);
+        let original_agreement_hash_value = document.value[DOCUMENT_AGREEMENT_HASH_FIELDNAME]
+            .as_str()
+            .expect(&error_message);
+        let calculated_agreement_hash_value =
+            self.agreement_hash(document.value.clone(), &agreement_fieldname_key)?;
+        if original_agreement_hash_value != calculated_agreement_hash_value {
+            return Err("Agreement verification failed: agreement hashes do not match".into());
+        }
+
+        if let Some(jacs_agreement) = document.value.get(agreement_fieldname_key) {
+            let question = jacs_agreement
+                .get_str("question")
+                .expect("agreement_get_question_and_context question field");
+            let context = jacs_agreement
+                .get_str("context")
+                .expect("agreement_get_question_and_context question field");
+
+            return Ok((question.to_string(), context.to_string()));
+        }
+        Err("Agreement verification failed: document has no agreement".into())
+    }
+
+    fn check_agreement(
+        &self,
+        document_key: &str,
+        agreement_fieldname: Option<String>,
+    ) -> Result<String, JacsError> {
+        let document = self.get_document(document_key)?;
+        self.check_agreement_document(&document, agreement_fieldname)
+    }
+}
+
+impl Agent {
+    /// Signs the given agreement document. A stored one with the same id and version is not used.
+    // TODO Check if signing agent is already in agent_ids
+    // if not ???
+    pub fn sign_agreement_document(
+        &mut self,
+        document: &JACSDocument,
+        agreement_fieldname: Option<String>,
+    ) -> Result<JACSDocument, JacsError> {
+        let document_key = document.getkey();
         let agreement_fieldname_key = match agreement_fieldname {
             Some(ref key) => key.to_string(),
             _ => AGENT_AGREEMENT_FIELDNAME.to_string(),
         };
 
-        let document = self.get_document(document_key)?;
-        let mut value = document.value;
+        let mut value = document.value.clone();
 
         // --- Pre-signing checks for timeout and algorithm constraints ---
         if let Some(jacs_agreement) = value.get(&agreement_fieldname_key) {
@@ -670,41 +726,8 @@ impl Agreement for Agent {
         Ok(updated_document)
     }
 
-    /// get human readable fields
-    fn agreement_get_question_and_context(
-        &self,
-        document_key: &str,
-        agreement_fieldname: Option<String>,
-    ) -> Result<(String, String), JacsError> {
-        let agreement_fieldname_key = match agreement_fieldname {
-            Some(key) => key,
-            _ => AGENT_AGREEMENT_FIELDNAME.to_string(),
-        };
-
-        let document = self.get_document(document_key)?;
-        let error_message = format!("{} missing", DOCUMENT_AGREEMENT_HASH_FIELDNAME);
-        let original_agreement_hash_value = document.value[DOCUMENT_AGREEMENT_HASH_FIELDNAME]
-            .as_str()
-            .expect(&error_message);
-        let calculated_agreement_hash_value =
-            self.agreement_hash(document.value.clone(), &agreement_fieldname_key)?;
-        if original_agreement_hash_value != calculated_agreement_hash_value {
-            return Err("Agreement verification failed: agreement hashes do not match".into());
-        }
-
-        if let Some(jacs_agreement) = document.value.get(agreement_fieldname_key) {
-            let question = jacs_agreement
-                .get_str("question")
-                .expect("agreement_get_question_and_context question field");
-            let context = jacs_agreement
-                .get_str("context")
-                .expect("agreement_get_question_and_context question field");
-
-            return Ok((question.to_string(), context.to_string()));
-        }
-        Err("Agreement verification failed: document has no agreement".into())
-    }
-
+    /// Checks the given agreement document. A stored one with the same id and version is not used.
+    ///
     /// checking agreements requires you have the public key of each signatory
     /// if the document hashes don't match or there are unsigned, it will fail
     ///
@@ -713,17 +736,17 @@ impl Agreement for Agent {
     /// - **quorum**: if set, only `quorum` signatures are required (M-of-N)
     /// - **requiredAlgorithms**: if set, rejects signatures not using a listed algorithm
     /// - **minimumStrength**: if set, rejects signatures below the strength tier
-    fn check_agreement(
+    pub fn check_agreement_document(
         &self,
-        document_key: &str,
+        document: &JACSDocument,
         agreement_fieldname: Option<String>,
     ) -> Result<String, JacsError> {
+        let document_key = document.getkey();
         let agreement_fieldname_key: String = match agreement_fieldname {
             Some(ref key) => key.to_string(),
             _ => AGENT_AGREEMENT_FIELDNAME.to_string(),
         };
 
-        let document = self.get_document(document_key)?;
         let local_doc_value = document.value.clone();
         let error_message = format!("{} missing", DOCUMENT_AGREEMENT_HASH_FIELDNAME);
         let original_agreement_hash_value = document.value[DOCUMENT_AGREEMENT_HASH_FIELDNAME]

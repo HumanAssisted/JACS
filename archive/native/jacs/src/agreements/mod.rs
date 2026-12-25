@@ -177,7 +177,7 @@ pub fn sign(agent: &SimpleAgent, document: &str) -> Result<SignedDocument, JacsE
 
     // Sign the agreement
     let signed_doc = inner
-        .sign_agreement(&jacs_doc.getkey(), None)
+        .sign_agreement_document(&jacs_doc, None)
         .map_err(|e| JacsError::SigningFailed {
             reason: format!("Failed to sign agreement: {}", e),
         })?;

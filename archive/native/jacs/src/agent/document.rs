@@ -499,6 +499,27 @@ impl Agent {
         })
     }
 
+    /// Loads a document for an operation that goes on with the stored copy of it.
+    ///
+    /// Stored versions never change. If other content is stored under this id and version, the
+    /// operation would use that content and not the given one, so this is an error.
+    pub fn load_document_as_stored(
+        &mut self,
+        document_string: &str,
+    ) -> Result<JACSDocument, JacsError> {
+        let document = self.load_document(document_string)?;
+        // Compare with what storing gives, because numbers can change when they are written.
+        let written = serde_json::to_string_pretty(&document.value)?;
+        let expected = crate::storage::common::document_from_raw_json(&written)?;
+        if self.get_document(&document.getkey())?.value != expected.value {
+            return Err(JacsError::DocumentError(format!(
+                "The given document differs from the stored document with the same id and version, {}",
+                document.getkey()
+            )));
+        }
+        Ok(document)
+    }
+
     /// Returns the path that an embedded file is extracted to, below the data directory.
     ///
     /// Refuses a path that decides who this agent is or whom it trusts: stored agents, public and

@@ -718,6 +718,36 @@ fn legacy_v1_binding_check_never_reconstructs_completion() {
     assert_eq!(report["policy_accepted"], false);
 }
 
+#[test]
+fn legacy_v1_agreements_are_used_as_given_and_not_as_stored() {
+    let wrapper = create_ephemeral_wrapper();
+    let signers = vec![wrapper.get_agent_id().expect("ephemeral agent id")];
+    let create =
+        |document: &str| wrapper.create_agreement(document, signers.clone(), None, None, None);
+    let unsigned = create(r#"{"proposal":"genuine"}"#).expect("create agreement");
+    let signed = wrapper.sign_agreement(&unsigned, None).expect("sign");
+
+    let changed = |agreement: &str| {
+        let mut value: Value = serde_json::from_str(agreement).unwrap();
+        value["content"]["proposal"] = "changed".into();
+        // The checksum needs no key.
+        use jacs::agent::document::DocumentTraits;
+        let anybody = jacs::agent::Agent::ephemeral("ring-Ed25519").unwrap();
+        value["jacsSha256"] = anybody.hash_doc(&value).unwrap().into();
+        value.to_string()
+    };
+    wrapper
+        .check_agreement(&signed, None)
+        .expect("the genuine agreement");
+    wrapper
+        .check_agreement(&changed(&signed), None)
+        .expect_err("another agreement with the same id and version");
+    wrapper
+        .sign_agreement(&changed(&unsigned), None)
+        .expect_err("the agreement hash does not fit");
+    create(&changed(&unsigned)).expect_err("another document with the same id and version");
+}
+
 // =============================================================================
 // 7. Diagnostics via AgentWrapper (maps to: diagnostics)
 // =============================================================================
