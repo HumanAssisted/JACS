@@ -154,6 +154,22 @@ class ReleaseCandidatePreflightTests(unittest.TestCase):
         self.assertIn("if: needs.verify-version.outputs.platform_packages == 'true'",
                       publish[publish.rindex("- name:", 0, split):split])
 
+    def test_only_the_npm_platform_packages_are_built_without_function_names(self) -> None:
+        build = job_block(workflow_text("release-npm.yml"), "build")
+        setting = build.index('echo "CARGO_PROFILE_RELEASE_STRIP=symbols" >> "$GITHUB_ENV"')
+        self.assertIn("if: needs.verify-version.outputs.platform_packages == 'true'",
+                      build[build.rindex("- name:", 0, setting):setting])
+        # Both ways to build the library come later and see the setting.
+        self.assertLess(setting, build.index("npx napi build"))
+        container = build[build.index("docker run"):build.index("cargo build --release")]
+        self.assertLess(setting, build.index(container))
+        self.assertIn("-e CARGO_PROFILE_RELEASE_STRIP ", container)
+
+        for workflow in (ROOT / ".github/workflows").glob("*.yml"):
+            if workflow.name != "release-npm.yml":
+                self.assertNotIn("CARGO_PROFILE_RELEASE_STRIP", workflow.read_text(), workflow.name)
+        self.assertNotRegex((ROOT / "archive/native/Cargo.toml").read_text(), r"(?m)^\s*strip\s*=")
+
     def test_release_workflows_call_portable_product_suites(self) -> None:
         self.assertIn("  workflow_call:", workflow_text("rust.yml"))
         for name in ("release-crate.yml", "release-cli.yml"):

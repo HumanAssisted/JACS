@@ -21,8 +21,3 @@ categories = ["cryptography", "text-processing", "data-structures"]
 
 [workspace.metadata.dev-requirements]
 cargo-audit = "0.22.1"
-
-# The released Node, Python and Go libraries need only their exported symbols.
-# Without this they also carry the names of all internal functions.
-[profile.release]
-strip = "symbols"
