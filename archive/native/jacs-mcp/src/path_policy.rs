@@ -92,9 +92,9 @@ impl AgentStorage {
         }
     }
 
-    /// Real paths of the agent's configuration, keys and data, the password
-    /// files and the trust store. No file tool may read, sign or overwrite
-    /// anything below them.
+    /// Real paths of the agent's configuration and keys, the agents that it
+    /// stores, the document database, the password files and the trust store.
+    /// No file tool may read, sign or overwrite anything below them.
     fn protected_paths(&self) -> anyhow::Result<Vec<PathBuf>> {
         let mut config_backup = self.config_path.clone().into_os_string();
         if !config_backup.is_empty() {
@@ -114,8 +114,19 @@ impl AgentStorage {
         ];
         if !self.data_directory.as_os_str().is_empty() {
             paths.push(self.data_directory.join("public_keys"));
-            // SQLite keeps recent writes in two files beside the database.
-            paths.extend(["", "-wal", "-shm"].map(|suffix| {
+            // JACS reads every file in there as an agent. Only a data directory
+            // that is the project folder may have a user's folder of that name;
+            // then the names of the stored agents protect them.
+            let data = absolute_with_existing_parent(self.data_directory.clone())?;
+            let is_project = match self.config_path.parent() {
+                Some(home) => absolute_with_existing_parent(home.into())?.starts_with(data),
+                None => false,
+            };
+            if !is_project {
+                paths.push(self.data_directory.join("agent"));
+            }
+            // SQLite keeps recent writes in files beside the database.
+            paths.extend(["", "-journal", "-wal", "-shm"].map(|suffix| {
                 let mut database =
                     jacs::document::sqlite_database_path(&self.data_directory).into_os_string();
                 database.push(suffix);
@@ -889,6 +900,8 @@ mod tests {
             "jacs_data/public_keys/hash.pem",
             "jacs_data/jacs_documents.sqlite3",
             "jacs_data/jacs_documents.sqlite3-wal",
+            "jacs_data/jacs_documents.sqlite3-journal",
+            "jacs_data/agent/notes.json",
             "trusted/agent.json",
             "secrets/password",
             &stored[0],
@@ -919,6 +932,7 @@ mod tests {
                     "jacs.config.json.bak",
                     "jacs_keys/new.pem",
                     "JACS_KEYS/jacs.private.pem.enc",
+                    "jacs_data/agent/new.json",
                 ] {
                     assert!(resolve_for_agent(name, kind, &agent).is_err(), "{name}");
                 }
@@ -977,6 +991,22 @@ mod tests {
                 assert!(error.to_string().contains("protected"), "{name}: {error}");
             }
             assert!(resolve_for_agent("report-copy.txt", PathKind::Input, &agent).is_ok());
+        });
+    }
+
+    #[test]
+    #[serial_test::serial(mcp_path_policy_env)]
+    fn a_project_folder_that_is_the_data_directory_stays_usable() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        let agent = agent_storage(root, "");
+        with_agent_folder(root, || {
+            for name in ["agent/prompt.md", "documents/contract.pdf"] {
+                resolve_for_agent(name, PathKind::Input, &agent).unwrap();
+            }
+            for name in [&format!("agent/{RECORD}"), "public_keys/hash.pem"] {
+                assert!(resolve_for_agent(name, PathKind::Input, &agent).is_err());
+            }
         });
     }
 
