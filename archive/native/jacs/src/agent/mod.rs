@@ -16,7 +16,7 @@ use crate::storage::MultiStorage;
 
 use crate::config::{Config, load_config_12factor, load_config_12factor_optional};
 
-use crate::crypt::private_key::{UnlockedKey, ZeroizingVec, ct_eq_bytes};
+use crate::crypt::private_key::{LockedVec, UnlockedKey, ZeroizingVec, ct_eq_bytes};
 
 use crate::crypt::KeyManager;
 use crate::keystore::{FsEncryptedStore, KeyPaths, KeySpec, KeyStore};
@@ -1197,7 +1197,7 @@ impl Agent {
     /// even right after a successful signature. Only the slow key derivation is
     /// skipped, and only while the encrypted key and the password are those of
     /// the last successful unlock.
-    pub(crate) fn unlock_private_key(&mut self) -> Result<ZeroizingVec, JacsError> {
+    pub(crate) fn unlock_private_key(&mut self) -> Result<LockedVec, JacsError> {
         // Taken out first: whatever fails below, nothing stays behind.
         let kept = self.unlocked_key.take();
         let encrypted_key = self.get_private_key()?.expose_secret();
@@ -1208,7 +1208,7 @@ impl Agent {
             && let Some(kept) = kept
             && let Some(key) = kept.get(encrypted_key, &password)
         {
-            let key = ZeroizingVec::new(key.to_vec());
+            let key = LockedVec::for_this_process(key.to_vec());
             self.unlocked_key = Some(kept);
             return Ok(key);
         }
@@ -1223,7 +1223,7 @@ impl Agent {
             // try would only log the same warning again.
             self.keep_key_unlocked = self.has_unlocked_key();
         }
-        Ok(key)
+        Ok(LockedVec::for_this_process(key.as_slice().to_vec()))
     }
 
     /// Forget the unlocked private key at once.
@@ -1259,7 +1259,9 @@ impl Agent {
 
     /// Whether the decrypted private key is in memory for the next signature.
     pub fn has_unlocked_key(&self) -> bool {
-        self.unlocked_key.is_some()
+        self.unlocked_key
+            .as_ref()
+            .is_some_and(UnlockedKey::belongs_to_this_process)
     }
 
     /// Build an `FsEncryptedStore` from the agent's `key_paths` and `password`.
@@ -3582,7 +3584,7 @@ impl Agent {
 
         // Get old private key bytes for signing the transition proof
         let old_private_key_bytes = if self.ephemeral {
-            ZeroizingVec::new(self.get_private_key()?.expose_secret().clone())
+            LockedVec::for_this_process(self.get_private_key()?.expose_secret().clone())
         } else {
             self.unlock_private_key()?
         };
