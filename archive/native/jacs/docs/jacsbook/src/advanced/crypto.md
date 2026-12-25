@@ -274,12 +274,17 @@ algorithm are rejected.
 
 ## Performance Comparison
 
-Approximate performance (varies by hardware):
+Median times for one 1 KB string in the Python package, on a 16-core Apple
+computer that was busy with other work:
 
-| Algorithm | Sign (ops/sec) | Verify (ops/sec) | Key Gen (ms) |
-|-----------|---------------|------------------|--------------|
-| ring-Ed25519 | ~50,000 | ~20,000 | <1 |
-| pq2025 | ~4,000 | ~8,000 | ~2 |
+| Algorithm | Sign | Sign, first time | Verify |
+|-----------|------|------------------|--------|
+| ring-Ed25519 | 0.1 ms | 24 ms | 0.05 ms |
+| pq2025 | 0.9 ms | 23 ms | 0.2 ms |
+
+The first signature of a loaded agent derives the key from the password, which is
+slow by design. The agent then [keeps the key unlocked](security.md#unlocked-key-in-memory).
+If that is switched off, every signature takes as long as the first.
 
 ## Security Considerations
 
