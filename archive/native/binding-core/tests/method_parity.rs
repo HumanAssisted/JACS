@@ -228,8 +228,8 @@ fn test_method_parity_fixture_count() {
 
     assert_eq!(
         flat_methods.len(),
-        52,
-        "SimpleAgentWrapper should have exactly 52 public methods. \
+        54,
+        "SimpleAgentWrapper should have exactly 54 public methods. \
          Found {}. If you added or removed a method, update the fixture.",
         flat_methods.len()
     );
