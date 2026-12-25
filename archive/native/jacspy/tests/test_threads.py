@@ -20,7 +20,7 @@ import pytest
 
 jacs = pytest.importorskip("jacs")
 
-from jacs import JacsAgent, SimpleAgent
+from jacs import JacsAgent, SimpleAgent, simple
 from jacs.client import JacsClient
 
 MEGABYTE = 1024 * 1024
@@ -319,6 +319,46 @@ def test_quickstart_in_many_threads_gives_one_agent(work):
 
     _in_threads(6, begin)
     assert len(ids) == 6 and len(set(ids)) == 1
+
+
+def test_module_level_agent_works_while_another_one_is_created(work):
+    simple.load(work.config)
+    done = threading.Event()
+
+    def use(number):
+        if number == 0:
+            try:
+                for n in range(3):
+                    folder = work.root / f"module-{n}"
+                    simple.create(
+                        name="module",
+                        password=os.environ["JACS_PRIVATE_KEY_PASSWORD"],
+                        algorithm="ed25519",
+                        data_directory=str(folder / "jacs_data"),
+                        key_directory=str(folder / "jacs_keys"),
+                        config_path=str(folder / "jacs.config.json"),
+                    )
+            finally:
+                done.set()
+        while not done.is_set():
+            simple.sign_message({"n": 1})
+
+    try:
+        _in_threads(2, use)
+    finally:
+        simple.reset()
+
+
+def test_module_level_agent_does_not_come_back_after_a_reset(work):
+    for _ in range(10):
+        simple.load(work.config)
+        thread = threading.Thread(target=simple._get_simple_agent)
+        thread.start()
+        time.sleep(0.004)
+        simple.reset()
+        thread.join()
+        with pytest.raises(simple.AgentNotLoadedError):
+            simple._get_simple_agent()
 
 
 def test_agent_card_can_come_from_a_server_in_the_same_program(monkeypatch):

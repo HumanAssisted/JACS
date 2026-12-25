@@ -196,19 +196,23 @@ def _get_simple_agent():
     global _simple_agent
     if _simple_agent is not None:
         return _simple_agent
-    if _agent_info is None:
+    info = _agent_info
+    if info is None:
         raise AgentNotLoadedError(
             "No agent loaded. Call jacs.create() / jacs.load() / jacs.quickstart() first."
         )
-    cfg = _agent_info.config_path
+    cfg = info.config_path
     if not cfg:
         raise AgentNotLoadedError(
             "Cannot access inline text / media methods: no config_path on loaded agent."
         )
     from . import SimpleAgent as _SimpleAgent  # local import to avoid cycles
 
-    _simple_agent = _SimpleAgent.load(cfg)
-    return _simple_agent
+    agent = _SimpleAgent.load(cfg)
+    # Another thread may have called load() or reset() meanwhile.
+    if _agent_info is info:
+        _simple_agent = agent
+    return agent
 
 
 def _resolve_create_directories(
@@ -375,12 +379,14 @@ def create(
             default_storage=default_storage,
         )
 
-        _global_agent = JacsAgent()
-        _global_agent.set_private_key_password(resolved_password)
-        _global_agent.load(config_path)
+        # Other threads go on with the agent they have until both are loaded.
+        agent = JacsAgent()
+        agent.set_private_key_password(resolved_password)
+        agent.load(config_path)
         # Also cache a SimpleAgent for sign_text / verify_text / sign_image etc.
         # (Task 10). These methods live only on SimpleAgent, not JacsAgent.
-        _simple_agent = _SimpleAgent.load(config_path)
+        simple_agent = _SimpleAgent.load(config_path)
+        _global_agent, _simple_agent = agent, simple_agent
 
         _agent_info = AgentInfo(
             agent_id=info_dict.get("agent_id", ""),
