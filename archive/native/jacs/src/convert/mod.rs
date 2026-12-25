@@ -28,4 +28,5 @@ pub mod yaml;
 
 // Re-export public API
 pub use html::{html_to_jacs, jacs_to_html};
+pub(crate) use yaml::leaves_out_text;
 pub use yaml::{jacs_to_yaml, yaml_to_jacs, yaml_to_jacs_canonical};
