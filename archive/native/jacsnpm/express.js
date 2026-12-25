@@ -188,10 +188,15 @@ function jacsMiddleware(options = {}) {
                     }
                 }
             }
-            else if (!isOptional && req.body !== undefined && req.body !== null) {
+            else if (!isOptional) {
+                // Express 5 leaves req.body undefined when no parser handled the body.
                 res.status(401).json({
                     error: 'JACS verification failed',
-                    details: ['Request body could not be serialized for verification'],
+                    details: [
+                        req.body === undefined || req.body === null
+                            ? 'No request body to verify. A body parser that accepts its content type must run before the JACS middleware'
+                            : 'Request body could not be serialized for verification',
+                    ],
                 });
                 return;
             }

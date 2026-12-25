@@ -93,7 +93,7 @@ If neither `client` nor `configPath` is provided, the middleware initializes a c
 
 **Every request** gets `req.jacsClient` -- a `JacsClient` instance you can use for manual signing/verification in route handlers.
 
-**POST/PUT/PATCH with `verify: true`** (default): A supplied body is verified as a JACS document. On success, `req.jacsPayload` contains the extracted payload. On failure, a 401 is returned (unless `optional: true`).
+**POST/PUT/PATCH with `verify: true`** (default): A supplied body is verified as a JACS document. On success, `req.jacsPayload` contains the extracted payload. On failure, a 401 is returned (unless `optional: true`). A request without a parsed body also gets a 401, so a body parser that accepts its content type must run first.
 
 **With `sign: true`**: `res.json()` is intercepted to auto-sign the response body before sending.
 
@@ -160,10 +160,10 @@ also reject a missing payload, since body verification is not route authorizatio
 
 ## Auto-Sign Responses
 
-Enable `sign: true` to intercept `res.json()` calls:
+Enable `sign: true` to intercept `res.json()` calls. `verify: false` accepts unsigned requests:
 
 ```typescript
-app.use(jacsMiddleware({ client, sign: true }));
+app.use(jacsMiddleware({ client, sign: true, verify: false }));
 
 app.post('/api/data', (req, res) => {
   // This response will be JACS-signed automatically
@@ -176,6 +176,7 @@ app.post('/api/data', (req, res) => {
 Use `req.jacsClient` for fine-grained control:
 
 ```typescript
+app.use(express.text({ type: 'application/json' }));
 app.use(jacsMiddleware({ client }));
 
 app.post('/api/custom', async (req, res) => {

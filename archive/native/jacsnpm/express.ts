@@ -77,7 +77,10 @@ export interface JacsMiddlewareOptions {
   allowUnsignedOutput?: boolean;
   /** Force fail-closed output even if allowUnsignedOutput is true. */
   strict?: boolean;
-  /** Verify incoming POST/PUT/PATCH bodies as JACS documents. Default: true. */
+  /**
+   * Verify incoming POST/PUT/PATCH bodies as JACS documents. Default: true.
+   * A body parser must run before this middleware.
+   */
   verify?: boolean;
   /** Allow unsigned/invalid requests to pass through instead of returning 401. Default: false. */
   optional?: boolean;
@@ -286,10 +289,15 @@ export function jacsMiddleware(options: JacsMiddlewareOptions = {}) {
             return;
           }
         }
-      } else if (!isOptional && req.body !== undefined && req.body !== null) {
+      } else if (!isOptional) {
+        // Express 5 leaves req.body undefined when no parser handled the body.
         res.status(401).json({
           error: 'JACS verification failed',
-          details: ['Request body could not be serialized for verification'],
+          details: [
+            req.body === undefined || req.body === null
+              ? 'No request body to verify. A body parser that accepts its content type must run before the JACS middleware'
+              : 'Request body could not be serialized for verification',
+          ],
         });
         return;
       }

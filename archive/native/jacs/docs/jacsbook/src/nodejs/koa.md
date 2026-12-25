@@ -53,7 +53,7 @@ interface JacsKoaMiddlewareOptions {
 
 **Every request** gets `ctx.state.jacsClient` for manual use.
 
-**POST/PUT/PATCH with `verify: true`**: A supplied body is verified. On success, `ctx.state.jacsPayload` is set. On failure, 401 is returned (unless `optional: true`).
+**POST/PUT/PATCH with `verify: true`**: A supplied body is verified. On success, `ctx.state.jacsPayload` is set. On failure, 401 is returned (unless `optional: true`). A request without a parsed body also gets a 401, so a body parser that accepts its content type must run first.
 
 **With `sign: true`**: After downstream middleware runs, if `ctx.body` is defined and not a Buffer, it is signed (including JSON scalars) before the response is sent.
 

@@ -53,7 +53,10 @@ export interface JacsKoaMiddlewareOptions {
   allowUnsignedOutput?: boolean;
   /** Force fail-closed output even if allowUnsignedOutput is true. */
   strict?: boolean;
-  /** Verify incoming POST/PUT/PATCH bodies as JACS documents. Default: true. */
+  /**
+   * Verify incoming POST/PUT/PATCH bodies as JACS documents. Default: true.
+   * A body parser must run before this middleware.
+   */
   verify?: boolean;
   /** Allow unsigned/invalid requests to pass through instead of returning 401. Default: false. */
   optional?: boolean;
@@ -273,11 +276,15 @@ export function jacsKoaMiddleware(options: JacsKoaMiddlewareOptions = {}) {
             return;
           }
         }
-      } else if (!isOptional && verificationInput !== undefined && verificationInput !== null) {
+      } else if (!isOptional) {
         ctx.status = 401;
         ctx.body = {
           error: 'JACS verification failed',
-          details: ['Request body could not be serialized for verification'],
+          details: [
+            verificationInput === undefined || verificationInput === null
+              ? 'No request body to verify. A body parser that accepts its content type must run before the JACS middleware'
+              : 'Request body could not be serialized for verification',
+          ],
         };
         return;
       }

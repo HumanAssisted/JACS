@@ -768,5 +768,32 @@ describe('JACS Koa Middleware', function () {
       expect(client.verify.firstCall.args[0]).to.equal(JSON.stringify(parsedBody));
       expect(next.calledOnce).to.be.true;
     });
+
+    (available ? it : it.skip)('should refuse a request without a parsed body', async () => {
+      const client = createMockClient();
+      const mw = koaModule.jacsKoaMiddleware({ client });
+
+      for (const method of ['POST', 'PUT', 'PATCH']) {
+        const ctx = mockCtx({ method });
+        const next = mockNext();
+
+        await mw(ctx, next);
+
+        expect(next.called, method).to.be.false;
+        expect(ctx.status).to.equal(401);
+        expect(ctx.body.error).to.equal('JACS verification failed');
+        expect(ctx.body.details[0]).to.include('body parser');
+      }
+      expect(client.verify.called).to.be.false;
+    });
+
+    (available ? it : it.skip)('should call next without a parsed body when verification is optional or off', async () => {
+      const client = createMockClient();
+      for (const options of [{ optional: true }, { verify: false }]) {
+        const next = mockNext();
+        await koaModule.jacsKoaMiddleware({ client, ...options })(mockCtx({ method: 'POST' }), next);
+        expect(next.calledOnce).to.be.true;
+      }
+    });
   });
 });

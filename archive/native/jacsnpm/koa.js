@@ -197,11 +197,15 @@ function jacsKoaMiddleware(options = {}) {
                     }
                 }
             }
-            else if (!isOptional && verificationInput !== undefined && verificationInput !== null) {
+            else if (!isOptional) {
                 ctx.status = 401;
                 ctx.body = {
                     error: 'JACS verification failed',
-                    details: ['Request body could not be serialized for verification'],
+                    details: [
+                        verificationInput === undefined || verificationInput === null
+                            ? 'No request body to verify. A body parser that accepts its content type must run before the JACS middleware'
+                            : 'Request body could not be serialized for verification',
+                    ],
                 };
                 return;
             }

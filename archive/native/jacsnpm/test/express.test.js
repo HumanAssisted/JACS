@@ -2,11 +2,12 @@
  * Tests for JACS Express Middleware
  *
  * Uses mock req/res/next objects and a stubbed JacsClient.
- * No real Express server is started.
+ * Only one test starts a real Express server.
  */
 
 const { expect } = require('chai');
 const sinon = require('sinon');
+const express = require('express');
 const { signedResult } = require('./helpers/signed-document');
 
 // The compiled middleware — skip entire suite if not compiled yet.
@@ -804,18 +805,56 @@ describe('JACS Express Middleware', function () {
       expect(next.calledOnce).to.be.true;
     });
 
-    (available ? it : it.skip)('should call next when POST has no body', async () => {
+    (available ? it : it.skip)('should refuse a request without a parsed body', async () => {
       const client = createMockClient();
       const mw = expressModule.jacsMiddleware({ client });
 
-      const req = mockReq({ method: 'POST' });
-      const res = mockRes();
-      const next = mockNext();
+      for (const method of ['POST', 'PUT', 'PATCH']) {
+        for (const body of [undefined, null]) {
+          const res = mockRes();
+          const next = mockNext();
 
-      await mw(req, res, next);
+          await mw(mockReq({ method, body }), res, next);
 
+          expect(next.called, method).to.be.false;
+          expect(res.statusCode).to.equal(401);
+          expect(res._jsonBody.error).to.equal('JACS verification failed');
+          expect(res._jsonBody.details[0]).to.include('body parser');
+        }
+      }
       expect(client.verify.called).to.be.false;
-      expect(next.calledOnce).to.be.true;
+    });
+
+    (available ? it : it.skip)('should call next without a parsed body when verification is optional or off', async () => {
+      const client = createMockClient();
+      for (const options of [{ optional: true }, { verify: false }]) {
+        const next = mockNext();
+        await expressModule.jacsMiddleware({ client, ...options })(mockReq({ method: 'POST' }), mockRes(), next);
+        expect(next.calledOnce).to.be.true;
+      }
+    });
+
+    (available ? it : it.skip)('should refuse bodies that no parser of a real app handled', async () => {
+      const app = express();
+      app.use(express.text({ type: 'application/json' }));
+      app.use(expressModule.jacsMiddleware({ client: createMockClient() }));
+      app.post('/', (req, res) => res.json({ payload: req.jacsPayload }));
+      const server = await new Promise((resolve) => {
+        const listening = app.listen(0, () => resolve(listening));
+      });
+      try {
+        const post = (body, type) => fetch(`http://localhost:${server.address().port}/`, {
+          method: 'POST', body, headers: type ? { 'content-type': type } : {},
+        });
+        expect((await post('<order/>', 'text/xml')).status).to.equal(401);
+        expect((await post(Buffer.from('{}'))).status).to.equal(401);
+        expect((await post(undefined, 'application/json')).status).to.equal(401);
+        const signed = await post('{"jacsId":"x"}', 'application/json');
+        expect(signed.status).to.equal(200);
+        expect(await signed.json()).to.deep.equal({ payload: { message: 'hello' } });
+      } finally {
+        await new Promise((resolve) => server.close(resolve));
+      }
     });
   });
 });

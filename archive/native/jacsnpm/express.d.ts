@@ -58,7 +58,10 @@ export interface JacsMiddlewareOptions {
     allowUnsignedOutput?: boolean;
     /** Force fail-closed output even if allowUnsignedOutput is true. */
     strict?: boolean;
-    /** Verify incoming POST/PUT/PATCH bodies as JACS documents. Default: true. */
+    /**
+     * Verify incoming POST/PUT/PATCH bodies as JACS documents. Default: true.
+     * A body parser must run before this middleware.
+     */
     verify?: boolean;
     /** Allow unsigned/invalid requests to pass through instead of returning 401. Default: false. */
     optional?: boolean;
