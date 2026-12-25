@@ -246,7 +246,7 @@ pub struct SetupInstructions {
     pub dnssec_instructions: std::collections::HashMap<String, String>,
     /// Guidance about domain ownership requirements.
     pub tld_requirement: String,
-    /// JSON payload for `/.well-known/jacs-agent.json`.
+    /// The public key document to serve at `/.well-known/jacs-pubkey.json`.
     pub well_known_json: String,
     /// Human-readable summary of all setup steps.
     pub summary: String,

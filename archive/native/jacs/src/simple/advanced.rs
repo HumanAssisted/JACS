@@ -66,8 +66,8 @@ pub fn reencrypt_key(
     Ok(())
 }
 
-/// Returns setup instructions for publishing the agent's DNS record
-/// and enabling DNSSEC.
+/// Returns setup instructions for publishing the agent's DNS record and key
+/// document, and for enabling DNSSEC.
 ///
 /// # Arguments
 ///
@@ -79,22 +79,34 @@ pub fn get_setup_instructions(
     domain: &str,
     ttl: u32,
 ) -> Result<SetupInstructions, JacsError> {
+    let inner = agent.agent.lock().map_err(|e| JacsError::Internal {
+        message: format!("Failed to lock agent: {}", e),
+    })?;
+    setup_instructions_for_agent(&inner, domain, ttl)
+}
+
+/// Builds the setup instructions for a loaded `Agent`.
+///
+/// This is the single implementation. Both `get_setup_instructions()` (for
+/// `SimpleAgent`) and binding-core `AgentWrapper::get_setup_instructions()`
+/// call this.
+pub fn setup_instructions_for_agent(
+    agent: &crate::agent::Agent,
+    domain: &str,
+    ttl: u32,
+) -> Result<SetupInstructions, JacsError> {
     use crate::dns::bootstrap::{
         DigestEncoding, build_dns_record, dnssec_guidance, emit_azure_cli, emit_cloudflare_curl,
         emit_gcloud_dns, emit_plain_bind, emit_route53_change_batch, tld_requirement_text,
     };
 
-    let inner = agent.agent.lock().map_err(|e| JacsError::Internal {
-        message: format!("Failed to lock agent: {}", e),
-    })?;
-
-    let agent_value = inner.get_value().cloned().unwrap_or(json!({}));
+    let agent_value = agent.get_value().cloned().unwrap_or(json!({}));
     let agent_id = agent_value.get_str_or("jacsId", "");
     if agent_id.is_empty() {
         return Err(JacsError::AgentNotLoaded);
     }
 
-    let pk = inner.get_public_key().map_err(|e| JacsError::Internal {
+    let pk = agent.get_public_key().map_err(|e| JacsError::Internal {
         message: format!("Failed to get public key: {}", e),
     })?;
     let digest = crate::dns::bootstrap::pubkey_digest_b64(&pk);
@@ -126,12 +138,12 @@ pub fn get_setup_instructions(
 
     let tld_requirement = tld_requirement_text().to_string();
 
-    // .well-known JSON
-    let well_known = json!({
-        "jacs_agent_id": agent_id,
-        "jacs_public_key_hash": digest,
-        "jacs_dns_record": dns_owner,
-    });
+    // The key document that verifiers fetch. The last three fields are older
+    // names that callers may read; verifiers ignore them.
+    let mut well_known = crate::key_resolution::public_key_document(agent)?;
+    well_known["jacs_agent_id"] = json!(agent_id);
+    well_known["jacs_public_key_hash"] = json!(digest);
+    well_known["jacs_dns_record"] = json!(dns_owner);
     let well_known_json = serde_json::to_string_pretty(&well_known).unwrap_or_default();
 
     // Build summary
@@ -145,7 +157,7 @@ pub fn get_setup_instructions(
          \n\
          3. Domain requirement: {tld}\n\
          \n\
-         4. .well-known: Serve the well-known JSON at /.well-known/jacs-agent.json",
+         4. .well-known: Serve the well-known JSON at /.well-known/jacs-pubkey.json",
         agent_id = agent_id,
         domain = domain,
         bind = dns_record_bind,

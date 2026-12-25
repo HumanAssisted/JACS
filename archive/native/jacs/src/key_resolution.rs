@@ -558,6 +558,21 @@ fn validated_domain_origin(domain: &str) -> Result<url::Url, JacsError> {
     Ok(url)
 }
 
+/// The public key document of the agent's current version. The owner serves it
+/// at `https://<domain>/.well-known/jacs-pubkey.json`; `decode_discovery_document`
+/// reads it. `publicKeyHash` is the native alias, not the DNS fingerprint.
+pub fn public_key_document(agent: &Agent) -> Result<Value, JacsError> {
+    let public_key = agent.get_public_key()?;
+    Ok(serde_json::json!({
+        "publicKey": crate::crypt::base64_encode(&public_key),
+        "publicKeyHash": hash_public_key(&public_key),
+        "algorithm": agent.get_key_algorithm(),
+        "agentId": agent.get_id()?,
+        "agentVersion": agent.get_version()?,
+        "timestamp": crate::time_utils::now_rfc3339(),
+    }))
+}
+
 fn decode_discovery_document(
     value: &Value,
     request: &Request<'_>,
@@ -667,7 +682,9 @@ mod tests {
     use super::*;
     use crate::dns::bootstrap::{
         AgentTxtFields, DigestEncoding, build_agent_dns_txt, parse_agent_txt, pubkey_digest_b64,
+        record_matches_public_key, select_agent_txt_records,
     };
+    use crate::simple::{SimpleAgent, advanced::get_setup_instructions};
     use std::cell::{Cell, RefCell};
 
     const ID: &str = "11111111-1111-4111-8111-111111111111";
@@ -760,6 +777,72 @@ mod tests {
             assert_eq!(
                 *transport.requests.borrow(),
                 ["https://publisher.example/.well-known/jacs-pubkey.json"]
+            );
+        }
+    }
+
+    /// One TXT value and one key document, served as a publisher serves them.
+    struct Publisher {
+        txt: String,
+        key_document: Value,
+    }
+    impl DiscoveryTransport for Publisher {
+        fn registry(&self, _: &str, _: &str) -> Result<ResolvedVerificationKey, JacsError> {
+            panic!("DNS must answer first")
+        }
+        fn dns(&self, domain: &str, id: &str, _: bool) -> Result<Vec<AgentTxtFields>, JacsError> {
+            select_agent_txt_records(std::slice::from_ref(&self.txt), domain, id)
+        }
+        fn json(&self, uri: &str) -> Result<Value, JacsError> {
+            assert_eq!(
+                uri,
+                "https://publisher.example/.well-known/jacs-pubkey.json"
+            );
+            Ok(self.key_document.clone())
+        }
+    }
+
+    #[test]
+    fn setup_instructions_publish_what_the_resolver_accepts() {
+        for algorithm in ["pq2025", "mldsa87-ecdsa-p384-sha512", "ring-Ed25519"] {
+            let (agent, info) = SimpleAgent::ephemeral(Some(algorithm)).unwrap();
+            let raw = agent.get_public_key().unwrap();
+            let setup = get_setup_instructions(&agent, "publisher.example", 3600).unwrap();
+            let fields = parse_agent_txt(&setup.dns_record_value).unwrap();
+            assert_eq!(fields.jacs_agent_id, info.agent_id);
+            assert!(record_matches_public_key(&fields, &raw));
+            assert!(
+                setup.summary.contains(" /.well-known/jacs-pubkey.json"),
+                "{}",
+                setup.summary
+            );
+
+            let publisher = Publisher {
+                txt: setup.dns_record_value,
+                key_document: serde_json::from_str(&setup.well_known_json).unwrap(),
+            };
+            let signed = agent.sign_message(&serde_json::json!({"n": 1})).unwrap();
+            let signed: Value = serde_json::from_str(&signed.raw).unwrap();
+            let mut request = Request::new(&signed).unwrap();
+            request.domain = Some("publisher.example");
+            request.explicit_domain_only = true;
+            let resolved = resolve_with_transport(
+                &verifier(),
+                &request,
+                &[KeyResolutionSource::Dns],
+                &publisher,
+            )
+            .unwrap_or_else(|error| panic!("{algorithm}: {error}"));
+            assert_eq!(resolved.public_key, raw);
+            assert_eq!(resolved.algorithm, algorithm);
+
+            // Fields that this text held before it was the key document.
+            let document = &publisher.key_document;
+            assert_eq!(document["jacs_agent_id"], info.agent_id);
+            assert_eq!(document["jacs_public_key_hash"], fields.digest);
+            assert_eq!(
+                document["jacs_dns_record"],
+                "_v1.agent.jacs.publisher.example."
             );
         }
     }

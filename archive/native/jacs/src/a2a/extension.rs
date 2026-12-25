@@ -6,7 +6,7 @@ use crate::a2a::{AgentCard, AgentCardSignature};
 use crate::agent::{Agent, boilerplate::BoilerPlate};
 use crate::crypt::supported_verification_algorithms;
 use crate::error::JacsError;
-use crate::time_utils;
+use crate::key_resolution::public_key_document;
 use serde_json::{Value, json};
 use tracing::info;
 
@@ -287,7 +287,7 @@ pub fn generate_bound_well_known_documents(
     documents.push((endpoints.jacs_descriptor_path, jacs_descriptor));
 
     // 5. JACS Public Key
-    let jacs_pubkey_doc = create_jacs_pubkey_document(agent)?;
+    let jacs_pubkey_doc = public_key_document(agent)?;
     documents.push((endpoints.jacs_pubkey_path, jacs_pubkey_doc));
 
     // 6. JACS Extension Descriptor
@@ -382,10 +382,7 @@ pub fn generate_well_known_documents_for_algorithm(
         (endpoints.agent_card_path, serde_json::to_value(signed)?),
         (endpoints.jwks_path, json!({"keys": [jwk]})),
         (endpoints.jacs_descriptor_path, descriptor),
-        (
-            endpoints.jacs_pubkey_path,
-            create_jacs_pubkey_document(agent)?,
-        ),
+        (endpoints.jacs_pubkey_path, public_key_document(agent)?),
         (endpoints.jacs_extension_path, extension),
     ])
 }
@@ -477,10 +474,7 @@ pub fn generate_well_known_documents_with_options(
         (endpoints.agent_card_path, signed_card),
         (endpoints.jwks_path, jwks),
         (endpoints.jacs_descriptor_path, descriptor),
-        (
-            endpoints.jacs_pubkey_path,
-            create_jacs_pubkey_document(agent)?,
-        ),
+        (endpoints.jacs_pubkey_path, public_key_document(agent)?),
         (endpoints.jacs_extension_path, extension),
     ];
     if let Some(binding) = binding {
@@ -530,25 +524,6 @@ fn create_jacs_agent_descriptor(agent: &Agent) -> Result<Value, JacsError> {
             "jwks": "/.well-known/jwks.json",
             "compatibilityBinding": crate::compatibility::exports::A2A_COMPAT_BINDING_PATH,
         }
-    }))
-}
-
-/// Create JACS public key document
-fn create_jacs_pubkey_document(agent: &Agent) -> Result<Value, JacsError> {
-    let public_key = agent.get_public_key()?;
-    let public_key_b64 = crate::crypt::base64_encode(&public_key);
-    let public_key_hash = crate::crypt::hash::hash_public_key(&public_key);
-
-    let agent_id = agent.get_id()?;
-    let agent_version = agent.get_version()?;
-
-    Ok(json!({
-        "publicKey": public_key_b64,
-        "publicKeyHash": public_key_hash,
-        "algorithm": agent.get_key_algorithm(),
-        "agentId": agent_id,
-        "agentVersion": agent_version,
-        "timestamp": time_utils::now_rfc3339(),
     }))
 }
 
