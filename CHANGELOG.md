@@ -61,9 +61,14 @@
   interpreter lock, so other threads go on running. Eight threads with an agent
   each made about 2,400 `pq2025` signatures a second instead of 38, together with
   the change above. `os.fork()` waits for the native calls of other threads.
+  Calls that rewrite files, such as key rotation, still run one at a time.
+- Several threads can call the Python `quickstart()` for the same new agent. One
+  creates it, and the others load it.
+- Signing with Ed25519 and `pq2025` wipes its own copy of the decrypted key.
 - In Python and Node.js, a new password for a loaded `JacsAgent` applies to every
   call at once. Response signing, authorization headers, A2A artifacts and
-  attestations used the old one until another signing call had run.
+  attestations used the old one until another signing call had run. It also
+  applies to an agent that is just being loaded.
 - `verify_document_standalone` with its own `key_resolution` no longer changes
   the lookup order for other verifications that run at the same time.
 - Node.js adds `JacsSimpleAgent.forgetUnlockedKey()`. A client calls it on

@@ -136,7 +136,9 @@ handling rather than examples, logs or persisted config.
 Signing, verifying, loading and network calls release Python's interpreter lock,
 so other threads go on running. One agent can be shared between threads; its
 calls run one after the other. To sign on several cores at the same time, load
-one agent for each thread.
+one agent for each thread. Calls that rewrite files, such as creating an agent,
+rotating its key or signing a text file in place, run one at a time, and loading
+an agent waits for them.
 
 `os.fork()` waits until the native calls of other threads have finished, so a
 forked child can use the agents that it inherits. A slow network call therefore
