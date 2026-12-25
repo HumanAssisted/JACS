@@ -1,0 +1,409 @@
+//! Documents that are given from outside: only a verified one is stored for good, and no stored
+//! copy is used in place of the given one.
+
+use jacs::agent::agreement::Agreement;
+use jacs::agent::boilerplate::BoilerPlate;
+use jacs::agent::document::DocumentTraits;
+use jacs::agent::loaders::FileLoader;
+use jacs::agent::{AGENT_AGREEMENT_FIELDNAME, Agent};
+use jacs::crypt::hash::hash_public_key;
+use jacs::shared::{
+    document_add_agreement, document_check_agreement, document_load_and_save,
+    document_sign_agreement,
+};
+use jacs::storage::StorageDocumentTraits;
+use serde_json::{Value, json};
+use serial_test::serial;
+
+/// Sets variables of the environment, and puts them back at the end.
+struct Environment(Vec<(&'static str, Option<std::ffi::OsString>)>);
+
+const SWITCH: &str = "JACS_STORE_UNVERIFIED_DOCUMENTS";
+
+impl Environment {
+    /// Keys come from the agent alone.
+    fn local() -> Self {
+        let names = ["JACS_KEY_RESOLUTION", SWITCH];
+        let saved = names.map(|name| (name, std::env::var_os(name))).to_vec();
+        // SAFETY: the tests of this file that use the environment are serial.
+        unsafe {
+            std::env::set_var("JACS_KEY_RESOLUTION", "local");
+            std::env::remove_var(SWITCH);
+        }
+        Self(saved)
+    }
+
+    fn set_switch(&self, value: &str) {
+        // SAFETY: as above.
+        unsafe { std::env::set_var(SWITCH, value) }
+    }
+}
+
+impl Drop for Environment {
+    fn drop(&mut self) {
+        for (name, value) in &self.0 {
+            // SAFETY: as above.
+            unsafe {
+                match value {
+                    Some(value) => std::env::set_var(name, value),
+                    None => std::env::remove_var(name),
+                }
+            }
+        }
+    }
+}
+
+/// An agent that keeps its documents in memory.
+fn new_agent() -> Agent {
+    let mut agent = Agent::ephemeral("ring-Ed25519").expect("agent");
+    let template =
+        jacs::create_minimal_blank_agent("ai".to_string(), None, None, None).expect("template");
+    agent
+        .create_agent_and_load(&template, true, Some("ring-Ed25519"))
+        .expect("agent identity");
+    agent
+}
+
+fn learn_key(receiver: &Agent, signer: &Agent) {
+    let key = signer.get_public_key().expect("public key");
+    receiver
+        .fs_save_remote_public_key(&hash_public_key(&key), &key, b"ring-Ed25519")
+        .expect("save public key");
+}
+
+fn new_document(signer: &mut Agent) -> Value {
+    signer
+        .create_document_and_load(
+            r#"{"jacsType":"artifact","jacsLevel":"artifact","proposal":"genuine"}"#,
+            None,
+            None,
+        )
+        .expect("document")
+        .value
+}
+
+fn new_agreement(signer: &mut Agent, agents: Vec<String>) -> Value {
+    let document = new_document(signer).to_string();
+    let agreement = document_add_agreement(
+        signer, &document, agents, None, None, None, None, None, None, true, None,
+    )
+    .expect("agreement");
+    serde_json::from_str(&agreement).expect("JSON")
+}
+
+/// The same id and version with other content, and hashes that fit it.
+fn changed(agent: &Agent, document: &Value) -> Value {
+    let mut value = document.clone();
+    value["proposal"] = json!("changed");
+    if value.get(AGENT_AGREEMENT_FIELDNAME).is_some() {
+        value["jacsAgreementHash"] = agent
+            .agreement_hash(value.clone(), AGENT_AGREEMENT_FIELDNAME)
+            .expect("agreement hash")
+            .into();
+    }
+    value["jacsSha256"] = agent.hash_doc(&value).expect("document hash").into();
+    value
+}
+
+fn key_of(document: &Value) -> String {
+    let field = |name: &str| document[name].as_str().expect("header field").to_string();
+    format!("{}:{}", field("jacsId"), field("jacsVersion"))
+}
+
+fn is_listed(agent: &mut Agent, document: &Value) -> bool {
+    agent.get_document_keys().contains(&key_of(document))
+}
+
+fn proposal(agent: &Agent, key: &str) -> Value {
+    agent.get_document(key).expect("document").value["proposal"].clone()
+}
+
+#[test]
+#[serial(jacs_env)]
+fn a_changed_document_does_not_take_the_place_of_the_genuine_one() {
+    type Take = fn(&mut Agent, &str) -> Result<String, jacs::error::JacsError>;
+    let ways: [(&str, Take); 5] = [
+        ("load", |agent, document| {
+            agent.load_document(document).map(|doc| doc.to_string())
+        }),
+        ("load and save", |agent, document| {
+            document_load_and_save(agent, document, None, None, None, None, true)
+        }),
+        ("check the agreement", |agent, document| {
+            document_check_agreement(agent, document, None, None)
+        }),
+        ("sign the agreement", |agent, document| {
+            document_sign_agreement(agent, document, None, None, None, None, true, None)
+        }),
+        ("create an agreement", |agent, document| {
+            let agents = vec!["someone".to_string()];
+            document_add_agreement(
+                agent, document, agents, None, None, None, None, None, None, true, None,
+            )
+        }),
+    ];
+    let _environment = Environment::local();
+    let mut signer = new_agent();
+    for (way, take) in ways {
+        let mut receiver = new_agent();
+        learn_key(&receiver, &signer);
+        let genuine = if way == "create an agreement" {
+            new_document(&mut signer)
+        } else {
+            let agents = vec![receiver.get_id().expect("agent id")];
+            new_agreement(&mut signer, agents)
+        };
+        let forged = changed(&signer, &genuine);
+
+        let _ = take(&mut receiver, &forged.to_string());
+        assert!(!is_listed(&mut receiver, &forged), "{way}");
+
+        let taken = receiver.load_document(&genuine.to_string());
+        assert!(taken.is_ok(), "{way}: {taken:?}");
+        assert!(is_listed(&mut receiver, &genuine), "{way}");
+        assert_eq!(
+            proposal(&receiver, &key_of(&genuine)),
+            "genuine",
+            "{way}: the genuine document is stored"
+        );
+
+        // From now on, the changed one is not taken for it.
+        let error = receiver
+            .load_document(&forged.to_string())
+            .expect_err("another document is stored");
+        assert!(error.to_string().contains("differs from"), "{way}: {error}");
+        assert_eq!(proposal(&receiver, &key_of(&genuine)), "genuine", "{way}");
+    }
+}
+
+#[test]
+#[serial(jacs_env)]
+fn a_document_of_an_unknown_signer_is_used_by_its_key_and_stored_when_it_is_verified() {
+    let _environment = Environment::local();
+    let (mut signer, mut receiver) = (new_agent(), new_agent());
+    let document = new_document(&mut signer);
+    let key = key_of(&document);
+
+    let loaded = receiver.load_document(&document.to_string()).expect("load");
+    assert_eq!(loaded.value, document);
+    assert_eq!(receiver.get_document(&key).expect("by key").value, document);
+    assert!(!is_listed(&mut receiver, &document));
+    assert!(receiver.verify_external_document_signature(&key).is_err());
+
+    // A caller that has the key from elsewhere verifies the document by its id.
+    let public_key = signer.get_public_key().expect("public key");
+    receiver
+        .verify_document_signature(&key, None, None, Some(public_key), None)
+        .expect("verify with a given key");
+    // The last given document is the one that is meant.
+    let other = changed(&signer, &document);
+    receiver.load_document(&other.to_string()).expect("load");
+    assert_eq!(proposal(&receiver, &key), "changed");
+    receiver.load_document(&document.to_string()).expect("load");
+    assert_eq!(proposal(&receiver, &key), "genuine");
+
+    learn_key(&receiver, &signer);
+    receiver
+        .verify_external_document_signature(&key)
+        .expect("the key is known now");
+    assert!(is_listed(&mut receiver, &document));
+    assert!(receiver.load_document(&other.to_string()).is_err());
+
+    let removed = receiver.remove_document(&key).expect("remove");
+    assert_eq!(removed.value, document);
+    assert!(receiver.get_document(&key).is_err(), "nothing is left");
+}
+
+#[test]
+#[serial(jacs_env)]
+fn an_unverified_document_can_be_removed() {
+    let _environment = Environment::local();
+    let (mut signer, mut receiver) = (new_agent(), new_agent());
+    let document = new_document(&mut signer);
+    let key = key_of(&document);
+    receiver.load_document(&document.to_string()).expect("load");
+    assert_eq!(
+        receiver.remove_document(&key).expect("remove").value,
+        document
+    );
+    assert!(receiver.get_document(&key).is_err());
+}
+
+#[test]
+#[serial(jacs_env)]
+fn a_setting_stores_unverified_documents_like_all_others() {
+    let environment = Environment::local();
+    environment.set_switch("true");
+    let (mut signer, mut receiver) = (new_agent(), new_agent());
+    let document = new_document(&mut signer);
+    receiver.load_document(&document.to_string()).expect("load");
+    assert!(is_listed(&mut receiver, &document));
+}
+
+#[test]
+#[serial(jacs_env)]
+fn a_genuine_document_replaces_a_stored_one_without_a_valid_signature() {
+    let _environment = Environment::local();
+    let (mut signer, mut receiver) = (new_agent(), new_agent());
+    learn_key(&receiver, &signer);
+    let genuine = new_document(&mut signer);
+    let forged = changed(&signer, &genuine);
+    // Earlier versions stored documents without looking at the signature.
+    receiver.store_jacs_document(&forged).expect("store");
+    let key = key_of(&genuine);
+    assert_eq!(proposal(&receiver, &key), "changed");
+
+    receiver.load_document(&genuine.to_string()).expect("load");
+    assert_eq!(proposal(&receiver, &key), "genuine");
+    assert!(is_listed(&mut receiver, &genuine));
+}
+
+#[test]
+#[serial(jacs_env)]
+fn no_document_replaces_the_stored_one_if_neither_is_verified() {
+    let _environment = Environment::local();
+    let (mut signer, mut receiver) = (new_agent(), new_agent());
+    let document = new_document(&mut signer);
+    receiver.store_jacs_document(&document).expect("store");
+    let other = changed(&signer, &document);
+    assert!(receiver.load_document(&other.to_string()).is_err());
+    assert_eq!(proposal(&receiver, &key_of(&document)), "genuine");
+}
+
+#[test]
+#[serial(jacs_env)]
+fn a_cached_storage_returns_what_is_stored() {
+    let _environment = Environment::local();
+    let mut signer = new_agent();
+    let genuine = new_document(&mut signer);
+    let storage = jacs::storage::CachedMultiStorage::new(signer.storage_ref().clone(), true);
+    let mut other = signer
+        .get_document(&key_of(&genuine))
+        .expect("stored document");
+    other.value = changed(&signer, &genuine);
+    storage.store_document(&other).expect("the first one stays");
+    let read = storage.get_document(&key_of(&genuine)).expect("document");
+    assert_eq!(read.value, genuine);
+}
+
+#[test]
+#[serial(jacs_env)]
+fn an_update_never_uses_a_stored_document_in_place_of_the_given_one() {
+    let _environment = Environment::local();
+    let mut agent = new_agent();
+    let stored = new_document(&mut agent);
+    let given = changed(&agent, &stored);
+    let folder = tempfile::tempdir().expect("folder");
+    let write = |name: &str, document: &Value| {
+        let path = folder.path().join(name);
+        std::fs::write(&path, document.to_string()).expect("write document");
+        path.to_str().expect("UTF-8 path").to_string()
+    };
+    let (stored_file, given_file) = (write("a.json", &stored), write("b.json", &given));
+    let mut update = |original: &String| {
+        jacs::cli_utils::document::update_documents(
+            &mut agent, original, original, None, None, None, true, None,
+        )
+    };
+    let error = update(&given_file).expect_err("another document is stored");
+    assert!(error.to_string().contains("differs from"), "{error}");
+    update(&stored_file).expect("update the stored document");
+}
+
+#[cfg(feature = "agreements")]
+mod agreement_v2 {
+    use super::*;
+    use jacs::agreements::v2::{
+        AgreementV2Mutation, AgreementV2Role, CreateAgreementV2, apply_with_agent,
+        compute_agreement_hash, create_with_agent, sign_with_agent, verify_with_agent,
+    };
+
+    fn agreement(owner: &mut Agent, other: &Agent) -> Value {
+        let parties: Vec<Value> = [&*owner, other]
+            .iter()
+            .map(|agent| {
+                let id = agent.get_id().expect("agent id");
+                json!({
+                    "agentId": id.split(':').next().expect("id"),
+                    "agentType": "ai",
+                    "role": "signer"
+                })
+            })
+            .collect();
+        let controllers: Vec<Value> = parties
+            .iter()
+            .map(|party| party["agentId"].clone())
+            .collect();
+        let input: CreateAgreementV2 = serde_json::from_value(json!({
+            "title": "Delivery",
+            "description": "A test agreement",
+            "terms": "Deliver on Monday.",
+            "termsFormat": "text/plain",
+            "status": "proposed",
+            "parties": parties,
+            "controllers": controllers,
+            "signaturePolicy": {"partyQuorum": "all"}
+        }))
+        .expect("agreement input");
+        create_with_agent(owner, input).expect("agreement").value
+    }
+
+    fn with_other_terms(agent: &Agent, document: &Value) -> Value {
+        let mut value = document.clone();
+        value["terms"] = json!("Deliver never.");
+        value["jacsAgreementHash"] = compute_agreement_hash(&value).expect("hash").into();
+        value["jacsSha256"] = agent.hash_doc(&value).expect("document hash").into();
+        value
+    }
+
+    #[test]
+    #[serial(jacs_env)]
+    fn a_changed_agreement_does_not_take_the_place_of_the_genuine_one() {
+        let _environment = Environment::local();
+        let (mut owner, mut receiver) = (new_agent(), new_agent());
+        learn_key(&receiver, &owner);
+        let genuine = agreement(&mut owner, &receiver);
+        let forged = with_other_terms(&owner, &genuine).to_string();
+
+        let _ = sign_with_agent(&mut receiver, &forged, AgreementV2Role::Signer);
+        let _ = apply_with_agent(
+            &mut receiver,
+            &forged,
+            AgreementV2Mutation::SetStatus {
+                status: "disputed".to_string(),
+            },
+        );
+        assert!(!is_listed(&mut receiver, &genuine));
+
+        let signed = sign_with_agent(&mut receiver, &genuine.to_string(), AgreementV2Role::Signer)
+            .expect("sign the genuine agreement");
+        assert_eq!(signed.value["terms"], "Deliver on Monday.");
+        assert!(is_listed(&mut receiver, &genuine));
+        let stored = receiver.get_document(&key_of(&genuine)).expect("stored");
+        assert_eq!(stored.value, genuine);
+        let report = verify_with_agent(&mut receiver, &signed.to_string()).expect("verify");
+        assert!(report.mathematical_checks_valid, "{:?}", report.errors);
+    }
+
+    #[test]
+    #[serial(jacs_env)]
+    fn an_unverified_copy_of_an_earlier_version_is_no_evidence_against_an_agreement() {
+        let _environment = Environment::local();
+        let (mut owner, mut receiver) = (new_agent(), new_agent());
+        learn_key(&receiver, &owner);
+        let first = agreement(&mut owner, &receiver);
+        let second = sign_with_agent(&mut owner, &first.to_string(), AgreementV2Role::Signer)
+            .expect("sign")
+            .value;
+        let forged = with_other_terms(&owner, &first);
+        receiver.load_document(&forged.to_string()).expect("load");
+
+        let report = verify_with_agent(&mut receiver, &second.to_string()).expect("verify");
+        assert!(report.mathematical_checks_valid, "{:?}", report.errors);
+        assert!(!report.chain_fully_verified, "{:?}", report.notes);
+
+        receiver.load_document(&first.to_string()).expect("load");
+        let report = verify_with_agent(&mut receiver, &second.to_string()).expect("verify");
+        assert!(report.chain_fully_verified, "{:?}", report.notes);
+    }
+}

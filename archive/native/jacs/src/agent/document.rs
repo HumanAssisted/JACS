@@ -82,6 +82,25 @@ fn decode_embedded_gzip_base64_with_limit(
 pub const DEFAULT_JACS_DOC_LEVEL: &str = "raw";
 // extend with functions for types
 impl JACSDocument {
+    /// Reads the id, version and type out of a document. They are not checked.
+    pub(crate) fn from_value(value: Value) -> Result<Self, JacsError> {
+        let field = |name: &str| {
+            value.get_str(name).ok_or_else(|| {
+                format!(
+                    "Invalid document: missing required field '{name}'. \
+                    Documents must have jacsId, jacsVersion, and jacsType fields. \
+                    Use create_document_and_load() to create a properly structured document."
+                )
+            })
+        };
+        Ok(JACSDocument {
+            id: field("jacsId")?,
+            version: field("jacsVersion")?,
+            jacs_type: field("jacsType")?,
+            value,
+        })
+    }
+
     pub fn getkey(&self) -> String {
         // No need to clone, as format! macro does not take ownership
         format!("{}:{}", self.id, self.version)
@@ -277,11 +296,20 @@ pub trait DocumentTraits {
         store: bool,
         load_only_recent: bool,
     ) -> Result<Vec<JACSDocument>, Vec<JacsError>>;
+    /// Takes in a document that was given from outside, so that other calls can name it by its key.
+    ///
+    /// Checks its schema and its hash. The result does not say whether its signature is valid, but
+    /// only a document with a valid one is stored for good, see [`Agent::keep_document`]. Fails if
+    /// another document is stored under its id and version, because other calls would use that one.
     fn load_document(&mut self, document_string: &str) -> Result<JACSDocument, JacsError>;
     fn remove_document(&mut self, document_key: &str) -> Result<JACSDocument, JacsError>;
     fn copy_document(&mut self, document_key: &str) -> Result<JACSDocument, JacsError>;
+    /// Stores a document that this agent has just signed or verified. For any other document, use
+    /// [`DocumentTraits::load_document`]: the first document under a key stays there.
     fn store_jacs_document(&mut self, value: &Value) -> Result<JACSDocument, JacsError>;
     fn hash_doc(&self, doc: &Value) -> Result<String, JacsError>;
+    /// The document that is stored under this key or, if there is none, an unverified one that
+    /// [`DocumentTraits::load_document`] kept.
     fn get_document(&self, document_key: &str) -> Result<JACSDocument, JacsError>;
     fn get_document_keys(&mut self) -> Vec<String>;
     fn get_document_signature_date(&mut self, document_key: &str) -> Result<String, JacsError>;
@@ -501,24 +529,85 @@ impl Agent {
         })
     }
 
-    /// Loads a document for an operation that goes on with the stored copy of it.
+    /// Reads a document that was given from outside: checks its schema and its hash, not its
+    /// signature. Nothing is stored, and no stored document is used.
+    pub fn read_document(&mut self, document_string: &str) -> Result<JACSDocument, JacsError> {
+        let value = self.validate_header(document_string)?;
+        JACSDocument::from_value(value)
+    }
+
+    /// Stores a document that was given from outside if its signature is valid.
     ///
-    /// Stored versions never change. If other content is stored under this id and version, the
-    /// operation would use that content and not the given one, so this is an error.
-    pub fn load_document_as_stored(
+    /// A stored version never changes, so a document that only looks like the genuine one must not
+    /// get there first. If the signature cannot be verified, because it is wrong or because the key
+    /// of the signer is not known, the document is kept apart: [`DocumentTraits::get_document`]
+    /// finds it while no other one is stored under its key, and no list names it.
+    /// `JACS_STORE_UNVERIFIED_DOCUMENTS=true` stores it like all others.
+    ///
+    /// Returns false if another document is stored under this key. That one stays, unless only the
+    /// given one has a valid signature.
+    pub fn keep_document(&mut self, document: &JACSDocument) -> Result<bool, JacsError> {
+        let verified = self.verify_given_signature(&document.value);
+        self.keep_checked_document(document, verified)
+    }
+
+    /// Like [`Agent::keep_document`], for a document whose signature has just been verified or not.
+    pub(crate) fn keep_checked_document(
         &mut self,
-        document_string: &str,
-    ) -> Result<JACSDocument, JacsError> {
-        let document = self.load_document(document_string)?;
-        // Compare what is signed: 1 and 1.0 are the same number there.
-        let stored = self.get_document(&document.getkey())?;
-        if canonicalize_json(&stored.value)? != canonicalize_json(&document.value)? {
-            return Err(JacsError::DocumentError(format!(
-                "The given document differs from the stored document with the same id and version, {}",
-                document.getkey()
-            )));
+        document: &JACSDocument,
+        verified: Result<(), JacsError>,
+    ) -> Result<bool, JacsError> {
+        let key = document.getkey();
+        if self.storage.document_exists(&key)? {
+            let stored = self.storage.get_document(&key)?;
+            // Compare what is signed: 1 and 1.0 are the same number there.
+            if canonicalize_json(&stored.value)? == canonicalize_json(&document.value)? {
+                return Ok(true);
+            }
+            if verified.is_err() || self.verify_given_signature(&stored.value).is_ok() {
+                return Ok(false);
+            }
+            warn!(
+                event = "stored_document_replaced",
+                document_id = %key,
+                "The stored document has no valid signature and makes room for the genuine one"
+            );
+            self.storage.remove_document(&key)?;
         }
-        Ok(document)
+        match verified {
+            Err(error) if !crate::config::store_unverified_documents() => {
+                warn!(
+                    event = "document_kept_unverified",
+                    document_id = %key,
+                    error = %error,
+                    "The signature of the document is not verified, so it is not stored with the \
+                     others. Add the key of its signer and load it again, or set \
+                     JACS_STORE_UNVERIFIED_DOCUMENTS=true"
+                );
+                self.storage.keep_unverified_document(document)?;
+            }
+            _ => {
+                self.storage.store_document(document)?;
+                self.storage.drop_unverified_document(&key)?;
+            }
+        }
+        Ok(true)
+    }
+
+    /// Checks the hash and the signature of this exact value, with the key of its signer. Files
+    /// that it names but does not contain are not read.
+    fn verify_given_signature(&self, value: &Value) -> Result<(), JacsError> {
+        self.verify_hash(value)?;
+        let key = crate::key_resolution::resolve_document_key(self, value)?;
+        self.signature_verification_procedure(
+            value,
+            None,
+            DOCUMENT_AGENT_SIGNATURE_FIELDNAME,
+            key.public_key,
+            Some(key.algorithm),
+            None,
+            None,
+        )
     }
 
     /// Returns the path that an embedded file is extracted to, below the data directory.
@@ -790,13 +879,17 @@ impl DocumentTraits for Agent {
     }
 
     fn load_document(&mut self, document_string: &str) -> Result<JACSDocument, JacsError> {
-        match &self.validate_header(document_string) {
-            Ok(value) => self.store_jacs_document(value),
-            Err(e) => {
-                error!("ERROR document ERROR {}", e);
-                Err(e.to_string().into())
-            }
+        let document = self.read_document(document_string).map_err(|e| {
+            error!("ERROR document ERROR {}", e);
+            JacsError::from(e.to_string())
+        })?;
+        if !self.keep_document(&document)? {
+            return Err(JacsError::DocumentError(format!(
+                "The given document differs from the stored document with the same id and version, {}",
+                document.getkey()
+            )));
         }
+        Ok(document)
     }
 
     fn load_all(
@@ -841,23 +934,13 @@ impl DocumentTraits for Agent {
         }
 
         for doc_string in doc_strings {
-            match self.validate_header(&doc_string) {
-                Ok(doc) => {
-                    let document = self.store_jacs_document(&doc);
-                    match document {
-                        Ok(document) => {
-                            if store {
-                                documents.push(document);
-                            }
-                        }
-                        Err(e) => {
-                            errors.push(e);
-                        }
-                    }
-                }
-                Err(e) => {
-                    errors.push(e);
-                }
+            let document = self
+                .read_document(&doc_string)
+                .and_then(|document| self.keep_document(&document).map(|_| document));
+            match document {
+                Ok(document) if store => documents.push(document),
+                Ok(_) => {}
+                Err(e) => errors.push(e),
             }
         }
         if !errors.is_empty() {
@@ -871,41 +954,7 @@ impl DocumentTraits for Agent {
     }
 
     fn store_jacs_document(&mut self, value: &Value) -> Result<JACSDocument, JacsError> {
-        // Use ok_or_else for mandatory fields with actionable error messages
-        let id = value
-            .get_str("jacsId")
-            .ok_or_else(|| {
-                "Invalid document: missing required field 'jacsId'. \
-                Documents must have jacsId, jacsVersion, and jacsType fields. \
-                Use create_document_and_load() to create a properly structured document."
-                    .to_string()
-            })?
-            .to_string();
-        let version = value
-            .get_str("jacsVersion")
-            .ok_or_else(|| {
-                "Invalid document: missing required field 'jacsVersion'. \
-                Documents must have jacsId, jacsVersion, and jacsType fields. \
-                Use create_document_and_load() to create a properly structured document."
-                    .to_string()
-            })?
-            .to_string();
-        let jacs_type = value
-            .get_str("jacsType")
-            .ok_or_else(|| {
-                "Invalid document: missing required field 'jacsType'. \
-                Documents must have jacsId, jacsVersion, and jacsType fields. \
-                Use create_document_and_load() to create a properly structured document."
-                    .to_string()
-            })?
-            .to_string();
-
-        let doc = JACSDocument {
-            id,
-            version,
-            value: value.clone(), // No into() needed for Value
-            jacs_type,
-        };
+        let doc = JACSDocument::from_value(value.clone())?;
 
         // Use storage to persist the document
         self.storage.store_document(&doc)?;
@@ -1110,8 +1159,6 @@ impl DocumentTraits for Agent {
 
         if !is_extract_only {
             let _ = self.fs_document_save(document_key, &document_string, output_filename)?;
-            // Also store in the documents/ index so list_document_keys() can find it.
-            let _ = self.storage.store_document(&original_document);
         }
 
         if !exports.is_empty()
@@ -1148,7 +1195,10 @@ impl DocumentTraits for Agent {
 
     fn verify_external_document_signature(&mut self, document_key: &str) -> Result<(), JacsError> {
         let document = self.get_document(document_key)?;
-        self.verify_external_document_signature_value(document.getvalue())
+        self.verify_external_document_signature_value(document.getvalue())?;
+        // It may have been kept apart until the key of its signer was known.
+        self.keep_checked_document(&document, Ok(()))?;
+        Ok(())
     }
 
     fn verify_external_document_signature_value(

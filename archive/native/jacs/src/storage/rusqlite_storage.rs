@@ -1173,10 +1173,10 @@ impl DocumentService for SqliteDocumentService {
             JacsError::DocumentError(format!("Failed to serialize updated document: {}", e))
         })?;
 
-        let _ = agent.load_document(
+        agent.load_document(
             &serde_json::to_string(&current.value)
                 .map_err(|e| JacsError::DocumentError(e.to_string()))?,
-        );
+        )?;
 
         let doc = agent
             .update_document(&current_key, &new_doc_string, None, None)

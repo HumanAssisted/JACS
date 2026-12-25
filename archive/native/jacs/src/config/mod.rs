@@ -123,6 +123,14 @@ fn env_var_truthy(key: &str) -> bool {
     }
 }
 
+/// Returns whether documents with an unverified signature are stored like all others.
+///
+/// `JACS_STORE_UNVERIFIED_DOCUMENTS=true` gives back what version 0.17.0 did. Without it, such a
+/// document is kept apart, where it cannot take the place of the genuine one.
+pub(crate) fn store_unverified_documents() -> bool {
+    env_var_truthy("JACS_STORE_UNVERIFIED_DOCUMENTS")
+}
+
 /// Returns whether the requested network capability is explicitly allowed.
 pub fn is_network_access_allowed(capability: NetworkCapability) -> bool {
     env_var_truthy("JACS_ALLOW_NETWORK") || env_var_truthy(capability.env_var())

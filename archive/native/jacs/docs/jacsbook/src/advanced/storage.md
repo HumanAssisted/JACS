@@ -44,10 +44,29 @@ jacs_data/
 │   └── {agent-id}:{agent-version}.json
 └── documents/
     ├── {document-id}:{version}.json
-    └── archive/
+    ├── archive/
+    └── unverified/
 ```
 
 Use filesystem when you want the simplest possible deployment, inspectable files, and no local database dependency.
+
+### Documents from others
+
+A stored version never changes: the first document with an id and version stays. So JACS stores a
+document that it is given, for example to check or sign its agreement, only if its signature is valid.
+
+If the signature cannot be verified, because it is wrong or because the key of the signer is not
+known, the call still works with the document that it was given. JACS then keeps the document in
+`documents/unverified/`. Calls that name it by `id:version` find it there while no other document is
+stored under that key, but it is not listed. A later document with the same key replaces it. Once the
+key of the signer is known, load the document again to store it.
+
+To store such documents like all others, as version 0.17.0 did, set
+`JACS_STORE_UNVERIFIED_DOCUMENTS=true`. Anyone who can hand your agent a document can then take the
+place of a genuine one that you have not received yet.
+
+If an earlier version stored a document with an invalid signature, loading the genuine one replaces it
+and moves the other one to `documents/archive/`.
 
 ## Local Indexed SQLite (`rusqlite`)
 

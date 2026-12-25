@@ -1,6 +1,6 @@
 use crate::agent::Agent;
 use crate::agent::DOCUMENT_AGENT_SIGNATURE_FIELDNAME;
-use crate::agent::document::DocumentTraits;
+use crate::agent::document::{DocumentTraits, JACSDocument};
 use crate::error::JacsError;
 use crate::replay;
 use serde_json::Value;
@@ -142,8 +142,9 @@ impl PayloadTraits for Agent {
             replay::check_and_store_nonce_of_signer(&signer, &agent_id, jti, replay_ttl)?;
         }
 
-        self.store_jacs_document(&value)?;
-        Ok((payload.clone(), agent_id))
+        let payload = payload.clone();
+        self.keep_checked_document(&JACSDocument::from_value(value)?, Ok(()))?;
+        Ok((payload, agent_id))
     }
 }
 

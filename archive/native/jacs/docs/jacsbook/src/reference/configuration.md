@@ -517,6 +517,10 @@ error instead of silently activating the cloud dependency stack.
 - **Agent files and keys** remain path-based assets under `jacs_data/` and `jacs_keys/`.
 - **Observability data** (logs, metrics) can use separate storage via observability configuration.
 
+- **Documents from others** with a signature that cannot be verified are kept apart and not listed.
+  `JACS_STORE_UNVERIFIED_DOCUMENTS=true` stores them like all others. See
+  [Storage Backends](../advanced/storage.md#documents-from-others).
+
 ### DocumentService Guarantees
 
 - Every `DocumentService` read verifies the stored JACS document before returning it.

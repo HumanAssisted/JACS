@@ -1,6 +1,6 @@
 use crate::agent::AGENT_AGREEMENT_FIELDNAME;
 use crate::agent::Agent;
-use crate::agent::document::DocumentTraits;
+use crate::agent::document::{DocumentTraits, JACSDocument};
 use crate::agent::loaders::FileLoader;
 use crate::cli_utils::get_storage_default_for_cli;
 use crate::cli_utils::set_file_list;
@@ -223,9 +223,7 @@ pub fn update_documents(
         )
     });
 
-    let original_doc = agent
-        .load_document(&original_document_string)
-        .expect("document parse of original");
+    let original_doc = agent.load_document(&original_document_string)?;
     let original_doc_key = original_doc.getkey();
     let updated_document = agent.update_document(
         &original_doc_key,
@@ -336,7 +334,8 @@ pub fn verify_documents(
             .map_err(|e| JacsError::from(e.to_string()))?;
         verify_document_value_with_agent(agent, &value)?;
         // Stored only now: a rejected document must not take the place of the genuine one.
-        let document = agent.store_jacs_document(&value)?;
+        let document = JACSDocument::from_value(value)?;
+        agent.keep_checked_document(&document, Ok(()))?;
         println!("{}", document);
         if let Some(note) = unsigned_sections_note(&document.value) {
             eprintln!("{note}");

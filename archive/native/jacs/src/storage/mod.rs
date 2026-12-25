@@ -635,6 +635,41 @@ impl MultiStorage {
         }
     }
 
+    /// Delete a file from all configured storage backends. A missing file is no error.
+    fn delete_file(&self, path: &str) -> Result<(), ObjectStoreError> {
+        let object_path = self.object_path(path)?;
+        for storage in &self.storages {
+            match block_on(storage.delete(&object_path)) {
+                Ok(()) | Err(ObjectStoreError::NotFound { .. }) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+
+    /// Keep a document whose signature is not verified, outside of the stored documents.
+    ///
+    /// A stored version never changes, so an unverified document must not take the place of a
+    /// genuine one. [`StorageDocumentTraits::get_document`] returns the unverified document only
+    /// while no document is stored under its key, and no list names it. The last document that is
+    /// kept under a key replaces the one before.
+    pub(crate) fn keep_unverified_document(&self, doc: &JACSDocument) -> Result<(), JacsError> {
+        validate_document_key_component("id", &doc.id)?;
+        validate_document_key_component("version", &doc.version)?;
+        let json_string = serde_json::to_string_pretty(&doc.value)?;
+        self.save_file(
+            &unverified_document_path(&doc.getkey()),
+            json_string.as_bytes(),
+        )
+        .map_err(|e| JacsError::StorageError(e.to_string()))
+    }
+
+    /// Forget the unverified document with this key, because the genuine one is stored or removed.
+    pub(crate) fn drop_unverified_document(&self, key: &str) -> Result<(), JacsError> {
+        self.delete_file(&unverified_document_path(key))
+            .map_err(|e| JacsError::StorageError(e.to_string()))
+    }
+
     fn get_read_storage(
         &self,
         preference: Option<StorageType>,
@@ -734,6 +769,11 @@ fn validate_document_key_component(label: &str, component: &str) -> Result<(), J
         )));
     }
     Ok(())
+}
+
+/// Where [`MultiStorage`] keeps a document whose signature is not verified.
+fn unverified_document_path(key: &str) -> String {
+    format!("documents/unverified/{key}.json")
 }
 
 /// Base trait for document storage operations (Level 1 in the trait hierarchy).
@@ -856,6 +896,12 @@ impl StorageDocumentTraits for MultiStorage {
         let path = format!("documents/{}.json", key);
         let contents = self
             .get_file(&path, None)
+            .or_else(|error| match error {
+                ObjectStoreError::NotFound { .. } => self
+                    .get_file(&unverified_document_path(key), None)
+                    .map_err(|_| error),
+                _ => Err(error),
+            })
             .map_err(|e| JacsError::StorageError(e.to_string()))?;
         let json_string = String::from_utf8(contents)
             .map_err(|e| JacsError::StorageError(format!("Invalid UTF-8 in document: {}", e)))?;
@@ -867,8 +913,19 @@ impl StorageDocumentTraits for MultiStorage {
         let doc = self.get_document(key)?;
 
         // Archive the document
-        let old_path = format!("documents/{}.json", key);
-        let archive_path = format!("documents/archive/{}.json", key);
+        let (old_path, archive_path) = if self.document_exists(key)? {
+            // An unverified document must not appear in the place of the removed one.
+            self.drop_unverified_document(key)?;
+            (
+                format!("documents/{}.json", key),
+                format!("documents/archive/{}.json", key),
+            )
+        } else {
+            (
+                unverified_document_path(key),
+                format!("documents/archive/unverified/{}.json", key),
+            )
+        };
 
         // Move the object so the primary key no longer resolves after removal.
         self.rename_file(&old_path, &archive_path)
@@ -1003,11 +1060,12 @@ impl StorageDocumentTraits for CachedMultiStorage {
         // Store in underlying storage
         self.storage.store_document(doc)?;
 
-        // Update cache if enabled
+        // The storage keeps the first document with a key, which can be another one. The next read
+        // takes what is stored.
         if self.cache_enabled
             && let Ok(mut cache) = self.cache.lock()
         {
-            cache.insert(doc.getkey(), doc.clone());
+            cache.remove(&doc.getkey());
         }
 
         Ok(())
@@ -1025,8 +1083,9 @@ impl StorageDocumentTraits for CachedMultiStorage {
         // Not in cache, get from storage
         let doc = self.storage.get_document(key)?;
 
-        // Update cache if enabled
+        // Update cache if enabled. An unverified document can still be replaced.
         if self.cache_enabled
+            && self.storage.document_exists(key)?
             && let Ok(mut cache) = self.cache.lock()
         {
             cache.insert(key.to_string(), doc.clone());
