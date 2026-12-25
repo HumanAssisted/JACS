@@ -623,3 +623,93 @@ fn extraction_writes_other_files_as_before() {
         assert_eq!(backups[0].1, b"first");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn extraction_through_a_link_stays_in_the_data_directory() {
+    use std::os::unix::fs::symlink;
+
+    let workspace = Workspace::new();
+    let mut agent = workspace.agent();
+    let path = |name: &str| workspace.root.join(name);
+    let data = path("agent/jacs_data");
+    let kept = workspace.write("disk/kept.txt", "kept");
+    std::fs::create_dir(path("disk2")).expect("create folder");
+    std::fs::create_dir_all(data.join("notes")).expect("create folder");
+    for (target, link) in [
+        (path("disk"), "out"),
+        (path("not-there-yet"), "new"),
+        (data.join("new"), "chain"),
+        (path("disk2"), "allowed"),
+        (path("agent"), "parent"),
+        (data.join("notes"), "inside"),
+        (kept.clone(), "kept.txt"),
+    ] {
+        symlink(target, data.join(link)).expect("create link");
+    }
+
+    let outside = ["out/a.txt", "out/sub/a.txt", "new/a.txt", "chain/a.txt"];
+    for name in outside {
+        let error = extract(&mut agent, &["first.txt", name], "text").expect_err(name);
+        let error = error.to_string();
+        assert!(error.contains(name), "{error}");
+        assert!(error.contains("JACS_EXTRACT_DIRECTORIES"), "{error}");
+    }
+    assert!(!data.join("first.txt").exists());
+    assert_eq!(snapshot(&path("disk")), [(kept.clone(), b"kept".to_vec())]);
+    assert!(!path("not-there-yet").exists());
+
+    // A link to another place in the data directory is no way out. A link with the name of the
+    // file is replaced, like any other file.
+    extract(&mut agent, &["inside/a.txt", "kept.txt"], "text").expect("extract");
+    let read = |path: PathBuf| std::fs::read_to_string(path).expect("read file");
+    assert_eq!(read(data.join("notes/a.txt")), "text");
+    assert_eq!(read(data.join("kept.txt")), "text");
+    assert_eq!(read(kept), "kept");
+
+    // The setting opens the folders that it names, and no key or configuration in them.
+    std::fs::create_dir(path("not-there-yet")).expect("create folder");
+    let folders = std::env::join_paths([path("disk2"), path("not-there-yet"), path("agent")])
+        .expect("list of folders");
+    let folders = folders.to_str().expect("UTF-8 path");
+    jacs::storage::jenv::set_env_var("JACS_EXTRACT_DIRECTORIES", folders).expect("set");
+    let allowed = extract(&mut agent, &["allowed/sub/a.txt", "chain/a.txt"], "text");
+    let refused = [
+        "out/a.txt",
+        "parent/jacs_keys/new.pem",
+        "parent/jacs.config.json",
+    ]
+    .map(|name| (name, extract(&mut agent, &[name], "text").is_err()));
+    jacs::storage::jenv::clear_env_var("JACS_EXTRACT_DIRECTORIES").expect("clear");
+    allowed.expect("extract to the named folders");
+    assert_eq!(read(path("disk2/sub/a.txt")), "text");
+    assert_eq!(read(path("not-there-yet/a.txt")), "text");
+    assert_eq!(
+        refused.map(|(_, refused)| refused),
+        [true; 3],
+        "{refused:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn extraction_works_when_the_data_directory_is_a_link() {
+    let workspace = Workspace::new();
+    let data = workspace.root.join("agent/jacs_data");
+    let moved = workspace.root.join("disk/jacs_data");
+    std::fs::create_dir(workspace.root.join("disk")).expect("create folder");
+    std::fs::rename(&data, &moved).expect("move the data directory");
+    std::os::unix::fs::symlink(&moved, &data).expect("create link");
+
+    let mut agent = workspace.agent();
+    extract(&mut agent, &["report.txt", "notes/report.txt"], "text").expect("extract");
+    for name in ["report.txt", "notes/report.txt"] {
+        let extracted = std::fs::read_to_string(moved.join(name)).expect("file");
+        assert_eq!(extracted, "text");
+    }
+    assert_refused(
+        &workspace,
+        &mut agent,
+        &["agent/new.json", "public_keys/new.pem"],
+    );
+}

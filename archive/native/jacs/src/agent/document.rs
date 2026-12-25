@@ -80,6 +80,14 @@ fn decode_embedded_gzip_base64_with_limit(
     Ok(inflated_contents)
 }
 pub const DEFAULT_JACS_DOC_LEVEL: &str = "raw";
+
+/// Names the folders outside of the data directory that attachments may be extracted to through a
+/// link, written like `PATH`.
+const EXTRACT_DIRECTORIES_VARIABLE: &str = "JACS_EXTRACT_DIRECTORIES";
+
+/// The folder of the stored documents, below the root of the storage or the data directory.
+const DOCUMENTS: &str = "documents";
+
 // extend with functions for types
 impl JACSDocument {
     /// Reads the id, version and type out of a document. They are not checked.
@@ -614,7 +622,8 @@ impl Agent {
     ///
     /// Refuses a path that decides who this agent is or whom it trusts: stored agents, public and
     /// private keys, the keyring, password files, the configuration and the trust store. The
-    /// database of stored documents is refused as well.
+    /// database of stored documents is refused as well, and so is a place outside of the data
+    /// directory that a link leads to.
     fn attachment_export_path(&self, path: &str) -> Result<String, JacsError> {
         let export_path = self
             .make_data_directory_path(path)
@@ -631,7 +640,108 @@ impl Agent {
                 path
             )));
         }
+        self.check_export_folder(path, &export_path)?;
         Ok(export_path)
+    }
+
+    /// Fails if a link leads the file out of the data directory, unless `JACS_EXTRACT_DIRECTORIES`
+    /// names the folder that it leads to.
+    fn check_export_folder(&self, path: &str, export_path: &str) -> Result<(), JacsError> {
+        // Only the local disk has links.
+        let Some(root) = self.storage.root() else {
+            return Ok(());
+        };
+        let data_directory = export_path.strip_suffix(path).unwrap_or_default();
+        let Some(folder) = Path::new(export_path).parent() else {
+            return Ok(());
+        };
+        // Writing the file replaces a link with its name, so the folder decides where it goes. The
+        // data directory can be a link itself.
+        let folder = resolve_links(&root.join(folder));
+        let is_allowed = folder.starts_with(resolve_links(&root.join(data_directory)))
+            || get_env_var(EXTRACT_DIRECTORIES_VARIABLE, false)?.is_some_and(|allowed| {
+                std::env::split_paths(&allowed)
+                    .filter(|allowed| allowed.is_absolute())
+                    .any(|allowed| folder.starts_with(resolve_links(&allowed)))
+            });
+        if is_allowed {
+            return Ok(());
+        }
+        warn!(
+            event = "attachment_export_refused",
+            path = path,
+            "Refused to extract an attachment through a link out of the data directory"
+        );
+        Err(JacsError::ValidationError(format!(
+            "Refusing to extract the attachment '{}': a link leads out of the data directory, to '{}'. If this is intended, name that folder in {}",
+            path,
+            folder.display(),
+            EXTRACT_DIRECTORIES_VARIABLE
+        )))
+    }
+
+    /// Fails if an attachment would change the stored documents or add one without a check of its
+    /// signature.
+    ///
+    /// Other files can lie in the same folder, and a file that is already there stays the same.
+    fn check_document_export(
+        &self,
+        path: &str,
+        export_path: &str,
+        contents: &str,
+    ) -> Result<(), JacsError> {
+        let targets = self.locations(Path::new(export_path));
+        let is_in = |folder: &str| {
+            let folders = self.locations(Path::new(folder));
+            targets
+                .iter()
+                .any(|target| folders.iter().any(|folder| target.starts_with(folder)))
+        };
+        // Documents are stored below the root of the storage and saved below the data directory.
+        // Both can be the same folder.
+        let saved = format!(
+            "{}{DOCUMENTS}",
+            export_path.strip_suffix(path).unwrap_or_default()
+        );
+        let is_folder = [DOCUMENTS, &saved]
+            .into_iter()
+            .flat_map(|folder| ["archive/unverified", "unverified"].map(|sub| (folder, sub)))
+            .flat_map(|(folder, sub)| self.locations(&Path::new(folder).join(sub)))
+            .any(|folder| targets.iter().any(|target| folder.starts_with(target)));
+        let is_stored = is_in(DOCUMENTS);
+        let is_document = targets
+            .iter()
+            .filter_map(|target| target.last())
+            .any(|name| is_document_file_name(name));
+        let is_allowed = if is_folder {
+            false
+        } else if !is_document || !(is_stored || is_in(&saved)) {
+            true
+        } else if self.storage.file_exists(export_path, None)? {
+            self.storage.get_file(export_path, None)? == decode_embedded_gzip_base64(contents)?
+        } else {
+            !is_stored || crate::config::store_unverified_documents()
+        };
+        if is_allowed {
+            return Ok(());
+        }
+        warn!(
+            event = "attachment_export_refused",
+            path = path,
+            "Refused to extract an attachment in place of a stored document"
+        );
+        Err(JacsError::ValidationError(format!(
+            "Refusing to extract the attachment '{}': it would change the stored documents. Load it as a document to store it after its signature is verified, or set JACS_STORE_UNVERIFIED_DOCUMENTS=true to add it unverified",
+            path
+        )))
+    }
+
+    /// Where a path of the storage itself is, and where it leads to, see [`comparable_locations`].
+    fn locations(&self, path: &Path) -> [Vec<String>; 2] {
+        match self.storage.root() {
+            Some(root) => comparable_locations(&root.join(path)),
+            None => comparable_locations(path),
+        }
     }
 
     /// True if a file at `path` could replace an identity, a key, a password, the configuration,
@@ -639,10 +749,7 @@ impl Agent {
     ///
     /// Another spelling of such a path and a link to it count as well.
     fn is_reserved_path(&self, path: &str, data_directory: &str) -> Result<bool, JacsError> {
-        let locations = |path: &Path| match self.storage.root() {
-            Some(root) => comparable_locations(&root.join(path)),
-            None => comparable_locations(path),
-        };
+        let locations = |path: &Path| self.locations(path);
         let targets = locations(Path::new(path));
         let [_, data] = locations(Path::new(data_directory));
         // The target is in the reserved folder, or it would take the place of that folder.
@@ -737,14 +844,55 @@ fn comparable_locations(path: &Path) -> [Vec<String>; 2] {
     })
 }
 
-/// Resolves the links in the part of `path` that exists.
+/// Where `path` leads to, as an absolute path. A part of it, or of a link in it, need not exist yet.
 fn resolve_links(path: &Path) -> PathBuf {
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let path = follow_links(&path);
+    // The names of what exists, as the file system writes them.
     path.ancestors()
         .find_map(|existing| {
             let resolved = existing.canonicalize().ok()?;
             Some(resolved.join(path.strip_prefix(existing).ok()?))
         })
-        .unwrap_or_else(|| path.to_path_buf())
+        .unwrap_or(path)
+}
+
+/// Follows the links in an absolute path, also a link to a place that does not exist yet.
+fn follow_links(path: &Path) -> PathBuf {
+    // Operating systems give up after about as many links.
+    let mut links_left = 40;
+    let mut resolved = PathBuf::new();
+    let parts = |path: &Path| -> Vec<PathBuf> {
+        let parts = path.components().rev();
+        parts.map(|part| PathBuf::from(part.as_os_str())).collect()
+    };
+    let mut rest = parts(path);
+    while let Some(part) = rest.pop() {
+        if part == Path::new("..") {
+            resolved.pop();
+            continue;
+        }
+        if part == Path::new(".") {
+            continue;
+        }
+        // An absolute part starts anew.
+        resolved.push(part);
+        if links_left > 0
+            && let Ok(target) = std::fs::read_link(&resolved)
+        {
+            links_left -= 1;
+            resolved.pop();
+            rest.extend(parts(&target));
+        }
+    }
+    resolved
+}
+
+/// True for the name that a stored document has: `{id}:{version}.json`.
+fn is_document_file_name(name: &str) -> bool {
+    // Windows files cannot have a colon in their name, and get this in its place.
+    let has_separator = name.contains(':') || (cfg!(windows) && name.contains("%3a"));
+    has_separator && name.ends_with(".json")
 }
 
 impl DocumentTraits for Agent {
@@ -1152,7 +1300,9 @@ impl DocumentTraits for Agent {
                 if item["embed"].as_bool().unwrap_or(false) {
                     let contents = item["contents"].as_str().ok_or("Contents not found")?;
                     let path = item["path"].as_str().ok_or("Path not found")?;
-                    exports.push((contents, self.attachment_export_path(path)?));
+                    let export_path = self.attachment_export_path(path)?;
+                    self.check_document_export(path, &export_path, contents)?;
+                    exports.push((contents, export_path));
                 }
             }
         }
@@ -1534,6 +1684,102 @@ mod tests {
                 .is_err()
         );
         assert!(agent.attachment_export_path("jacs_keys.txt").is_ok());
+    }
+
+    #[test]
+    #[serial_test::serial(jacs_env)]
+    fn extraction_protects_reserved_paths_without_a_folder_for_the_storage() {
+        // A relative data directory that does not exist, in a storage without a root.
+        let mut agent = Agent::ephemeral("ring-Ed25519").expect("agent");
+        agent.config = Some(
+            crate::config::Config::builder()
+                .data_directory("no-such-folder/data")
+                .build(),
+        );
+        assert!(agent.storage.root().is_none());
+        let password_file = std::path::absolute("no-such-folder/data/secrets/password")
+            .expect("absolute path")
+            .to_string_lossy()
+            .into_owned();
+        crate::storage::jenv::set_env_var("JACS_PASSWORD_FILE", &password_file)
+            .expect("set password file");
+        let refused = agent.attachment_export_path("secrets/password").is_err();
+        crate::storage::jenv::clear_env_var("JACS_PASSWORD_FILE").expect("clear password file");
+        assert!(refused);
+        assert!(agent.attachment_export_path("secrets/password").is_ok());
+    }
+
+    #[test]
+    #[serial_test::serial(jacs_env)]
+    fn extraction_does_not_change_the_stored_documents() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let root = temp.path().canonicalize().expect("canonical temp dir");
+        for folder in [
+            "one/documents",
+            "two/data/documents",
+            "three/store/documents",
+        ] {
+            std::fs::create_dir_all(root.join(folder)).expect("create folder");
+            std::fs::write(root.join(folder).join("old:1.json"), "stored").expect("write file");
+        }
+        // Whether an attachment with this path and these contents can be extracted.
+        let can_extract = |storage: &str, data: &str, path: &str, contents: &[u8]| {
+            let mut agent = Agent::ephemeral("ring-Ed25519").expect("agent");
+            agent.config = Some(
+                crate::config::Config::builder()
+                    .data_directory(data)
+                    .build(),
+            );
+            let storage = MultiStorage::_new("fs".to_string(), root.join(storage));
+            agent.set_storage(storage.expect("storage"));
+            let export_path = agent.attachment_export_path(path).expect(path);
+            agent
+                .check_document_export(path, &export_path, &gzip_base64(contents))
+                .is_ok()
+        };
+
+        let around = root.join("three").to_string_lossy().into_owned();
+        for (storage, data, path, expected) in [
+            // Documents are stored in the data directory.
+            ("one", ".", "documents/old:1.json", false),
+            ("one", ".", "documents/new:1.json", false),
+            ("one", ".", "Documents/NEW:1.JSON", false),
+            ("one", ".", "documents/archive/new:1.json", false),
+            ("one", ".", "documents/unverified/new:1.json", false),
+            ("one", ".", "documents/archive", false),
+            ("one", ".", "documents/unverified", false),
+            ("one", ".", "documents", false),
+            ("one", ".", "documents/report.pdf", true),
+            ("one", ".", "documents/archive/data.json", true),
+            ("one", ".", "notes/new:1.json", true),
+            // They are stored beside it, and copies are saved in it.
+            ("two", "data", "documents/old:1.json", false),
+            ("two", "data", "documents/new:1.json", true),
+            ("two", "data", "documents/report.pdf", true),
+            // They are stored in a folder below it.
+            ("three/store", &around, "store/documents/old:1.json", false),
+            ("three/store", &around, "store/documents/new:1.json", false),
+            ("three/store", &around, "store", false),
+            ("three/store", &around, "documents/new:1.json", true),
+        ] {
+            let result = can_extract(storage, data, path, b"other");
+            assert_eq!(result, expected, "{storage} {data} {path}");
+        }
+        // Nothing changes.
+        assert!(can_extract("one", ".", "documents/old:1.json", b"stored"));
+        assert!(can_extract(
+            "two",
+            "two/data",
+            "documents/old:1.json",
+            b"stored"
+        ));
+
+        let switch = "JACS_STORE_UNVERIFIED_DOCUMENTS";
+        crate::storage::jenv::set_env_var(switch, "true").expect("set");
+        let results = ["documents/new:1.json", "documents/old:1.json"]
+            .map(|path| can_extract("one", ".", path, b"other"));
+        crate::storage::jenv::clear_env_var(switch).expect("clear");
+        assert_eq!(results, [true, false]);
     }
 
     #[test]
