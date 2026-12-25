@@ -144,17 +144,29 @@ the entry names the way to allow it.
 
 ### Stricter defaults for servers
 
-These change how some set-ups work. Each has a setting for the earlier use.
+Every use of 0.17.0 stays possible, except for the agent's own files. Where the
+default is stricter, one setting gives the earlier use back, and the error message
+names it.
 
-- The Node MCP tool `jacs_sign_file` signs only files inside `JACS_MCP_BASE_DIR`,
-  which is the working folder by default, and does not follow links.
-- The Node and Python MCP file tools refuse the whole data folder, unless the base
-  folder lies inside it.
-- `key_dir` in the Node MCP verify tools needs `JACS_MCP_ALLOW_KEY_DIR=true` and a
-  path relative to the base folder.
-- The Express and Koa middleware answer 401 to a `POST`, `PUT` or `PATCH` whose body
-  was not parsed. Put a body parser first, or set `optional: true` or
-  `verify: false`.
+| What changes | Why | For the earlier use |
+| --- | --- | --- |
+| The Node MCP tool `jacs_sign_file` signs files and folders inside the base directory: `JACS_MCP_BASE_DIR`, or the working directory. Links and `..` work if they stay inside. | The operator of a server decides which files its callers get, not the caller. | `JACS_MCP_BASE_DIR=/` for any file of the user, or a folder that holds the files |
+| `jacs_sign_file` in Node and Python puts the file into the signed document (`embed` is true by default). | Without the file, the document did not verify, unless the file lay in the data directory. | `embed: false` in the call |
+| The Node and Python MCP tools do not write into the agent's data directory. They still read the files that you keep there. | JACS trusts what lies there. | `JACS_MCP_BASE_DIR` set to the data directory or a folder in it |
+| `key_dir` in the Node MCP verify tools needs the operator's permission, and is a relative path inside the base directory. | A caller could bring the key that makes a signature valid. | `JACS_MCP_ALLOW_KEY_DIR=true`, and `JACS_MCP_BASE_DIR` if the keys lie elsewhere |
+| The Express and Koa middleware answers 401 to every `POST`, `PUT` or `PATCH` that has no verified document, also if the body is empty or was not parsed. | A handler behind the middleware counts on the check. | `unsignedPaths` for uploads, webhooks, forms or a logout. For all paths: `optional: true`, or `verify: false` if the app only signs responses |
+
+- The agent's own files stay closed with every setting: keys, passwords, the
+  configuration, stored agents and documents, files in quarantine, and the trust
+  store. `key_dir` cannot name a folder that holds them, in Node and Python.
+- `jacs_sign_file` in Python now follows the same rules as in Node, so it also takes
+  folders, absolute paths, links and `..` inside the base directory.
+- A signed document names a file that was reached through a link as it is called where
+  it really lies. Before, Node recorded the name of the link.
+- The `signFile` and `sign_file` functions for programs are unchanged.
+- New option `unsignedPaths` of `jacsMiddleware` and `jacsKoaMiddleware`: path prefixes,
+  or a function that returns `true`. Such a request has no `jacsPayload`. See the
+  [Express guide](archive/native/jacs/docs/jacsbook/src/nodejs/express.md#unsigned-requests-in-the-same-app).
 
 ## 0.17.0
 

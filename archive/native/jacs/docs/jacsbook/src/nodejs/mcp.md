@@ -115,20 +115,44 @@ agreement and trust-store mutations as well as inspection; it does not inherit
 the portable server's verify-only profile. Expose only operations authorized
 for your callers.
 
-File tools accept files inside `JACS_MCP_BASE_DIR` (by default the working
-directory of the process) and refuse the agent's own configuration, keys, data
-directory and trust store. If the base directory lies in the data directory, they
-refuse only what JACS has stored there. The verify tools accept a `key_dir` from
-the caller only when the operator starts the server with
-`JACS_MCP_ALLOW_KEY_DIR=true`, and only as a relative path inside the base
-directory.
+### Which files the tools may use
 
-`jacs_sign_file` signs a file, or every file in a folder, unless one of them is
-the agent's own. It also takes an
-absolute path inside the base directory, and looks for a relative path beside the
-agent's configuration file first. To sign files elsewhere, set
-`JACS_MCP_BASE_DIR` to a directory that contains them. Set `embed` to `true`:
-without it, verification looks for the file inside the data directory.
+The file tools work inside the base directory: the folder that
+`JACS_MCP_BASE_DIR` names in the environment of the server, or the working
+directory of the process. They refuse the agent's own files: its configuration,
+keys and passwords, the agents and documents that JACS has stored, and the trust
+store.
+
+`jacs_sign_file` signs a file, or every file in a folder:
+
+- It takes relative and absolute paths, also with links or `..`, if what they lead
+  to lies inside the base directory. A relative path starts at the folder of the
+  agent's configuration file, or else at the base directory.
+- The document names a file that was reached through a link or `..` as it is called
+  where it really lies.
+- A folder is refused if a file in it is the agent's own, or if a link in it leads
+  outside the base directory. The error names the file. Sign the others one by one.
+- The document contains the files. With `embed: false` it only names them and their
+  hashes, and verification looks for them in the data directory of the agent. That
+  works for a file in there that you name by its absolute path.
+
+The text and image tools take relative paths that start at the base directory, and
+follow no links.
+
+Files that you keep in the data directory of the agent can be read, signed with
+`jacs_sign_file` and verified. To let the text and image tools write there, set
+`JACS_MCP_BASE_DIR` to the data directory or to a folder in it.
+
+The verify tools accept a `key_dir` from the caller only with
+`JACS_MCP_ALLOW_KEY_DIR=true` in the environment of the server. It is a relative
+path inside the base directory, and none of the folders where the agent keeps its
+own files.
+
+**Any file, as in version 0.17.0.** Start the server with `JACS_MCP_BASE_DIR=/`.
+`jacs_sign_file` then signs every file that the process can read, except for the
+agent's own. Everyone who can call the tool can also read these files, because the
+signed document contains them. The paths of the text and image tools start at `/`
+then, too: `home/me/notes.md`.
 
 For a selected tool list, use `getJacsMcpToolDefinitions()` and
 `handleJacsMcpToolCall(client, name, args)` behind your own SDK schema handlers
