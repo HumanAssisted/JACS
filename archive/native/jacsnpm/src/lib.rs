@@ -1661,6 +1661,14 @@ impl JacsSimpleAgent {
         self.inner.config_path()
     }
 
+    /// Forget the unlocked private key at once. The next signature unlocks it
+    /// from the password again.
+    #[napi(js_name = "forgetUnlockedKey")]
+    pub fn forget_unlocked_key(&self) -> Result<()> {
+        jacs::simple::advanced::forget_unlocked_key(self.inner.inner_ref())
+            .map_err(|e| Error::new(Status::GenericFailure, e.to_string()))
+    }
+
     /// Get the JACS key ID (signing key identifier).
     #[napi(js_name = "keyId")]
     pub fn key_id(&self) -> Result<String> {

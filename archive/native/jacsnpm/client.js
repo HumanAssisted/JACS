@@ -397,6 +397,13 @@ class JacsClient {
                 // Best-effort cleanup; the instance is being discarded anyway.
             }
         }
+        try {
+            // Now, and not only when the garbage collector frees the agent.
+            this.simpleAgent?.forgetUnlockedKey();
+        }
+        catch {
+            // Best-effort cleanup; the instance is being discarded anyway.
+        }
         this.agent = null;
         this.simpleAgent = null;
         this.info = null;

@@ -425,6 +425,11 @@ export declare class JacsSimpleAgent {
   isStrict(): boolean
   /** Config file path, if loaded from disk. */
   configPath(): string | null
+  /**
+   * Forget the unlocked private key at once. The next signature unlocks it
+   * from the password again.
+   */
+  forgetUnlockedKey(): void
   /** Get the JACS key ID (signing key identifier). */
   keyId(): string
   /** Export the agent's identity JSON for P2P exchange. */

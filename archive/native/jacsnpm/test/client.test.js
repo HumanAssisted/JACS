@@ -698,6 +698,66 @@ describe('JacsClient', function () {
       expect(client.agentId).to.equal('');
     });
 
+    (available ? it : it.skip)('should forget the unlocked key at once', () => {
+      const client = clientModule.JacsClient.ephemeralSync('ring-Ed25519');
+      let forgotten = 0;
+      // Private in TypeScript. The native method stays in place for the real call.
+      const simpleAgent = client.simpleAgent;
+      const forget = simpleAgent.forgetUnlockedKey.bind(simpleAgent);
+      simpleAgent.forgetUnlockedKey = () => { forget(); forgotten += 1; };
+
+      client.reset();
+
+      expect(forgotten).to.equal(1);
+    });
+
+    (available ? it : it.skip)('a loaded client needs the password for every signature', async () => {
+      const directory = mkRealTempDir('jacs-unlocked-key-');
+      const saved = { ...process.env };
+      const password = 'TestP@ss123!#';
+      const setPassword = (value) => {
+        if (value === undefined) delete process.env.JACS_PRIVATE_KEY_PASSWORD;
+        else process.env.JACS_PRIVATE_KEY_PASSWORD = value;
+      };
+      try {
+        process.env.JACS_KEYCHAIN_BACKEND = 'disabled';
+        delete process.env.JACS_PASSWORD_FILE;
+        setPassword(password);
+        const { JacsAgent, JacsSimpleAgent, createAgentSync } = require('../index.js');
+        const configPath = path.join(directory, 'jacs.config.json');
+        createAgentSync(
+          'unlocked-key', password, 'ring-Ed25519', path.join(directory, 'jacs_data'),
+          path.join(directory, 'jacs_keys'), configPath, null, null, null, null,
+        );
+        const agent = new JacsAgent();
+        agent.loadSync(configPath);
+        const simple = JacsSimpleAgent.load(configPath);
+        const signing = [
+          async () => agent.signStringSync('text'),
+          () => agent.signString('text'),
+          async () => simple.signMessage('{"n": 1}'),
+        ];
+        for (const sign of signing) {
+          expect(await sign()).to.be.a('string');
+          for (const wrong of ['Wr0ng!TestP@ss', undefined]) {
+            setPassword(wrong);
+            let error = null;
+            try { await sign(); } catch (e) { error = e; }
+            expect(String(error)).to.match(/could not decrypt private key/);
+            setPassword(password);
+          }
+          simple.forgetUnlockedKey();
+          expect(await sign()).to.be.a('string');
+        }
+      } finally {
+        for (const name of ['JACS_PRIVATE_KEY_PASSWORD', 'JACS_KEYCHAIN_BACKEND', 'JACS_PASSWORD_FILE']) {
+          if (saved[name] === undefined) delete process.env[name];
+          else process.env[name] = saved[name];
+        }
+        fs.rmSync(directory, { recursive: true, force: true });
+      }
+    });
+
     (available ? it : it.skip)('simple.reset() should clear global state', () => {
       delete require.cache[require.resolve('../simple.js')];
       const freshSimple = require('../simple.js');
