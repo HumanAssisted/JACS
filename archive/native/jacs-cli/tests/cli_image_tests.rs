@@ -184,6 +184,30 @@ fn sign_image_never_replaces_the_configured_agent_with_a_temporary_key() {
 }
 
 #[test]
+fn verify_image_uses_the_agent_that_jacs_config_names() {
+    let dir = fresh_tmpdir();
+    bootstrap_agent(&dir, "ed25519");
+    std::fs::rename(
+        dir.path().join("jacs.config.json"),
+        dir.path().join("reviewer.config.json"),
+    )
+    .expect("rename config");
+    write_fixture(&dir, "in.png", &make_png(16, 16));
+
+    for arguments in [
+        &["sign-image", "in.png", "--out", "out.png"][..],
+        &["verify-image", "out.png"][..],
+    ] {
+        cmd()
+            .current_dir(dir.path())
+            .env("JACS_CONFIG", "./reviewer.config.json")
+            .args(arguments)
+            .assert()
+            .success();
+    }
+}
+
+#[test]
 fn sign_image_robust_flag_round_trip() {
     let dir = fresh_tmpdir();
     bootstrap_agent(&dir, "ed25519");

@@ -575,7 +575,11 @@ acceptance.
 
 ## Environment Variables
 
-- `JACS_CONFIG` - Override default configuration file location
+- `JACS_CONFIG` - Path of the configuration file. `agent dns`, `agent verify`,
+  `document`, `agreement-v2` (except `export-vc`), `a2a` and `w3c` prefer it to
+  `./jacs.config.json`. All other commands, such as `sign-text`, `verify-text`,
+  `verify`, `attest` and `agent rotate-keys`, use it if there is no
+  `./jacs.config.json`, and warn on stderr if both exist and differ.
 - `JACS_DATA_DIRECTORY` - Override default data directory location
 
 ## File Formats
