@@ -22,6 +22,11 @@ import sys
 import tempfile
 import tomllib
 
+try:
+    from native_bindings_npm_packages import PLATFORMS, library_name, split
+except ModuleNotFoundError:  # Loaded by file path in tests.
+    from scripts.native_bindings_npm_packages import PLATFORMS, library_name, split
+
 ROOT = Path(__file__).resolve().parents[1]
 NATIVE = ROOT / "archive/native"
 SURFACES = ("npm", "python", "go")
@@ -181,6 +186,50 @@ def test_official_a2a_sdk(surface: str, consumer: Path, env: dict[str, str],
     run(command, cwd=consumer, env=sdk_env)
 
 
+def test_npm_consumer(consumer: Path, tarballs: list[Path], version: str, fixture: Path,
+                      env: dict[str, str]) -> set[str]:
+    """Install npm tarballs together, exercise the package and return its library names."""
+    (consumer / "package.json").write_text('{"name":"jacs-candidate-consumer","private":true}\n')
+    run(["npm", "install", "--ignore-scripts", "--no-audit", "--no-fund", *map(str, tarballs)],
+        cwd=consumer, env=env)
+    run(["npm", "audit", "--package-lock-only", "--audit-level=high"], cwd=consumer, env=env)
+    binaries = sorted((consumer / "node_modules/@hai.ai").glob("jacs*/*.node"))
+    if not binaries:
+        raise ValueError("installed npm package contains no native addon")
+    run([sys.executable, str(ROOT / "scripts/check_native_crypto_linkage.py"),
+         *map(str, binaries)], cwd=consumer, env=env)
+    smoke = consumer / "smoke.cjs"
+    shutil.copy2(ROOT / "scripts/native_bindings_node_smoke.cjs", smoke)
+    shutil.copy2(ROOT / "scripts/native_bindings_node_types.mts", consumer / "consumer.mts")
+    run([str(NATIVE / "jacsnpm/node_modules/.bin/tsc"), "--noEmit", "--strict",
+         "--skipLibCheck", "--target", "ES2020", "--module", "NodeNext",
+         "--moduleResolution", "NodeNext", "consumer.mts"], cwd=consumer, env=env)
+    run(["node", str(smoke), version], cwd=consumer, env=env)
+    run(["node", str(ROOT / "scripts/smoke/verify_human_approval.cjs"),
+         str(consumer / "node_modules/@hai.ai/jacs"), str(fixture)], cwd=consumer, env=env)
+    return {path.name for path in binaries}
+
+
+def test_npm_platform_packages(artifact: Path, version: str, fixture: Path, env: dict[str, str]) -> None:
+    """Exercise the packages that a release with one npm package per platform publishes."""
+    with tempfile.TemporaryDirectory(prefix="jacs-npm-platform-packages-") as temporary:
+        root = Path(temporary)
+        tarballs = split(artifact, version, root / "packages", partial=True)
+        for name in ("consumer", "without-optional"):
+            (root / name).mkdir()
+        test_npm_consumer(root / "consumer", tarballs, version, fixture, env)
+        # Without its platform package the main package must say how to repair the install.
+        consumer = root / "without-optional"
+        (consumer / "package.json").write_text('{"name":"jacs-candidate-consumer","private":true}\n')
+        run(["npm", "install", "--ignore-scripts", "--omit=optional", "--no-audit", "--no-fund",
+             str(tarballs[-1])], cwd=consumer, env=env)
+        result = subprocess.run(["node", "-e", "require('@hai.ai/jacs')"], cwd=consumer, env=env,
+                                text=True, capture_output=True)
+        if result.returncode == 0 or "npm install --include=optional" not in result.stderr:
+            raise ValueError(f"no helpful error without the platform package: {result.stderr}")
+    print(f"OK: installed npm {version} platform packages verified", flush=True)
+
+
 def test(surface: str, output: Path, env: dict[str, str],
          a2a_native_bin: Path | None = None) -> None:
     artifact, version = candidate(output)
@@ -191,24 +240,11 @@ def test(surface: str, output: Path, env: dict[str, str],
     with tempfile.TemporaryDirectory(prefix=f"jacs-{surface}-consumer-") as temporary:
         consumer = Path(temporary)
         if surface == "npm":
-            (consumer / "package.json").write_text('{"name":"jacs-candidate-consumer","private":true}\n')
-            run(["npm", "install", "--ignore-scripts", "--no-audit", "--no-fund", str(artifact)],
-                cwd=consumer, env=env)
-            run(["npm", "audit", "--package-lock-only", "--audit-level=high"], cwd=consumer, env=env)
-            binaries = sorted((consumer / "node_modules/@hai.ai/jacs").glob("*.node"))
-            if not binaries:
-                raise ValueError("installed npm package contains no native addon")
-            run([sys.executable, str(ROOT / "scripts/check_native_crypto_linkage.py"),
-                 *map(str, binaries)], cwd=consumer, env=env)
-            smoke = consumer / "smoke.cjs"
-            shutil.copy2(ROOT / "scripts/native_bindings_node_smoke.cjs", smoke)
-            shutil.copy2(ROOT / "scripts/native_bindings_node_types.mts", consumer / "consumer.mts")
-            run([str(NATIVE / "jacsnpm/node_modules/.bin/tsc"), "--noEmit", "--strict",
-                 "--skipLibCheck", "--target", "ES2020", "--module", "NodeNext",
-                 "--moduleResolution", "NodeNext", "consumer.mts"], cwd=consumer, env=env)
-            run(["node", str(smoke), version], cwd=consumer, env=env)
-            run(["node", str(ROOT / "scripts/smoke/verify_human_approval.cjs"),
-                 str(consumer / "node_modules/@hai.ai/jacs"), str(fixture)], cwd=consumer, env=env)
+            libraries = test_npm_consumer(consumer, [artifact], version, fixture, env)
+            if libraries & set(map(library_name, PLATFORMS)):
+                test_npm_platform_packages(artifact, version, fixture, env)
+            else:
+                print(f"NOTE: no npm platform package is released for {sorted(libraries)}", flush=True)
         elif surface == "python":
             run([sys.executable, "-m", "venv", str(consumer / "venv")], cwd=consumer, env=env)
             python = consumer / "venv/bin/python"
