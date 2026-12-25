@@ -26,6 +26,8 @@ Usage — decorator (single route):
 import json
 import logging
 import os
+import re
+import sys
 import zlib
 from functools import wraps
 from typing import Any, List, Dict, Iterator, Optional
@@ -66,11 +68,14 @@ class _UncheckedBody(Exception):
 
 
 def _max_document_size() -> int:
-    """The size limit of a JACS document, as the native library reads it."""
-    try:
-        return int(os.environ["JACS_MAX_DOCUMENT_SIZE"])
-    except (KeyError, ValueError):
+    """The size limit of a JACS document, as the native library reads it: a decimal
+    number that fits into its `usize`, or else the default.
+    """
+    value = os.environ.get("JACS_MAX_DOCUMENT_SIZE", "")
+    number = re.fullmatch(r"\+?0*([0-9]{1,20})", value)
+    if number is None or int(number[1]) > 2 * sys.maxsize + 1:
         return 10 * 1024 * 1024
+    return int(number[1])
 
 
 def _decompress(body: bytes, wbits: int, limit: int) -> List[bytes]:
@@ -85,7 +90,9 @@ def _decompress(body: bytes, wbits: int, limit: int) -> List[bytes]:
     while body and len(content) <= limit:
         decoder = zlib.decompressobj(wbits)
         try:
-            content += decoder.decompress(body, limit + 1 - len(content))
+            # Python refuses larger numbers than `sys.maxsize`.
+            most = min(limit + 1 - len(content), sys.maxsize)
+            content += decoder.decompress(body, most)
         except zlib.error as exc:
             if body.startswith(b"\x1f\x8b"):
                 raise _UncheckedBody(400, f"the gzip body is damaged: {exc}") from exc

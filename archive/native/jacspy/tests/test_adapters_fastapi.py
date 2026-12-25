@@ -10,7 +10,11 @@ import pytest
 fastapi = pytest.importorskip("fastapi")
 from starlette.testclient import TestClient  # noqa: E402
 
-from jacs.adapters.fastapi import JacsMiddleware, jacs_route  # noqa: E402
+from jacs.adapters.fastapi import (  # noqa: E402
+    JacsMiddleware,
+    _max_document_size,
+    jacs_route,
+)
 from jacs.client import JacsClient  # noqa: E402
 from conftest import TEST_ALGORITHM
 
@@ -231,6 +235,31 @@ class TestMiddlewareVerifiesRequests:
         assert post(changed).status_code == 401
         unsigned = post('{"action": "unsigned"}')
         assert unsigned.status_code == 200
+
+    @pytest.mark.parametrize(
+        "value",
+        ["", "-1", "1_0", " 10", "10\n", "\u0663", "1e3", "+", "+500", "0500", "0"]
+        + ["18446744073709551615", "18446744073709551616"]
+        + [pytest.param("9" * 5000, id="very long")],
+    )
+    def test_the_size_limit_is_the_one_of_the_native_library(
+        self, ephemeral_client, monkeypatch, value
+    ):
+        monkeypatch.setenv("JACS_MAX_DOCUMENT_SIZE", value)
+        limit = _max_document_size()
+        too_long = " " * (min(limit, 10 * 1024 * 1024) + 1)
+        with pytest.raises(Exception) as refused:
+            ephemeral_client._agent.verify_document(too_long)
+        stated = f"maximum allowed size of {limit} bytes"
+        assert (stated in str(refused.value)) == (len(too_long) > limit)
+
+        # Whatever the value is, a compressed document is never passed on unread.
+        client = TestClient(_make_decompressing_app(ephemeral_client))
+        body = gzip.compress(b'{"jacsSignature": {"signature": "INVALID"}}')
+        answer = client.post(
+            "/echo", content=body, headers={"Content-Encoding": "gzip"}
+        )
+        assert answer.status_code == (413 if limit == 0 else 401)
 
     def test_a_compressed_document_counts_once_for_the_replay_check(
         self, ephemeral_client
