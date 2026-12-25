@@ -1,0 +1,158 @@
+//! The DNS record vectors that JACS and haiai share. See `tests/fixtures/README.md`
+//! at the repository root.
+
+use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
+use jacs::crypt::hash::{hash_bytes, hash_public_key};
+use jacs::dns::bootstrap::{self as dns, DigestEncoding};
+use serde_json::Value;
+
+const VECTORS: &str = include_str!("../../../../tests/fixtures/dns_record_vectors.json");
+
+fn vectors() -> Value {
+    serde_json::from_str(VECTORS).unwrap()
+}
+
+fn text<'a>(value: &'a Value, field: &str) -> &'a str {
+    value[field]
+        .as_str()
+        .unwrap_or_else(|| panic!("vector has no {field}: {value}"))
+}
+
+fn list<'a>(value: &'a Value, field: &str) -> &'a Vec<Value> {
+    let list = value[field].as_array().unwrap();
+    assert!(!list.is_empty(), "vector has no {field}");
+    list
+}
+
+fn raw_key(valid: &Value) -> Vec<u8> {
+    B64.decode(text(valid, "public_key_raw_base64")).unwrap()
+}
+
+/// The raw key of the valid entry that `key_from` names.
+fn key_from(vectors: &Value, entry: &Value) -> Vec<u8> {
+    list(vectors, "valid")
+        .iter()
+        .find(|valid| valid["algorithm"] == entry["key_from"])
+        .map(raw_key)
+        .unwrap()
+}
+
+#[test]
+fn the_shared_file_is_unchanged() {
+    assert_eq!(
+        hash_bytes(VECTORS.as_bytes()),
+        "a9bd2e58b61e35a7e63f7f3e9660b710fac000196c2a010f04b416d5f4a8b9e6",
+        "haiai holds the same file: change both together, then update this digest"
+    );
+}
+
+#[test]
+fn valid_records_are_built_and_accepted() {
+    let vectors = vectors();
+    let domain = text(&vectors, "domain");
+    assert_eq!(
+        dns::record_owner(domain),
+        format!("{}.", text(&vectors, "record_name"))
+    );
+    for valid in list(&vectors, "valid") {
+        let (id, key) = (text(valid, "agent_id"), raw_key(valid));
+        let digest = dns::pubkey_digest_b64(&key);
+        let base64 = dns::build_agent_dns_txt(id, &digest, DigestEncoding::Base64);
+        let hex = dns::build_agent_dns_txt(id, &dns::pubkey_digest_hex(&key), DigestEncoding::Hex);
+        let uri = format!("https://{domain}/.well-known/jacs-pubkey.json");
+        let with_uri =
+            dns::build_agent_dns_txt_with_uri(id, &digest, DigestEncoding::Base64, Some(&uri))
+                .unwrap();
+        let record = dns::build_dns_record(domain, 3600, id, &digest, DigestEncoding::Base64);
+        assert_eq!(base64, text(valid, "txt_value"));
+        assert_eq!(hex, text(valid, "txt_value_hex"));
+        assert_eq!(with_uri, text(valid, "txt_value_with_uri"));
+        assert_eq!(dns::emit_plain_bind(&record), text(valid, "zone_line"));
+        assert_eq!(
+            hash_public_key(&key),
+            text(valid, "signature_public_key_hash")
+        );
+        for txt in [base64, hex, with_uri] {
+            let fields = dns::parse_agent_txt(&txt).unwrap();
+            assert!(dns::record_matches_public_key(&fields, &key), "{txt}");
+            dns::match_agent_txt_record(&[txt], domain, id, &key).unwrap();
+        }
+    }
+}
+
+#[test]
+fn invalid_records_are_refused() {
+    let vectors = vectors();
+    let key = raw_key(&vectors["valid"][0]);
+    for invalid in list(&vectors, "invalid") {
+        let txt = text(invalid, "txt_value").to_string();
+        let name = text(invalid, "name");
+        assert!(dns::parse_agent_txt(&txt).is_err(), "{name}");
+        assert!(
+            dns::match_agent_txt_record(
+                &[txt],
+                "agent.example.com",
+                text(invalid, "agent_id"),
+                &key
+            )
+            .is_err(),
+            "{name}"
+        );
+    }
+    let older = &vectors["older_haiai_form"];
+    for field in ["txt_value", "never_accepted_txt_value"] {
+        let txt = text(older, field).to_string();
+        assert!(dns::parse_agent_txt(&txt).is_err(), "{field}");
+        assert!(
+            dns::match_agent_txt_record(
+                &[txt],
+                "agent.example.com",
+                text(older, "agent_id"),
+                &key_from(&vectors, older)
+            )
+            .is_err(),
+            "{field}"
+        );
+    }
+}
+
+#[test]
+fn a_record_for_other_key_bytes_does_not_match() {
+    let vectors = vectors();
+    for wrong in list(&vectors, "valid_form_but_wrong_key") {
+        let (txt, name) = (text(wrong, "txt_value"), text(wrong, "name"));
+        let key = key_from(&vectors, wrong);
+        let fields = dns::parse_agent_txt(txt).unwrap();
+        assert!(!dns::record_matches_public_key(&fields, &key), "{name}");
+        assert!(
+            dns::match_agent_txt_record(
+                &[txt.to_string()],
+                "agent.example.com",
+                text(wrong, "agent_id"),
+                &key
+            )
+            .is_err(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn record_sets_give_the_stated_answer() {
+    let vectors = vectors();
+    for set in list(&vectors, "record_sets") {
+        let records: Vec<String> = list(set, "records")
+            .iter()
+            .map(|record| record.as_str().unwrap().to_string())
+            .collect();
+        let key = key_from(&vectors, set);
+        let found =
+            dns::match_agent_txt_record(&records, "agent.example.com", text(set, "agent_id"), &key);
+        assert_eq!(
+            found.is_ok(),
+            set["matches"].as_bool().unwrap(),
+            "{}: {found:?}",
+            text(set, "name")
+        );
+    }
+}
