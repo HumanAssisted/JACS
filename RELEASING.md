@@ -135,8 +135,8 @@ workflow publishes:
 
 As long as the six new names are not ready, leave the variable unset. The next
 release then goes out with the single package. With `true`, the workflow stops
-before it builds if a name is missing, and before it publishes anything if one of
-the packages does not accept this workflow.
+before it builds if a name is missing or npm already has this version, and before
+it publishes anything if one of the packages does not accept this workflow.
 
 The setup is needed once. It takes an npm account with 2FA that may publish in
 the `@hai.ai` scope, npm 11.15 or later, and a `gh` login that may change this
@@ -203,7 +203,8 @@ repository's Actions variables.
 
 The workflow publishes the platform packages first, waits until npm serves them
 and publishes `@hai.ai/jacs` last. Until then, users keep getting the previous
-version. If the publish job fails, fix the cause and rerun only the failed jobs:
+version. It waits at most 40 minutes for all packages together, and stops at once
+if npm refuses a request. If the publish job fails, fix the cause and rerun only the failed jobs:
 
 ```sh
 gh run rerun <run-id> --failed

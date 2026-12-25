@@ -14,6 +14,7 @@ from scripts import native_bindings_npm_publish as release
 
 from test_native_bindings_npm_packages import LIBRARIES, source_files, write_tarball
 
+ROOT = Path(__file__).resolve().parents[2]
 VERSION = "1.2.3"
 MAIN = "@hai.ai/jacs"
 PLATFORM_PACKAGES = [packages.package_name(platform) for platform in packages.PLATFORMS]
@@ -36,11 +37,14 @@ class FakeNpm:
     def open(self, request, *, timeout):
         url = request.full_url
         self.requests.append(f"{request.get_method()} {url}")
+        if request.get_header("User-agent") != "jacs-npm-release/1":
+            raise AssertionError("each request names its program")
         for part, codes in self.failures.items():
             if part in url and codes:
                 raise urllib.error.HTTPError(url, codes.pop(0), "failure", {}, io.BytesIO())
         if url.startswith(IDENTITY_URL):
-            if not url.endswith("&audience=npm:registry.npmjs.org") or \
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query, strict_parsing=True)
+            if query != {"api-version": ["2.0"], "audience": ["npm:registry.npmjs.org"]} or \
                     request.get_header("Authorization") != "Bearer request-secret":
                 raise AssertionError("wrong identity request")
             self.identities += 1
@@ -53,18 +57,18 @@ class FakeNpm:
             if name.removeprefix(exchange) in self.trusted:
                 return self.answer({"token": "publish-secret"})
         elif name.endswith(".tgz"):
-            if self.unserved_polls == 0:
+            if self.unserved_polls == 0 or name.endswith("0.0.0.tgz"):
                 return self.answer({})
             self.unserved_polls -= 1
         elif name in self.names:
-            versions = {"0.0.0": {}}
+            versions = {"0.0.0": {"dist": {"tarball": f"{release.REGISTRY}/{name}/-/package-0.0.0.tgz"}}}
             if name in self.published:
                 if self.unlisted_polls == 0:
                     versions[VERSION] = {"dist": {"integrity": self.published[name],
                                                   "tarball": f"{release.REGISTRY}/{name}/-/package.tgz"}}
                 else:
                     self.unlisted_polls -= 1
-            return self.answer({"versions": versions})
+            return self.answer({"dist-tags": {"latest": "0.0.0"}, "versions": versions})
         raise urllib.error.HTTPError(url, 404, "not found", {}, io.BytesIO())
 
     @staticmethod
@@ -80,8 +84,25 @@ class FakeNpm:
         return True
 
 
+class Clock:
+    """Time that passes only when the script waits or uploads."""
+
+    def __init__(self):
+        self.now = 1000.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
 class PublishTests(unittest.TestCase):
     def setUp(self):
+        self.clock = Clock()
+        patch = mock.patch.object(release, "time", self.clock)
+        patch.start()
+        self.addCleanup(patch.stop)
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.directory = Path(temporary.name)
@@ -101,10 +122,9 @@ class PublishTests(unittest.TestCase):
         write_tarball(self.directory / "main.tgz",
                       source_files({}, optionalDependencies=dict.fromkeys(PLATFORM_PACKAGES, VERSION)))
 
-    def publish(self, *, upload=None, attempts=5) -> str:
+    def publish(self, *, upload=None) -> str:
         with contextlib.redirect_stdout(io.StringIO()) as log:
-            release.publish(self.directory, VERSION, open_url=self.npm.open,
-                            upload=upload or self.npm.upload, attempts=attempts, delay=0)
+            release.publish(self.directory, VERSION, open_url=self.npm.open, upload=upload or self.npm.upload)
         return log.getvalue()
 
     def refuse(self, message: str, error=ValueError, **options) -> str:
@@ -138,6 +158,56 @@ class PublishTests(unittest.TestCase):
         self.npm.unserved_polls = 1000
         self.refuse("does not serve .*gh run rerun", release.RegistryError)
         self.assertEqual(self.npm.uploads, PLATFORM_PACKAGES)
+        self.assertLessEqual(self.clock.now, 1000 + release.WAIT_LIMIT)
+
+    def test_all_packages_together_wait_no_longer_than_one_limit(self):
+        # Every package alone is served in time: 404 most of the time, then 200.
+        misses = [404] * int(release.WAIT_LIMIT * 0.8 / 10)
+
+        def upload(tarball):
+            self.npm.failures = {f"{name}/-/": list(misses) for name in PLATFORM_PACKAGES}
+            return self.npm.upload(tarball)
+
+        message = self.refuse("does not serve .*gh run rerun", release.RegistryError, upload=upload)
+        self.assertIn(PLATFORM_PACKAGES[1], message)
+        self.assertNotIn(MAIN, self.npm.uploads)
+        self.assertLessEqual(self.clock.now, 1000 + release.WAIT_LIMIT)
+
+    def test_no_upload_starts_after_the_limit(self):
+        def upload(tarball):
+            self.clock.sleep(release.UPLOAD_LIMIT)
+            return self.npm.upload(tarball)
+
+        self.refuse("no time is left to publish .*gh run rerun", release.RegistryError, upload=upload)
+        self.assertLess(len(self.npm.uploads), len(PLATFORM_PACKAGES))
+        self.assertLessEqual(self.clock.now, 1000 + release.WAIT_LIMIT + release.UPLOAD_LIMIT)
+
+    def test_the_limits_leave_the_publish_job_time_to_report(self):
+        workflow = (ROOT / ".github/workflows/release-npm.yml").read_text()
+        job = workflow.split("\n  publish:\n", 1)[1].split("\n    steps:\n", 1)[0]
+        minutes = int(job.split("timeout-minutes: ", 1)[1].split("\n", 1)[0])
+        self.assertLessEqual(release.WAIT_LIMIT + release.UPLOAD_LIMIT, (minutes - 5) * 60)
+
+    def test_an_upload_that_hangs_is_a_failed_upload(self):
+        with mock.patch.object(release.subprocess, "run", side_effect=release.subprocess.TimeoutExpired("npm", 1)) \
+                as run, contextlib.redirect_stdout(io.StringIO()):
+            self.assertFalse(release.npm_publish(Path("main.tgz")))
+        self.assertEqual(run.call_args.kwargs["timeout"], release.UPLOAD_LIMIT)
+
+    def test_a_refusal_while_waiting_stops_at_once(self):
+        for code in (302, 400, 401, 403, 405):
+            self.npm = FakeNpm()
+
+            def upload(tarball):
+                self.npm.failures = {"jacs-darwin-arm64/-/": [code] * 1000}
+                return self.npm.upload(tarball)
+
+            with self.subTest(code=code):
+                started = self.clock.now
+                self.refuse(f"HTTP {code}.*{MAIN} is not published yet.*gh run rerun",
+                            release.PermanentError, upload=upload)
+                self.assertEqual(self.clock.now, started)
+                self.assertEqual(self.npm.uploads, PLATFORM_PACKAGES)
 
     def test_nothing_is_published_unless_every_package_is_allowed(self):
         self.npm.trusted -= {PLATFORM_PACKAGES[3], MAIN}
@@ -187,7 +257,7 @@ class PublishTests(unittest.TestCase):
 
     def test_a_registry_outage_while_waiting_is_retried(self):
         def upload(tarball):
-            self.npm.failures = {"jacs-darwin-arm64": [503, 429]}
+            self.npm.failures = {"jacs-darwin-arm64": [503, 429, 408]}
             return self.npm.upload(tarball)
 
         self.publish(upload=upload)
@@ -206,6 +276,8 @@ class CheckNamesTests(unittest.TestCase):
         npm = FakeNpm()
         with contextlib.redirect_stdout(io.StringIO()):
             release.check_names(open_url=npm.open)
+        # The request that a release depends on is tried for every package.
+        self.assertEqual(sum(request.startswith("HEAD") for request in npm.requests), len(PLATFORM_PACKAGES) + 1)
         npm.names -= set(PLATFORM_PACKAGES[1:3])
         with self.assertRaisesRegex(ValueError, "JACS_NPM_PLATFORM_PACKAGES") as caught:
             release.check_names(open_url=npm.open)
@@ -218,13 +290,22 @@ class CheckNamesTests(unittest.TestCase):
         with self.assertRaisesRegex(release.RegistryError, "HTTP 500"):
             release.check_names(open_url=npm.open)
 
+    def test_a_tarball_request_that_npm_does_not_answer_is_found_before_the_build(self):
+        for code in (302, 403, 404, 405):
+            npm = FakeNpm()
+            npm.failures = {f"{MAIN}/-/": [code]}
+            with self.subTest(code=code), self.assertRaisesRegex(
+                    release.RegistryError, "does not serve" if code == 404 else f"HTTP {code}"):
+                release.check_names(open_url=npm.open)
+
     def test_a_new_run_stops_before_it_rebuilds_a_published_version(self):
-        npm = FakeNpm()
-        npm.published[PLATFORM_PACKAGES[4]] = "sha512-first-run"
-        with contextlib.redirect_stdout(io.StringIO()):
-            release.check_names("1.2.4", npm.open)
-        with self.assertRaisesRegex(ValueError, f"version 1.2.3 of {PLATFORM_PACKAGES[4]}.*--failed"):
-            release.check_names(VERSION, npm.open)
+        for name in (PLATFORM_PACKAGES[4], MAIN):
+            npm = FakeNpm()
+            npm.published[name] = "sha512-first-run"
+            with contextlib.redirect_stdout(io.StringIO()):
+                release.check_names("1.2.4", npm.open)
+            with self.assertRaisesRegex(ValueError, f"version 1.2.3 of {name}, .*--failed"):
+                release.check_names(VERSION, npm.open)
 
 
 if __name__ == "__main__":

@@ -104,7 +104,7 @@ jobs:
           npm install --global npm@11.18.0
           test "$(npm --version)" = "11.18.0"
           python3 scripts/check_npm_publish_metadata.py archive/native/jacsnpm/package.json
-      - name: Require every platform package on npm, without this version
+      - name: Require every package on npm, without this version
         if: needs.verify-version.outputs.platform_packages == 'true'
         env:
           VERSION: ${{ needs.verify-version.outputs.version }}
@@ -667,7 +667,8 @@ jobs:
     needs: [security-gate, verify-version, assemble-package, candidate-smoke, candidate-musl-smoke, cli-release-ready]
     runs-on: ubuntu-latest
     # npm can take ten minutes and more to serve a new version, and the main
-    # package waits for all platform packages.
+    # package waits for all platform packages. The limits in
+    # native_bindings_npm_publish.py must end earlier.
     timeout-minutes: 60
     environment: npm
     permissions:
