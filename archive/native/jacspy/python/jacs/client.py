@@ -231,7 +231,7 @@ class JacsClient:
         password = _quickstart_private_key_password(cfg_path, key_dir)
 
         algo = algorithm or "pq2025"
-        _SimpleAgent.create_agent(
+        created = _SimpleAgent.create_agent(
             name=name,
             password=password,
             algorithm=algo,
@@ -241,10 +241,13 @@ class JacsClient:
             description=description or "",
             domain=domain,
             default_storage="fs",
-        )
+        )[1]
 
         instance._private_key_password = password
         instance._load_from_config(cfg_path, password=password)
+        # Only the creation gives the DNS record to publish, not the load.
+        for field in ("dns_record", "dns_record_name", "dns_record_value"):
+            setattr(instance._agent_info, field, created.get(field, ""))
 
         return instance
 

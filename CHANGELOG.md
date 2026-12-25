@@ -66,7 +66,8 @@
     bare value, which the form of a DNS provider wants, are now beside it:
     `dns_record_name` and `dns_record_value` in Python and in the JSON of the
     bindings, `dnsRecordName` and `dnsRecordValue` in Node.js, `DNSRecordName` and
-    `DNSRecordValue` in Go, and two methods of `AgentInfo` in Rust.
+    `DNSRecordValue` in Go, and two methods of `AgentInfo` in Rust. `quickstart()` in
+    Python and Node.js also gives them when it creates the agent.
   - In the document of `get_well_known_json()`, `getWellKnownJson()` and
     `GetWellKnownJson()`, `algorithm` is now the signing algorithm, because verifiers
     read it as that. It was always `SHA-256` before. The other fields keep their

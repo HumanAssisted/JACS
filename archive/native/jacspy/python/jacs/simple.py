@@ -478,7 +478,9 @@ def quickstart(
         config_path: Path to config file (default: "./jacs.config.json")
 
     Returns:
-        AgentInfo with agent_id, name, algorithm, version
+        AgentInfo with agent_id, name, algorithm, version. A new agent also has
+        dns_record, dns_record_name and dns_record_value, the DNS record to publish
+        for the domain; get_setup_instructions() gives it at any later time.
     """
     from .client import JacsClient
 

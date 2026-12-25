@@ -150,6 +150,27 @@ def test_creation_gives_the_record_name_and_the_bare_value(published_agent):
     assert info.dns_record_value == value
 
 
+def test_quickstart_gives_the_record_of_a_new_agent(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("JACS_PRIVATE_KEY_PASSWORD", "TestP@ss123!#")
+    try:
+        for options in ({}, {"config_path": "client/jacs.config.json"}):
+            if options:
+                (tmp_path / "client").mkdir(mode=0o700)
+                client = JacsClient.quickstart(name="a", domain=VECTORS["domain"], **options)
+                info = client._agent_info
+                # The records of the module functions are those of the client's agent.
+                simple._adopt_client_state(client)
+            else:
+                info = simple.quickstart(name="a", domain=VECTORS["domain"])
+            assert info.dns_record == simple.get_dns_record(VECTORS["domain"])
+            assert info.dns_record_name == VECTORS["record_name"]
+            assert f'"{info.dns_record_value}"' == info.dns_record.split(" IN TXT ")[1]
+            assert read_record(info.dns_record_value)[0] == info.agent_id
+    finally:
+        simple.reset()
+
+
 @pytest.fixture(params=sorted(RAW_KEY_LENGTH))
 def ephemeral_agent(request):
     """An agent in memory as the agent of the module, and its algorithm."""

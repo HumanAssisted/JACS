@@ -12,6 +12,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
+const { JacsAgent } = require('../index.js');
 const simple = require('../simple.js');
 
 const VECTORS = JSON.parse(
@@ -163,3 +164,36 @@ for (const algorithm of Object.keys(RAW_KEY_LENGTH)) {
     });
   });
 }
+
+describe('DNS publication without a new agent file', () => {
+  it('quickstart gives the record of the agent that it creates', () => {
+    const originalCwd = process.cwd();
+    const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'jacs-dns-')));
+    process.chdir(directory);
+    try {
+      const info = simple.quickstartSync({ name: 'dns-agent', domain: VECTORS.domain });
+      expect(info.dnsRecord).to.equal(simple.getDnsRecord(VECTORS.domain));
+      expect(info.dnsRecordName).to.equal(VECTORS.record_name);
+      expect(info.dnsRecordValue).to.equal(simple.getSetupInstructionsSync(VECTORS.domain).dns_record_value);
+      expect(readRecord(info.dnsRecordValue).agentId).to.equal(info.agentId);
+      for (const domain of ['', 'https://agent.example.com', '$(id)']) {
+        expect(() => simple.getDnsRecord(domain)).to.throw('bare DNS hostname');
+      }
+      expect(simple.getDnsRecord(`${VECTORS.domain}.`)).to.equal(info.dnsRecord);
+    } finally {
+      simple.reset();
+      process.chdir(originalCwd);
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('an ephemeral agent has a record and a key document', () => {
+    const agent = new JacsAgent();
+    const { agent_id: agentId } = JSON.parse(agent.ephemeralSync('ed25519'));
+    const document = JSON.parse(agent.getWellKnownJson());
+    expect(document.agentId).to.equal(agentId);
+    const setup = JSON.parse(agent.getSetupInstructionsSync(VECTORS.domain, 600));
+    const key = rawKey(document.publicKey, 'ring-Ed25519');
+    expect(setup.dns_record_value).to.equal(buildRecord(agentId, key));
+  });
+});

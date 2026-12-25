@@ -190,6 +190,14 @@ export interface QuickstartInfo {
     publicKeyPath: string;
     privateKeyPath: string;
     domain: string;
+    /**
+     * The DNS record to publish, if this call created the agent: as a whole zone-file
+     * line, and its name and bare value for the form of a DNS provider.
+     * `getSetupInstructions()` gives it at any later time.
+     */
+    dnsRecord?: string;
+    dnsRecordName?: string;
+    dnsRecordValue?: string;
 }
 /**
  * Quickstart: loads or creates a persistent agent.

@@ -625,6 +625,9 @@ function toQuickstartInfo(info) {
         publicKeyPath: info.publicKeyPath || '',
         privateKeyPath: info.privateKeyPath || '',
         domain: info.domain || '',
+        dnsRecord: info.dnsRecord || '',
+        dnsRecordName: info.dnsRecordName || '',
+        dnsRecordValue: info.dnsRecordValue || '',
     };
 }
 function createRawDocumentPayload(jacsType, extra) {
