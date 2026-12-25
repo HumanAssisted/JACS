@@ -1511,6 +1511,7 @@ pub fn verify_image(
     };
 
     // Hash check using the canonicaliser the claim names.
+    let mut layout_matches = true;
     let computed_hash = match canonicalization {
         "jacs-media-v1" => jacs_media::canonical_hash(&bytes).map_err(media_to_jacs_err)?,
         "jacs-media-v1-robust" => {
@@ -1524,6 +1525,16 @@ pub fn verify_image(
                     embedding_channels: None,
                 });
             }
+            // Width, height and colour type are signed next to the hash.
+            // Signatures made by version 0.17.0 and older do not have them.
+            let layout = jacs_media::pixel_layout(fmt, &bytes).map_err(media_to_jacs_err)?;
+            layout_matches = [
+                ("width", json!(layout.width)),
+                ("height", json!(layout.height)),
+                ("colorType", json!(layout.color_type)),
+            ]
+            .iter()
+            .all(|(field, actual)| claim.get(field).is_none_or(|signed| signed == actual));
             jacs_media::canonical_hash_robust(&bytes).map_err(media_to_jacs_err)?
         }
         other => {
@@ -1543,7 +1554,7 @@ pub fn verify_image(
         .get("contentHash")
         .and_then(|v| v.as_str())
         .unwrap_or("");
-    if claim_hash != base64url_nopad_local(&computed_hash) {
+    if !layout_matches || claim_hash != base64url_nopad_local(&computed_hash) {
         return Ok(MediaVerificationResult {
             status: MediaVerifyStatus::HashMismatch,
             signer_id: None,

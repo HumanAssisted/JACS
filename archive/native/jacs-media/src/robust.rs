@@ -301,6 +301,13 @@ pub fn pixel_hash_pre_lsb_jpeg(bytes: &[u8]) -> Result<[u8; 32], MediaError> {
     Ok(sha256_bytes(img.as_raw()))
 }
 
+/// Width and height as the decoder reads them from the header.
+pub fn dimensions(bytes: &[u8], format: image::ImageFormat) -> Result<(u32, u32), MediaError> {
+    image::ImageReader::with_format(std::io::Cursor::new(bytes), format)
+        .into_dimensions()
+        .map_err(|e| MediaError::Parse(format!("image header: {e}")))
+}
+
 /// Gamma and primaries of sRGB as PNG states them. Viewers use sRGB anyway for
 /// a picture without colour chunks.
 const SRGB_GAMMA: [u8; 4] = 45_455u32.to_be_bytes();

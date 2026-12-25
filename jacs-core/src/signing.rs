@@ -948,6 +948,14 @@ pub enum MediaEmbeddingChannelV1 {
     Lsb,
 }
 
+/// Colour type of the decoded pixels that a robust claim covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaColorTypeV1 {
+    Rgb8,
+    Rgba8,
+}
+
 /// Closed, wire-compatible media claim signed by the current JACS image flow.
 ///
 /// Construction is limited to standard metadata embedding or robust LSB
@@ -965,6 +973,16 @@ pub struct MediaClaimV1 {
     embedding_channels: Vec<MediaEmbeddingChannelV1>,
     robust: bool,
     pixel_hash: Option<String>,
+    /// Width, height and colour type of the hashed pixels. The hashes of a
+    /// robust claim cover the pixel values alone, which can be laid out as
+    /// another picture. Standard claims cover the whole file and have no layout,
+    /// nor do robust claims made by version 0.17.0 and older.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    height: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    color_type: Option<MediaColorTypeV1>,
 }
 
 impl MediaClaimV1 {
@@ -984,6 +1002,9 @@ impl MediaClaimV1 {
             embedding_channels: vec![MediaEmbeddingChannelV1::Metadata],
             robust: false,
             pixel_hash: None,
+            width: None,
+            height: None,
+            color_type: None,
         };
         claim.validate()?;
         Ok(claim)
@@ -1006,9 +1027,31 @@ impl MediaClaimV1 {
             embedding_channels: vec![MediaEmbeddingChannelV1::Lsb],
             robust: true,
             pixel_hash: Some(pixel_hash.into()),
+            width: None,
+            height: None,
+            color_type: None,
         };
         claim.validate()?;
         Ok(claim)
+    }
+
+    /// Add the layout of the hashed pixels to a robust claim.
+    pub fn with_pixel_layout(
+        mut self,
+        width: u32,
+        height: u32,
+        color_type: MediaColorTypeV1,
+    ) -> Result<Self, CoreError> {
+        self.width = Some(width);
+        self.height = Some(height);
+        self.color_type = Some(color_type);
+        self.validate()?;
+        Ok(self)
+    }
+
+    /// Width, height and colour type of the hashed pixels, if the claim has them.
+    pub fn pixel_layout(&self) -> Option<(u32, u32, MediaColorTypeV1)> {
+        Some((self.width?, self.height?, self.color_type?))
     }
 
     pub fn format(&self) -> MediaClaimFormatV1 {
@@ -1048,6 +1091,23 @@ impl MediaClaimV1 {
         }
         validate_sha256_base64url(&self.content_hash, "contentHash", false)?;
         validate_sha256_base64url(&self.public_key_hash, "publicKeyHash", true)?;
+        let layout_is_valid = match (self.width, self.height, self.color_type) {
+            (None, None, None) => true,
+            (Some(1..), Some(1..), Some(color_type)) => {
+                self.robust
+                    && match self.format {
+                        MediaClaimFormatV1::Png => color_type == MediaColorTypeV1::Rgba8,
+                        MediaClaimFormatV1::Jpeg => color_type == MediaColorTypeV1::Rgb8,
+                        MediaClaimFormatV1::Webp => false,
+                    }
+            }
+            _ => false,
+        };
+        if !layout_is_valid {
+            return Err(CoreError::MalformedDocument(
+                "media claim width, height, and color type are inconsistent".into(),
+            ));
+        }
         match self.canonicalization {
             MediaCanonicalizationV1::Standard
                 if !self.robust
@@ -2205,6 +2265,48 @@ mod tests {
     use super::*;
     use crate::sign::{DetachedSigner, Ed25519DalekSigner};
     use secrecy::SecretBox;
+
+    #[test]
+    fn media_claim_pixel_layout_is_optional_and_closed() {
+        use MediaClaimFormatV1::{Jpeg, Png};
+        use MediaColorTypeV1::{Rgb8, Rgba8};
+        let digest = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([7_u8; 32]);
+        let key_hash = format!("sha256-b64url:{digest}");
+        let robust = |format| MediaClaimV1::robust(format, &digest, &key_hash, &key_hash).unwrap();
+
+        // A claim without a layout keeps its older form.
+        let older = robust(Png).to_value().unwrap();
+        assert_eq!(older.as_object().unwrap().len(), 9);
+        let read: MediaClaimV1 = serde_json::from_value(older).unwrap();
+        assert_eq!(read.pixel_layout(), None);
+        read.validate().unwrap();
+
+        let claim = robust(Png).with_pixel_layout(300, 200, Rgba8).unwrap();
+        let value = claim.to_value().unwrap();
+        assert_eq!(value["width"], 300);
+        assert_eq!(value["height"], 200);
+        assert_eq!(value["colorType"], "rgba8");
+        assert_eq!(
+            serde_json::from_value::<MediaClaimV1>(value).unwrap(),
+            claim
+        );
+        assert_eq!(claim.pixel_layout(), Some((300, 200, Rgba8)));
+        robust(Jpeg).with_pixel_layout(1, 1, Rgb8).unwrap();
+
+        let standard = MediaClaimV1::standard(Png, &digest, &key_hash).unwrap();
+        for refused in [
+            standard.with_pixel_layout(300, 200, Rgba8),
+            robust(Png).with_pixel_layout(0, 200, Rgba8),
+            robust(Png).with_pixel_layout(300, 0, Rgba8),
+            robust(Png).with_pixel_layout(300, 200, Rgb8),
+            robust(Jpeg).with_pixel_layout(300, 200, Rgba8),
+        ] {
+            assert!(refused.is_err());
+        }
+        let mut partial = robust(Png);
+        partial.width = Some(300);
+        assert!(partial.validate().is_err());
+    }
 
     fn material_and_scope(
         purposes: impl IntoIterator<Item = SigningPurpose>,

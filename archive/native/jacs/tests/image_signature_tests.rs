@@ -1701,3 +1701,69 @@ fn verify_image_robust_accepts_chunks_that_do_not_change_the_picture() {
         MediaVerifyStatus::Valid
     );
 }
+
+/// The same pixels in another width and height are another picture.
+#[test]
+fn verify_image_robust_covers_the_picture_size() {
+    let agent = ephemeral_ed25519();
+    let signed = sign_bytes(&agent, "in.png", &make_fixture_png(256, 256), true);
+    let pixels = image::load_from_memory(&signed).unwrap().to_rgba8();
+    for (width, height) in [(256, 256), (512, 128), (128, 512)] {
+        let picture = image::RgbaImage::from_raw(width, height, pixels.to_vec()).unwrap();
+        let mut png = std::io::Cursor::new(Vec::new());
+        picture.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let expected = if width == 256 {
+            MediaVerifyStatus::Valid
+        } else {
+            MediaVerifyStatus::HashMismatch
+        };
+        assert_eq!(
+            verify_bytes(&agent, "in.png", &png.into_inner()),
+            expected,
+            "{width}x{height}"
+        );
+    }
+}
+
+#[test]
+fn sign_image_robust_claim_states_the_picture_size() {
+    use base64::Engine;
+    let agent = ephemeral_ed25519();
+    for robust in [true, false] {
+        let signed = sign_bytes(&agent, "in.png", &make_fixture_png(300, 200), robust);
+        let payload = jacs_media::extract_signature(&signed, true)
+            .unwrap()
+            .unwrap();
+        let document = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(payload)
+            .unwrap();
+        let document: serde_json::Value = serde_json::from_slice(&document).unwrap();
+        let claim = &document["content"];
+        if robust {
+            assert_eq!(claim["width"], 300);
+            assert_eq!(claim["height"], 200);
+            assert_eq!(claim["colorType"], "rgba8");
+        } else {
+            // The standard content hash covers the whole file.
+            for field in ["width", "height", "colorType"] {
+                assert!(claim.get(field).is_none(), "{field}");
+            }
+        }
+    }
+}
+
+/// Robust signatures made by version 0.17.0 and older do not state the size.
+#[test]
+fn verify_image_accepts_a_robust_signature_without_the_picture_size() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/images");
+    let path = dir.join("robust_signed_by_0_17_0.png");
+    let opts = VerifyImageOptions {
+        base: VerifyOptions {
+            strict: true,
+            key_dir: Some(dir),
+        },
+        scan_robust: true,
+    };
+    let result = verify_image(&ephemeral_ed25519(), path.to_str().unwrap(), opts).unwrap();
+    assert_eq!(result.status, MediaVerifyStatus::Valid);
+}

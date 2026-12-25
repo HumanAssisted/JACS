@@ -201,6 +201,38 @@ pub fn canonical_hash_robust_with_format(
     }
 }
 
+/// Layout of the pixel buffer that [`canonical_hash_robust`] and
+/// [`pixel_hash_pre_lsb`] cover.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PixelLayout {
+    pub width: u32,
+    pub height: u32,
+    /// `"rgba8"` for PNG and `"rgb8"` for JPEG, whatever the file stores.
+    pub color_type: &'static str,
+}
+
+/// Read the layout that a robust claim states next to its hashes. The hashes
+/// cover the pixel values alone, and the same values in another width and height
+/// are another picture. Calling on WebP returns
+/// `MediaError::Unsupported("webp robust mode deferred")`.
+pub fn pixel_layout(fmt: MediaFormat, bytes: &[u8]) -> Result<PixelLayout, MediaError> {
+    let (format, color_type) = match fmt {
+        MediaFormat::Png => (image::ImageFormat::Png, "rgba8"),
+        MediaFormat::Jpeg => (image::ImageFormat::Jpeg, "rgb8"),
+        MediaFormat::WebP => {
+            return Err(MediaError::Unsupported(
+                "webp robust mode deferred".to_string(),
+            ));
+        }
+    };
+    let (width, height) = robust::dimensions(bytes, format)?;
+    Ok(PixelLayout {
+        width,
+        height,
+        color_type,
+    })
+}
+
 /// Check that viewers show a file as its decoded pixels, which are all that
 /// [`canonical_hash_robust`] covers. Verifiers of a robust claim MUST call this
 /// besides comparing the hash. It refuses animation frames, further pictures,

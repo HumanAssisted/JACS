@@ -11,7 +11,7 @@ use crate::crypt::hash::{hash_bytes, hash_bytes_raw};
 use crate::error::JacsError;
 use base64::Engine as _;
 use jacs_core::signing::{
-    MediaClaimFormatV1, MediaClaimV1, NativeMessageHeaderV1, PreparedDocumentV2,
+    MediaClaimFormatV1, MediaClaimV1, MediaColorTypeV1, NativeMessageHeaderV1, PreparedDocumentV2,
     SignatureMetadataV2, SigningKeyScope,
 };
 use jacs_core::signing_context::{AuthoritySigningClassificationV1, SigningContextSelectionV1};
@@ -117,7 +117,13 @@ impl PreparedMediaV2 {
             ));
         }
 
-        let rebuilt = build_media_claim_v1(
+        let build_claim = if self.robust && self.claim.pixel_layout().is_none() {
+            // A stage prepared by version 0.17.0 or older.
+            build_claim_without_layout
+        } else {
+            build_media_claim_v1
+        };
+        let rebuilt = build_claim(
             hardened_bytes,
             media_format_from_claim(self.format),
             self.robust,
@@ -275,7 +281,27 @@ pub fn prepare_media_v2_with_id(
 }
 
 /// Build the exact existing v1 media claim from `jacs-media` canonical hashes.
+/// A robust claim also states the width, height and colour type of its pixels.
 pub fn build_media_claim_v1(
+    bytes: &[u8],
+    format: jacs_media::MediaFormat,
+    robust: bool,
+    public_key_hash: &str,
+) -> Result<MediaClaimV1, JacsError> {
+    let claim = build_claim_without_layout(bytes, format, robust, public_key_hash)?;
+    if !robust {
+        return Ok(claim);
+    }
+    let layout = jacs_media::pixel_layout(format, bytes).map_err(media_to_jacs_error)?;
+    let color_type = match format {
+        jacs_media::MediaFormat::Jpeg => MediaColorTypeV1::Rgb8,
+        _ => MediaColorTypeV1::Rgba8,
+    };
+    Ok(claim.with_pixel_layout(layout.width, layout.height, color_type)?)
+}
+
+/// The claim as version 0.17.0 and older make it.
+fn build_claim_without_layout(
     bytes: &[u8],
     format: jacs_media::MediaFormat,
     robust: bool,
@@ -404,8 +430,11 @@ mod tests {
         assert!(error.to_string().contains("inconsistent"));
     }
 
-    #[test]
-    fn prepared_media_binds_exact_bytes_operation_id_and_public_key() {
+    fn media_signer() -> (
+        Ed25519DalekSigner,
+        SigningKeyScope,
+        SigningContextSelectionV1,
+    ) {
         let signer = Ed25519DalekSigner::generate().expect("test signer");
         let public_key = signer.public_key();
         let authority_entry = SecurityProfileEntry {
@@ -448,6 +477,72 @@ mod tests {
             Vec::new(),
         )
         .expect("authority selection");
+        (signer, scope, authority_selection)
+    }
+
+    /// Stages prepared by version 0.17.0 and older hold a robust claim without
+    /// the layout of its pixels.
+    #[test]
+    fn prepared_robust_media_validates_with_and_without_a_pixel_layout() {
+        let (signer, scope, authority_selection) = media_signer();
+        let public_key = signer.public_key();
+        let bytes = include_bytes!("../tests/fixtures/provenance/unsigned.png");
+        let metadata = SignatureMetadataV2 {
+            date: "2026-09-04T12:00:00Z".into(),
+            iat: 1_788_523_200,
+            jti: "prepared-media-2".into(),
+        };
+        let prepared = prepare_media_v2_with_id(
+            &scope,
+            public_key,
+            bytes,
+            None,
+            true,
+            "00000000-0000-4000-8000-000000000124",
+            metadata.clone(),
+            authority_selection.clone(),
+        )
+        .expect("prepare robust media");
+        assert_eq!(
+            prepared.claim().pixel_layout(),
+            Some((16, 16, MediaColorTypeV1::Rgba8))
+        );
+        prepared.validate(&scope, public_key, bytes).unwrap();
+
+        let claim = build_claim_without_layout(
+            bytes,
+            jacs_media::MediaFormat::Png,
+            true,
+            &media_public_key_hash(public_key),
+        )
+        .unwrap();
+        let prepared_document = jacs_core::signing::prepare_media_claim_v2(
+            &scope,
+            &claim,
+            NativeMessageHeaderV1::now(),
+            metadata,
+        )
+        .unwrap();
+        let older = PreparedMediaV2 {
+            authority_classification:
+                AuthoritySigningClassificationV1::build_for_prepared_document(
+                    &scope,
+                    public_key,
+                    &prepared_document,
+                    authority_selection,
+                )
+                .unwrap(),
+            claim,
+            prepared_document,
+            ..prepared
+        };
+        older.validate(&scope, public_key, bytes).unwrap();
+    }
+
+    #[test]
+    fn prepared_media_binds_exact_bytes_operation_id_and_public_key() {
+        let (signer, scope, authority_selection) = media_signer();
+        let public_key = signer.public_key();
         let operation_id = "00000000-0000-4000-8000-000000000123";
         let bytes = include_bytes!("../tests/fixtures/provenance/unsigned.png");
         let prepared = prepare_media_v2_with_id(

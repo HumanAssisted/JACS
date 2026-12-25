@@ -56,6 +56,11 @@ The default mode embeds in metadata chunks, which survives most pipelines but do
 
 Robust claims use `embeddingChannels: ["lsb"]`, canonicalization `jacs-media-v1-robust` and a `pixelHash` with the `sha256-b64url:` prefix. Capacity depends on image dimensions and encoding overhead; small images may not fit.
 
+The robust hash covers the decoded pixels, so that it survives a metadata strip. Two rules cover the rest of what a viewer shows:
+
+- The claim also states `width`, `height` and `colorType`, and verification compares them. Robust signatures made by version 0.17.0 and older do not have these fields and still verify, but they do not protect the width and height of the picture. Sign such a picture again to protect them.
+- A file with animation frames, a colour profile, a rotation or other data that changes how the pixels are shown is reported as malformed. Text, sRGB information and other harmless metadata that tools add are allowed.
+
 Robust mode is OFF by default because LSB embedding mutates pixel values. Opt in only when the metadata-strip threat model justifies the change.
 
 After metadata stripping, enable LSB scanning explicitly with `jacs-compat verify-image signed.png --robust` or `jacs-compat extract-media-signature signed.png --robust`. Default verification/extraction does not scan this channel.
