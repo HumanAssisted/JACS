@@ -10,7 +10,15 @@
 //! - [`LockedVec`]: Pins memory with `mlock()` (prevents swap), excludes from core dumps
 //!   via `madvise(MADV_DONTDUMP)` on Linux, and zeroizes on drop. Preferred for long-lived
 //!   key storage (e.g., `InMemoryKeyStore`).
+//! - `UnlockedKey` (crate-private): the decrypted key that a loaded agent keeps between
+//!   signatures, in a [`LockedVec`] and bound to its encrypted form and its password.
 
+use hkdf::hmac::digest::CtOutput;
+use hkdf::hmac::{Hmac, KeyInit, Mac};
+use rand::TryRng as _;
+use rand::rngs::SysRng;
+use sha2::Sha256;
+use std::sync::LazyLock;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 // ---------------------------------------------------------------------------
@@ -69,7 +77,7 @@ fn exclude_from_core_dump(_ptr: *const u8, _len: usize) {}
 // ---------------------------------------------------------------------------
 
 /// Constant-time byte-slice equality (avoids short-circuiting on first differing byte).
-fn ct_eq_bytes(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn ct_eq_bytes(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }
@@ -327,6 +335,57 @@ impl std::fmt::Debug for LockedVec {
 }
 
 // ---------------------------------------------------------------------------
+// UnlockedKey — a decrypted key kept between signatures
+// ---------------------------------------------------------------------------
+
+/// Key of the fingerprints below: random, one per process, in locked memory
+/// itself. `None` if the system has no randomness; then no key is ever kept.
+static FINGERPRINT_KEY: LazyLock<Option<LockedVec>> = LazyLock::new(|| {
+    let mut key = vec![0u8; 32];
+    SysRng.try_fill_bytes(&mut key).ok()?;
+    Some(LockedVec::new(key))
+});
+
+/// A decrypted private key that a loaded agent keeps between signatures.
+///
+/// It belongs to one encrypted key and one password, and [`UnlockedKey::get`]
+/// answers only for exactly these two. Neither of them is stored: a fingerprint
+/// under a random key of this process stands for both, so that nothing here
+/// helps to guess the password outside of it.
+///
+/// There is no `Debug`, `Clone` or serialization on purpose.
+pub(crate) struct UnlockedKey {
+    key: LockedVec,
+    fingerprint: CtOutput<Hmac<Sha256>>,
+}
+
+impl UnlockedKey {
+    /// `None` only if no fingerprint can be made.
+    pub(crate) fn new(key: &[u8], encrypted_key: &[u8], password: &str) -> Option<Self> {
+        Some(Self {
+            fingerprint: Self::fingerprint(encrypted_key, password)?,
+            key: LockedVec::new(key.to_vec()),
+        })
+    }
+
+    /// The key, if this password unlocked it from this encrypted key.
+    pub(crate) fn get(&self, encrypted_key: &[u8], password: &str) -> Option<&[u8]> {
+        // `CtOutput` compares in constant time.
+        (Self::fingerprint(encrypted_key, password)? == self.fingerprint)
+            .then(|| self.key.as_slice())
+    }
+
+    fn fingerprint(encrypted_key: &[u8], password: &str) -> Option<CtOutput<Hmac<Sha256>>> {
+        let mut mac = Hmac::<Sha256>::new_from_slice(FINGERPRINT_KEY.as_ref()?.as_slice()).ok()?;
+        // The length keeps the two values apart.
+        mac.update(&(encrypted_key.len() as u64).to_le_bytes());
+        mac.update(encrypted_key);
+        mac.update(password.as_bytes());
+        Some(mac.finalize())
+    }
+}
+
+// ---------------------------------------------------------------------------
 // ZeroizingVec — zeroize-on-drop wrapper (no mlock)
 // ---------------------------------------------------------------------------
 
@@ -492,6 +551,40 @@ mod tests {
         assert_eq!(lv.len(), 256);
         // Dropping should not panic even if unlocked
         drop(lv);
+    }
+
+    // ===== UnlockedKey tests =====
+
+    #[test]
+    fn unlocked_key_answers_only_for_its_encrypted_key_and_password() {
+        let kept = UnlockedKey::new(b"key", b"encrypted", "password").expect("fingerprint");
+        assert_eq!(kept.get(b"encrypted", "password"), Some(&b"key"[..]));
+        assert_eq!(kept.get(b"encrypted", "Password"), None);
+        assert_eq!(kept.get(b"encrypted", ""), None);
+        assert_eq!(kept.get(b"Encrypted", "password"), None);
+        // The same bytes, cut at another place.
+        assert_eq!(kept.get(b"encryptedp", "assword"), None);
+        assert_eq!(kept.get(b"encrypte", "dpassword"), None);
+    }
+
+    #[test]
+    fn unlocked_key_fingerprint_is_keyed_and_stores_no_secret() {
+        use sha2::Digest;
+
+        let kept = UnlockedKey::new(b"key", b"encrypted", "password").expect("fingerprint");
+        assert_eq!(kept.key.as_slice(), b"key");
+        let mut plain = Sha256::new();
+        plain.update((b"encrypted".len() as u64).to_le_bytes());
+        plain.update(b"encrypted");
+        plain.update(b"password");
+        assert_ne!(
+            kept.fingerprint.as_bytes().as_slice(),
+            plain.finalize().as_slice(),
+            "a hash without a key could be used to guess the password"
+        );
+        let key = FINGERPRINT_KEY.as_ref().expect("system randomness");
+        assert_eq!(key.len(), 32);
+        assert!(key.as_slice().iter().any(|&byte| byte != 0));
     }
 
     #[test]

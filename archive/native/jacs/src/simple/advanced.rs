@@ -47,9 +47,10 @@ pub fn reencrypt_key(
     // agent. Re-reading raw config here would select a path without repeating
     // signed-config preflight and would resolve relative to process CWD.
     let key_path = {
-        let inner = agent.agent.lock().map_err(|error| JacsError::Internal {
+        let mut inner = agent.agent.lock().map_err(|error| JacsError::Internal {
             message: format!("Failed to lock agent for key re-encryption: {error}"),
         })?;
+        inner.forget_unlocked_key();
         inner
             .key_paths()
             .ok_or(JacsError::AgentNotLoaded)?
@@ -63,6 +64,32 @@ pub fn reencrypt_key(
     crate::crypt::aes_encrypt::reencrypt_private_key_file(&key_path, old_password, new_password)?;
 
     info!("Private key re-encrypted successfully");
+    Ok(())
+}
+
+/// Forgets the agent's unlocked private key at once.
+///
+/// A stored agent keeps its decrypted private key in locked memory after the
+/// first signature. The next signature unlocks the key from the password again.
+/// See [`crate::agent::Agent::forget_unlocked_key`].
+pub fn forget_unlocked_key(agent: &SimpleAgent) -> Result<(), JacsError> {
+    let mut inner = agent.agent.lock().map_err(|e| JacsError::Internal {
+        message: format!("Failed to acquire agent lock: {}", e),
+    })?;
+    inner.forget_unlocked_key();
+    Ok(())
+}
+
+/// Switches keeping the agent's unlocked private key between signatures on or
+/// off. It is on by default.
+///
+/// `JACS_KEEP_KEY_UNLOCKED=false` switches it off for all agents of the
+/// process. See [`crate::agent::Agent::set_keep_key_unlocked`].
+pub fn set_keep_key_unlocked(agent: &SimpleAgent, keep: bool) -> Result<(), JacsError> {
+    let mut inner = agent.agent.lock().map_err(|e| JacsError::Internal {
+        message: format!("Failed to acquire agent lock: {}", e),
+    })?;
+    inner.set_keep_key_unlocked(keep);
     Ok(())
 }
 
@@ -1796,6 +1823,50 @@ fn sha256_bytes_local(data: &[u8]) -> Vec<u8> {
 fn base64url_nopad_local(data: &[u8]) -> String {
     use base64::Engine;
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(data)
+}
+
+#[cfg(test)]
+mod unlocked_key_tests {
+    use super::*;
+
+    #[test]
+    #[serial_test::serial(jacs_env)]
+    fn functions_reach_the_unlocked_key_of_the_agent() {
+        const PASSWORD: &str = "TestP@ss123!#";
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let path = |name: &str| root.join(name).to_str().unwrap().to_string();
+        let params = CreateAgentParams::builder()
+            .name("unlocked-key")
+            .password(PASSWORD)
+            .algorithm("ring-Ed25519")
+            .data_directory(&path("jacs_data"))
+            .key_directory(&path("jacs_keys"))
+            .config_path(&path("jacs.config.json"))
+            .build();
+        let (agent, _) = SimpleAgent::create_with_params(params).unwrap();
+        let sign = || {
+            agent.sign_message(&json!({"n": 1})).unwrap();
+        };
+        let has_key = || agent.agent.lock().unwrap().has_unlocked_key();
+
+        sign();
+        assert!(has_key());
+        forget_unlocked_key(&agent).unwrap();
+        assert!(!has_key());
+
+        sign();
+        set_keep_key_unlocked(&agent, false).unwrap();
+        assert!(!has_key());
+        sign();
+        assert!(!has_key());
+        set_keep_key_unlocked(&agent, true).unwrap();
+        sign();
+        assert!(has_key());
+
+        reencrypt_key(&agent, PASSWORD, "An0ther!TestP@ss").unwrap();
+        assert!(!has_key());
+    }
 }
 
 #[cfg(test)]

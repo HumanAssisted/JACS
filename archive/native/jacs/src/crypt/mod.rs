@@ -450,12 +450,9 @@ impl Agent {
             };
             (Zeroizing::new(raw), ks)
         } else {
-            let decrypted = crate::agent::decrypt_with_agent_password(
-                binding.expose_secret(),
-                self.password(),
-                self.id.as_deref(),
-            )
-            .map_err(|e| format!("Byte signing failed: could not decrypt private key: {}", e))?;
+            let decrypted = self.unlock_private_key().map_err(|e| {
+                format!("Byte signing failed: could not decrypt private key: {}", e)
+            })?;
             (
                 Zeroizing::new(decrypted.as_slice().to_vec()),
                 Box::new(self.build_fs_store()?) as Box<dyn KeyStore>,
@@ -571,12 +568,7 @@ impl KeyManager for Agent {
                 };
                 (Zeroizing::new(raw), ks)
             } else {
-                let decrypted = crate::agent::decrypt_with_agent_password(
-                    binding.expose_secret(),
-                    self.password(),
-                    self.id.as_deref(),
-                )
-                .map_err(|e| {
+                let decrypted = self.unlock_private_key().map_err(|e| {
                     format!(
                         "Document signing failed: could not decrypt private key. \
                                 Check that the password is correct. Error: {}",
@@ -670,12 +662,7 @@ impl KeyManager for Agent {
             };
             (Zeroizing::new(raw), ks)
         } else {
-            let decrypted = crate::agent::decrypt_with_agent_password(
-                binding.expose_secret(),
-                self.password(),
-                self.id.as_deref(),
-            )
-            .map_err(|e| {
+            let decrypted = self.unlock_private_key().map_err(|e| {
                 format!(
                     "Batch signing failed: could not decrypt private key. \
                             Check that the password is correct. Error: {}",

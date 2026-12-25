@@ -8,7 +8,6 @@ use crate::rate_limit::RateLimiter;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use flate2::Compression;
 use flate2::write::GzEncoder;
-use secrecy::ExposeSecret;
 
 use crate::time_utils;
 use crate::validation::require_relative_path_safe;
@@ -161,11 +160,8 @@ impl FileLoader for Agent {
         let absolute_public_key_path = self.make_key_directory_path(&public_key_filename)?;
         let absolute_private_key_path = self.make_key_directory_path(&private_key_filename)?;
 
-        let binding = self.get_private_key()?;
-        let borrowed_key = binding.expose_secret();
-        // Use secure decryption - ZeroizingVec will be zeroized when it goes out of scope
-        let key_vec =
-            super::decrypt_with_agent_password(borrowed_key, self.password(), self.id.as_deref())?;
+        // ZeroizingVec will be zeroized when it goes out of scope
+        let key_vec = self.unlock_private_key()?;
 
         self.save_private_key(&absolute_private_key_path, key_vec.as_slice())?;
 

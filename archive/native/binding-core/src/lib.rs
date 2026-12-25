@@ -1040,7 +1040,8 @@ impl AgentWrapper {
     ) -> BindingResult<T> {
         // Always sync the wrapper's password state to the Agent's agent-scoped
         // zeroizing password field, including None, without copying secret bytes
-        // into an unzeroized `String`.
+        // into an unzeroized `String`. An unchanged password is not set again:
+        // that would make the agent forget its unlocked key every time.
         {
             let password = self
                 .private_key_password
@@ -1048,7 +1049,7 @@ impl AgentWrapper {
                 .map_err(BindingCoreError::from)?;
             let mut agent = self.lock()?;
             agent
-                .set_password_bytes(password.as_ref().map(|bytes| bytes.as_slice()))
+                .ensure_password_bytes(password.as_ref().map(|bytes| bytes.as_slice()))
                 .map_err(|e| BindingCoreError::generic(e.to_string()))?;
         }
         operation()
@@ -1059,6 +1060,8 @@ impl AgentWrapper {
     /// This lets higher-level bindings keep per-instance passwords out of
     /// process-global environment management while the current core library
     /// still resolves decryption passwords through `JACS_PRIVATE_KEY_PASSWORD`.
+    ///
+    /// The agent forgets its unlocked private key at once, also for `None`.
     pub fn set_private_key_password(&self, password: Option<String>) -> BindingResult<()> {
         let mut slot = self
             .private_key_password
@@ -1067,6 +1070,12 @@ impl AgentWrapper {
         *slot = password
             .filter(|value| !value.is_empty())
             .map(|value| jacs::crypt::private_key::ZeroizingVec::new(value.into_bytes()));
+        // Same lock order as `with_private_key_password`. Forgetting must also
+        // work after a panic in another thread.
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .forget_unlocked_key();
         Ok(())
     }
 
@@ -1807,7 +1816,8 @@ impl AgentWrapper {
     pub fn reencrypt_key(&self, old_password: &str, new_password: &str) -> BindingResult<()> {
         // Use the agent's resolved key paths. Raw config values may be
         // relative to the config file rather than the process working directory.
-        let agent = self.lock()?;
+        let mut agent = self.lock()?;
+        agent.forget_unlocked_key();
         let key_paths = agent.key_paths().ok_or_else(|| {
             BindingCoreError::agent_load("Agent has no resolved key paths. Call load() first.")
         })?;
