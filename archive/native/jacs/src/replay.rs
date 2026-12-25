@@ -17,11 +17,12 @@ use crate::observability::convenience::{
     SecurityOutcome, SecurityPolicy, SecuritySource, record_security_outcome,
 };
 use crate::time_utils::MAX_FUTURE_TIMESTAMP_SECONDS;
-use moka::{Expiry, sync::Cache};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::binary_heap::PeekMut;
+use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime};
 use tracing::{debug, warn};
 
 pub const DEFAULT_PAYLOAD_MAX_REPLAY_SECONDS: u64 = 300;
@@ -64,33 +65,46 @@ pub trait ReplayStore: Send + Sync {
 
 /// Bounded process-local replay store.
 ///
-/// It never forgets a nonce before its TTL has passed. When it is full of such nonces,
-/// [`ReplayStore::consume`] returns an error, because a replay could not be detected later.
-/// Memory grows only with use, by about 350 bytes for each nonce.
+/// It never forgets a nonce before its TTL has passed, also when the system clock is changed. When
+/// it is full of such nonces, [`ReplayStore::consume`] returns an error, because a replay could not
+/// be detected later. Memory grows only with use, by at most about 200 bytes for each nonce.
 ///
 /// This is suitable for single-process/local development. Multi-replica
 /// services should install a shared atomic implementation and set
 /// `JACS_REQUIRE_SHARED_REPLAY_STORE=true`.
 pub struct InMemoryReplayStore {
-    /// By digest, so that a long nonce needs no more memory than a short one. The cache itself has
-    /// no size limit: it would make room by dropping nonces that are still live.
-    seen: Cache<[u8; 32], Duration>,
+    live: Mutex<LiveNonces>,
     max_entries: u64,
-    /// Held from the check to the insertion, so that the limit also holds with several threads.
-    consuming: Mutex<()>,
 }
 
-#[derive(Debug)]
-struct PerEntryTtl;
+/// Nonces by digest, so that a long one needs no more memory than a short one.
+#[derive(Default)]
+struct LiveNonces {
+    seen: HashSet<[u8; 32]>,
+    /// When each nonce in `seen` can be forgotten, the soonest first.
+    ends: BinaryHeap<Reverse<(Instant, SystemTime, [u8; 32])>>,
+}
 
-impl Expiry<[u8; 32], Duration> for PerEntryTtl {
-    fn expire_after_create(
-        &self,
-        _key: &[u8; 32],
-        ttl: &Duration,
-        _created_at: std::time::Instant,
-    ) -> Option<Duration> {
-        Some(*ttl)
+impl LiveNonces {
+    /// Forgets the nonces whose messages are no longer valid.
+    ///
+    /// The system clock decides whether a message is valid, and it can be set back. A nonce ends
+    /// when its TTL has passed on that clock and on the one that never goes back.
+    fn forget_expired(&mut self, now: Instant, system_time: SystemTime) {
+        while let Some(mut end) = self.ends.peek_mut() {
+            let Reverse((steady_end, system_end, key)) = *end;
+            if steady_end > now {
+                break;
+            }
+            match system_end.duration_since(system_time) {
+                // Look again soon: the system clock can be corrected before that time has passed.
+                Ok(left) if !left.is_zero() => end.0.0 = now + left.min(Duration::from_secs(60)),
+                _ => {
+                    PeekMut::pop(end);
+                    self.seen.remove(&key);
+                }
+            }
+        }
     }
 }
 
@@ -101,10 +115,44 @@ impl InMemoryReplayStore {
     /// each [`ReplayStore::consume`] call now supplies the authoritative TTL.
     pub fn new(_default_ttl: Duration, max_capacity: u64) -> Self {
         Self {
-            seen: Cache::builder().expire_after(PerEntryTtl).build(),
+            live: Mutex::default(),
             max_entries: max_capacity,
-            consuming: Mutex::new(()),
         }
+    }
+
+    fn consume_at(
+        &self,
+        key: &str,
+        ttl: Duration,
+        now: Instant,
+        system_time: SystemTime,
+    ) -> Result<bool, JacsError> {
+        if ttl.is_zero() {
+            return Err(JacsError::ValidationError(
+                "Replay nonce TTL must be greater than zero".to_string(),
+            ));
+        }
+        let key: [u8; 32] = Sha256::digest(key.as_bytes()).into();
+        let mut live = self.live.lock().unwrap_or_else(PoisonError::into_inner);
+        live.forget_expired(now, system_time);
+        if live.seen.contains(&key) {
+            return Ok(false);
+        }
+        if live.seen.len() as u64 >= self.max_entries {
+            return Err(JacsError::Internal {
+                message: format!(
+                    "The in-memory replay store is full: it remembers {} messages that are still \
+                     valid. Another message is refused, because a replay of it could not be \
+                     detected. Install a shared replay store, or one with a larger capacity.",
+                    self.max_entries
+                ),
+            });
+        }
+        // About a hundred years, because a clock has a last date.
+        let ttl = ttl.min(Duration::from_secs(100 * 365 * 24 * 60 * 60));
+        live.ends.push(Reverse((now + ttl, system_time + ttl, key)));
+        live.seen.insert(key);
+        Ok(true)
     }
 }
 
@@ -122,36 +170,10 @@ impl Default for InMemoryReplayStore {
 
 impl ReplayStore for InMemoryReplayStore {
     fn consume(&self, key: &str, ttl: Duration) -> Result<bool, JacsError> {
-        if ttl.is_zero() {
-            return Err(JacsError::ValidationError(
-                "Replay nonce TTL must be greater than zero".to_string(),
-            ));
-        }
-        let key: [u8; 32] = Sha256::digest(key.as_bytes()).into();
-        // The lock guards no data of its own, so a panic elsewhere cannot leave it inconsistent.
-        let _consuming = self
-            .consuming
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if self.seen.contains_key(&key) {
-            return Ok(false);
-        }
-        // Clears expired entries and makes the count exact.
-        self.seen.run_pending_tasks();
-        if self.seen.entry_count() >= self.max_entries {
-            return Err(JacsError::Internal {
-                message: format!(
-                    "The in-memory replay store is full: it remembers {} messages that are still \
-                     valid. Another message is refused, because a replay of it could not be \
-                     detected. Install a shared replay store, or one with a larger capacity.",
-                    self.max_entries
-                ),
-            });
-        }
-        self.seen.insert(key, ttl);
-        Ok(true)
+        self.consume_at(key, ttl, Instant::now(), SystemTime::now())
     }
 
+    /// Metrics and logs of released versions have this name.
     fn name(&self) -> &'static str {
         "moka-process-local"
     }
@@ -389,10 +411,9 @@ pub fn check_and_store_nonce(scope: &str, nonce: &str) -> Result<(), JacsError> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashSet;
-    use std::sync::{Arc, Barrier, Mutex};
+    use std::sync::Barrier;
     use std::thread;
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::time::UNIX_EPOCH;
 
     #[test]
     fn concurrent_nonce_consumption_accepts_exactly_once() {
@@ -586,7 +607,6 @@ mod tests {
             .consume("too-early", long)
             .expect_err("the store is full");
 
-        // Expired entries are cleared about once a second.
         let accepted = (0..100).any(|_| {
             thread::sleep(Duration::from_millis(50));
             store.consume("later", long).is_ok()
@@ -594,6 +614,44 @@ mod tests {
         assert!(accepted, "expired entries must make room");
         assert!(!store.consume("long-lived", long).expect("duplicate"));
         assert!(!store.consume("later", long).expect("duplicate"));
+    }
+
+    #[test]
+    fn a_changed_system_clock_does_not_make_the_store_forget() {
+        let seconds = Duration::from_secs;
+        let (start, system_start) = (Instant::now(), SystemTime::now());
+        let ttl = seconds(300);
+
+        // Set back by a minute: the message stays valid for a minute longer.
+        let store = InMemoryReplayStore::new(ttl, 1);
+        let consume = |key: &str, passed, on_system_clock| {
+            let system_time = system_start + seconds(on_system_clock);
+            store.consume_at(key, ttl, start + seconds(passed), system_time)
+        };
+        assert!(consume("message", 0, 0).unwrap());
+        for passed in [299, 301, 359] {
+            assert!(
+                !consume("message", passed, passed - 60).unwrap(),
+                "{passed}"
+            );
+            consume("other", passed, passed - 60).expect_err("the store is full");
+        }
+        assert!(consume("message", 361, 301).unwrap());
+
+        // Set back by a year, which is corrected soon after.
+        assert!(!consume("message", 700, 0).unwrap());
+        assert!(consume("message", 761, 761).unwrap());
+
+        // Set forward by an hour, and back again.
+        let store = InMemoryReplayStore::new(ttl, 1);
+        let consume = |passed, on_system_clock| {
+            let system_time = system_start + seconds(on_system_clock);
+            store.consume_at("message", ttl, start + seconds(passed), system_time)
+        };
+        assert!(consume(0, 0).unwrap());
+        assert!(!consume(10, 3_610).unwrap());
+        assert!(!consume(20, 20).unwrap());
+        assert!(consume(300, 300).unwrap());
     }
 
     #[test]
