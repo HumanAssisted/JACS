@@ -260,6 +260,35 @@ func (a *JacsSimpleAgent) Diagnostics() string {
 	return C.GoString(result)
 }
 
+// ForgetUnlockedKey wipes the agent's unlocked private key from memory at once.
+// See JacsAgent.ForgetUnlockedKey.
+func (a *JacsSimpleAgent) ForgetUnlockedKey() error {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.handle == nil {
+		return errSimpleAgentClosed
+	}
+	if C.jacs_simple_forget_unlocked_key(a.handle) != 0 {
+		return simpleLastError("failed to forget the unlocked key")
+	}
+	return nil
+}
+
+// SetKeepKeyUnlocked switches keeping the unlocked private key in memory
+// between signatures on or off for this agent. It is off by default. See
+// JacsAgent.SetKeepKeyUnlocked.
+func (a *JacsSimpleAgent) SetKeepKeyUnlocked(keep bool) error {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.handle == nil {
+		return errSimpleAgentClosed
+	}
+	if C.jacs_simple_set_keep_key_unlocked(a.handle, cBool(keep)) != 0 {
+		return simpleLastError("failed to switch keeping the unlocked key")
+	}
+	return nil
+}
+
 // =========================================================================
 // Verification
 // =========================================================================

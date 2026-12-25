@@ -83,6 +83,8 @@ var goNameMap = map[string]string{
 	"get_public_key_pem":                "GetPublicKeyPEM",
 	"get_public_key_base64":             "GetPublicKeyBase64",
 	"diagnostics":                       "Diagnostics",
+	"forget_unlocked_key":               "ForgetUnlockedKey",
+	"set_keep_key_unlocked":             "SetKeepKeyUnlocked",
 	"verify_self":                       "VerifySelf",
 	"verify_json":                       "Verify",
 	"verify_with_key_json":              "VerifyWithKey",

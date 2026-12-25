@@ -63,6 +63,10 @@ char* jacs_simple_get_public_key_base64(SimpleAgentHandle handle);
 char* jacs_simple_diagnostics(SimpleAgentHandle handle);
 char* jacs_simple_config_path(SimpleAgentHandle handle);
 
+// Unlocked private key
+int   jacs_simple_forget_unlocked_key(SimpleAgentHandle handle);
+int   jacs_simple_set_keep_key_unlocked(SimpleAgentHandle handle, int keep);
+
 // W3C AI Agent Protocol interop
 char* jacs_simple_export_w3c_did(SimpleAgentHandle handle, const char* origin);
 char* jacs_simple_export_w3c_did_document(SimpleAgentHandle handle, const char* origin);

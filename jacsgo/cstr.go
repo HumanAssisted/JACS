@@ -21,6 +21,14 @@ func cStringOpt(s *string) (*C.char, func()) {
 	return cString(*s)
 }
 
+// cBool is 1 for true and 0 for false.
+func cBool(b bool) C.int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
 // cGoString copies a C string back into a Go string.
 //
 // It exists so that tests (which live in the same package and therefore cannot
