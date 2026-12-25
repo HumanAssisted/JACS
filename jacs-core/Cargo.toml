@@ -50,7 +50,7 @@ serde_json_canonicalizer = "0.4.1"
 thiserror = "2"
 # Embedded $ref resolution for jsonschema. `default-features = false` keeps
 # `resolve-http` and `resolve-file` (both native-only) out of the wasm tree.
-jsonschema = { version = "0.65.0", default-features = false }
+jsonschema = { version = "0.66.1", default-features = false }
 phf = { version = "0.14.0", features = ["macros"] }
 # Encrypted private-key envelope (V2 Argon2id + legacy PBKDF2 — both
 # pure-Rust and wasm-friendly per WASM_FINDINGS). See PRD §4.6.
@@ -100,9 +100,8 @@ base64 = "0.23"
 rand = "0.10"
 secrecy = "0.10.3"
 
-# Browser RNG wiring for rand / RustCrypto (0.4), jsonschema's transitive
-# dependencies (0.3), and the FIPS implementations (0.2).
+# Browser RNG wiring for rand, RustCrypto and jsonschema's ahash (0.4), and the
+# FIPS implementations (0.2).
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-getrandom = { version = "0.3", features = ["wasm_js"] }
 getrandom_02 = { package = "getrandom", version = "0.2", features = ["js"] }
 getrandom_04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }

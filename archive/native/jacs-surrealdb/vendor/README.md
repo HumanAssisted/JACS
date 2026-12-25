@@ -5,7 +5,7 @@ with the narrow changes below. They preserve their upstream licenses and public
 test fixtures. `Cargo.toml.orig` and `.cargo_vcs_info.json` remain unchanged.
 The normalized `Cargo.toml` files are the manifests Cargo actually builds.
 
-SurrealDB 4 uses the published object_store 0.14.2. The 0.13.2 backport and
+SurrealDB 4 uses the published object_store 0.14.3. The 0.13.2 backport and
 its test lock remain here for reproducibility of earlier source builds.
 
 The adapter's `[patch.crates-io]` table applies the JWT and timer copies when building
@@ -56,8 +56,9 @@ reset support. The backport uses `HmacReset` from HMAC 0.13.
 WASM enables the appropriate JavaScript entropy features for both getrandom
 0.2 and the new 0.4 dependency. The latter is optional with `rust_crypto`.
 The local PEM reader uses pem 4.0.0. The standalone tests exercise PEM keys
-with both RustCrypto and the adapter's locked AWS-LC 1.19.0 backend. The
-backport also upgrades its optional `ed25519-dalek` dependency from 2.x to
+with both RustCrypto and the adapter's locked AWS-LC 1.20.0 backend. The
+backport requires base64 0.23, the version JACS uses, instead of 0.22. It
+also upgrades its optional `ed25519-dalek` dependency from 2.x to
 3.0.0 (bridging `ed25519_dalek`'s `signature` 3 traits to `jsonwebtoken`'s
 `signature` 2 API in `src/crypto/rust_crypto/eddsa.rs`) so both the adapter
 and vendor test lockfiles resolve `curve25519-dalek` 5.1.0 and eliminate

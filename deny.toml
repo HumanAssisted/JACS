@@ -41,7 +41,7 @@ ignore = [
     # vulnerability). Its only parent here is jacs-core's public deadline and
     # evidence APIs. rmcp 3.12 no longer pulls it in directly or via schemars.
     # Remove when jacs-core's public API moves to `time`.
-    # Owner: JACS maintainers. Reachability reviewed 2026-12-04 in SECURITY_AUDIT.md.
-    # Review by: 2026-12-26.
+    # Owner: JACS maintainers. Reachability reviewed 2026-12-24 in SECURITY_AUDIT.md.
+    # Review by: 2027-01-23.
     "RUSTSEC-2026-0543",
 ]
