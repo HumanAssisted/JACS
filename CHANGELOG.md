@@ -99,6 +99,20 @@ verifies new ones. The changes below reject input that was wrong before.
 - The Node MCP tools report the signer and the backup path, which were always
   empty. Go's `VerifyImage` says why an image signature is malformed.
 
+### Stricter defaults for servers
+
+These change how some set-ups work. Each has a setting for the earlier use.
+
+- The Node MCP tool `jacs_sign_file` signs only files inside `JACS_MCP_BASE_DIR`,
+  which is the working folder by default, and does not follow links.
+- The Node and Python MCP file tools refuse the whole data folder, unless the base
+  folder lies inside it.
+- `key_dir` in the Node MCP verify tools needs `JACS_MCP_ALLOW_KEY_DIR=true` and a
+  path relative to the base folder.
+- The Express and Koa middleware answer 401 to a `POST`, `PUT` or `PATCH` whose body
+  was not parsed. Put a body parser first, or set `optional: true` or
+  `verify: false`.
+
 ## 0.17.0
 
 Released 2026-12-10. [Verified artifacts](release/0.17.0-verification.json)
