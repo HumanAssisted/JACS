@@ -1191,7 +1191,8 @@ async function handleJacsMcpToolCall(client, toolName, args) {
                     opts.keyDir = args.key_dir;
                 const result = await client.verifyText(filePath, opts);
                 const signatures = result?.signatures ?? [];
-                const valid = result?.valid ?? false;
+                const valid = result?.valid
+                    ?? (signatures.length > 0 && signatures.every((entry) => entry?.status === 'valid'));
                 return text(JSON.stringify({
                     success: verifySucceeded(valid, result?.status),
                     valid,
