@@ -36,7 +36,10 @@ func (a *JacsSimpleAgent) ExportW3cDid(origin *string) (string, error) {
 	if a.handle == nil {
 		return "", errSimpleAgentClosed
 	}
-	cOrigin, freeOrigin := cStringOpt(origin)
+	cOrigin, freeOrigin, err := cStringOpt(origin)
+	if err != nil {
+		return "", err
+	}
 	defer freeOrigin()
 	result := C.jacs_simple_export_w3c_did(a.handle, cOrigin)
 	if result == nil {
@@ -53,7 +56,10 @@ func (a *JacsSimpleAgent) ExportW3cDidDocument(origin *string) (map[string]inter
 	if a.handle == nil {
 		return nil, errSimpleAgentClosed
 	}
-	cOrigin, freeOrigin := cStringOpt(origin)
+	cOrigin, freeOrigin, err := cStringOpt(origin)
+	if err != nil {
+		return nil, err
+	}
 	defer freeOrigin()
 	result := C.jacs_simple_export_w3c_did_document(a.handle, cOrigin)
 	if result == nil {
@@ -70,7 +76,10 @@ func (a *JacsSimpleAgent) ExportW3cAgentDescription(origin *string) (map[string]
 	if a.handle == nil {
 		return nil, errSimpleAgentClosed
 	}
-	cOrigin, freeOrigin := cStringOpt(origin)
+	cOrigin, freeOrigin, err := cStringOpt(origin)
+	if err != nil {
+		return nil, err
+	}
 	defer freeOrigin()
 	result := C.jacs_simple_export_w3c_agent_description(a.handle, cOrigin)
 	if result == nil {
@@ -87,7 +96,10 @@ func (a *JacsSimpleAgent) GenerateW3cWellKnown(origin *string) (map[string]inter
 	if a.handle == nil {
 		return nil, errSimpleAgentClosed
 	}
-	cOrigin, freeOrigin := cStringOpt(origin)
+	cOrigin, freeOrigin, err := cStringOpt(origin)
+	if err != nil {
+		return nil, err
+	}
 	defer freeOrigin()
 	result := C.jacs_simple_generate_w3c_well_known(a.handle, cOrigin)
 	if result == nil {
@@ -108,7 +120,10 @@ func (a *JacsSimpleAgent) SignW3cRequest(params W3cRequestProofParams) (map[stri
 	if err != nil {
 		return nil, NewSimpleError("sign_w3c_request", err)
 	}
-	cParams, freeParams := cString(string(paramsJSON))
+	cParams, freeParams, err := cString(string(paramsJSON))
+	if err != nil {
+		return nil, err
+	}
 	defer freeParams()
 	result := C.jacs_simple_sign_w3c_request(a.handle, cParams)
 	if result == nil {
@@ -125,15 +140,30 @@ func (a *JacsSimpleAgent) VerifyW3cRequest(proofJSON, didDocumentJSON string, bo
 	if a.handle == nil {
 		return nil, errSimpleAgentClosed
 	}
-	cProof, freeProof := cString(proofJSON)
+	cProof, freeProof, err := cString(proofJSON)
+	if err != nil {
+		return nil, err
+	}
 	defer freeProof()
-	cDidDocument, freeDidDocument := cString(didDocumentJSON)
+	cDidDocument, freeDidDocument, err := cString(didDocumentJSON)
+	if err != nil {
+		return nil, err
+	}
 	defer freeDidDocument()
-	cBody, freeBody := cStringOpt(body)
+	cBody, freeBody, err := cStringOpt(body)
+	if err != nil {
+		return nil, err
+	}
 	defer freeBody()
-	cExpectedMethod, freeExpectedMethod := cStringOpt(expectedMethod)
+	cExpectedMethod, freeExpectedMethod, err := cStringOpt(expectedMethod)
+	if err != nil {
+		return nil, err
+	}
 	defer freeExpectedMethod()
-	cExpectedURL, freeExpectedURL := cStringOpt(expectedURL)
+	cExpectedURL, freeExpectedURL, err := cStringOpt(expectedURL)
+	if err != nil {
+		return nil, err
+	}
 	defer freeExpectedURL()
 	result := C.jacs_simple_verify_w3c_request(a.handle, cProof, cDidDocument, cBody, C.uint64_t(maxAgeSeconds), cExpectedMethod, cExpectedURL)
 	if result == nil {

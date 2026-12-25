@@ -85,13 +85,19 @@ func (a *JacsSimpleAgent) callPathOpts(
 		return "", errSimpleAgentClosed
 	}
 
-	cPath, freePath := cString(filePath)
+	cPath, freePath, err := cString(filePath)
+	if err != nil {
+		return "", err
+	}
 	defer freePath()
 
 	var cOpts *C.char
 	if optsJsonStr != "" {
 		var freeOpts func()
-		cOpts, freeOpts = cString(optsJsonStr)
+		cOpts, freeOpts, err = cString(optsJsonStr)
+		if err != nil {
+			return "", err
+		}
 		defer freeOpts()
 	}
 
@@ -218,16 +224,25 @@ func (a *JacsSimpleAgent) SignImage(inputPath, outputPath string, opts *SignImag
 		wire["formatHint"] = o.Format
 	}
 
-	cIn, freeIn := cString(inputPath)
+	cIn, freeIn, err := cString(inputPath)
+	if err != nil {
+		return nil, err
+	}
 	defer freeIn()
-	cOut, freeOut := cString(outputPath)
+	cOut, freeOut, err := cString(outputPath)
+	if err != nil {
+		return nil, err
+	}
 	defer freeOut()
 
 	optsStr := optsJSON(wire)
 	var cOpts *C.char
 	if optsStr != "" {
 		var freeOpts func()
-		cOpts, freeOpts = cString(optsStr)
+		cOpts, freeOpts, err = cString(optsStr)
+		if err != nil {
+			return nil, err
+		}
 		defer freeOpts()
 	}
 

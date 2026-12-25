@@ -48,13 +48,19 @@ func (a *JacsSimpleAgent) IssueCompatBinding(scopesJSON string, expiresAt string
 	if a.handle == nil {
 		return "", errSimpleAgentClosed
 	}
-	cScopes, freeScopes := cString(scopesJSON)
+	cScopes, freeScopes, err := cString(scopesJSON)
+	if err != nil {
+		return "", err
+	}
 	defer freeScopes()
 	var expiresPtr *string
 	if expiresAt != "" {
 		expiresPtr = &expiresAt
 	}
-	cExpires, freeExpires := cStringOpt(expiresPtr)
+	cExpires, freeExpires, err := cStringOpt(expiresPtr)
+	if err != nil {
+		return "", err
+	}
 	defer freeExpires()
 	return simpleStringResult(
 		C.jacs_simple_issue_compat_binding(a.handle, cScopes, cExpires),
@@ -100,7 +106,10 @@ func (a *JacsSimpleAgent) ExportAp2Mandate(checkoutJSON string) (string, error) 
 	if a.handle == nil {
 		return "", errSimpleAgentClosed
 	}
-	cCheckout, freeCheckout := cString(checkoutJSON)
+	cCheckout, freeCheckout, err := cString(checkoutJSON)
+	if err != nil {
+		return "", err
+	}
 	defer freeCheckout()
 	return simpleStringResult(
 		C.jacs_simple_export_ap2_mandate(a.handle, cCheckout),
@@ -133,7 +142,10 @@ func (a *JacsSimpleAgent) ExportAgreementV2AsVc(agreementJSON string) (string, e
 	if a.handle == nil {
 		return "", errSimpleAgentClosed
 	}
-	cAgreement, freeAgreement := cString(agreementJSON)
+	cAgreement, freeAgreement, err := cString(agreementJSON)
+	if err != nil {
+		return "", err
+	}
 	defer freeAgreement()
 	return simpleStringResult(
 		C.jacs_simple_export_agreement_v2_as_vc(a.handle, cAgreement),

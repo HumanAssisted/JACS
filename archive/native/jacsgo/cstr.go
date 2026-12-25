@@ -4,19 +4,28 @@ package jacs
 #include <stdlib.h>
 */
 import "C"
-import "unsafe"
+import (
+	"strings"
+	"unsafe"
+)
 
 // cString copies s into a C string and returns it together with a free func.
 // Always call the returned func (defer it) after the C call returns.
-func cString(s string) (*C.char, func()) {
+//
+// A C string ends at its first NUL byte, so the native library would sign,
+// hash or verify only the text before it. Such text is refused instead.
+func cString(s string) (*C.char, func(), error) {
+	if strings.IndexByte(s, 0) >= 0 {
+		return nil, func() {}, errNulByte
+	}
 	c := C.CString(s)
-	return c, func() { C.free(unsafe.Pointer(c)) }
+	return c, func() { C.free(unsafe.Pointer(c)) }, nil
 }
 
 // cStringOpt is the optional-pointer variant: nil -> (nil, no-op free).
-func cStringOpt(s *string) (*C.char, func()) {
+func cStringOpt(s *string) (*C.char, func(), error) {
 	if s == nil {
-		return nil, func() {}
+		return nil, func() {}, nil
 	}
 	return cString(*s)
 }
