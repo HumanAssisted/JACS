@@ -18,7 +18,10 @@ export interface VerifyTextOptsNapi {
 }
 /** Options for `signImage` / `signImageSync`. */
 export interface SignImageOptsNapi {
-  /** PRD §4.2.4: enable LSB embedding for re-encode survivability (PNG/JPEG only). */
+  /**
+   * Hide the signature in the pixels of a PNG, where it survives a metadata strip.
+   * A JPEG gets a standard signature, and the result says `robust: false`.
+   */
   robust?: boolean
   /** Optional explicit format override ("png" | "jpeg" | "webp"). */
   format?: string

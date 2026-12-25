@@ -79,8 +79,9 @@ export interface VerifyTextOptions {
 }
 export interface SignImageOptions {
     /**
-     * PRD §4.2.4: enable LSB embedding for re-encode survivability
-     * (PNG/JPEG only). Default false (Q4).
+     * Hide the signature in the pixels of a PNG, where it survives a metadata
+     * strip. A JPEG gets a standard signature, and the result says
+     * `robust: false`. Default false.
      */
     robust?: boolean;
     /** Optional explicit format override ("png" | "jpeg" | "webp"). */
@@ -92,7 +93,10 @@ export interface SignImageOptions {
     refuseOverwrite?: boolean;
 }
 export interface VerifyImageOptions {
-    /** C1: see [VerifyTextOptions.strict]. */
+    /**
+     * C1: see [VerifyTextOptions.strict]. Also refuses data that a robust
+     * signature does not cover.
+     */
     strict?: boolean;
     /** PRD §4.1.5: see [VerifyTextOptions.keyDir]. */
     keyDir?: string;
@@ -196,7 +200,8 @@ export declare class JacsClient {
     signImage(inputPath: string, outputPath: string, options?: SignImageOptions): Promise<any>;
     signImageSync(inputPath: string, outputPath: string, options?: SignImageOptions): any;
     /**
-     * Verify an embedded JACS signature in an image (PRD §4.2, C1).
+     * Verify an embedded JACS signature in an image (PRD §4.2, C1). The result has
+     * the fields of `VerifyImageResult` in `simple`.
      */
     verifyImage(filePath: string, options?: VerifyImageOptions): Promise<any>;
     verifyImageSync(filePath: string, options?: VerifyImageOptions): any;

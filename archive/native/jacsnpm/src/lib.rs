@@ -2548,7 +2548,8 @@ pub struct VerifyTextOptsNapi {
 #[napi(object)]
 #[derive(Default)]
 pub struct SignImageOptsNapi {
-    /// PRD §4.2.4: enable LSB embedding for re-encode survivability (PNG/JPEG only).
+    /// Hide the signature in the pixels of a PNG, where it survives a metadata strip.
+    /// A JPEG gets a standard signature, and the result says `robust: false`.
     pub robust: Option<bool>,
     /// Optional explicit format override ("png" | "jpeg" | "webp").
     pub format: Option<String>,

@@ -516,7 +516,12 @@ class JacsClient:
         key_dir: Optional[str] = None,
         robust: bool = False,
     ):
-        """Verify an embedded JACS signature in an image (PRD §4.2, C1)."""
+        """Verify an embedded JACS signature in an image (PRD §4.2, C1).
+
+        ``strict`` raises for a file without a signature, and does not accept
+        data that a robust signature does not cover. See
+        :class:`jacs.types.VerifyImageResult`.
+        """
         from .types import VerifyImageResult
 
         agent = self._require_agent()
@@ -528,6 +533,8 @@ class JacsClient:
             status=result.get("status", "malformed"),
             signer_id=result.get("signer_id"),
             format=result.get("format"),
+            unsigned_display_data=result.get("unsigned_display_data") or [],
+            missing_display_data=result.get("missing_display_data") or [],
         )
 
     def extract_media_signature(

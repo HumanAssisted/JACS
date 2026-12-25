@@ -2085,8 +2085,9 @@ impl SimpleAgent {
     /// Args:
     ///     input_path: Source image path
     ///     output_path: Path to write the signed image to (may equal input_path)
-    ///     robust: PRD §4.2.3 LSB embedding for re-encode survivability
-    ///         (PNG/JPEG only). Default False.
+    ///     robust: Hide the signature in the pixels of a PNG, where it survives
+    ///         a metadata strip. A JPEG gets a standard signature, and the
+    ///         outcome says so. Default False.
     ///     format: Optional explicit format override ("png" | "jpeg" | "webp")
     ///     refuse_overwrite: If True, refuse if input already carries a JACS
     ///         signature (PRD §4.2.2 single-signer guard). Default False.
@@ -2129,14 +2130,16 @@ impl SimpleAgent {
     ///
     /// Args:
     ///     file_path: Path to the signed image
-    ///     strict: When True, missing signature raises ``MissingSignatureError``.
+    ///     strict: When True, missing signature raises ``MissingSignatureError``,
+    ///         and data that a robust signature does not cover is refused.
     ///     key_dir: Optional directory of ``<signer_id>.public.pem`` files.
     ///     robust: When True, scan the LSB channel for a robust-mode payload
     ///         when no metadata payload is found (PRD §4.2.4). Default False.
     ///
     /// Returns:
     ///     dict with `status`, `signer_id`, `algorithm`, `format`,
-    ///     `embedding_channels`.
+    ///     `embedding_channels`, and `unsigned_display_data` and
+    ///     `missing_display_data` if they are not empty.
     #[pyo3(signature = (file_path, *, strict=false, key_dir=None, robust=false))]
     fn verify_image(
         &self,

@@ -670,7 +670,8 @@ class JacsClient {
         });
     }
     /**
-     * Verify an embedded JACS signature in an image (PRD §4.2, C1).
+     * Verify an embedded JACS signature in an image (PRD §4.2, C1). The result has
+     * the fields of `VerifyImageResult` in `simple`.
      */
     async verifyImage(filePath, options) {
         return this.requireSimpleAgent().verifyImage(filePath, {

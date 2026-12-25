@@ -969,6 +969,25 @@ class TestVerifyImageTool:
         result = json.loads(mcp.tools["jacs_verify_image"]["fn"]("image.png"))
 
         assert (result["success"], result["status"]) == (success, status)
+        assert "unsigned_display_data" not in result
+
+    def test_names_display_data(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("JACS_MCP_BASE_DIR", str(tmp_path.resolve()))
+        (tmp_path / "image.png").write_bytes(b"image")
+        verifier = MagicMock(_agent_info=None)
+        verifier.verify_image.return_value = VerifyImageResult(
+            status="valid",
+            unsigned_display_data=["color"],
+            missing_display_data=["orientation"],
+        )
+        mcp = FakeMCP()
+        register_jacs_tools(mcp, client=verifier)
+
+        result = json.loads(mcp.tools["jacs_verify_image"]["fn"]("image.png"))
+
+        assert result["success"] is True
+        assert result["unsigned_display_data"] == ["color"]
+        assert result["missing_display_data"] == ["orientation"]
 
 
 class TestValidateMcpFilePath:

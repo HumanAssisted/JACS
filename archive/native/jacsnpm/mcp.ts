@@ -1081,7 +1081,7 @@ export function getJacsMcpToolDefinitions(): JacsMcpToolDef[] {
           input_path: { type: 'string', description: 'Source image path' },
           output_path: { type: 'string', description: 'Destination image path' },
           format: { type: 'string', description: "Explicit format hint: 'png' | 'jpeg' | 'webp' (default: auto-detect)" },
-          robust: { type: 'boolean', description: 'Add LSB fallback (PNG/JPEG only)' },
+          robust: { type: 'boolean', description: 'Hide the signature in the pixels of a PNG, where it survives a metadata strip; a JPEG gets a standard signature' },
           refuse_overwrite: { type: 'boolean', description: 'Refuse to re-sign already-signed input' },
         },
         required: ['input_path', 'output_path'],
@@ -1089,7 +1089,7 @@ export function getJacsMcpToolDefinitions(): JacsMcpToolDef[] {
     },
     {
       name: 'jacs_verify_image',
-      description: 'Verify the JACS signature embedded in a PNG/JPEG/WebP image.',
+      description: 'Verify the JACS signature embedded in a PNG/JPEG/WebP image. `unsigned_display_data`, when present, names data of the file that a robust signature does not cover; strict refuses it.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -1505,6 +1505,9 @@ export async function handleJacsMcpToolCall(
           status: result?.status ?? null,
           signer_id: result?.signer_id ?? null,
           format: result?.format ?? null,
+          // Present only when they name something.
+          unsigned_display_data: result?.unsigned_display_data,
+          missing_display_data: result?.missing_display_data,
         }));
       }
 

@@ -9,8 +9,10 @@ package jacs
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -371,6 +373,83 @@ func TestSignImageRobustWebpDeferred(t *testing.T) {
 	msg := err.Error()
 	if !strings.Contains(msg, "webp robust mode deferred") {
 		t.Fatalf("expected 'webp robust mode deferred' error, got: %v", err)
+	}
+}
+
+// A robust signature covers the pixels and what else a viewer shows. The result
+// names other data of the file, and Strict refuses it.
+func TestVerifyImageRobustNamesDisplayData(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "photo.png")
+	var photo bytes.Buffer
+	if err := png.Encode(&photo, image.NewGray(image.Rect(0, 0, 320, 320))); err != nil {
+		t.Fatal(err)
+	}
+	chunk := func(kind string, body ...byte) []byte {
+		data := append([]byte(kind), body...)
+		out := binary.BigEndian.AppendUint32(nil, uint32(len(body)))
+		return binary.BigEndian.AppendUint32(append(out, data...), crc32.ChecksumIEEE(data))
+	}
+	// The PNG signature and the header take 8 + 25 bytes.
+	insert := func(png, chunk []byte) []byte {
+		return bytes.Join([][]byte{png[:33], chunk, png[33:]}, nil)
+	}
+	gamma := chunk("gAMA", 0, 0, 0xc3, 0x50)
+	write := func(image []byte) {
+		if err := os.WriteFile(path, image, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(insert(photo.Bytes(), gamma))
+
+	agent := newEphemeralAgent(t, "ed25519")
+	outcome, err := agent.SignImage(path, path, &SignImageOpts{Robust: true})
+	if err != nil || !outcome.Robust {
+		t.Fatalf("robust signing: %v, %v", outcome, err)
+	}
+	signed, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stripped := bytes.Replace(signed, gamma, nil, 1)
+	for _, test := range []struct {
+		image                     []byte
+		status, unsigned, missing string
+	}{
+		{signed, "valid", "", ""},
+		{stripped, "valid", "", "color"},
+		{insert(stripped, chunk("gAMA", 0, 1, 0, 0)), "hash_mismatch", "color", "color"},
+		{append(bytes.Clone(signed), "more"...), "valid", "trailing_data", ""},
+	} {
+		write(test.image)
+		result, err := agent.VerifyImage(path, &VerifyImageOpts{Robust: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		unsigned := strings.Join(result.UnsignedDisplayData, " ")
+		missing := strings.Join(result.MissingDisplayData, " ")
+		if result.Status != test.status || unsigned != test.unsigned || missing != test.missing {
+			t.Errorf("got %+v, want %q %q %q", result, test.status, test.unsigned, test.missing)
+		}
+	}
+	// The last file has data that the signature does not cover.
+	_, err = agent.VerifyImage(path, &VerifyImageOpts{Robust: true, Strict: true})
+	if err == nil || !strings.Contains(err.Error(), "trailing_data") {
+		t.Fatalf("strict must refuse and name the data, got: %v", err)
+	}
+}
+
+// JPEG compression would destroy a signature in the pixels.
+func TestSignImageRobustGivesAJPEGAStandardSignature(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "in.jpg")
+	writeUnsignedJPEG(t, path)
+	agent := newEphemeralAgent(t, "ed25519")
+	outcome, err := agent.SignImage(path, path, &SignImageOpts{Robust: true})
+	if err != nil || outcome.Robust {
+		t.Fatalf("got %+v, %v", outcome, err)
+	}
+	result, err := agent.VerifyImage(path, &VerifyImageOpts{Strict: true})
+	if err != nil || result.Status != "valid" {
+		t.Fatalf("got %+v, %v", result, err)
 	}
 }
 

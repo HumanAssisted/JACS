@@ -571,7 +571,8 @@ def _make_sign_image(mcp, cl, *, strict=False):
         name="jacs_sign_image",
         description=(
             "Sign a PNG/JPEG/WebP image by embedding a JACS signature in metadata. "
-            "Optional robust=True adds LSB fallback (PNG/JPEG only)."
+            "Optional robust=True hides it in the pixels of a PNG instead; a JPEG "
+            "gets a standard signature."
         ),
     )
     def jacs_sign_image(
@@ -613,7 +614,11 @@ def _make_sign_image(mcp, cl, *, strict=False):
 def _make_verify_image(mcp, cl, *, strict=False):
     @mcp.tool(
         name="jacs_verify_image",
-        description="Verify the JACS signature embedded in a PNG/JPEG/WebP image.",
+        description=(
+            "Verify the JACS signature embedded in a PNG/JPEG/WebP image. "
+            "`unsigned_display_data`, when present, names data of the file that a "
+            "robust signature does not cover; strict=True refuses it."
+        ),
     )
     def jacs_verify_image(
         file_path: str,
@@ -627,18 +632,20 @@ def _make_verify_image(mcp, cl, *, strict=False):
                 resolved_path, strict=strict, key_dir=resolved_key_dir
             )
             status = getattr(result, "status", str(result))
-            return json.dumps(
-                {
-                    # A changed image is no success. Without strict, an image
-                    # that has no signature is.
-                    "success": status in ("valid", "missing_signature"),
-                    "file_path": file_path,
-                    "status": status,
-                    "signer_id": getattr(result, "signer_id", None),
-                    "format": getattr(result, "format", None),
-                },
-                default=str,
-            )
+            answer = {
+                # A changed image is no success. Without strict, an image
+                # that has no signature is.
+                "success": status in ("valid", "missing_signature"),
+                "file_path": file_path,
+                "status": status,
+                "signer_id": getattr(result, "signer_id", None),
+                "format": getattr(result, "format", None),
+            }
+            for name in ("unsigned_display_data", "missing_display_data"):
+                names = getattr(result, name, None)
+                if names:
+                    answer[name] = names
+            return json.dumps(answer, default=str)
         except Exception as e:
             logger.warning("jacs_verify_image failed: %s", e)
             return _err(

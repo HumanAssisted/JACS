@@ -294,17 +294,53 @@ export interface VerifyTextResult {
     error?: string;
 }
 export interface SignImageOpts {
-    /** PRD §4.2.4 LSB embedding. Default false (Q4). */
+    /**
+     * Hide the signature in the pixels of a PNG, where it survives a metadata
+     * strip. A JPEG gets a standard signature, and the result says
+     * `robust: false`. Default false.
+     */
     robust?: boolean;
     format?: string;
     /** PRD §4.2.2 single-signer guard. */
     refuseOverwrite?: boolean;
 }
 export interface VerifyImageOpts {
+    /**
+     * A missing signature is an error, and data that a robust signature does not
+     * cover is refused.
+     */
     strict?: boolean;
     keyDir?: string;
     /** PRD §4.2.4 LSB scan fallback. */
     robust?: boolean;
+}
+/** Result of [verifyImage]. */
+export interface VerifyImageResult {
+    /**
+     * `valid`, `invalid_signature`, `hash_mismatch`, `missing_signature`,
+     * `key_not_found` or `unsupported_format`. For a malformed signature an
+     * object with the reason.
+     */
+    status: string | {
+        malformed: string;
+    };
+    signer_id?: string | null;
+    algorithm?: string | null;
+    format?: string | null;
+    embedding_channels?: string | null;
+    /**
+     * Names of what the file shows or holds and a robust signature does not
+     * cover: `color`, `orientation`, `pixel_shape`, `chunk:` with the type of a
+     * PNG chunk, or `trailing_data`. With the status `valid` the pixels are the
+     * signed ones, and others can have added this data. With `hash_mismatch` it
+     * can be the reason: it was added or changed after signing.
+     */
+    unsigned_display_data?: string[];
+    /**
+     * Names of signed data that the file does not have any more. Services that
+     * strip metadata remove it.
+     */
+    missing_display_data?: string[];
 }
 export interface ExtractMediaOpts {
     /** PRD §3.2 wire form. */

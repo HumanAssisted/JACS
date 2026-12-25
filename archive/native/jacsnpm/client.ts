@@ -307,8 +307,9 @@ export interface VerifyTextOptions {
 
 export interface SignImageOptions {
   /**
-   * PRD §4.2.4: enable LSB embedding for re-encode survivability
-   * (PNG/JPEG only). Default false (Q4).
+   * Hide the signature in the pixels of a PNG, where it survives a metadata
+   * strip. A JPEG gets a standard signature, and the result says
+   * `robust: false`. Default false.
    */
   robust?: boolean;
   /** Optional explicit format override ("png" | "jpeg" | "webp"). */
@@ -321,7 +322,10 @@ export interface SignImageOptions {
 }
 
 export interface VerifyImageOptions {
-  /** C1: see [VerifyTextOptions.strict]. */
+  /**
+   * C1: see [VerifyTextOptions.strict]. Also refuses data that a robust
+   * signature does not cover.
+   */
   strict?: boolean;
   /** PRD §4.1.5: see [VerifyTextOptions.keyDir]. */
   keyDir?: string;
@@ -881,7 +885,8 @@ export class JacsClient {
   }
 
   /**
-   * Verify an embedded JACS signature in an image (PRD §4.2, C1).
+   * Verify an embedded JACS signature in an image (PRD §4.2, C1). The result has
+   * the fields of `VerifyImageResult` in `simple`.
    */
   async verifyImage(filePath: string, options?: VerifyImageOptions): Promise<any> {
     return this.requireSimpleAgent().verifyImage(filePath, {

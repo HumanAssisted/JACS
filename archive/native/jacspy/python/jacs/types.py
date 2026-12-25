@@ -374,7 +374,12 @@ class VerifyTextResult:
 
 @dataclass
 class SignImageResult:
-    """Result of :meth:`jacs.client.JacsClient.sign_image`."""
+    """Result of :meth:`jacs.client.JacsClient.sign_image`.
+
+    ``robust`` says whether the signature is robust. It is ``False`` for a JPEG,
+    also with ``robust=True``: compression would destroy a signature in the
+    pixels, so a JPEG gets a standard one in its metadata.
+    """
 
     out_path: str
     signer_id: str
@@ -389,11 +394,26 @@ class VerifyImageResult:
     ``status`` is one of ``valid`` | ``invalid_signature`` | ``hash_mismatch``
     | ``missing_signature`` | ``key_not_found`` | ``unsupported_format``, or
     for a malformed signature a dict with the reason, ``{"malformed": "..."}``.
+
+    A robust signature covers the pixels, and the colour data, rotation and
+    pixel shape that the file had when it was signed:
+
+    ``unsigned_display_data`` names what the file shows or holds and the
+    signature does not cover: ``color``, ``orientation``, ``pixel_shape``,
+    ``chunk:`` with the type of a PNG chunk, or ``trailing_data``. With the
+    status ``valid`` the pixels are the signed ones, and others can have added
+    this data; ``strict=True`` refuses the file. With ``hash_mismatch`` it can
+    be the reason: it was added or changed after signing.
+
+    ``missing_display_data`` names signed data that the file does not have any
+    more. Services that strip metadata remove it.
     """
 
     status: str
     signer_id: Optional[str] = None
     format: Optional[str] = None
+    unsigned_display_data: List[str] = field(default_factory=list)
+    missing_display_data: List[str] = field(default_factory=list)
 
 
 @dataclass
