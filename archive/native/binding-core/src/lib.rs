@@ -1136,6 +1136,15 @@ impl AgentWrapper {
     /// switched the unlocked key off through `inner_arc` does not have to do so
     /// again.
     fn replace_agent(&self, mut new_agent: Agent) -> BindingResult<()> {
+        // Another thread may have set a password while the agent loaded. Same
+        // lock order as in `with_private_key_password`.
+        let password = self
+            .private_key_password
+            .lock()
+            .map_err(BindingCoreError::from)?;
+        new_agent
+            .ensure_password_bytes(password.as_ref().map(|bytes| bytes.as_slice()))
+            .map_err(|e| BindingCoreError::generic(e.to_string()))?;
         let mut agent = self.lock()?;
         new_agent.set_keep_key_unlocked(agent.keep_key_unlocked());
         *agent = new_agent;

@@ -232,6 +232,19 @@ fn a_new_wrapper_password_applies_to_every_signing_call_at_once() {
     assert!(sign[0]());
     assert!(has_key());
 
+    // A password that comes while an agent loads applies to that agent as well.
+    for _ in 0..5 {
+        set(Some(PASSWORD));
+        std::thread::scope(|scope| {
+            // It fails if it only starts after the change.
+            scope.spawn(|| wrapper.load(path("jacs.config.json")).ok());
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            set(None);
+        });
+        assert!(!sign[2](), "signed with the password that was taken away");
+    }
+    set(Some(PASSWORD));
+
     wrapper.reencrypt_key(PASSWORD, "An0ther!TestP@ss").unwrap();
     assert!(!has_key());
 
