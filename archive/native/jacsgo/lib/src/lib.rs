@@ -692,6 +692,7 @@ pub extern "C" fn jacs_agent_get_public_key_pem(handle: *mut JacsAgentHandle) ->
 #[unsafe(no_mangle)]
 pub extern "C" fn jacs_agent_get_well_known_json(handle: *mut JacsAgentHandle) -> *mut c_char {
     ffi_guard(ptr::null_mut(), || {
+        clear_last_simple_error();
         if handle.is_null() {
             return ptr::null_mut();
         }
@@ -704,7 +705,10 @@ pub extern "C" fn jacs_agent_get_well_known_json(handle: *mut JacsAgentHandle) -
                 Ok(c_string) => c_string.into_raw(),
                 Err(_) => ptr::null_mut(),
             },
-            Err(_) => ptr::null_mut(),
+            Err(error) => {
+                set_last_simple_binding_error(&error);
+                ptr::null_mut()
+            }
         }
     })
 }
@@ -719,6 +723,7 @@ pub extern "C" fn jacs_agent_get_setup_instructions(
     ttl: u32,
 ) -> *mut c_char {
     ffi_guard(ptr::null_mut(), || {
+        clear_last_simple_error();
         if handle.is_null() || domain.is_null() {
             return ptr::null_mut();
         }
@@ -736,7 +741,10 @@ pub extern "C" fn jacs_agent_get_setup_instructions(
                 Ok(c_string) => c_string.into_raw(),
                 Err(_) => ptr::null_mut(),
             },
-            Err(_) => ptr::null_mut(),
+            Err(error) => {
+                set_last_simple_binding_error(&error);
+                ptr::null_mut()
+            }
         }
     })
 }

@@ -90,7 +90,8 @@
     a domain that is not a DNS name, such as `https://agent.example.com` or an empty
     text. Verifiers never accepted the record they gave for it. Use
     `agent.example.com`. The configured domain of an agent may still be an origin or an
-    address: the record is then that of the DNS name in it, if there is one.
+    address: the record is then that of the DNS name in it, if there is one. In Go,
+    the error of these functions and of `GetWellKnownJson()` now names the reason.
   - `jacs-compat agent dns` ends with an error message if the domain, the agent or its
     public key is missing. Before, it panicked, or it used an empty domain from the configuration.
   - The provider commands of the setup instructions and of `jacs-compat agent dns`

@@ -457,7 +457,14 @@ func (a *JacsAgent) GetWellKnownJson() (string, error) {
 		return "", errAgentClosed
 	}
 
-	return goStringResult(C.jacs_agent_get_well_known_json(a.handle), errors.New("failed to get the public key document (agent may not be loaded)"))
+	// The native call and its thread-local error must stay on one OS thread.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	result := C.jacs_agent_get_well_known_json(a.handle)
+	if result == nil {
+		return "", fmt.Errorf("failed to get the public key document: %w", simpleLastError("agent may not be loaded"))
+	}
+	return goStringResult(result, nil)
 }
 
 // GetSetupInstructions returns, as JSON, the DNS record, the key document and the
@@ -473,7 +480,14 @@ func (a *JacsAgent) GetSetupInstructions(domain string, ttl uint32) (string, err
 	cDomain, freeDomain := cString(domain)
 	defer freeDomain()
 
-	return goStringResult(C.jacs_agent_get_setup_instructions(a.handle, cDomain, C.uint32_t(ttl)), errors.New("failed to get setup instructions (agent may not be loaded)"))
+	// The native call and its thread-local error must stay on one OS thread.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	result := C.jacs_agent_get_setup_instructions(a.handle, cDomain, C.uint32_t(ttl))
+	if result == nil {
+		return "", fmt.Errorf("failed to get setup instructions: %w", simpleLastError("agent may not be loaded"))
+	}
+	return goStringResult(result, nil)
 }
 
 // CreateAttestation creates a signed attestation document.
