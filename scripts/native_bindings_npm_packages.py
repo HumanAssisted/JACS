@@ -140,6 +140,8 @@ def write_package(folder: Path, files: dict[str, bytes], manifest: dict) -> None
             raise ValueError(f"npm tarball entry leaves its package: {name}")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
+    for command in manifest.get("bin", {}).values():
+        (folder / command).chmod(0o755)
 
 
 def platform_manifest(main: dict, platform: str) -> dict:

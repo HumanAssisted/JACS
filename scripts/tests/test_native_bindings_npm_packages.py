@@ -62,10 +62,10 @@ def source_files(libraries: dict[str, bytes] = LIBRARIES, **changes) -> dict[str
     """The files that `npm pack` takes from the checkout, with stand-in libraries."""
     manifest = json.loads((PACKAGE / "package.json").read_text()) | {
         "version": VERSION, "files": ["LICENSE", "THIRD-PARTY-NOTICES", "index.js", "src/a2a.js", "jacs.*.node"],
-        "bin": {}} | changes
+        "bin": {"jacs-cli": "bin/jacs-cli.js"}} | changes
     return {"package.json": json.dumps(manifest).encode(), "README.md": b"main readme\n",
             "LICENSE": b"license\n", "THIRD-PARTY-NOTICES": b"notices\n", "index.js": b"loader\n",
-            "src/a2a.js": b"module\n",
+            "src/a2a.js": b"module\n", "bin/jacs-cli.js": b"command\n",
             **{f"jacs.{platform}.node": data for platform, data in libraries.items()}}
 
 
@@ -140,6 +140,8 @@ class SplitTests(unittest.TestCase):
         self.assertNotIn("jacs.*.node", main["files"])
         self.assertEqual(contents["@hai.ai/jacs"], {
             name: data for name, data in files.items() if name != "package.json" and not name.endswith(".node")})
+        with tarfile.open(candidate["@hai.ai/jacs"]) as archive:
+            self.assertEqual([entry.name for entry in archive if entry.mode & 0o111], ["package/bin/jacs-cli.js"])
 
     def test_a_missing_platform_is_refused(self):
         for platform in packages.PLATFORMS:
