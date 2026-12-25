@@ -517,12 +517,17 @@ fn has_hard_link_in(_: Vec<PathBuf>, _: &Path, _: impl Fn(&Path) -> bool) -> boo
 /// `.bak` suffix or an as-yet-uncreated `documents` directory. Conservatively
 /// applying this on case-sensitive hosts also avoids platform-dependent grants.
 fn reserved_path_contains(reserved: &Path, candidate: &Path) -> bool {
+    // Some letters have no lowercase of their own and still equal another one
+    // on such a disk, for example the long s. Only their uppercase shows that.
+    let fold = |part: Component| {
+        let name = part.as_os_str().to_string_lossy().to_lowercase();
+        name.to_uppercase()
+    };
     let mut parts = candidate.components();
     reserved.components().all(|reserved| {
-        parts.next().is_some_and(|candidate| {
-            reserved.as_os_str().to_string_lossy().to_lowercase()
-                == candidate.as_os_str().to_string_lossy().to_lowercase()
-        })
+        parts
+            .next()
+            .is_some_and(|candidate| fold(reserved) == fold(candidate))
     })
 }
 
@@ -700,6 +705,7 @@ mod tests {
             "jacs.config.json.bak",
             "JACS.CONFIG.JSON.BAK",
             "Jacs.Config.Json.Bak",
+            "jac\u{17f}.config.json.bak",
         ] {
             assert!(
                 policy.resolve(spelling, PathKind::Output).is_err(),
