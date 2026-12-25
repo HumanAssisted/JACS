@@ -136,7 +136,10 @@ impl PayloadTraits for Agent {
             // `max_replay_seconds` TTL could expire while the payload remains
             // fresh and permit the same JTI again.
             let replay_ttl = payload_replay_ttl(&date, max_replay_seconds)?;
-            replay::check_and_store_nonce_with_ttl(&agent_id, jti, replay_ttl)?;
+            // The verified key limits the room in the replay store: without enrollment, nothing
+            // proves that the agent ID in the message belongs to that key.
+            let signer = signed_field("publicKeyHash");
+            replay::check_and_store_nonce_of_signer(&signer, &agent_id, jti, replay_ttl)?;
         }
 
         self.store_jacs_document(&value)?;

@@ -119,8 +119,24 @@ Available in the language bindings for local diagnostics and automation.
 The default replay backend is a bounded, atomic, process-local store in memory. It
 accepts exactly one concurrent use of a nonce within one process and is suitable
 for local development or a genuinely single-process service. It remembers every
-nonce until its message is no longer valid. Its default limit is far above what
-one process can verify; at the limit it refuses new messages with an error.
+nonce until its message is no longer valid, and refuses new messages with an
+error when it has no room to do so.
+
+The in-memory store has room for 6,000,000 messages. A message needs at most
+about 200 bytes while it is valid, so a full store takes up to about 0.8 GB. The
+store grows only with use and shrinks again when most messages have ended.
+
+- **One signer** gets no more room than is left free for all others, which is
+  half of the store if it is alone. For a payload, the key that signed it decides
+  whose message it is.
+- **With the default window** of 300 seconds, a message is valid for at most 600
+  seconds, because the clock of a signer may be up to 300 seconds fast. Half of
+  the store is then room for 5,000 messages a second from one signer. One process
+  verifies about 3,000 a second.
+- **A longer window** needs more room: with a window of a day, the same half is
+  room for about 34 messages a second. Set `JACS_REPLAY_STORE_MAX_ENTRIES` to the
+  number of messages that the store may remember, or install a shared store. The
+  setting is read when the first message is verified.
 
 Multi-replica production services must install an implementation of the Rust
 `ReplayStore` trait backed by a shared atomic primitive (for example Redis
