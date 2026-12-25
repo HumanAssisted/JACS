@@ -24,8 +24,9 @@ jacs-binding-core = { version = "0.17.0", path = "../binding-core" }
 jacs-mcp = { version = "0.17.0", package = "jacs-mcp-compat", path = "../jacs-mcp", default-features = false }
 serde_json = "1.0.140"
 base64 = "0.23.1"
-napi = { version = "3", features = ["async"] }
-napi-derive = "3.6.7"
+# napi-derive generates calls into napi, so raise both minimums together.
+napi = { version = "3.17.0", features = ["async"] }
+napi-derive = "3.8.0"
 
 [features]
 default = ["a2a", "attestation", "agreements"]

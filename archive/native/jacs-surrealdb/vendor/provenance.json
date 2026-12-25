@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "reviewed_on": "2026-12-15",
+  "reviewed_on": "2026-12-24",
   "purpose": "Unpublished source-only security backports; not release artifacts.",
   "packages": [
     {
@@ -14,18 +14,18 @@
         "https://github.com/jh247247/jsonwebtoken/commit/3739623abb1d0fd4d87ca7a517ddcc3310307e2d"
       ],
       "patch_file": "patches/jsonwebtoken-11.1.0.patch",
-      "patch_sha256": "8b829b48c18961f146871f4f0998563c11e4882959239b0889b726b7e3df4458",
+      "patch_sha256": "69ffdf5207ce53a0d9c4c3bf89e6c72910b0b646780645ee35eb62471e776e6f",
       "original_file_count": 68,
       "changed_files": [
         {
           "path": "Cargo.lock",
           "original_sha256": "32d8124bb3360de2329fb76a710dccfae8aad96bc274c981c2fdbf9ad1acbee6",
-          "patched_sha256": "72e66f67c9918cf4d38f99322542dbcc66bf624875cae6c0f2771d3ba289e2e6"
+          "patched_sha256": "66958707ee931b24eb0ec1f4c6cab764b8478e9c321d72ee2a9932031a259c1d"
         },
         {
           "path": "Cargo.toml",
           "original_sha256": "9dc09ddaf9c1ba49e1686f68317a75fb1f316d5954e80f476a492607de7304a0",
-          "patched_sha256": "13b2408e60839576420f946960beefaa67b8900ccb02b42dc043a262b02d265f"
+          "patched_sha256": "3970cb86a03cf84e09e8ae9c45ff9cffef7ad384976907442c40d1276dc321f4"
         },
         {
           "path": "src/crypto/rust_crypto/ecdsa.rs",
@@ -66,8 +66,8 @@
       "source_files_sha256": {
         ".cargo_vcs_info.json": "4f573a93a6bfbd2862ea8f530a56576a35e4c1757a7d553ff4f147d1fbd19619",
         "CHANGELOG.md": "0328e4f9d7db671e74e3d62c12b5045f4377f7aba759225e7f498953b027494a",
-        "Cargo.lock": "72e66f67c9918cf4d38f99322542dbcc66bf624875cae6c0f2771d3ba289e2e6",
-        "Cargo.toml": "13b2408e60839576420f946960beefaa67b8900ccb02b42dc043a262b02d265f",
+        "Cargo.lock": "66958707ee931b24eb0ec1f4c6cab764b8478e9c321d72ee2a9932031a259c1d",
+        "Cargo.toml": "3970cb86a03cf84e09e8ae9c45ff9cffef7ad384976907442c40d1276dc321f4",
         "Cargo.toml.orig": "7b1af21531ab6602fbe9ddf8a5b990c944d8b9049e1c426d437471c91abb53dc",
         "LICENSE": "a8012be84ea176195305bfb4e9109ed6f28860a8e697bc50302e75c2040813f3",
         "README.md": "0bcef1d22ad7dddca387ce1df3bfc17b384d78b232241356449b7fa414adf473",

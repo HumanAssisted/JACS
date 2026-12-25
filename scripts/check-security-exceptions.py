@@ -65,10 +65,10 @@ MAINTENANCE_PARENTS = {
     ("tools/jacs-mobile-bindgen/Cargo.lock", "chrono"): set(),
     ("archive/native/jacs-surrealdb/vendor/wasmtimer/Cargo.lock", "chrono"): set(),
     ("Cargo.lock", "humantime"): set(),
-    ("archive/native/Cargo.lock", "humantime"): {"object_store"},
-    ("archive/native/jacs-surrealdb/Cargo.lock", "humantime"): {"object_store", "surrealdb-rpc"},
+    ("archive/native/Cargo.lock", "humantime"): set(),
+    ("archive/native/jacs-surrealdb/Cargo.lock", "humantime"): {"surrealdb-rpc"},
     ("archive/native/jacs-surrealdb/vendor/object_store/Cargo.lock", "humantime"): {"object_store"},
-    ("archive/native/jacs/examples/observability/Cargo.lock", "humantime"): {"object_store"},
+    ("archive/native/jacs/examples/observability/Cargo.lock", "humantime"): set(),
 }
 
 
