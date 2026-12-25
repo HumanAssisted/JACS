@@ -536,7 +536,7 @@ impl UnlockedKey {
 /// bytes to ensure the sensitive data is securely erased from memory.
 ///
 /// For long-lived key storage, prefer [`LockedVec`] which additionally pins
-/// memory to RAM and excludes it from core dumps.
+/// memory to RAM and, on Linux, excludes it from core dumps.
 ///
 /// # Example
 /// ```ignore

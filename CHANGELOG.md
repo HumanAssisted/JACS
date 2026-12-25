@@ -71,8 +71,8 @@
   decrypted key that the signature works on, on the heap and on the stack, the
   key that was derived from the password, and the contents of the password file.
   Loading an agent and the check of a password's strength also leave no copy of
-  the password. The decrypted key of a running call is in locked memory that
-  forked child processes do not get.
+  the password. Where the system allows it, the decrypted key of a running call is
+  in locked memory that forked child processes do not get.
 - `diagnostics()` of a native agent says in `private_key_in_memory` whether the
   decrypted key is in memory.
 - `reset()` of `@hai.ai/jacs/simple` also unloads the agent that signs and checks
