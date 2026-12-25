@@ -87,6 +87,8 @@ All other metadata of the given file, such as the camera, the place and comments
 
 Harmless data that tools add when they save a picture again has no effect: text, sRGB information, square pixels, EXIF without a rotation.
 
+sRGB and Display P3 are compared as colours, so another tool can write them in another way. Rarer colour data is compared as it is written. If a tool rewrites it, for example a Rec. 2020 profile or a gamma of 1.0, the result is `hash_mismatch`. A tool that turns the pixels themselves destroys the robust signature.
+
 Robust signatures made by version 0.17.0 and older state none of this. They still verify, and `unsigned_display_data` names all display data that the file has. They also do not protect the width and height of the picture. Sign such a picture again to protect both.
 
 With `--strict`, a file with `unsigned_display_data` is not `valid` but `malformed`, and the reason has the names. Verify without `--strict` to accept it. The CLI writes a note about unsigned and missing display data to stderr.
