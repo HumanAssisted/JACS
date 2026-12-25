@@ -161,10 +161,10 @@ repository's Actions variables.
    python3 scripts/native_bindings_npm_publish.py check-names
    ```
 
-2. Allow the workflow to publish them, **at most two days before the release
-   tag**. A new trusted publisher expires if it does not publish within two days.
-   The first command asks for the second factor; choose to skip it for the next
-   five minutes on that page:
+2. Allow the workflow to publish them, **at most one day before the release tag**.
+   A new trusted publisher expires if it does not publish within two days. The
+   first command asks for the second factor; choose to skip it for the next five
+   minutes on that page:
 
    ```sh
    for platform in darwin-arm64 darwin-x64 linux-arm64-gnu linux-x64-gnu linux-x64-musl; do
