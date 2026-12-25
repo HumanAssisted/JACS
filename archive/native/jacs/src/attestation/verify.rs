@@ -249,7 +249,7 @@ impl Agent {
     ///
     /// The JSON of an attestation stands for itself: a stored one with the same id and version
     /// must never be checked in its place. A document key (`id:version`), or a JSON object with
-    /// nothing but `jacsId` and `jacsVersion`, names an attestation in the store of this agent.
+    /// `jacsId`, `jacsVersion` and nothing else, names an attestation in the store of this agent.
     fn attestation_to_verify(&self, attestation: &str) -> Result<Value, JacsError> {
         let stored = |document_key: &str| Ok(self.get_document(document_key)?.value);
         if !attestation.trim_start().starts_with('{') {
@@ -261,8 +261,15 @@ impl Agent {
             .as_object()
             .is_some_and(|fields| fields.keys().all(|k| k == "jacsId" || k == "jacsVersion"));
         if only_names_one {
-            let part = |name: &str| given[name].as_str().unwrap_or_default();
-            return stored(&format!("{}:{}", part("jacsId"), part("jacsVersion")));
+            let part = |name: &str| given[name].as_str().filter(|part| !part.is_empty());
+            let (Some(id), Some(version)) = (part("jacsId"), part("jacsVersion")) else {
+                return Err(JacsError::DocumentError(
+                    "This JSON holds no attestation and names none: a stored attestation is named \
+                     by both its jacsId and its jacsVersion"
+                        .to_string(),
+                ));
+            };
+            return stored(&format!("{id}:{version}"));
         }
         Ok(given)
     }
@@ -943,6 +950,38 @@ mod tests {
             for result in verify(&named) {
                 let result = result.unwrap();
                 assert!(result.valid, "{:?}", result.errors);
+            }
+        }
+    }
+
+    #[test]
+    fn json_names_a_stored_attestation_only_with_both_id_and_version() {
+        let mut agent = test_agent();
+        let stored = agent
+            .create_attestation(&test_subject(), &[test_claim()], &[], None, None)
+            .unwrap();
+        let (id, version) = (stored.id.as_str(), stored.version.as_str());
+        let verify = |attestation: Value| {
+            let attestation = attestation.to_string();
+            [
+                agent.verify_attestation_local_impl(&attestation),
+                agent.verify_attestation_full_impl(&attestation),
+            ]
+        };
+
+        for result in verify(json!({"jacsId": id, "jacsVersion": version})) {
+            assert!(result.unwrap().valid);
+        }
+        for names_none in [
+            json!({}),
+            json!({"jacsId": id}),
+            json!({"jacsVersion": version}),
+            json!({"jacsId": "", "jacsVersion": ""}),
+            json!({"jacsId": id, "jacsVersion": 1}),
+        ] {
+            for result in verify(names_none.clone()) {
+                let error = result.expect_err("no attestation is named").to_string();
+                assert!(error.contains("names none"), "{names_none}: {error}");
             }
         }
     }
