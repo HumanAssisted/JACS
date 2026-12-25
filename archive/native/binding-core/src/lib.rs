@@ -853,11 +853,19 @@ fn create_editable_agreement_document(
         })
 }
 
+/// Stores a given document if its signature is valid, see [`Agent::keep_document`].
+fn keep_document(agent: &mut Agent, document: &JACSDocument) -> BindingResult<()> {
+    agent
+        .keep_document(document)
+        .map(|_| ())
+        .map_err(|e| BindingCoreError::document_failed(format!("Failed to store document: {}", e)))
+}
+
 fn ensure_editable_agreement_document(
     agent: &mut Agent,
     document_string: &str,
 ) -> BindingResult<JACSDocument> {
-    match agent.load_document_as_stored(document_string) {
+    match agent.load_document(document_string) {
         Ok(doc) => {
             let level = doc
                 .value
@@ -1466,7 +1474,7 @@ impl AgentWrapper {
     ) -> BindingResult<String> {
         self.with_private_key_password(|| {
             let mut agent = self.lock()?;
-            let doc = agent.load_document(document_string).map_err(|e| {
+            let doc = agent.read_document(document_string).map_err(|e| {
                 BindingCoreError::document_failed(format!("Failed to load document: {}", e))
             })?;
             let signed_doc = agent
@@ -1474,6 +1482,7 @@ impl AgentWrapper {
                 .map_err(|e| {
                     BindingCoreError::agreement_failed(format!("Failed to sign agreement: {}", e))
                 })?;
+            keep_document(&mut agent, &doc)?;
 
             Ok(signed_doc.value.to_string())
         })
@@ -1606,7 +1615,9 @@ impl AgentWrapper {
     ///
     /// Stores the document both in the agent's data directory (for file-based
     /// access) and in the storage index (`documents/`) so that
-    /// `list_document_keys()` can find it.
+    /// `list_document_keys()` can find it. If its signature cannot be verified,
+    /// the index does not name it, unless `JACS_STORE_UNVERIFIED_DOCUMENTS=true`
+    /// is set; `get_document_by_id()` still finds it.
     pub fn save_signed_document(
         &self,
         document_string: &str,
@@ -1615,12 +1626,9 @@ impl AgentWrapper {
         extract_only: Option<bool>,
     ) -> BindingResult<String> {
         let mut agent = self.lock()?;
-        // The stored copy is saved.
-        let doc = agent
-            .load_document_as_stored(document_string)
-            .map_err(|e| {
-                BindingCoreError::document_failed(format!("Failed to load signed document: {}", e))
-            })?;
+        let doc = agent.load_document(document_string).map_err(|e| {
+            BindingCoreError::document_failed(format!("Failed to load signed document: {}", e))
+        })?;
         let document_key = doc.getkey();
         agent
             .save_document(&document_key, outputfilename, export_embedded, extract_only)
@@ -1651,7 +1659,7 @@ impl AgentWrapper {
         agreement_fieldname: Option<String>,
     ) -> BindingResult<String> {
         let mut agent = self.lock()?;
-        let doc = agent.load_document(document_string).map_err(|e| {
+        let doc = agent.read_document(document_string).map_err(|e| {
             BindingCoreError::document_failed(format!("Failed to load document: {}", e))
         })?;
         let agreement_fieldname_key = agreement_fieldname
@@ -1663,6 +1671,7 @@ impl AgentWrapper {
             .map_err(|e| {
                 BindingCoreError::agreement_failed(format!("Failed to check agreement: {}", e))
             })?;
+        keep_document(&mut agent, &doc)?;
         Ok(inspection)
     }
 

@@ -345,10 +345,10 @@ impl DocumentService for FilesystemDocumentService {
         // Use Agent::update_document to create a new version with the same ID
         // First, load the current document into the Agent's in-memory store
         // so update_document can find it
-        let _ = agent.load_document(
+        agent.load_document(
             &serde_json::to_string(&current.value)
                 .map_err(|e| JacsError::DocumentError(e.to_string()))?,
-        );
+        )?;
 
         let new_doc = agent
             .update_document(&current_key, &doc_string, None, None)

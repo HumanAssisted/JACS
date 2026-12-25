@@ -79,8 +79,9 @@ export interface VerifyTextOptions {
 }
 export interface SignImageOptions {
     /**
-     * PRD §4.2.4: enable LSB embedding for re-encode survivability
-     * (PNG/JPEG only). Default false (Q4).
+     * Hide the signature in the pixels of a PNG, where it survives a metadata
+     * strip. A JPEG gets a standard signature, and the result says
+     * `robust: false`. Default false.
      */
     robust?: boolean;
     /** Optional explicit format override ("png" | "jpeg" | "webp"). */
@@ -92,7 +93,10 @@ export interface SignImageOptions {
     refuseOverwrite?: boolean;
 }
 export interface VerifyImageOptions {
-    /** C1: see [VerifyTextOptions.strict]. */
+    /**
+     * C1: see [VerifyTextOptions.strict]. Also refuses data that a robust
+     * signature does not cover.
+     */
     strict?: boolean;
     /** PRD §4.1.5: see [VerifyTextOptions.keyDir]. */
     keyDir?: string;
@@ -177,11 +181,12 @@ export declare class JacsClient {
     /**
      * Verify inline JACS signatures in a text/markdown file (PRD §4.1, C1).
      *
-     * Check `valid` on the `VerifyTextResult`, and the `signer_id` of the entry in
-     * `signatures` whose own status is `valid`. `valid` is true when at least one
-     * signature is valid for the text as it is now. `status` is `signed`,
-     * `hash_mismatch`, `invalid_signature`, `missing_signature` or `malformed`;
-     * `signed` alone is no proof, because the signer's key can be unknown.
+     * Check `valid` on the `VerifyTextResult`, and the `signer_id` of the entries in
+     * `signatures`. `valid` is true when every signature is valid for the text as it
+     * is now. If a later signer changed the text, look for the entries whose own
+     * status is `valid`. `status` is `signed`, `hash_mismatch`,
+     * `invalid_signature`, `missing_signature` or `malformed`; `signed` alone is no
+     * proof, because the signer's key can be unknown.
      *
      * In permissive mode (default), missing-signature returns
      * `{ status: 'missing_signature', valid: false }`. In strict mode the Promise
@@ -196,7 +201,8 @@ export declare class JacsClient {
     signImage(inputPath: string, outputPath: string, options?: SignImageOptions): Promise<any>;
     signImageSync(inputPath: string, outputPath: string, options?: SignImageOptions): any;
     /**
-     * Verify an embedded JACS signature in an image (PRD §4.2, C1).
+     * Verify an embedded JACS signature in an image (PRD §4.2, C1). The result has
+     * the fields of `VerifyImageResult` in `simple`.
      */
     verifyImage(filePath: string, options?: VerifyImageOptions): Promise<any>;
     verifyImageSync(filePath: string, options?: VerifyImageOptions): any;

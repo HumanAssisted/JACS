@@ -629,11 +629,12 @@ class JacsClient {
     /**
      * Verify inline JACS signatures in a text/markdown file (PRD §4.1, C1).
      *
-     * Check `valid` on the `VerifyTextResult`, and the `signer_id` of the entry in
-     * `signatures` whose own status is `valid`. `valid` is true when at least one
-     * signature is valid for the text as it is now. `status` is `signed`,
-     * `hash_mismatch`, `invalid_signature`, `missing_signature` or `malformed`;
-     * `signed` alone is no proof, because the signer's key can be unknown.
+     * Check `valid` on the `VerifyTextResult`, and the `signer_id` of the entries in
+     * `signatures`. `valid` is true when every signature is valid for the text as it
+     * is now. If a later signer changed the text, look for the entries whose own
+     * status is `valid`. `status` is `signed`, `hash_mismatch`,
+     * `invalid_signature`, `missing_signature` or `malformed`; `signed` alone is no
+     * proof, because the signer's key can be unknown.
      *
      * In permissive mode (default), missing-signature returns
      * `{ status: 'missing_signature', valid: false }`. In strict mode the Promise
@@ -670,7 +671,8 @@ class JacsClient {
         });
     }
     /**
-     * Verify an embedded JACS signature in an image (PRD §4.2, C1).
+     * Verify an embedded JACS signature in an image (PRD §4.2, C1). The result has
+     * the fields of `VerifyImageResult` in `simple`.
      */
     async verifyImage(filePath, options) {
         return this.requireSimpleAgent().verifyImage(filePath, {

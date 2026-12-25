@@ -60,8 +60,9 @@ def _validate_mcp_file_path(
 
     Args:
         file_path: caller-supplied path.
-        kind: ``"input"`` (default) or ``"output"``. ``"output"`` triggers
-            the overwrite-policy gate.
+        kind: ``"input"`` (default), ``"output"``, which triggers the
+            overwrite-policy gate, or ``"in_place"`` for a file that JACS
+            rewrites after it wrote the old content to ``<file>.bak``.
         client: the client that will use the file. Its configuration, keys
             and data and the trust store are refused as well.
 
@@ -497,7 +498,9 @@ def _make_sign_text(mcp, cl, *, strict=False):
     )
     def jacs_sign_text(file_path: str, no_backup: bool = False) -> str:
         try:
-            resolved_path = _validate_mcp_file_path(file_path, client=cl)
+            resolved_path = _validate_mcp_file_path(
+                file_path, "input" if no_backup else "in_place", cl
+            )
             outcome = cl.sign_text(resolved_path, no_backup=no_backup)
             return json.dumps(
                 {
@@ -524,8 +527,8 @@ def _make_verify_text(mcp, cl, *, strict=False):
         name="jacs_verify_text",
         description=(
             "Verify inline JACS signatures in a text/markdown file. "
-            "Check `valid` and who signed: `valid` is true when a signature is valid "
-            "for the current text. "
+            "Check `valid` and who signed: `valid` is true when every signature is "
+            "valid for the current text. "
             "Permissive by default; strict=True turns missing-signature into an error."
         ),
     )
@@ -571,7 +574,8 @@ def _make_sign_image(mcp, cl, *, strict=False):
         name="jacs_sign_image",
         description=(
             "Sign a PNG/JPEG/WebP image by embedding a JACS signature in metadata. "
-            "Optional robust=True adds LSB fallback (PNG/JPEG only)."
+            "Optional robust=True hides it in the pixels of a PNG instead; a JPEG "
+            "gets a standard signature."
         ),
     )
     def jacs_sign_image(
@@ -613,7 +617,11 @@ def _make_sign_image(mcp, cl, *, strict=False):
 def _make_verify_image(mcp, cl, *, strict=False):
     @mcp.tool(
         name="jacs_verify_image",
-        description="Verify the JACS signature embedded in a PNG/JPEG/WebP image.",
+        description=(
+            "Verify the JACS signature embedded in a PNG/JPEG/WebP image. "
+            "`unsigned_display_data`, when present, names data of the file that a "
+            "robust signature does not cover; strict=True refuses it."
+        ),
     )
     def jacs_verify_image(
         file_path: str,
@@ -627,18 +635,20 @@ def _make_verify_image(mcp, cl, *, strict=False):
                 resolved_path, strict=strict, key_dir=resolved_key_dir
             )
             status = getattr(result, "status", str(result))
-            return json.dumps(
-                {
-                    # A changed image is no success. Without strict, an image
-                    # that has no signature is.
-                    "success": status in ("valid", "missing_signature"),
-                    "file_path": file_path,
-                    "status": status,
-                    "signer_id": getattr(result, "signer_id", None),
-                    "format": getattr(result, "format", None),
-                },
-                default=str,
-            )
+            answer = {
+                # A changed image is no success. Without strict, an image
+                # that has no signature is.
+                "success": status in ("valid", "missing_signature"),
+                "file_path": file_path,
+                "status": status,
+                "signer_id": getattr(result, "signer_id", None),
+                "format": getattr(result, "format", None),
+            }
+            for name in ("unsigned_display_data", "missing_display_data"):
+                names = getattr(result, name, None)
+                if names:
+                    answer[name] = names
+            return json.dumps(answer, default=str)
         except Exception as e:
             logger.warning("jacs_verify_image failed: %s", e)
             return _err(

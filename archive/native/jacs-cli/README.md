@@ -55,10 +55,10 @@ jacs-compat verify-text --strict README.md
 jacs-compat verify-text README.md --key-dir ./trusted-keys/
 ```
 
-With `--json`, check `valid` (new after 0.17.0) and the `signer_id` of the entry whose
-own status is `valid`, not the top-level `status`. `valid` is true when at least one
-signature is valid for the text as it is now, so it stays true when a later signer
-changed the text and an earlier signature is out of date.
+With `--json`, check `valid` (new after 0.17.0) and the `signer_id` of the entries, not
+the top-level `status`. `valid` is true when every signature is valid for the text as it
+is now, just as for exit code 0. If a later signer changed the text, the earlier signature
+is out of date and `valid` is false; the entry of the later signer still has status `valid`.
 
 ### Images
 

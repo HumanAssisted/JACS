@@ -367,7 +367,7 @@ Verify all signature blocks in a text file. Permissive by default — missing si
 - `path` (string)
 - `options` (object, optional): `{ strict?: boolean, keyDir?: string }`. When `strict` is true, the Promise rejects with a `MissingSignature`-bearing error if the file is unsigned. `keyDir` is a directory of `<signer_id>.public.pem` files used in addition to the local trust store.
 
-**Returns:** `Promise<VerifyTextResult>` — `.valid` is `true` when at least one signature is valid for the text as it is now; `.signatures` lists per-signer outcomes; `.status` is `'signed' | 'hash_mismatch' | 'invalid_signature' | 'missing_signature' | 'malformed'`. Check `.valid` and who signed: [`signed` alone is no proof](../guides/inline-text-signing.md#file-status).
+**Returns:** `Promise<VerifyTextResult>` — `.valid` is `true` when every signature is valid for the text as it is now; `.signatures` lists per-signer outcomes; `.status` is `'signed' | 'hash_mismatch' | 'invalid_signature' | 'missing_signature' | 'malformed'`. Check `.valid` and who signed: [`signed` alone is no proof](../guides/inline-text-signing.md#file-status).
 
 ```typescript
 const result = await jacs.verifyText('README.md');
@@ -397,7 +397,7 @@ Embed a JACS signature inside a PNG, JPEG, or WebP image. The signature lives in
 **Parameters:**
 - `path` (string): input image
 - `out` (string): output path
-- `options` (object, optional): `{ robust?: boolean, refuseOverwrite?: boolean }`. `robust` opts in to LSB fallback for PNG/JPEG (off by default; WebP deferred). `refuseOverwrite` rejects with `AlreadySigned` if the input already carries a signature.
+- `options` (object, optional): `{ robust?: boolean, refuseOverwrite?: boolean }`. `robust` hides the signature in the pixels of a PNG, where it survives a metadata strip (off by default; a JPEG gets a standard signature and the report says `robust: false`; WebP deferred). `refuseOverwrite` rejects with `AlreadySigned` if the input already carries a signature.
 
 **Returns:** `Promise<any>` — the native signing report
 

@@ -388,6 +388,53 @@ fn core_h2_agreements_v2_empty_signer_quorum_cannot_reach_final() {
 }
 
 // =========================================================================
+// A message or document that holds a media claim is not the signature of an image
+// =========================================================================
+
+#[test]
+fn signed_messages_and_documents_say_that_they_sign_no_image() {
+    let mut agent = CoreAgent::ephemeral(SigningAlgorithm::Ed25519).unwrap();
+    let claim = json!({ "mediaSignatureVersion": 1, "contentHash": "chosen by others" });
+
+    let message = agent.sign_message(&claim).unwrap();
+    let mut document = json!({ "content": claim, "jacsMediaSignature": true });
+    agent
+        .sign_document_inplace(&mut document, "jacsSignature")
+        .unwrap();
+    for signed in [message, document] {
+        assert_eq!(signed["jacsMediaSignature"], false);
+        let outcome = verify_document(
+            &signed,
+            agent.public_key(),
+            SigningAlgorithm::Ed25519,
+            "jacsSignature",
+        )
+        .unwrap();
+        assert!(outcome.valid);
+        assert!(
+            signed["jacsSignature"]["fields"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("jacsMediaSignature"))
+        );
+    }
+
+    let other = agent.sign_message(&json!({ "note": "no claim" })).unwrap();
+    assert!(other.get("jacsMediaSignature").is_none());
+
+    // A document that cannot be signed stays as it was.
+    agent.clear_secrets();
+    let mut document = json!({ "content": claim });
+    let before = document.clone();
+    assert!(
+        agent
+            .sign_document_inplace(&mut document, "jacsSignature")
+            .is_err()
+    );
+    assert_eq!(document, before);
+}
+
+// =========================================================================
 // CORE-H4: verify_document must not expose unsigned JACS_IGNORE_FIELDS in data
 // =========================================================================
 

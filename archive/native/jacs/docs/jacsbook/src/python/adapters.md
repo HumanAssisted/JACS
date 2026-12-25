@@ -86,10 +86,21 @@ application even with `strict=True`. This middleware verifies documents; it
 does not authenticate every request or bind the signature to HTTP method, URL
 and audience. Enforce required authentication separately.
 
+A body with `Content-Encoding: gzip` or `deflate` is checked, too, because an
+inner middleware or the handler may decompress it. These requests are refused,
+because the middleware cannot see whether they claim a signature:
+
+- another `Content-Encoding`, such as `br` or `zstd` (status 415): add the
+  middleware that decodes it after `JacsMiddleware`, so that it runs first
+- a JSON object that is larger than `JACS_MAX_DOCUMENT_SIZE` (default 10 MiB)
+  after decompression (413)
+- JSON that is nested too deeply for Python, or a damaged gzip body (400)
+
 Legacy compatibility options are explicit and dangerous:
 
 - `allow_unsigned_output=True` permits raw output after signing fails
-- `allow_unverified_passthrough=True` permits unverifiable input to continue
+- `allow_unverified_passthrough=True` permits unverifiable input to continue,
+  including the refused requests above
 - `allow_plain_signature_fallback=True` permits an attestation request to
   downgrade to a plain signature, dropping attestation claims
 

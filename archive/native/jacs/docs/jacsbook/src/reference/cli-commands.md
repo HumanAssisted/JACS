@@ -336,6 +336,21 @@ document with a file for a reserved path: a stored agent, a key, a password file
 trust store or the document database.
 It also refuses a document that differs from the stored document with the same id and version.
 
+Files stay in the data directory. This can be a link itself, for example to another disk. If a link in it
+leads to a folder outside, name that folder in `JACS_EXTRACT_DIRECTORIES` to extract files to it. Write
+absolute paths, separated like those in `PATH`:
+
+```bash
+export JACS_EXTRACT_DIRECTORIES=/Volumes/archive/reports:/srv/shared
+```
+
+Reserved paths stay refused there as well.
+
+A file with the name of a stored document, `{id}:{version}.json` in a `documents` folder, never replaces
+another one. To store a document that came as an attachment, load it as a document, or set
+[`JACS_STORE_UNVERIFIED_DOCUMENTS=true`](../advanced/storage.md#documents-from-others) to add it without a
+check of its signature.
+
 ### Agreement Commands
 
 The `jacs-compat agreement-v2` commands inspect native compatibility agreement
@@ -474,7 +489,7 @@ jacs-compat sign-image <input> --out <output> [--robust] [--refuse-overwrite]
 
 Options:
 - `--out <path>` — output file (required).
-- `--robust` — opt-in LSB embedding fallback for PNG/JPEG (off by default; WebP deferred).
+- `--robust` — hide the signature in the pixels of a PNG, where it survives a metadata strip (off by default; a JPEG gets a standard signature, with a note on stderr; WebP deferred).
 - `--refuse-overwrite` — exit non-zero if the input already carries a JACS signature (default is overwrite).
 
 The signing agent is chosen as for `sign-text`.
@@ -485,8 +500,12 @@ Verify the embedded signature on an image. Same permissive / strict model as `ve
 
 **Usage:**
 ```bash
-jacs-compat verify-image <file> [--strict] [--key-dir <dir>]
+jacs-compat verify-image <file> [--strict] [--key-dir <dir>] [--robust]
 ```
+
+Options:
+- `--robust` — also look for a signature in the pixels.
+- `--strict` — also refuse colour, rotation or other data that a [robust signature does not cover](../guides/media-signing.md#what-a-robust-signature-covers). Without it, a note on stderr names the data.
 
 ### `jacs-compat extract-media-signature`
 
@@ -556,7 +575,11 @@ acceptance.
 
 ## Environment Variables
 
-- `JACS_CONFIG` - Override default configuration file location
+- `JACS_CONFIG` - Path of the configuration file. `agent dns`, `agent verify`,
+  `document`, `agreement-v2` (except `export-vc`), `a2a` and `w3c` prefer it to
+  `./jacs.config.json`. All other commands, such as `sign-text`, `verify-text`,
+  `verify`, `attest` and `agent rotate-keys`, use it if there is no
+  `./jacs.config.json`, and warn on stderr if both exist and differ.
 - `JACS_DATA_DIRECTORY` - Override default data directory location
 
 ## File Formats

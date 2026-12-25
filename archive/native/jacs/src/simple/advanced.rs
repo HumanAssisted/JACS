@@ -1257,10 +1257,12 @@ pub fn sign_image(
     // Shared providers can rotate their agent. Hold the same agent lock while
     // selecting the public-key commitment and signing the claim, so a single
     // image never binds the old key but carries the new key's signature.
-    let signed_doc = agent.sign_image_claim_with_current_key(|public_key| {
+    let robust = jacs_media::robust_applies(fmt, opts.robust);
+    let statement = crate::media_signing::image_signature_statement(&bytes, fmt, robust)?;
+    let signed_doc = agent.sign_image_claim_with_current_key(statement, |public_key| {
         let public_key_hash = crate::media_signing::media_public_key_hash(public_key);
         Ok(
-            crate::media_signing::build_media_claim_v1(&bytes, fmt, opts.robust, &public_key_hash)?
+            crate::media_signing::build_media_claim_v1(&bytes, fmt, robust, &public_key_hash)?
                 .to_value()?,
         )
     })?;
@@ -1276,7 +1278,7 @@ pub fn sign_image(
         fmt,
         &bytes,
         &payload_b64url,
-        opts.robust,
+        robust,
         opts.refuse_overwrite,
     )
     .map_err(media_to_jacs_err)?;
@@ -1339,7 +1341,7 @@ pub fn sign_image(
         out_path: out_path.to_string(),
         signer_id: signed_doc.agent_id,
         format: format_str.to_string(),
-        robust: opts.robust,
+        robust,
         backup_path,
     })
 }
@@ -1361,13 +1363,10 @@ pub fn verify_image(
     let fmt = match jacs_media::detect_format(&bytes) {
         Ok(f) => f,
         Err(_) => {
-            return Ok(MediaVerificationResult {
-                status: MediaVerifyStatus::UnsupportedFormat,
-                signer_id: None,
-                algorithm: None,
-                format: None,
-                embedding_channels: None,
-            });
+            return Ok(MediaVerificationResult::failed(
+                MediaVerifyStatus::UnsupportedFormat,
+                None,
+            ));
         }
     };
     let format_str = match fmt {
@@ -1383,22 +1382,16 @@ pub fn verify_image(
             if opts.base.strict {
                 return Err(JacsError::MissingSignature(path.to_string()));
             }
-            return Ok(MediaVerificationResult {
-                status: MediaVerifyStatus::MissingSignature,
-                signer_id: None,
-                algorithm: None,
-                format: Some(format_str.to_string()),
-                embedding_channels: None,
-            });
+            return Ok(MediaVerificationResult::failed(
+                MediaVerifyStatus::MissingSignature,
+                Some(format_str),
+            ));
         }
         Err(e) => {
-            return Ok(MediaVerificationResult {
-                status: MediaVerifyStatus::Malformed(format!("{}", e)),
-                signer_id: None,
-                algorithm: None,
-                format: Some(format_str.to_string()),
-                embedding_channels: None,
-            });
+            return Ok(MediaVerificationResult::failed(
+                MediaVerifyStatus::Malformed(format!("{}", e)),
+                Some(format_str),
+            ));
         }
     };
 
@@ -1411,15 +1404,12 @@ pub fn verify_image(
     {
         Some(s) => s,
         None => {
-            return Ok(MediaVerificationResult {
-                status: MediaVerifyStatus::Malformed(
+            return Ok(MediaVerificationResult::failed(
+                MediaVerifyStatus::Malformed(
                     "embedded payload is not valid base64url JSON".to_string(),
                 ),
-                signer_id: None,
-                algorithm: None,
-                format: Some(format_str.to_string()),
-                embedding_channels: None,
-            });
+                Some(format_str),
+            ));
         }
     };
 
@@ -1428,13 +1418,10 @@ pub fn verify_image(
         match jacs_core::strict_json::parse_strict_json(&payload) {
             Ok(v) => v,
             Err(e) => {
-                return Ok(MediaVerificationResult {
-                    status: MediaVerifyStatus::Malformed(format!("payload not JSON: {}", e)),
-                    signer_id: None,
-                    algorithm: None,
-                    format: Some(format_str.to_string()),
-                    embedding_channels: None,
-                });
+                return Ok(MediaVerificationResult::failed(
+                    MediaVerifyStatus::Malformed(format!("payload not JSON: {}", e)),
+                    Some(format_str),
+                ));
             }
         };
 
@@ -1442,68 +1429,48 @@ pub fn verify_image(
     let claim = match signed_doc_value.pointer("/content") {
         Some(c) => c,
         None => {
-            return Ok(MediaVerificationResult {
-                status: MediaVerifyStatus::Malformed(
-                    "signed document missing /content".to_string(),
-                ),
-                signer_id: None,
-                algorithm: None,
-                format: Some(format_str.to_string()),
-                embedding_channels: None,
-            });
+            return Ok(MediaVerificationResult::failed(
+                MediaVerifyStatus::Malformed("signed document missing /content".to_string()),
+                Some(format_str),
+            ));
         }
     };
 
     let media_sig_ver = claim.get("mediaSignatureVersion").and_then(|v| v.as_u64());
     if media_sig_ver != Some(1) {
-        return Ok(MediaVerificationResult {
-            status: MediaVerifyStatus::Malformed(format!(
+        return Ok(MediaVerificationResult::failed(
+            MediaVerifyStatus::Malformed(format!(
                 "unsupported mediaSignatureVersion: {:?}",
                 media_sig_ver
             )),
-            signer_id: None,
-            algorithm: None,
-            format: Some(format_str.to_string()),
-            embedding_channels: None,
-        });
+            Some(format_str),
+        ));
     }
     if let Err(e) = crate::media_signing::check_image_signature(&signed_doc_value) {
-        return Ok(MediaVerificationResult {
-            status: MediaVerifyStatus::Malformed(e.to_string()),
-            signer_id: None,
-            algorithm: None,
-            format: Some(format_str.to_string()),
-            embedding_channels: None,
-        });
+        return Ok(MediaVerificationResult::failed(
+            MediaVerifyStatus::Malformed(e.to_string()),
+            Some(format_str),
+        ));
     }
     let claim_format = claim.get("format").and_then(|v| v.as_str()).unwrap_or("");
     if claim_format != format_str {
-        return Ok(MediaVerificationResult {
-            status: MediaVerifyStatus::Malformed(format!(
+        return Ok(MediaVerificationResult::failed(
+            MediaVerifyStatus::Malformed(format!(
                 "format mismatch: claim says {}, actual is {}",
                 claim_format, format_str
             )),
-            signer_id: None,
-            algorithm: None,
-            format: Some(format_str.to_string()),
-            embedding_channels: None,
-        });
+            Some(format_str),
+        ));
     }
     let claim_hash_algo = claim
         .get("hashAlgorithm")
         .and_then(|v| v.as_str())
         .unwrap_or("");
     if claim_hash_algo != "sha256" {
-        return Ok(MediaVerificationResult {
-            status: MediaVerifyStatus::Malformed(format!(
-                "unsupported hashAlgorithm: {}",
-                claim_hash_algo
-            )),
-            signer_id: None,
-            algorithm: None,
-            format: Some(format_str.to_string()),
-            embedding_channels: None,
-        });
+        return Ok(MediaVerificationResult::failed(
+            MediaVerifyStatus::Malformed(format!("unsupported hashAlgorithm: {}", claim_hash_algo)),
+            Some(format_str),
+        ));
     }
     let canonicalization = claim
         .get("canonicalization")
@@ -1512,69 +1479,48 @@ pub fn verify_image(
     let claim_pkh = match claim.get("publicKeyHash").and_then(|v| v.as_str()) {
         Some(s) if s.starts_with("sha256-b64url:") => s.to_string(),
         _ => {
-            return Ok(MediaVerificationResult {
-                status: MediaVerifyStatus::Malformed(
-                    "publicKeyHash missing or malformed".to_string(),
-                ),
-                signer_id: None,
-                algorithm: None,
-                format: Some(format_str.to_string()),
-                embedding_channels: None,
-            });
+            return Ok(MediaVerificationResult::failed(
+                MediaVerifyStatus::Malformed("publicKeyHash missing or malformed".to_string()),
+                Some(format_str),
+            ));
         }
     };
 
     // Hash check using the canonicaliser the claim names.
-    let mut layout_matches = true;
+    let mut display = crate::media_signing::DisplayComparison::default();
     let computed_hash = match canonicalization {
         "jacs-media-v1" => jacs_media::canonical_hash(&bytes).map_err(media_to_jacs_err)?,
         "jacs-media-v1-robust" => {
             // This hash covers the decoded pixels alone.
-            if let Err(e) = jacs_media::check_robust_display(fmt, &bytes) {
-                return Ok(MediaVerificationResult {
-                    status: MediaVerifyStatus::Malformed(e.to_string()),
-                    signer_id: None,
-                    algorithm: None,
-                    format: Some(format_str.to_string()),
-                    embedding_channels: None,
-                });
+            match jacs_media::display_data(fmt, &bytes) {
+                Ok(actual) => {
+                    display = crate::media_signing::compare_display(&signed_doc_value, &actual);
+                }
+                Err(e) => {
+                    return Ok(MediaVerificationResult::failed(
+                        MediaVerifyStatus::Malformed(e.to_string()),
+                        Some(format_str),
+                    ));
+                }
             }
-            // Width, height and colour type are signed next to the hash.
-            // Signatures made by version 0.17.0 and older do not have them.
-            let layout = jacs_media::pixel_layout(fmt, &bytes).map_err(media_to_jacs_err)?;
-            layout_matches = [
-                ("width", json!(layout.width)),
-                ("height", json!(layout.height)),
-                ("colorType", json!(layout.color_type)),
-            ]
-            .iter()
-            .all(|(field, actual)| claim.get(field).is_none_or(|signed| signed == actual));
             jacs_media::canonical_hash_robust(&bytes).map_err(media_to_jacs_err)?
         }
         other => {
-            return Ok(MediaVerificationResult {
-                status: MediaVerifyStatus::Malformed(format!(
-                    "unsupported canonicalization: {}",
-                    other
-                )),
-                signer_id: None,
-                algorithm: None,
-                format: Some(format_str.to_string()),
-                embedding_channels: None,
-            });
+            return Ok(MediaVerificationResult::failed(
+                MediaVerifyStatus::Malformed(format!("unsupported canonicalization: {}", other)),
+                Some(format_str),
+            ));
         }
     };
     let claim_hash = claim
         .get("contentHash")
         .and_then(|v| v.as_str())
         .unwrap_or("");
-    if !layout_matches || claim_hash != base64url_nopad_local(&computed_hash) {
+    if display.changed || claim_hash != base64url_nopad_local(&computed_hash) {
         return Ok(MediaVerificationResult {
-            status: MediaVerifyStatus::HashMismatch,
-            signer_id: None,
-            algorithm: None,
-            format: Some(format_str.to_string()),
-            embedding_channels: None,
+            unsigned_display_data: display.unsigned,
+            missing_display_data: display.missing,
+            ..MediaVerificationResult::failed(MediaVerifyStatus::HashMismatch, Some(format_str))
         });
     }
 
@@ -1593,15 +1539,12 @@ pub fn verify_image(
     let _signer_id_str = match signer_id.as_ref() {
         Some(s) => s,
         None => {
-            return Ok(MediaVerificationResult {
-                status: MediaVerifyStatus::Malformed(
+            return Ok(MediaVerificationResult::failed(
+                MediaVerifyStatus::Malformed(
                     "signed document missing jacsSignature.agentID".to_string(),
                 ),
-                signer_id: None,
-                algorithm: None,
-                format: Some(format_str.to_string()),
-                embedding_channels: None,
-            });
+                Some(format_str),
+            ));
         }
     };
 
@@ -1614,11 +1557,9 @@ pub fn verify_image(
             // (MissingSignature, file-level Malformed) escalate in strict mode.
             // verify_text and verify_image must use the same mental model.
             return Ok(MediaVerificationResult {
-                status: MediaVerifyStatus::KeyNotFound,
                 signer_id,
                 algorithm,
-                format: Some(format_str.to_string()),
-                embedding_channels: None,
+                ..MediaVerificationResult::failed(MediaVerifyStatus::KeyNotFound, Some(format_str))
             });
         }
     };
@@ -1632,11 +1573,9 @@ pub fn verify_image(
         // embedded claim. Same contract as the resolver-None branch above —
         // strict mode does NOT escalate per-block outcomes.
         return Ok(MediaVerificationResult {
-            status: MediaVerifyStatus::KeyNotFound,
             signer_id,
             algorithm,
-            format: Some(format_str.to_string()),
-            embedding_channels: None,
+            ..MediaVerificationResult::failed(MediaVerifyStatus::KeyNotFound, Some(format_str))
         });
     }
 
@@ -1694,6 +1633,13 @@ pub fn verify_image(
         }
     }
 
+    if opts.base.strict && status == MediaVerifyStatus::Valid && !display.unsigned.is_empty() {
+        status = MediaVerifyStatus::Malformed(format!(
+            "the signature does not cover this display data: {}. Verify without strict to accept it",
+            display.unsigned.join(", ")
+        ));
+    }
+
     let embedding_channels = match status {
         MediaVerifyStatus::Valid => Some(
             if claim
@@ -1715,6 +1661,8 @@ pub fn verify_image(
         algorithm,
         format: Some(format_str.to_string()),
         embedding_channels,
+        unsigned_display_data: display.unsigned,
+        missing_display_data: display.missing,
     })
 }
 

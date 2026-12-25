@@ -2717,7 +2717,7 @@ impl JacsMcpServer {
     /// Verify inline JACS signatures in a text/markdown file (PRD §4.1, C1).
     #[tool(
         name = "jacs_verify_text",
-        description = "Verify inline JACS signatures in a text/markdown file. Check `valid` and who signed, not `status`: `valid` is true when a signature is valid for the current text. Permissive by default; pass strict:true for hard-fail on missing signature."
+        description = "Verify inline JACS signatures in a text/markdown file. Check `valid` and who signed, not `status`: `valid` is true when every signature is valid for the current text. Permissive by default; pass strict:true for hard-fail on missing signature."
     )]
     pub async fn jacs_verify_text(
         &self,
@@ -2799,7 +2799,7 @@ impl JacsMcpServer {
     /// (PRD §4.2).
     #[tool(
         name = "jacs_sign_image",
-        description = "Sign a PNG/JPEG/WebP image by embedding a JACS signature in format-native metadata. Robust mode (PNG/JPEG only) additionally embeds into the LSB channel."
+        description = "Sign a PNG/JPEG/WebP image by embedding a JACS signature in format-native metadata. Robust mode hides it in the pixels of a PNG instead; a JPEG gets a standard signature."
     )]
     pub async fn jacs_sign_image(&self, Parameters(params): Parameters<SignImageParams>) -> String {
         if let Some(denied) = self.local_signing_denial("jacs_sign_image", &params) {
@@ -2905,7 +2905,7 @@ impl JacsMcpServer {
     /// Verify an embedded JACS signature in an image (PRD §4.2, C1).
     #[tool(
         name = "jacs_verify_image",
-        description = "Verify an embedded JACS signature in a PNG/JPEG/WebP image. Permissive by default; pass strict:true for hard-fail on missing signature."
+        description = "Verify an embedded JACS signature in a PNG/JPEG/WebP image. Permissive by default; pass strict:true for hard-fail on missing signature or on data that a robust signature does not cover (unsigned_display_data)."
     )]
     pub async fn jacs_verify_image(
         &self,
@@ -2971,6 +2971,14 @@ impl JacsMcpServer {
                         | jacs::simple::MediaVerifyStatus::MissingSignature
                 );
                 let message = match &media.status {
+                    jacs::simple::MediaVerifyStatus::Valid
+                        if !media.unsigned_display_data.is_empty() =>
+                    {
+                        format!(
+                            "Image signature valid, but it does not cover this data of the file: {}",
+                            media.unsigned_display_data.join(", ")
+                        )
+                    }
                     jacs::simple::MediaVerifyStatus::Valid => "Image signature valid".to_string(),
                     jacs::simple::MediaVerifyStatus::InvalidSignature => {
                         "Image signature is invalid".to_string()
@@ -3002,6 +3010,8 @@ impl JacsMcpServer {
                     algorithm: media.algorithm,
                     format: media.format,
                     embedding_channels: media.embedding_channels,
+                    unsigned_display_data: media.unsigned_display_data,
+                    missing_display_data: media.missing_display_data,
                     message,
                     error,
                 };
@@ -3015,6 +3025,8 @@ impl JacsMcpServer {
                     algorithm: None,
                     format: None,
                     embedding_channels: None,
+                    unsigned_display_data: vec![],
+                    missing_display_data: vec![],
                     message: "Strict verification: no JACS signature found in image".to_string(),
                     error: Some(format!("no JACS signature found in {}", p)),
                 };
@@ -3138,8 +3150,8 @@ fn inline_text_error_envelope(file_path: &str, message: &str, error: String) -> 
     serde_json::to_string_pretty(&result).unwrap_or_else(|e| format!("Error: {}", e))
 }
 
-/// Answer of a completed text verification. As for images, `success` needs a
-/// valid signature, or no signature at all (which `strict` turns into an error).
+/// Answer of a completed text verification. As for images, `success` needs valid
+/// signatures, or no signature at all (which `strict` turns into an error).
 fn verify_text_envelope(result: &jacs::inline::VerifyTextResult) -> String {
     use jacs::inline::{SignatureStatus, VerifyTextResult as Outcome};
     let valid = result.is_valid();
@@ -3160,7 +3172,7 @@ fn verify_text_envelope(result: &jacs::inline::VerifyTextResult) -> String {
         _ if valid_count == signatures.len() => {
             format!("Verified {valid_count} signature block(s)")
         }
-        _ if valid => format!(
+        _ if valid_count > 0 => format!(
             "{valid_count} of {} signature blocks valid for the current text",
             signatures.len()
         ),
@@ -3224,6 +3236,8 @@ fn verify_image_error_envelope(_file_path: &str, message: &str, error: String) -
         algorithm: None,
         format: None,
         embedding_channels: None,
+        unsigned_display_data: vec![],
+        missing_display_data: vec![],
         message: message.to_string(),
         error: Some(error),
     };

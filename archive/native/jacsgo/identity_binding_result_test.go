@@ -4,7 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -71,4 +75,28 @@ func TestVerifyNamesTheSectionsThatTheSignatureLeavesOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(string(extended), []string{"jacsRegistration"})
+}
+
+func TestUnsignedSectionsAgreeWithTheNativeLibrary(t *testing.T) {
+	_, thisFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("runtime.Caller failed")
+	}
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(thisFile), "../binding-core/tests/fixtures/unsigned_sections.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		About    string                 `json:"about"`
+		Document map[string]interface{} `json:"document"`
+		Sections []string               `json:"sections"`
+	}
+	if err := json.Unmarshal(data, &cases); err != nil || len(cases) == 0 {
+		t.Fatalf("read the cases: %v", err)
+	}
+	for _, c := range cases {
+		if got := unsignedSections(c.Document); strings.Join(got, ",") != strings.Join(c.Sections, ",") {
+			t.Errorf("%s: got %v, want %v", c.About, got, c.Sections)
+		}
+	}
 }

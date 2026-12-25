@@ -58,8 +58,7 @@ pub fn document_load_and_save(
         agent.load_custom_schemas(&schemas)?;
     }
     if !load_only {
-        // The files are taken from the stored copy.
-        let docresult = agent.load_document_as_stored(document_string);
+        let docresult = agent.load_document(document_string);
         save_document(
             agent,
             docresult,
@@ -88,14 +87,16 @@ pub fn document_check_agreement(
         _ => AGENT_AGREEMENT_FIELDNAME.to_string(),
     };
 
-    let document = agent.load_document(document_string)?;
+    let document = agent.read_document(document_string)?;
     // Forward the closed native v1 inspection report unchanged. Rebuilding a
     // status from the unauthenticated `agentIDs`/quorum sidecar used to let the
     // CLI and FFI surfaces turn successful signature mathematics back into an
     // actionable-looking completion result.
-    agent
+    let report = agent
         .check_agreement_document(&document, Some(agreement_fieldname_key))
-        .map_err(|err| JacsError::DocumentError(format!("Agreement check failed: {}", err)))
+        .map_err(|err| JacsError::DocumentError(format!("Agreement check failed: {}", err)))?;
+    agent.keep_document(&document)?;
+    Ok(report)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -117,10 +118,11 @@ pub fn document_sign_agreement(
         let schemas = [schema_file.clone()];
         agent.load_custom_schemas(&schemas)?;
     }
-    let document = agent.load_document(document_string)?;
+    let document = agent.read_document(document_string)?;
 
     let signed_document =
         agent.sign_agreement_document(&document, Some(agreement_fieldname_key))?;
+    agent.keep_document(&document)?;
     let _signed_document_key = signed_document.getkey();
     if !load_only {
         save_document(
@@ -158,7 +160,7 @@ pub fn document_add_agreement(
         let schemas = [schema_file.clone()];
         agent.load_custom_schemas(&schemas)?;
     }
-    let docresult = agent.load_document_as_stored(document_string)?;
+    let docresult = agent.load_document(document_string)?;
     let document_key = docresult.getkey();
     // agent one creates agreement document
     let unsigned_doc = agent.create_agreement(

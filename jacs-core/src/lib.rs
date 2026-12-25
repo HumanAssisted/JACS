@@ -47,11 +47,10 @@ pub use rotation::{PreparedKeyRotation, verify_key_rotation};
 pub use sign::{DetachedSigner, Ed25519DalekSigner, P256Signer, Pq2025Signer, SigningAlgorithm};
 pub use signing::{
     AuthorityClassifiedPreparedDocumentV1, MediaCanonicalizationV1, MediaClaimFormatV1,
-    MediaClaimV1, MediaColorTypeV1, MediaEmbeddingChannelV1, NativeDocumentHeaderV1,
-    NativeMessageHeaderV1, PreparedDocumentV2, PreparedSigningError, PreparedSigningFailurePhase,
-    PreparedSigningOutcome, PurposeIsolationAssurance, RestrictedSigningProvider,
-    SignatureMetadataV2, SigningKeyContext, SigningKeyScope, SigningOperation,
-    SigningProfileBindingV1, SigningPurpose, document_hash_v1,
+    MediaClaimV1, MediaEmbeddingChannelV1, NativeDocumentHeaderV1, NativeMessageHeaderV1,
+    PreparedDocumentV2, PreparedSigningError, PreparedSigningFailurePhase, PreparedSigningOutcome,
+    PurposeIsolationAssurance, RestrictedSigningProvider, SignatureMetadataV2, SigningKeyContext,
+    SigningKeyScope, SigningOperation, SigningProfileBindingV1, SigningPurpose, document_hash_v1,
     prepare_authority_classified_artifact_v2_with_id,
     prepare_authority_classified_message_v2_with_id,
     prepare_authority_classified_native_artifact_v2,
@@ -59,7 +58,7 @@ pub use signing::{
     prepare_document_v2_for_context, prepare_media_claim_v2, prepare_message_v2,
     prepare_message_v2_with_id, prepare_message_v2_with_id_for_context, prepare_native_artifact_v2,
     prepare_native_artifact_v2_for_context, prepare_native_message_v2,
-    prepare_native_message_v2_for_context,
+    prepare_native_message_v2_for_context, prepare_robust_media_claim_v2,
 };
 pub use signing_context::{
     AuthoritySigningClassificationV1, SigningContextSelectionV1, SigningInputBindingV1,

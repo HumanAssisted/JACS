@@ -157,7 +157,6 @@ pub fn create_with_options(
 /// ```
 #[must_use = "signed agreement must be used or stored"]
 pub fn sign(agent: &SimpleAgent, document: &str) -> Result<SignedDocument, JacsError> {
-    use crate::agent::document::DocumentTraits;
     use crate::schema::utils::check_document_size;
 
     // Check document size before processing
@@ -167,9 +166,9 @@ pub fn sign(agent: &SimpleAgent, document: &str) -> Result<SignedDocument, JacsE
         message: format!("Failed to acquire agent lock: {}", e),
     })?;
 
-    // Load the document
+    // Read the document
     let jacs_doc = inner
-        .load_document(document)
+        .read_document(document)
         .map_err(|e| JacsError::DocumentMalformed {
             field: "document".to_string(),
             reason: e.to_string(),
@@ -181,6 +180,7 @@ pub fn sign(agent: &SimpleAgent, document: &str) -> Result<SignedDocument, JacsE
         .map_err(|e| JacsError::SigningFailed {
             reason: format!("Failed to sign agreement: {}", e),
         })?;
+    inner.keep_document(&jacs_doc)?;
 
     SignedDocument::from_jacs_document(signed_doc, "signed agreement")
 }
@@ -214,7 +214,6 @@ pub fn sign(agent: &SimpleAgent, document: &str) -> Result<SignedDocument, JacsE
 /// ```
 #[must_use = "agreement status must be checked"]
 pub fn check(agent: &SimpleAgent, document: &str) -> Result<AgreementStatus, JacsError> {
-    use crate::agent::document::DocumentTraits;
     use crate::schema::utils::check_document_size;
 
     // Check document size before processing
@@ -224,9 +223,9 @@ pub fn check(agent: &SimpleAgent, document: &str) -> Result<AgreementStatus, Jac
         message: format!("Failed to acquire agent lock: {}", e),
     })?;
 
-    // Load the document
+    // Read the document
     let jacs_doc = inner
-        .load_document(document)
+        .read_document(document)
         .map_err(|e| JacsError::DocumentMalformed {
             field: "document".to_string(),
             reason: e.to_string(),
@@ -268,6 +267,8 @@ pub fn check(agent: &SimpleAgent, document: &str) -> Result<AgreementStatus, Jac
             },
         });
     }
+
+    inner.keep_document(&jacs_doc)?;
 
     Ok(AgreementStatus {
         // Agreement v1's `agentIDs`/policy sidecar is not authenticated. Even

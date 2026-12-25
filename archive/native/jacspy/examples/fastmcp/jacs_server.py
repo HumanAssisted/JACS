@@ -14,7 +14,7 @@ from fastmcp import FastMCP
 # Import simplified JACS API
 import jacs
 from jacs import simple
-from jacs.jacs import jacs_mcp_resolve_input_path
+from jacs.jacs import jacs_mcp_resolve_anywhere, jacs_mcp_resolve_input_path
 from jacs.mcp import sign_mcp_message, verify_mcp_message
 
 # Configuration
@@ -73,10 +73,10 @@ def verify_document(signed_document: str) -> dict:
 
 @mcp.tool()
 def sign_file(file_path: str, embed: bool = False) -> dict:
-    """Sign a file with JACS
+    """Sign a file, or every file in a folder, with JACS
 
     Args:
-        file_path: Relative path of the file to sign
+        file_path: Path to the file or folder to sign
         embed: Whether to embed file content in the document
 
     Returns:
@@ -85,8 +85,7 @@ def sign_file(file_path: str, embed: bool = False) -> dict:
     # A caller may only name files inside JACS_MCP_BASE_DIR (the working
     # directory by default), and never the agent's configuration or keys.
     path = jacs_mcp_resolve_input_path(file_path, "input", simple.get_agent_info())
-    if not os.path.isfile(path):
-        raise ValueError("Only regular files can be signed")
+    path = jacs_mcp_resolve_anywhere(path, simple.get_agent_info())
     signed = simple.sign_file(path, embed)
     return {
         "document_id": signed.document_id,

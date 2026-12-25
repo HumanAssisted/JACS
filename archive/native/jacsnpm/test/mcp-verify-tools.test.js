@@ -167,6 +167,12 @@ describe('MCP verify tools (Node)', function () {
       const client = { verifyImage: async () => ({ status: verdict }) };
       const reply = await handleJacsMcpToolCall(client, 'jacs_verify_image', { file_path: 'plain.png' });
       expect(JSON.parse(reply.content[0].text)).to.include({ success: expected, status: verdict });
+      expect(JSON.parse(reply.content[0].text)).to.not.have.property('unsigned_display_data');
     }
+
+    const result = { status: 'valid', unsigned_display_data: ['color'], missing_display_data: ['orientation'] };
+    const client = { verifyImage: async () => result };
+    const reply = await handleJacsMcpToolCall(client, 'jacs_verify_image', { file_path: 'plain.png' });
+    expect(JSON.parse(reply.content[0].text)).to.deep.include({ success: true, ...result });
   });
 });

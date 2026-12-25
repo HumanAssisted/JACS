@@ -739,7 +739,7 @@
     },
     {
       "name": "jacs_sign_image",
-      "description": "Sign a PNG, JPEG, or WebP image by embedding a JACS signature into format-native metadata (PNG iTXt, JPEG APP11, WebP XMP). Default mode is metadata-only and does NOT modify pixel data. Robust mode (PNG/JPEG only) additionally embeds into the LSB channel for re-encode survivability — pass `robust: true` to enable. Use `refuse_overwrite: true` to refuse an input that already carries a JACS signature (PRD §4.2.2 single-signer guard).",
+      "description": "Sign a PNG, JPEG, or WebP image by embedding a JACS signature into format-native metadata (PNG iTXt, JPEG APP11, WebP XMP). Default mode is metadata-only and does NOT modify pixel data. Robust mode (`robust: true`) hides the signature in the pixels of a PNG instead, where it survives a metadata strip; a JPEG gets a standard signature and the result says `robust: false`. Use `refuse_overwrite: true` to refuse an input that already carries a JACS signature (PRD §4.2.2 single-signer guard).",
       "input_schema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "description": "Parameters for `jacs_sign_image`.",
@@ -767,7 +767,7 @@
             ]
           },
           "robust": {
-            "description": "Embed signature into the LSB channel as well as metadata for re-encode survivability (default: false)",
+            "description": "Hide the signature in the pixels of a PNG, where it survives a metadata strip; a JPEG gets a standard signature (default: false)",
             "type": [
               "boolean",
               "null"
@@ -921,7 +921,7 @@
     },
     {
       "name": "jacs_verify_image",
-      "description": "Verify a JACS signature embedded in a PNG, JPEG, or WebP image. Permissive by default (C1): missing signature returns `status: \"missing_signature\"` with `success: true`. With `strict: true`, missing signatures cause `success: false`. Pass `key_dir` for offline verification (PRD §4.1.5). Pass `robust: true` to also scan the LSB channel for a robust-mode payload (PRD §4.2.4) when no metadata payload is found.",
+      "description": "Verify a JACS signature embedded in a PNG, JPEG, or WebP image. Permissive by default (C1): missing signature returns `status: \"missing_signature\"` with `success: true`. With `strict: true`, missing signatures cause `success: false`. Pass `key_dir` for offline verification (PRD §4.1.5). Pass `robust: true` to also scan the LSB channel for a robust-mode payload (PRD §4.2.4) when no metadata payload is found. For a robust signature, `unsigned_display_data` names colour, rotation or other data of the file that the signature does not cover (`strict: true` refuses it), and `missing_display_data` names signed data that was removed.",
       "input_schema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "description": "Parameters for `jacs_verify_image` (PRD §4.1.5, §4.2.4, C1).",
@@ -945,7 +945,7 @@
             ]
           },
           "strict": {
-            "description": "Treat 'no signature found' as a real error instead of a typed status (default: false)",
+            "description": "Treat 'no signature found' as a real error instead of a typed status, and refuse display data that a robust signature does not cover (default: false)",
             "type": [
               "boolean",
               "null"
@@ -961,7 +961,7 @@
     },
     {
       "name": "jacs_verify_text",
-      "description": "Verify inline JACS signatures embedded in a text/markdown file. Check `valid` and the `signer_id` of the valid entry, not `status`: `valid` is true when at least one signature is valid for the text as it is now. A file that was changed after signing returns `success: false` with `status: \"hash_mismatch\"`, `\"invalid_signature\"` or `\"malformed\"`. By default (permissive mode, C1), a file with no signature returns `status: \"missing_signature\"` with `success: true`. With `strict: true`, missing signatures cause `success: false` with an explicit error. Pass `key_dir` (PRD §4.1.5) for offline verification using pre-shared `<signer_id>.public.pem` files.",
+      "description": "Verify inline JACS signatures embedded in a text/markdown file. Check `valid` and the `signer_id` of the entries, not `status`: `valid` is true when every signature is valid for the text as it is now. A file that was changed after signing returns `success: false` with `status: \"hash_mismatch\"`, `\"invalid_signature\"` or `\"malformed\"`. By default (permissive mode, C1), a file with no signature returns `status: \"missing_signature\"` with `success: true`. With `strict: true`, missing signatures cause `success: false` with an explicit error. Pass `key_dir` (PRD §4.1.5) for offline verification using pre-shared `<signer_id>.public.pem` files.",
       "input_schema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "description": "Parameters for `jacs_verify_text` (PRD §4.1.5, C1).",

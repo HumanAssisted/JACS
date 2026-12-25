@@ -49,14 +49,17 @@ def unsigned_sections(
     verified: bool,
 ) -> list[str]:
     """Name the top-level sections of a verified document that its signature
-    does not cover. Verification already checked ``jacsSha256``.
+    does not cover. A signature that does not list its fields covers no section.
+    Verification already checked ``jacsSha256``.
     """
     if verified is not True or not isinstance(document, Mapping):
         return []
     signature = document.get("jacsSignature")
-    fields = signature.get("fields") if isinstance(signature, Mapping) else None
-    if not isinstance(fields, list):
+    if not isinstance(signature, Mapping):
         return []
+    fields = signature.get("fields")
+    if not isinstance(fields, list):
+        fields = []
     covered = {"jacsSignature", "jacsSha256", *(f for f in fields if isinstance(f, str))}
     return sorted(name for name in document if name not in covered)
 

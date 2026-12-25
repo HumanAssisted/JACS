@@ -16,7 +16,7 @@ import { randomUUID } from 'node:crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
-  JacsAgent, JacsSimpleAgent, fetchRemoteKeyLookup, jacsMcpResolveInputPath, jacsMcpResolveKeyDir,
+  JacsAgent, JacsSimpleAgent, fetchRemoteKeyLookup, jacsMcpResolveAnywhere, jacsMcpResolveInputPath, jacsMcpResolveKeyDir,
 } from './index.js';
 import { JacsClient } from './client.js';
 import { allowUnsignedOutput, requireSignedEnvelope } from './output-policy.js';
@@ -29,7 +29,7 @@ import { allowUnsignedOutput, requireSignedEnvelope } from './output-policy.js';
 function resolveMcpPath(
   client: JacsClient,
   raw: string,
-  kind: 'input' | 'output' = 'input',
+  kind: 'input' | 'output' | 'in_place' = 'input',
 ): string {
   return jacsMcpResolveInputPath(raw, kind, (client as any).info ?? {});
 }
@@ -74,16 +74,14 @@ function resolveFileToSign(client: JacsClient, raw: string): string {
     const relative = fs.existsSync(named) ? pathBelow(base, named) : undefined;
     if (relative === undefined) continue;
     const file = resolveMcpPath(client, relative);
-    if (!fs.lstatSync(file).isFile()) {
-      throw new Error('jacs_sign_file requires a regular file (directories and special files are not allowed)');
-    }
     // The signed document records a relative path as it is given. The native
     // layer starts it at the configuration's folder too, unless the agent
     // keeps its keys or data elsewhere, and it does not resolve `..`.
     const nativeFindsIt = folder === home && !path.isAbsolute(raw)
       && !raw.split(/[\\/]/).includes('..')
       && [keyDirectory, dataDirectory].every((dir) => dir?.startsWith(home + path.sep));
-    return nativeFindsIt ? raw : file;
+    // A folder stands for every file in it, and none may be the agent's own.
+    return jacsMcpResolveAnywhere(nativeFindsIt ? raw : file, (client as any).info ?? {});
   }
   throw new Error(`MCP path policy rejected '${raw}': no such file inside the base directory`);
 }
@@ -903,11 +901,11 @@ export function getJacsMcpToolDefinitions(): JacsMcpToolDef[] {
     },
     {
       name: 'jacs_sign_file',
-      description: 'Sign a file with JACS. Optionally embed the file content.',
+      description: 'Sign a file, or every file in a folder, with JACS. Optionally embed the file content.',
       inputSchema: {
         type: 'object',
         properties: {
-          file_path: { type: 'string', description: 'Path to the file to sign' },
+          file_path: { type: 'string', description: 'Path to the file or folder to sign' },
           embed: { type: 'boolean', description: 'Embed file content in the document (default false)' },
         },
         required: ['file_path'],
@@ -1111,7 +1109,7 @@ export function getJacsMcpToolDefinitions(): JacsMcpToolDef[] {
     },
     {
       name: 'jacs_verify_text',
-      description: 'Verify inline JACS signatures in a text/markdown file. Check `valid` and who signed: `valid` is true when a signature is valid for the current text.',
+      description: 'Verify inline JACS signatures in a text/markdown file. Check `valid` and who signed: `valid` is true when every signature is valid for the current text.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -1131,7 +1129,7 @@ export function getJacsMcpToolDefinitions(): JacsMcpToolDef[] {
           input_path: { type: 'string', description: 'Source image path' },
           output_path: { type: 'string', description: 'Destination image path' },
           format: { type: 'string', description: "Explicit format hint: 'png' | 'jpeg' | 'webp' (default: auto-detect)" },
-          robust: { type: 'boolean', description: 'Add LSB fallback (PNG/JPEG only)' },
+          robust: { type: 'boolean', description: 'Hide the signature in the pixels of a PNG, where it survives a metadata strip; a JPEG gets a standard signature' },
           refuse_overwrite: { type: 'boolean', description: 'Refuse to re-sign already-signed input' },
         },
         required: ['input_path', 'output_path'],
@@ -1139,7 +1137,7 @@ export function getJacsMcpToolDefinitions(): JacsMcpToolDef[] {
     },
     {
       name: 'jacs_verify_image',
-      description: 'Verify the JACS signature embedded in a PNG/JPEG/WebP image.',
+      description: 'Verify the JACS signature embedded in a PNG/JPEG/WebP image. `unsigned_display_data`, when present, names data of the file that a robust signature does not cover; strict refuses it.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -1492,9 +1490,8 @@ export async function handleJacsMcpToolCall(
       // The five inline-text/media verbs do NOT live on the broader
       // `JacsAgent` class; routing through the client is the supported path.
       case 'jacs_sign_text': {
-        // sign_text writes the existing file in place; treat as Input
-        // (the Output kind would block existing files).
-        const filePath = resolveMcpPath(client, args.file_path, 'input');
+        // The Output kind would block existing files.
+        const filePath = resolveMcpPath(client, args.file_path, args.no_backup ? 'input' : 'in_place');
         const outcome = await client.signText(filePath, {
           noBackup: Boolean(args.no_backup),
         });
@@ -1514,7 +1511,8 @@ export async function handleJacsMcpToolCall(
         if (keyDir) opts.keyDir = keyDir;
         const result = await client.verifyText(filePath, opts);
         const signatures: any[] = result?.signatures ?? [];
-        const valid = result?.valid ?? signatures.some((entry) => entry?.status === 'valid');
+        const valid = result?.valid
+          ?? (signatures.length > 0 && signatures.every((entry) => entry?.status === 'valid'));
         return text(JSON.stringify({
           success: verifySucceeded(valid, result?.status),
           valid,
@@ -1555,6 +1553,9 @@ export async function handleJacsMcpToolCall(
           status: result?.status ?? null,
           signer_id: result?.signer_id ?? null,
           format: result?.format ?? null,
+          // Present only when they name something.
+          unsigned_display_data: result?.unsigned_display_data,
+          missing_display_data: result?.missing_display_data,
         }));
       }
 

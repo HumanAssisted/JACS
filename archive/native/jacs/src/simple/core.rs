@@ -1483,15 +1483,19 @@ impl SimpleAgent {
     /// Build the key-bound claim of an image and sign it without allowing
     /// shared-handle rotation to select a different key between those two
     /// operations. Only this makes a signature that counts for an image.
+    /// `statement` comes from [`crate::media_signing::image_signature_statement`].
     pub(crate) fn sign_image_claim_with_current_key(
         &self,
+        statement: Value,
         build_claim: impl FnOnce(&[u8]) -> Result<Value, JacsError>,
     ) -> Result<SignedDocument, JacsError> {
         let mut agent = self.agent.lock().map_err(|e| JacsError::Internal {
             message: format!("Failed to acquire agent lock: {}", e),
         })?;
         let claim = build_claim(&agent.get_public_key()?)?;
-        Self::sign_message_locked(&mut agent, &claim, create_image_signature)
+        Self::sign_message_locked(&mut agent, &claim, |agent, document| {
+            create_image_signature(agent, document, statement)
+        })
     }
 
     fn sign_message_locked(
@@ -1786,10 +1790,9 @@ impl SimpleAgent {
     /// and the footer's `content.signedContentHash` against the current
     /// canonical text body.
     ///
-    /// For inline text, `valid` in the result needs every signature to be valid.
-    /// `data["valid"]` and `data["status"]` follow
-    /// [`VerifyTextResult`](crate::inline::VerifyTextResult): one signature that
-    /// is valid for the current text is enough.
+    /// For inline text, `valid` needs every signature to be valid for the text as
+    /// it is now. `data["valid"]` repeats it, and `data["status"]` is
+    /// [`VerifyTextResult::status`](crate::inline::VerifyTextResult::status).
     #[must_use = "verification result must be checked"]
     pub fn verify_with_mime(
         &self,
@@ -1962,7 +1965,7 @@ impl SimpleAgent {
                         }
                     })
                     .collect();
-                let valid = !signatures.is_empty() && errors.is_empty();
+                let valid = text_valid;
 
                 if self.strict && !valid {
                     return Err(JacsError::SignatureVerificationFailed {

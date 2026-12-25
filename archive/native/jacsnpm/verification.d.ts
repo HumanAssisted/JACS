@@ -20,8 +20,9 @@ export interface AuthenticatedSignatureMetadata {
 export declare function authenticatedSignatureMetadata(document: unknown): AuthenticatedSignatureMetadata;
 /**
  * `{ unsignedSections }` with the names of the top-level sections of a verified
- * document that its signature does not cover, or `{}` when there are none.
- * Verification already checked `jacsSha256`.
+ * document that its signature does not cover, or `{}` when there are none. A
+ * signature that does not list its fields covers no section. Verification
+ * already checked `jacsSha256`.
  */
 export declare function unsignedSections(document: unknown): {
     unsignedSections?: string[];

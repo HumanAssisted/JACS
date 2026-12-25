@@ -25,8 +25,10 @@ Usage — decorator (single route):
 
 import json
 import logging
+import os
+import zlib
 from functools import wraps
-from typing import Any, List, Dict, Optional
+from typing import Any, List, Dict, Iterator, Optional
 
 try:
     from starlette.middleware.base import BaseHTTPMiddleware
@@ -48,6 +50,126 @@ from .._replay import (
 logger = logging.getLogger("jacs.adapters.fastapi")
 
 
+# Values of `Content-Encoding` that do not change the body. The names of character
+# sets do not belong there, but some clients send them.
+_NO_CODINGS = frozenset(
+    ("", "identity", "none", "utf-8", "utf8", "us-ascii", "iso-8859-1", "latin1")
+)
+
+
+class _UncheckedBody(Exception):
+    """A request body may hold a signed document that cannot be read here."""
+
+    def __init__(self, status_code: int, reason: str) -> None:
+        super().__init__(reason)
+        self.status_code = status_code
+
+
+def _max_document_size() -> int:
+    """The size limit of a JACS document, as the native library reads it."""
+    try:
+        return int(os.environ["JACS_MAX_DOCUMENT_SIZE"])
+    except (KeyError, ValueError):
+        return 10 * 1024 * 1024
+
+
+def _decompress(body: bytes, wbits: int, limit: int) -> List[bytes]:
+    """Decompress a body, but no more than one byte beyond ``limit``.
+
+    Returns the content of the first compressed member and, if there are more,
+    that of all of them, because decoders differ in how many they read. Returns
+    nothing if the body does not have this format.
+    """
+    first = None
+    content = bytearray()
+    while body and len(content) <= limit:
+        decoder = zlib.decompressobj(wbits)
+        try:
+            content += decoder.decompress(body, limit + 1 - len(content))
+        except zlib.error as exc:
+            if body.startswith(b"\x1f\x8b"):
+                raise _UncheckedBody(400, f"the gzip body is damaged: {exc}") from exc
+            break
+        if first is None:
+            first = bytes(content)
+        body = decoder.unused_data
+    if first is None:
+        return []
+    return [first] if len(first) == len(content) else [first, bytes(content)]
+
+
+def _readings(body: bytes, content_encoding: str) -> Iterator[bytes]:
+    """Yield everything that the application may read from a request body: the
+    body itself, and what an inner middleware or the handler gets when it undoes
+    the codings that the ``Content-Encoding`` header names.
+    """
+    yield body
+    limit = _max_document_size()
+    codings = [coding.strip() for coding in content_encoding.lower().split(",")]
+    codings = [coding for coding in codings if coding not in _NO_CODINGS]
+    while codings:
+        coding = codings.pop()
+        if coding not in ("gzip", "x-gzip", "deflate"):
+            raise _UncheckedBody(
+                415,
+                f"cannot decode 'Content-Encoding: {coding[:40]}'; add the middleware "
+                "that decodes it after JacsMiddleware, so that it runs first",
+            )
+        # 32 finds a gzip or zlib header. Some clients send deflate without one.
+        contents = _decompress(body, 32 + zlib.MAX_WBITS, limit)
+        if not contents and coding == "deflate":
+            contents = _decompress(body, -zlib.MAX_WBITS, limit)
+        for body in contents:
+            # Other content than a JSON object holds no signature, however long.
+            start = body.lstrip(b"\x00\xef\xbb\xbf\xfe\xff \t\r\n")[:1]
+            if len(body) > limit and (codings or start == b"{"):
+                raise _UncheckedBody(
+                    413,
+                    f"the decompressed body is larger than {limit} bytes; "
+                    "JACS_MAX_DOCUMENT_SIZE sets this limit",
+                )
+            yield body
+
+
+def _signed_documents(body: bytes, content_encoding: str) -> List[str]:
+    """Return every signed document that the application may read from the body.
+
+    Raises `_UncheckedBody` if there may be one that cannot be read here.
+    """
+    documents = []
+    is_json = False
+    try:
+        for content in _readings(body, content_encoding):
+            try:
+                # Decode it as `request.json()` does in the handler, so that no
+                # document gets there in an encoding unknown here.
+                text = content.decode(json.detect_encoding(content), "surrogatepass")
+                data = json.loads(text)
+            except ValueError:
+                continue  # no JSON, so there is no signed document
+            except RecursionError as exc:
+                raise _UncheckedBody(400, "the JSON is nested too deeply") from exc
+            is_json = True
+            if isinstance(data, dict) and "jacsSignature" in data:
+                documents.append(text)
+    except _UncheckedBody:
+        # A server that has decoded the body may leave the header as it was.
+        if not is_json:
+            raise
+    return documents
+
+
+def _refusal(details: Optional[List[Any]], status_code: int = 401) -> Response:
+    answer: Dict[str, Any] = {"error": "JACS signature verification failed"}
+    if details is not None:
+        answer["details"] = details
+    return Response(
+        content=json.dumps(answer),
+        status_code=status_code,
+        media_type="application/json",
+    )
+
+
 class JacsMiddleware(BaseHTTPMiddleware):
     """FastAPI/Starlette middleware that signs responses and verifies requests.
 
@@ -60,7 +182,8 @@ class JacsMiddleware(BaseHTTPMiddleware):
             401 by default regardless of this setting.
         allow_unverified_passthrough: Dangerous compatibility opt-in that lets
             a request claiming a JACS signature continue after verification
-            fails. Default False.
+            fails, and a request in which that claim cannot be looked for.
+            Default False.
         allow_unsigned_output: Dangerous compatibility opt-in that lets a
             downstream JSON body escape unsigned after signing fails.
             Default False.
@@ -68,7 +191,9 @@ class JacsMiddleware(BaseHTTPMiddleware):
             attestation request to downgrade to a plain signature. Default False.
         sign_responses: If True (default), outgoing JSON responses are signed.
         verify_requests: If True (default), incoming POST bodies with a
-            ``jacsSignature`` field are verified.
+            ``jacsSignature`` field are verified, also if they are compressed
+            with gzip or deflate. A body in another ``Content-Encoding`` is
+            refused, unless a middleware added after this one decodes it first.
         auth_replay_protection: If True, enforce timestamp freshness and
             single-use signature replay protection for verified requests.
         auth_max_age_seconds: Maximum accepted signature age in seconds
@@ -185,6 +310,36 @@ class JacsMiddleware(BaseHTTPMiddleware):
         "cache-control": "public, max-age=3600",
     }
 
+    def _check_document(self, raw_body: str) -> Optional[Response]:
+        """Verify a signed document. Returns the response if it is refused."""
+        try:
+            verify_result = self._adapter.client.verify(raw_body)
+            is_valid = (
+                verify_result.get("valid") is True
+                if isinstance(verify_result, dict)
+                else getattr(verify_result, "valid", False) is True
+            )
+            errors = (
+                verify_result.get("errors", [])
+                if isinstance(verify_result, dict)
+                else getattr(verify_result, "errors", [])
+            )
+            if is_valid:
+                if not self._auth_replay.enabled:
+                    return None
+                replay_error = check_auth_replay(
+                    raw_body, verify_result, self._replay_cache, self._auth_replay
+                )
+                return _refusal([replay_error]) if replay_error else None
+        except Exception as exc:
+            errors = None
+            logger.warning("JACS signature verification failed: %s", exc)
+        else:
+            logger.warning("JACS signature verification failed: %s", errors)
+        if self._adapter.allow_unverified_passthrough:
+            return None
+        return _refusal(errors)
+
     async def dispatch(self, request: Request, call_next):
         # --- Serve cached A2A well-known documents ---
         if self._a2a_docs and request.url.path.startswith("/.well-known/"):
@@ -205,81 +360,16 @@ class JacsMiddleware(BaseHTTPMiddleware):
         # --- Verify incoming request body ---
         if self.verify_requests and request.method == "POST":
             body = await request.body()
-            if body:
-                data = None
-                try:
-                    # Read the body as `request.json()` does in the handler, so
-                    # that no document gets there in an encoding unknown here.
-                    raw_body = body.decode(
-                        json.detect_encoding(body), "surrogatepass"
-                    )
-                    data = json.loads(raw_body)
-                except ValueError:
-                    pass  # no JSON, so there is no signed document
-
-                if isinstance(data, dict):
-                    if "jacsSignature" in data:
-                        try:
-                            verify_result = self._adapter.client.verify(raw_body)
-                            is_valid = (
-                                verify_result.get("valid") is True
-                                if isinstance(verify_result, dict)
-                                else getattr(verify_result, "valid", False) is True
-                            )
-                            errors = (
-                                verify_result.get("errors", [])
-                                if isinstance(verify_result, dict)
-                                else getattr(verify_result, "errors", [])
-                            )
-
-                            if is_valid:
-                                if self._auth_replay.enabled:
-                                    replay_error = check_auth_replay(
-                                        raw_body,
-                                        verify_result,
-                                        self._replay_cache,
-                                        self._auth_replay,
-                                    )
-                                    if replay_error:
-                                        return Response(
-                                            content=json.dumps(
-                                                {
-                                                    "error": "JACS signature verification failed",
-                                                    "details": [replay_error],
-                                                }
-                                            ),
-                                            status_code=401,
-                                            media_type="application/json",
-                                        )
-                            elif not self._adapter.allow_unverified_passthrough:
-                                logger.warning(
-                                    "JACS signature verification failed: %s", errors
-                                )
-                                return Response(
-                                    content=json.dumps(
-                                        {
-                                            "error": "JACS signature verification failed",
-                                            "details": errors,
-                                        }
-                                    ),
-                                    status_code=401,
-                                    media_type="application/json",
-                                )
-                            else:
-                                logger.warning(
-                                    "JACS verification failed (passthrough): %s",
-                                    errors,
-                                )
-                        except Exception as exc:
-                            logger.warning("JACS signature verification failed: %s", exc)
-                            if not self._adapter.allow_unverified_passthrough:
-                                return Response(
-                                    content=json.dumps(
-                                        {"error": "JACS signature verification failed"}
-                                    ),
-                                    status_code=401,
-                                    media_type="application/json",
-                                )
+            content_encoding = ",".join(request.headers.getlist("content-encoding"))
+            try:
+                for document in _signed_documents(body, content_encoding) if body else ():
+                    refusal = self._check_document(document)
+                    if refusal is not None:
+                        return refusal
+            except _UncheckedBody as exc:
+                logger.warning("JACS signature verification failed: %s", exc)
+                if not self._adapter.allow_unverified_passthrough:
+                    return _refusal([str(exc)], exc.status_code)
 
         response = await call_next(request)
 

@@ -109,7 +109,7 @@ pub fn build_cli() -> Command {
                             Arg::new("config")
                                 .long("config")
                                 .value_parser(value_parser!(String))
-                                .help("Path to jacs.config.json (defaults to ./jacs.config.json)"),
+                                .help("Path to jacs.config.json (default: ./jacs.config.json, or else $JACS_CONFIG)"),
                         ),
                 )
                 .subcommand(
@@ -119,7 +119,7 @@ pub fn build_cli() -> Command {
                             Arg::new("config")
                                 .long("config")
                                 .value_parser(value_parser!(String))
-                                .help("Path to jacs.config.json (defaults to ./jacs.config.json)"),
+                                .help("Path to jacs.config.json (default: ./jacs.config.json, or else $JACS_CONFIG)"),
                         ),
                 )
                 .subcommand(
@@ -129,7 +129,7 @@ pub fn build_cli() -> Command {
                             Arg::new("config")
                                 .long("config")
                                 .value_parser(value_parser!(String))
-                                .help("Path to jacs.config.json (defaults to ./jacs.config.json)"),
+                                .help("Path to jacs.config.json (default: ./jacs.config.json, or else $JACS_CONFIG)"),
                         ),
                 )
                 .subcommand(
@@ -157,7 +157,7 @@ pub fn build_cli() -> Command {
                             Arg::new("config")
                                 .long("config")
                                 .value_parser(value_parser!(String))
-                                .help("Path to jacs.config.json (defaults to ./jacs.config.json)"),
+                                .help("Path to jacs.config.json (default: ./jacs.config.json, or else $JACS_CONFIG)"),
                         ),
                 )
                 .subcommand(
@@ -228,7 +228,7 @@ pub fn build_cli() -> Command {
                             Arg::new("config")
                                 .long("config")
                                 .value_parser(value_parser!(String))
-                                .help("Path to jacs.config.json (default: ./jacs.config.json)"),
+                                .help("Path to jacs.config.json (default: ./jacs.config.json, or else $JACS_CONFIG)"),
                         ),
                 )
                 .subcommand(
@@ -238,7 +238,7 @@ pub fn build_cli() -> Command {
                             Arg::new("config")
                                 .long("config")
                                 .value_parser(value_parser!(String))
-                                .help("Path to jacs.config.json (default: ./jacs.config.json)"),
+                                .help("Path to jacs.config.json (default: ./jacs.config.json, or else $JACS_CONFIG)"),
                         ),
                 )
                 .subcommand(
@@ -248,7 +248,7 @@ pub fn build_cli() -> Command {
                             Arg::new("config")
                                 .long("config")
                                 .value_parser(value_parser!(String))
-                                .help("Path to jacs.config.json (default: ./jacs.config.json)"),
+                                .help("Path to jacs.config.json (default: ./jacs.config.json, or else $JACS_CONFIG)"),
                         ),
                 ),
         )
@@ -793,7 +793,7 @@ pub fn build_cli() -> Command {
                             Arg::new("config")
                                 .long("config")
                                 .value_parser(value_parser!(String))
-                                .help("Path to jacs.config.json (defaults to ./jacs.config.json)"),
+                                .help("Path to jacs.config.json (default: ./jacs.config.json, or else $JACS_CONFIG)"),
                         ),
                 )
         )
@@ -855,7 +855,7 @@ pub fn build_cli() -> Command {
                             Arg::new("config")
                                 .long("config")
                                 .value_parser(value_parser!(String))
-                                .help("Path to jacs.config.json (defaults to ./jacs.config.json)"),
+                                .help("Path to jacs.config.json (default: ./jacs.config.json, or else $JACS_CONFIG)"),
                         ),
                 ),
         )
@@ -1533,7 +1533,10 @@ pub fn build_cli() -> Command {
                 Arg::new("robust")
                     .long("robust")
                     .action(ArgAction::SetTrue)
-                    .help("Enable LSB fallback encoding (modifies pixel data; PNG/JPEG only)"),
+                    .help(
+                        "Hide the signature in the pixels of a PNG, where it survives a \
+                         metadata strip. A JPEG gets a standard signature",
+                    ),
             )
             .arg(
                 Arg::new("format")
@@ -1580,7 +1583,8 @@ pub fn build_cli() -> Command {
                     .long("strict")
                     .action(ArgAction::SetTrue)
                     .help(
-                        "Treat 'no JACS signature found' as a hard failure (exits 1 instead of 2)",
+                        "Treat 'no JACS signature found' as a hard failure (exits 1 instead of \
+                         2), and refuse display data that a robust signature does not cover",
                     ),
             )
             .arg(

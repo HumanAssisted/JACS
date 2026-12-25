@@ -94,6 +94,52 @@ fn parse_yaml_value(yaml_str: &str) -> Result<Value, JacsError> {
     Ok(value)
 }
 
+/// True if the YAML holds text that its value leaves out, such as a comment or
+/// the name of an anchor. How the value is written, with any quotes, escapes or
+/// brackets, makes no difference. Expects YAML that [`yaml_to_jacs`] accepts.
+pub(crate) fn leaves_out_text(yaml_str: &str) -> bool {
+    use serde_saphyr::granit_parser::{Scanner, StrInput, TokenType};
+
+    // Blank out what is part of the value, and look at what remains.
+    let mut rest: Vec<char> = yaml_str.chars().collect();
+    for token in Scanner::new(StrInput::new(yaml_str)) {
+        let Ok(token) = token else { return true };
+        let (span, token) = token.into_parts();
+        let Some(source) = rest.get_mut(span.start.index()..span.end.index()) else {
+            return true;
+        };
+        match token {
+            // The parser accepts only the tags of the YAML standard.
+            TokenType::Scalar(..)
+            | TokenType::Tag(..)
+            | TokenType::VersionDirective(1, 0..=2)
+            | TokenType::StreamStart
+            | TokenType::StreamEnd
+            | TokenType::DocumentStart
+            | TokenType::DocumentEnd
+            | TokenType::BlockSequenceStart
+            | TokenType::BlockMappingStart
+            | TokenType::BlockEntry
+            | TokenType::BlockEnd
+            | TokenType::FlowSequenceStart
+            | TokenType::FlowSequenceEnd
+            | TokenType::FlowMappingStart
+            | TokenType::FlowMappingEnd
+            | TokenType::FlowEntry
+            | TokenType::Key
+            | TokenType::Value => source.fill(' '),
+            // Anchors, aliases, all other directives, and comments, if the
+            // scanner reports them.
+            _ => return true,
+        }
+    }
+    // The scanner leaves these marks out of its tokens: `:` after a key, `-`
+    // before an item, and the first line of a block text, such as `|2-`.
+    // Anything else is a comment or another text that no token holds.
+    rest.iter()
+        .any(|c| !c.is_whitespace() && !":-|>+0123456789".contains(*c))
+}
+
 /// JSON-shaped YAML value decoded without ever materializing duplicate map
 /// keys. YAML merge keys are rejected because their override semantics differ
 /// across implementations and therefore cannot define portable signed bytes.
@@ -627,5 +673,104 @@ mod tests {
                 "unexpected unsafe-number conversion error: {error}"
             );
         }
+    }
+
+    /// One value for each way to write a scalar or a collection.
+    const EVERY_STYLE: &str = r##"%YAML 1.2
+---
+plain: a b
+  c
+single: 'it''s # 1'
+"double": "\u0041 \"&x\" \
+  *y"
+literal: |-
+  # 1
+   % 2
+folded: >2+
+   a
+  b
+
+flow: {a: [1, 'b', "c"], d: ~, ? e : !!str 5}
+? key
+: - 1.5
+  -
+  - - true
+...
+"##;
+
+    #[test]
+    fn no_way_to_write_a_value_counts_as_text_that_is_left_out() {
+        let value = parse_yaml_value(EVERY_STYLE).expect("valid YAML");
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "plain": "a b c",
+                "single": "it's # 1",
+                "double": "A \"&x\" *y",
+                "literal": "# 1\n % 2",
+                "folded": " a\nb\n\n",
+                "flow": {"a": [1, "b", "c"], "d": null, "e": "5"},
+                "key": [1.5, null, [true]]
+            })
+        );
+        for yaml in [
+            EVERY_STYLE,
+            &EVERY_STYLE.replace('\n', "\r\n"),
+            &value.to_string(),
+            &serde_json::to_string_pretty(&value).unwrap(),
+            &serde_saphyr::to_string(&value).unwrap(),
+        ] {
+            assert_eq!(parse_yaml_value(yaml).expect(yaml), value);
+            assert!(!leaves_out_text(yaml), "{yaml}");
+        }
+    }
+
+    /// Whatever is added anywhere either changes the value or is found.
+    #[test]
+    fn text_that_the_value_leaves_out_is_found_at_every_position() {
+        let value = parse_yaml_value(EVERY_STYLE).expect("valid YAML");
+        let mut found = std::collections::BTreeSet::new();
+        for (position, _) in EVERY_STYLE.char_indices() {
+            for text in [
+                "#Pay 5",
+                " #Pay 5",
+                "#Pay 5\n",
+                " # Pay 5\n",
+                "\n#Pay 5\n",
+                "\t#Pay 5",
+                "&Pay-5 ",
+                "&Pay-5\n",
+                "*Pay-5 ",
+                "!Pay-5 ",
+                "!!Pay-5 ",
+                "!<Pay-5> ",
+                "%PAY 5\n",
+                "%TAG !p! Pay-5\n",
+                "%YAML 1.5\n",
+                "%YAML 5.1\n",
+                "%PAY 5\n---\n",
+                "%TAG ! Pay-5\n---\n",
+                "Pay 5",
+                "Pay 5\n",
+                "Pay: 5\n",
+                "\n---\nPay: 5\n",
+                "...\nPay: 5\n",
+                "\0Pay 5",
+                "\u{feff}",
+                "\u{7f}",
+            ] {
+                let (before, after) = EVERY_STYLE.split_at(position);
+                let yaml = format!("{before}{text}{after}");
+                if parse_yaml_value(&yaml).is_ok_and(|other| other == value) {
+                    assert!(leaves_out_text(&yaml), "{yaml}");
+                    found.insert(text);
+                }
+            }
+        }
+        // The test is only worth something if the parser accepts such text.
+        for text in ["#Pay 5\n", " #Pay 5", "&Pay-5 "] {
+            assert!(found.contains(text), "{text:?} was never accepted");
+        }
+        println!("accepted by the parser and found: {found:?}");
     }
 }

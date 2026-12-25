@@ -382,13 +382,14 @@ func Verify(signedDocument string) (*VerificationResult, error) {
 }
 
 // unsignedSections names the top-level sections of a verified document that its
-// signature does not cover. Verification already checked jacsSha256.
+// signature does not cover. A signature that does not list its fields covers no
+// section. Verification already checked jacsSha256.
 func unsignedSections(doc map[string]interface{}) []string {
-	signature, _ := doc["jacsSignature"].(map[string]interface{})
-	fields, ok := signature["fields"].([]interface{})
+	signature, ok := doc["jacsSignature"].(map[string]interface{})
 	if !ok {
 		return nil
 	}
+	fields, _ := signature["fields"].([]interface{})
 	covered := map[string]bool{"jacsSignature": true, "jacsSha256": true}
 	for _, field := range fields {
 		if name, ok := field.(string); ok {

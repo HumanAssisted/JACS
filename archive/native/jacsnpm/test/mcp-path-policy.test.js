@@ -219,19 +219,99 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
     expect(above).to.have.property('success', false);
   });
 
-  it('jacs_sign_file refuses everything but regular files inside the base directory', async function () {
+  it('jacs_sign_file refuses everything but files and folders inside the base directory', async function () {
     fs.symlinkSync(path.join(outside, 'private.txt'), path.join(root, 'link.txt'));
     for (const name of [
+      outside,
       path.join(outside, 'private.txt'),
       path.relative(root, path.join(outside, 'private.txt')),
       'link.txt',
-      'docs',
       'missing.txt',
+      path.join(outside, 'missing.txt'),
+      '/dev/null',
       '',
     ]) {
       const result = await call('jacs_sign_file', { file_path: name, embed: true });
       expect(result, name).to.have.property('success', false);
       expect(result, name).to.not.have.property('raw');
+    }
+  });
+
+  it('jacs_sign_file signs every file in a folder, but none of the agent\'s own', async function () {
+    const folder = path.join(root, 'folder-to-sign');
+    fs.mkdirSync(path.join(folder, 'more'), { recursive: true });
+    fs.writeFileSync(path.join(folder, 'a.txt'), 'a');
+    fs.writeFileSync(path.join(folder, 'more/b.txt'), 'b');
+    fs.symlinkSync(path.join(root, 'report.txt'), path.join(folder, 'more/c.txt'));
+    fs.mkdirSync(path.join(root, 'empty'));
+    // The working directory has a folder of this name, the project has not.
+    fs.mkdirSync(path.join(root, 'test'));
+
+    const inFolder = ['a.txt', 'more/b.txt', 'more/c.txt'].map((name) => `folder-to-sign/${name}`);
+    for (const [name, expected] of [
+      ['docs', ['docs/report.txt']],
+      ['./docs/', ['docs/report.txt']],
+      ['docs/../docs', ['docs/report.txt']],
+      [path.join(root, 'docs'), ['docs/report.txt']],
+      [folder, inFolder],
+      ['empty', []],
+      ['test', []],
+    ]) {
+      const result = await call('jacs_sign_file', { file_path: name, embed: true });
+      expect(result, `${name}: ${result.error}`).to.have.property('success', true);
+      const files = JSON.parse(result.raw).jacsFiles ?? [];
+      expect(files.map((file) => file.path).sort(), name).to.deep.equal(expected);
+      expect(await client.verify(result.raw), name).to.have.property('valid', true);
+    }
+
+    const key = path.join(root, 'jacs_keys/jacs.private.pem.enc');
+    const link = path.join(folder, 'more/d.txt');
+    const refused = async (name, reason) => {
+      const result = await call('jacs_sign_file', { file_path: name, embed: true });
+      expect(result, name).to.have.property('success', false);
+      expect(result, name).to.not.have.property('raw');
+      expect(result.error, name).to.match(/protected config\/key\/trust\/document storage/);
+      if (reason) expect(result.error, name).to.include(reason);
+    };
+    for (const [make, target, reason] of [
+      ['symlinkSync', key, "'more/d.txt'"],
+      ['linkSync', key, "'more/d.txt'"],
+      ['symlinkSync', path.dirname(key), "'more/d.txt/jacs."],
+    ]) {
+      fs[make](target, link);
+      await refused(folder, reason);
+      fs.unlinkSync(link);
+    }
+    for (const name of ['.', root, 'docs/..', 'jacs_keys', 'jacs_data']) await refused(name);
+  });
+
+  it('signing in place checks the name of the backup, too', async function () {
+    setEnv('JACS_MCP_OVERWRITE_OK', '1');
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+    fs.writeFileSync(path.join(root, 'secret'), 'text\n');
+    fs.writeFileSync(path.join(root, 'secret.bak'), 'TestP@ss123!#');
+    fs.writeFileSync(path.join(root, 'in.png'), png);
+    setEnv('JACS_PASSWORD_FILE', path.join(root, 'secret.bak'));
+    const signText = { file_path: 'secret' };
+    const signImage = { input_path: 'in.png', output_path: 'secret' };
+    try {
+      for (const [tool, args] of [['jacs_sign_text', signText], ['jacs_sign_image', signImage]]) {
+        const result = await call(tool, args);
+        expect(result, tool).to.have.property('success', false);
+        expect(result.error, tool).to.match(/protected config\/key\/trust\/document storage/);
+      }
+      expect(fs.readFileSync(path.join(root, 'secret'), 'utf8')).to.equal('text\n');
+      expect(fs.readFileSync(path.join(root, 'secret.bak'), 'utf8')).to.equal('TestP@ss123!#');
+      // Without a backup there is nothing in the way.
+      const signed = await call('jacs_sign_text', { ...signText, no_backup: true });
+      expect(signed, signed.error).to.have.property('success', true);
+      fs.rmSync(path.join(root, 'secret'));
+      const written = await call('jacs_sign_image', signImage);
+      expect(written, written.error).to.have.property('success', true);
+      expect(fs.readFileSync(path.join(root, 'secret.bak'), 'utf8')).to.equal('TestP@ss123!#');
+    } finally {
+      setEnv('JACS_MCP_OVERWRITE_OK', undefined);
+      setEnv('JACS_PASSWORD_FILE', undefined);
     }
   });
 

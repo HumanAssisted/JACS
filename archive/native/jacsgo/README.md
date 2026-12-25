@@ -323,7 +323,7 @@ func main() {
     if err != nil {
         log.Fatal(err)
     }
-    fmt.Println("valid:", result.Valid) // true: a signature is valid for the text as it is now
+    fmt.Println("valid:", result.Valid) // true: every signature is valid for the text as it is now
     for _, signature := range result.Signatures {
         fmt.Println(signature.SignerID, signature.Status) // the signers with "valid" signed it
     }

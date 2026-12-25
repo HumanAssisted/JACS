@@ -17,6 +17,7 @@ use crate::crypt::hash::{hash_public_key, hash_string};
 use crate::error::JacsError;
 use crate::simple::SimpleAgent;
 use crate::simple::types::SignedDocument;
+use crate::storage::StorageDocumentTraits;
 use crate::time_utils;
 use crate::validation::normalize_agent_id;
 use serde::{Deserialize, Serialize};
@@ -502,7 +503,7 @@ pub fn apply_with_agent(
     document: &str,
     mutation: AgreementV2Mutation,
 ) -> Result<JACSDocument, JacsError> {
-    let current = agent.load_document(document)?;
+    let current = agent.read_document(document)?;
     assert_agreement_v2(&current.value)?;
     assert_controller(agent, &current.value)?;
 
@@ -531,6 +532,7 @@ pub fn apply_with_agent(
     validate_agreement_v2(&next)?;
     assert_status_consistent(&next)?;
     let updated = emit_successor(agent, &current.value, next)?;
+    agent.keep_document(&current)?;
     let updated_status = updated
         .value
         .get("status")
@@ -551,7 +553,7 @@ pub fn sign_with_agent(
     document: &str,
     role: AgreementV2Role,
 ) -> Result<JACSDocument, JacsError> {
-    let current = agent.load_document(document)?;
+    let current = agent.read_document(document)?;
     assert_agreement_v2(&current.value)?;
     assert_accepts_signature(&current.value)?;
 
@@ -613,6 +615,7 @@ pub fn sign_with_agent(
     next["status"] = json!(expected_status);
 
     let signed = emit_successor(agent, &current.value, next)?;
+    agent.keep_document(&current)?;
     let signed_status = signed
         .value
         .get("status")
@@ -2222,6 +2225,13 @@ fn verify_merge_links(agent: &mut Agent, document: &Value) -> (Vec<String>, Vec<
 
         match agent.hash_doc(&linked_doc.value) {
             Ok(recomputed_hash) if recomputed_hash == recorded_hash => {}
+            _ if is_unverified_copy(agent, &key) => {
+                all_targets_loaded = false;
+                notes.push(format!(
+                    "merge link target {}:{} could not be loaded; merge content not revalidated",
+                    id, version
+                ));
+            }
             Ok(recomputed_hash) => errors.push(format!(
                 "merge link target {}:{} content hash mismatch: link records {}, recomputed {}",
                 id, version, recorded_hash, recomputed_hash
@@ -2234,6 +2244,12 @@ fn verify_merge_links(agent: &mut Agent, document: &Value) -> (Vec<String>, Vec<
     }
 
     (errors, notes, all_targets_loaded)
+}
+
+/// True if only an unverified document is kept under this key. Anyone can have made it, so it says
+/// nothing against an agreement that names the key.
+fn is_unverified_copy(agent: &Agent, key: &str) -> bool {
+    !agent.storage_ref().document_exists(key).unwrap_or(false)
 }
 
 fn check_freshness(agent: &mut Agent, document: &Value) -> Option<String> {
@@ -2392,7 +2408,13 @@ fn verify_previous_versions_chain(agent: &mut Agent, document: &Value) -> ChainV
             return verification;
         }
         let key = format!("{}:{}", jacs_id, version);
-        let Ok(previous_doc) = agent.get_document(&key) else {
+        let previous = agent.get_document(&key).ok().map(|document| {
+            let checked = verify_header_signature_and_controller(agent, &document.value);
+            (document, checked)
+        });
+        let previous =
+            previous.filter(|(_, checked)| checked.is_ok() || !is_unverified_copy(agent, &key));
+        let Some((previous_doc, checked)) = previous else {
             walked_versions.reverse();
             if let Err(err) = verify_walked_version_suffix(&listed_versions, &walked_versions) {
                 verification.error = Some(err);
@@ -2405,7 +2427,7 @@ fn verify_previous_versions_chain(agent: &mut Agent, document: &Value) -> ChainV
             }
             return verification;
         };
-        if let Err(err) = verify_header_signature_and_controller(agent, &previous_doc.value) {
+        if let Err(err) = checked {
             verification.error = Some(format!(
                 "prior version '{}' failed header verification: {}",
                 version, err

@@ -2049,8 +2049,8 @@ impl SimpleAgent {
     ///         offline verification.
     ///
     /// Returns:
-    ///     dict with `valid` (True when at least one signature is valid for the
-    ///     text as it is now; check this and who signed), `status` (`"signed"` |
+    ///     dict with `valid` (True when every signature is valid for the text
+    ///     as it is now; check this and who signed), `status` (`"signed"` |
     ///     `"hash_mismatch"` | `"invalid_signature"` | `"missing_signature"` |
     ///     `"malformed"`) and, for a file with signature blocks, a `signatures` list.
     #[pyo3(signature = (file_path, *, strict=false, key_dir=None))]
@@ -2085,8 +2085,9 @@ impl SimpleAgent {
     /// Args:
     ///     input_path: Source image path
     ///     output_path: Path to write the signed image to (may equal input_path)
-    ///     robust: PRD §4.2.3 LSB embedding for re-encode survivability
-    ///         (PNG/JPEG only). Default False.
+    ///     robust: Hide the signature in the pixels of a PNG, where it survives
+    ///         a metadata strip. A JPEG gets a standard signature, and the
+    ///         outcome says so. Default False.
     ///     format: Optional explicit format override ("png" | "jpeg" | "webp")
     ///     refuse_overwrite: If True, refuse if input already carries a JACS
     ///         signature (PRD §4.2.2 single-signer guard). Default False.
@@ -2129,14 +2130,16 @@ impl SimpleAgent {
     ///
     /// Args:
     ///     file_path: Path to the signed image
-    ///     strict: When True, missing signature raises ``MissingSignatureError``.
+    ///     strict: When True, missing signature raises ``MissingSignatureError``,
+    ///         and data that a robust signature does not cover is refused.
     ///     key_dir: Optional directory of ``<signer_id>.public.pem`` files.
     ///     robust: When True, scan the LSB channel for a robust-mode payload
     ///         when no metadata payload is found (PRD §4.2.4). Default False.
     ///
     /// Returns:
     ///     dict with `status`, `signer_id`, `algorithm`, `format`,
-    ///     `embedding_channels`.
+    ///     `embedding_channels`, and `unsigned_display_data` and
+    ///     `missing_display_data` if they are not empty.
     #[pyo3(signature = (file_path, *, strict=false, key_dir=None, robust=false))]
     fn verify_image(
         &self,
@@ -2895,9 +2898,10 @@ fn jacs_mcp_resolve_input_path(
     let kind_enum = match kind {
         "input" => jacs_mcp::path_policy::PathKind::Input,
         "output" => jacs_mcp::path_policy::PathKind::Output,
+        "in_place" => jacs_mcp::path_policy::PathKind::InPlace,
         other => {
             return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
-                "invalid kind: {}, expected 'input' or 'output'",
+                "invalid kind: {}, expected 'input', 'output' or 'in_place'",
                 other
             )));
         }
@@ -2908,6 +2912,16 @@ fn jacs_mcp_resolve_input_path(
     }
     .map(|p| p.display().to_string())
     .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(format!("{}", e)))
+}
+
+/// Check a file or folder that the agent may sign outside the base directory
+/// too: it must exist and hold none of the agent's own files. Returns the name to
+/// give to the agent, which is `raw` unless it would not find it by that name.
+#[pyfunction]
+fn jacs_mcp_resolve_anywhere(raw: &str, agent_info: McpAgentStorage) -> PyResult<String> {
+    jacs_mcp::path_policy::resolve_anywhere(raw, &agent_info.into())
+        .map(|p| p.display().to_string())
+        .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(format!("{}", e)))
 }
 
 /// Where a loaded agent keeps its own files, read from the attributes of the
@@ -3045,6 +3059,7 @@ fn jacs(_py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     // MCP path policy delegate (PRD §4.2.6, Issue 022).
     m.add_function(wrap_pyfunction!(jacs_mcp_resolve_input_path, m)?)?;
+    m.add_function(wrap_pyfunction!(jacs_mcp_resolve_anywhere, m)?)?;
     m.add_function(wrap_pyfunction!(jacs_mcp_resolve_key_dir, m)?)?;
 
     Ok(())

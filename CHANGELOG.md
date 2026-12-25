@@ -50,54 +50,97 @@
 ### Stricter checks on what is signed and verified
 
 Genuine documents, files and signatures from 0.17.0 keep verifying, and 0.17.0
-verifies new ones. The changes below reject input that was wrong before.
+verifies new ones. Where a stricter default stops something that 0.17.0 allowed,
+the entry names the way to allow it.
 
 **Signing**
 
 - A document with an attachment is signed only if the file can be read. Before,
   a missing file gave a document without it. Paths with `..` now work.
 - `jacs-compat sign-text` and `sign-image` stop when the configured agent cannot
-  be loaded, and use the agent that `JACS_CONFIG` names. Without any
-  configuration they still sign with a temporary key, and now say so.
+  be loaded. Without any configuration they still sign with a temporary key, and
+  now say so.
+- Every `jacs-compat` command that read only `./jacs.config.json` uses the agent
+  that `JACS_CONFIG` names when that file does not exist, `verify-text` and
+  `verify-image` included. If both exist, the local file is used, with a warning.
 - The MCP file tools in Rust, Node and Python refuse the agent's own keys,
-  passwords, configuration and stored data. `jacs_sign_file` in Node takes
-  files, not folders, and fails if the file is missing.
+  passwords, configuration and stored data, also as the `.bak` file that signing
+  in place writes. `jacs_sign_file` in Node still signs every file in a folder. It
+  refuses a folder that holds one of the agent's own files, and fails if the path
+  is missing.
+- Every signature of `jacs-core` over a document or message states that it signs
+  no image (`jacsMediaSignature: false`).
 
 **Verifying**
 
 - Verification answers for the exact document, payload, attestation or agreement
-  that it is given, never for a stored copy with the same ID.
-- Text verification has a new field `valid`. For text that was changed after
-  signing, `status` is now `hash_mismatch` or `invalid_signature`. A file with
-  text that no signature covers is `malformed`. The MCP tools answer
+  that it is given, never for a stored copy with the same ID. An attestation is
+  looked up by reference only with both `jacsId` and `jacsVersion`.
+- Text verification has a new field `valid`: every signature is valid for the text
+  as it is now. It is true exactly when `verify-text` exits with 0. For text that
+  was changed after signing, `status` is now `hash_mismatch` or
+  `invalid_signature`. If a later signer changed the text, `status` stays
+  `signed`, `valid` is false, and the entry of the later signer is `valid`. A file
+  with text that no signature covers is `malformed`. The MCP tools answer
   `success: false` in these cases, and for an image that was changed or whose
   signer is unknown.
-- A signed JPEG, PNG or WebP is covered in full except for the signature itself.
-  Robust signatures also hold the picture size, and are refused for files that
-  show more than their pixels. New image signatures say that they are one
-  (`jacsMediaSignature`). Images signed by 0.17.0 give the same results.
 - Results name the top-level sections that a signature leaves out:
   `unsigned_sections`, or `unsignedSections` in Node. The CLIs print one more line
   on stderr.
-- The FastAPI middleware verifies a signed body in every encoding that the handler
-  can read.
+- The FastAPI middleware verifies a signed body in every character encoding that
+  the handler can read, also when it is compressed with gzip or deflate. It
+  refuses what it cannot read: other compressions (415), more than
+  `JACS_MAX_DOCUMENT_SIZE` after decompression (413), and damaged or too deeply
+  nested bodies (400). To accept other compressions, add a middleware that decodes
+  them after `JacsMiddleware`, so that it runs first. Or set
+  `allow_unverified_passthrough=True`, which passes such bodies on unchecked.
+
+**Images**
+
+- A standard signature covers a JPEG, PNG or WebP in full except for the
+  signature itself. New image signatures say that they are one
+  (`jacsMediaSignature`).
+- Robust signatures (PNG) now also cover what a viewer shows besides the pixels:
+  the picture size, the colour profile and other colour data, the rotation, and
+  the shape of the pixels. Robust signing keeps this data in the signed file.
+  Version 0.17.0 removed it, so a photo could lose its colours or its rotation. A
+  file where such data was added or changed after signing does not verify.
+- `verify_image` results have two new lists. `unsigned_display_data` names data of
+  the file that a robust signature does not cover. `missing_display_data` names
+  signed data that is gone, for example after a metadata strip. The CLI writes a
+  note to stderr. With strict, a file with unsigned display data is refused.
+- Robust signatures made by 0.17.0 keep verifying, and their display data is named
+  as unsigned. New ones verify in 0.17.0.
+- Signing a JPEG with `robust` now gives a standard signature that covers the whole
+  file, and the result says `robust: false`. JPEG compression destroyed the robust
+  signature that 0.17.0 wrote: it reported success, but the file never verified.
 
 **Storing and running**
 
+- A document from someone else is stored only if its signature is valid. Until
+  then it is kept in `documents/unverified/`, where it can be used by its ID but is
+  not listed. `JACS_STORE_UNVERIFIED_DOCUMENTS=true` stores every document, like
+  0.17.0. A genuine document replaces a stored one whose signature is invalid.
+- Loading, updating or extracting a document fails when a stored document with the
+  same ID and version differs from the given one. Before, the stored one was used
+  without a word. Agreements are checked and signed as given.
 - Extracting attachments never writes over agents, keys, passwords, the
-  configuration, the trust store or the document database.
-- `jacs-compat document verify` stores a document only after it passes.
-  `save_signed_document` and v1 agreements fail when a stored document with the
-  same ID and version differs from the given one.
+  configuration, the trust store, stored documents or the document database, and
+  does not follow a link out of the data directory. `JACS_EXTRACT_DIRECTORIES`
+  names folders outside that links may lead to.
 - The replay store remembers a nonce for as long as its message is valid, also
-  when it is full or the system clock changes. A full store (6,000,000 messages
-  by default, about 1.1 GB) refuses new messages.
+  when it is full or the system clock changes. A full store (6,000,000 messages by
+  default, up to about 1 GB) refuses new messages. One signer can use at most half
+  of it. `JACS_REPLAY_STORE_MAX_ENTRIES` changes the size.
 - Go refuses text with a zero byte, and `Close` is safe during other calls.
 - Express and Koa keep running when an A2A document cannot be built.
 - Messages that shorten long text no longer panic on non-ASCII characters.
 - Building the `jacs` crate writes only to its own output folder.
 - The Node MCP tools report the signer and the backup path, which were always
   empty. Go's `VerifyImage` says why an image signature is malformed.
+- `index.d.ts` of the Node package declares `SignTextOutcome`, `VerifyTextResult`,
+  `SignImageOutcome` and `VerifyImageResult`. Before, TypeScript used `any` for
+  them, or failed without `skipLibCheck`.
 
 ### Stricter defaults for servers
 

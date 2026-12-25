@@ -930,7 +930,7 @@ impl SimpleAgentWrapper {
     /// - `{"strict": true, "keyDir": "..."}` — both.
     ///
     /// Permissive returns JSON with a `status` discriminator and `valid`, which is
-    /// true when at least one signature is valid for the text as it is now.
+    /// true when every signature is valid for the text as it is now.
     /// Callers must check `valid` and the signer, not `status`. Strict mode on
     /// an unsigned file returns `Err(BindingCoreError::missing_signature(path))`.
     pub fn verify_text_file_json(&self, path: &str, opts_json: &str) -> BindingResult<String> {
@@ -978,7 +978,8 @@ impl SimpleAgentWrapper {
     /// Sign an image (PNG/JPEG/WebP). PRD §4.2.
     ///
     /// `opts_json` accepts (all keys optional):
-    /// - `{"robust": bool}` — enable LSB embedding (PNG/JPEG only).
+    /// - `{"robust": bool}` — hide the signature in the pixels of a PNG. A JPEG
+    ///   gets a standard signature, and the outcome says `"robust": false`.
     /// - `{"refuseOverwrite": bool}` — refuse if input already signed.
     /// - `{"backup": bool}` — auto-backup before in-place writes (default true).
     /// - `{"unsafeBakMode": 0o644}` — override the default 0o600 backup mode.
@@ -997,9 +998,14 @@ impl SimpleAgentWrapper {
     /// Verify an image signature. PRD §4.2.
     ///
     /// `opts_json` accepts:
-    /// - `{"strict": bool}` — strict-mode missing-signature is an error.
+    /// - `{"strict": bool}` — strict-mode missing-signature is an error, and
+    ///   data that a robust signature does not cover makes the file malformed.
     /// - `{"keyDir": "/abs/path"}` — `--key-dir` override.
     /// - `{"robust": bool}` — scan LSB channel as a fallback (default false).
+    ///
+    /// The result has the keys `unsigned_display_data` and
+    /// `missing_display_data` when they are not empty.
+    /// See [`jacs::simple::types::MediaVerificationResult`].
     pub fn verify_image_json(&self, path: &str, opts_json: &str) -> BindingResult<String> {
         let opts = parse_verify_image_options(opts_json).inspect_err(|_error| {
             record_binding_security_outcome(

@@ -7,6 +7,8 @@ library and commits no binary fixtures.
 from __future__ import annotations
 
 import base64
+import struct
+import zlib
 
 import pytest
 
@@ -129,6 +131,65 @@ def test_robust_mode_off_by_default(tmp_path, jacs_agent):
     assert result.robust is False, (
         f"default sign_image must not enable robust mode (got {result.robust!r})"
     )
+
+
+def _png_chunk(kind, body):
+    data = kind + body
+    return struct.pack(">I", len(body)) + data + struct.pack(">I", zlib.crc32(data))
+
+
+def _exif_orientation(orientation):
+    entry = struct.pack(">HHIHH", 0x0112, 3, 1, orientation, 0)
+    return _png_chunk(b"eXIf", b"MM\0*\0\0\0\x08\0\x01" + entry + bytes(4))
+
+
+def _photo(*chunks):
+    """A PNG that can hold a robust signature, with chunks after its header."""
+    header = struct.pack(">IIBBBBB", 320, 320, 8, 2, 0, 0, 0)
+    rows = (b"\0" + bytes([200, 100, 50]) * 320) * 320
+    return b"".join(
+        [
+            b"\x89PNG\r\n\x1a\n",
+            _png_chunk(b"IHDR", header),
+            *chunks,
+            _png_chunk(b"IDAT", zlib.compress(rows)),
+            _png_chunk(b"IEND", b""),
+        ]
+    )
+
+
+def test_robust_signature_covers_the_orientation_of_a_photo(tmp_path, jacs_agent):
+    """Phones store a turned photo as it is, with a note for the viewer."""
+    path = tmp_path / "photo.png"
+    turned = _exif_orientation(6)
+    path.write_bytes(_photo(turned))
+    assert jacs_agent.sign_image(str(path), str(path), robust=True).robust is True
+    signed = path.read_bytes()
+    assert turned in signed
+
+    def check(image, strict=False):
+        path.write_bytes(image)
+        result = jacs_agent.verify_image(str(path), robust=True, strict=strict)
+        return result.status, result.unsigned_display_data, result.missing_display_data
+
+    assert check(signed, strict=True) == ("valid", [], [])
+    assert check(signed.replace(turned, b""), strict=True) == ("valid", [], ["orientation"])
+    changed = signed.replace(turned, _exif_orientation(3))
+    assert check(changed) == ("hash_mismatch", ["orientation"], ["orientation"])
+
+    # Viewers ignore it, so the picture is the signed one.
+    assert check(signed + b"more") == ("valid", ["trailing_data"], [])
+    status, unsigned, _ = check(signed + b"more", strict=True)
+    assert "trailing_data" in status["malformed"]
+    assert unsigned == ["trailing_data"]
+
+
+def test_robust_jpeg_gets_a_standard_signature(tmp_path, jacs_agent):
+    """JPEG compression would destroy a signature in the pixels."""
+    path = tmp_path / "in.jpg"
+    _write_unsigned_jpeg(path)
+    assert jacs_agent.sign_image(str(path), str(path), robust=True).robust is False
+    assert jacs_agent.verify_image(str(path), strict=True).status == "valid"
 
 
 # ---------------------------------------------------------------------------

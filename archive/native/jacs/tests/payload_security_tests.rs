@@ -1,8 +1,11 @@
 use jacs::agent::Agent;
 use jacs::agent::document::DocumentTraits;
 use jacs::agent::payloads::PayloadTraits;
+use jacs::error::JacsError;
+use jacs::replay::{ReplayStore, ReplayStoreScope, install_replay_store};
 use serde_json::{Value, json};
 use serial_test::serial;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 mod utils;
@@ -226,4 +229,61 @@ fn long_non_ascii_file_hashes_are_rejected_without_a_panic() {
             result.errors
         );
     }
+}
+
+/// Remembers which signer and key JACS gives to a replay store.
+#[derive(Default)]
+struct RecordingReplayStore(Mutex<Vec<(String, String)>>);
+
+impl ReplayStore for RecordingReplayStore {
+    fn consume(&self, _key: &str, _ttl: Duration) -> Result<bool, JacsError> {
+        panic!("the store must hear who signed the message")
+    }
+
+    fn consume_for_signer(
+        &self,
+        signer: &str,
+        key: &str,
+        _ttl: Duration,
+    ) -> Result<bool, JacsError> {
+        let mut calls = self.0.lock().expect("recorded calls");
+        calls.push((signer.to_string(), key.to_string()));
+        Ok(true)
+    }
+
+    fn name(&self) -> &'static str {
+        "recording-payload-test"
+    }
+
+    fn scope(&self) -> ReplayStoreScope {
+        ReplayStoreScope::Shared
+    }
+}
+
+#[test]
+#[serial]
+fn verify_payload_counts_a_message_for_the_key_that_signed_it() {
+    let _guard = EnvVarGuard::unset("JACS_PAYLOAD_MAX_REPLAY_SECONDS");
+    let mut agent = load_test_agent_one_ed25519();
+    let signed = agent
+        .sign_payload(json!({ "test": "signer" }))
+        .expect("payload signing should succeed");
+    let signature = serde_json::from_str::<Value>(&signed).expect("JSON")["jacsSignature"].clone();
+
+    let store = Arc::new(RecordingReplayStore::default());
+    let previous = install_replay_store(store.clone()).expect("install replay store");
+    let result = agent.verify_payload(signed, None);
+    install_replay_store(previous).expect("restore replay store");
+    result.expect("the genuine message should verify");
+
+    let calls = store.0.lock().expect("recorded calls");
+    let [(signer, key)] = calls.as_slice() else {
+        panic!("one message, one nonce: {calls:?}");
+    };
+    assert_eq!(signature["publicKeyHash"], signer.as_str());
+    // The key that decides what a replay is has the same form as before.
+    let field = |name: &str| signature[name].as_str().expect("signature field");
+    let scope = format!("{}:{}", field("agentID"), field("agentVersion"));
+    let expected = format!("jacs-replay-v1:{}:{scope}:{}", scope.len(), field("jti"));
+    assert_eq!(*key, expected);
 }

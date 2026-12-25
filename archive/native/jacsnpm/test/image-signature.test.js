@@ -201,6 +201,63 @@ describe('image signatures (JacsSimpleAgent)', function () {
     expect(caught.message).to.match(/webp robust mode deferred/);
   });
 
+  function pngChunk(kind, body) {
+    const data = Buffer.concat([Buffer.from(kind, 'latin1'), body]);
+    let crc = 0xffffffff;
+    for (const byte of data) {
+      crc ^= byte;
+      for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+    }
+    const ends = Buffer.alloc(8);
+    ends.writeUInt32BE(body.length, 0);
+    ends.writeUInt32BE(~crc >>> 0, 4);
+    return Buffer.concat([ends.subarray(0, 4), data, ends.subarray(4)]);
+  }
+
+  /** A PNG that can hold a robust signature, with chunks after its header. */
+  function photo(...chunks) {
+    const header = Buffer.from([0, 0, 1, 64, 0, 0, 1, 64, 8, 2, 0, 0, 0]);
+    return Buffer.concat([
+      Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'),
+      pngChunk('IHDR', header),
+      ...chunks,
+      pngChunk('IDAT', require('zlib').deflateSync(Buffer.alloc(320 * (1 + 3 * 320)))),
+      pngChunk('IEND', Buffer.alloc(0)),
+    ]);
+  }
+
+  it('a robust signature covers the orientation of a photo', async function () {
+    const exif = (orientation) => pngChunk('eXIf', Buffer.from([
+      0x4d, 0x4d, 0, 0x2a, 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, orientation, 0, 0, 0, 0, 0, 0,
+    ]));
+    const file = path.join(tmp, 'photo.png');
+    fs.writeFileSync(file, photo(exif(6)));
+    expect((await agent.signImage(file, file, { robust: true })).robust).to.equal(true);
+    const signed = fs.readFileSync(file);
+    const at = signed.indexOf(exif(6));
+    expect(at).to.equal(33);
+    const with_ = (chunk) => Buffer.concat([signed.subarray(0, at), chunk, signed.subarray(at + exif(6).length)]);
+    const check = async (image, strict = false) => {
+      fs.writeFileSync(file, image);
+      const r = await agent.verifyImage(file, { robust: true, strict });
+      return [r.status, r.unsigned_display_data, r.missing_display_data];
+    };
+
+    expect(await check(signed, true)).to.deep.equal(['valid', undefined, undefined]);
+    expect(await check(with_(Buffer.alloc(0)), true)).to.deep.equal(['valid', undefined, ['orientation']]);
+    expect(await check(with_(exif(3)))).to.deep.equal(['hash_mismatch', ['orientation'], ['orientation']]);
+    const longer = Buffer.concat([signed, Buffer.from('more')]);
+    expect(await check(longer)).to.deep.equal(['valid', ['trailing_data'], undefined]);
+    const [refused] = await check(longer, true);
+    expect(refused.malformed).to.include('trailing_data');
+  });
+
+  it('robust: true gives a JPEG a standard signature', async function () {
+    const file = copyFixture('jpeg', 'in.jpg');
+    expect((await agent.signImage(file, file, { robust: true })).robust).to.equal(false);
+    expect((await agent.verifyImage(file, { strict: true })).status).to.equal('valid');
+  });
+
   it('robust mode is off by default (PRD Q4)', async function () {
     const src = copyFixture('png', 'default-robust.png');
     const dst = path.join(tmp, 'out-default.png');

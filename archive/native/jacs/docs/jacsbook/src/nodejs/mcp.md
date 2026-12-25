@@ -123,7 +123,8 @@ the caller only when the operator starts the server with
 `JACS_MCP_ALLOW_KEY_DIR=true`, and only as a relative path inside the base
 directory.
 
-`jacs_sign_file` signs regular files, not links or directories. It also takes an
+`jacs_sign_file` signs a file, or every file in a folder, unless one of them is
+the agent's own. It also takes an
 absolute path inside the base directory, and looks for a relative path beside the
 agent's configuration file first. To sign files elsewhere, set
 `JACS_MCP_BASE_DIR` to a directory that contains them. Set `embed` to `true`:

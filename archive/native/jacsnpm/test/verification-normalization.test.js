@@ -3,8 +3,10 @@ const { expect } = require('chai');
 const {
   normalizeAgreementStatus,
   normalizeAttestationVerificationResult,
+  unsignedSections,
 } = require('../verification.js');
 const { JacsClient } = require('../client.js');
+const unsignedSectionCases = require('../../binding-core/tests/fixtures/unsigned_sections.json');
 
 describe('security result normalization', () => {
   for (const malformed of ['false', 1, {}, null, undefined]) {
@@ -77,4 +79,12 @@ describe('security result normalization', () => {
     expect(attestation.valid).to.equal(false);
     expect(attestation.crypto.signatureValid).to.equal(false);
   });
+});
+
+describe('unsignedSections', () => {
+  for (const { about, document, sections } of unsignedSectionCases) {
+    it(`agrees with the native library: ${about}`, () => {
+      expect(unsignedSections(document).unsignedSections ?? []).to.deep.equal(sections);
+    });
+  }
 });

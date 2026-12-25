@@ -2332,8 +2332,8 @@ impl JacsSimpleAgent {
     }
 
     /// Verify an inline JACS signature in a text/markdown file. Returns the
-    /// parsed `VerifyTextResult` object: check `valid` (at least one signature is
-    /// valid for the text as it is now) and who signed, not `status`. With
+    /// parsed `VerifyTextResult` object: check `valid` (every signature is valid
+    /// for the text as it is now) and who signed, not `status`. With
     /// `{ strict: true }`, missing-signature rejects the Promise with
     /// /no JACS signature found/.
     #[napi(
@@ -2548,7 +2548,8 @@ pub struct VerifyTextOptsNapi {
 #[napi(object)]
 #[derive(Default)]
 pub struct SignImageOptsNapi {
-    /// PRD §4.2.4: enable LSB embedding for re-encode survivability (PNG/JPEG only).
+    /// Hide the signature in the pixels of a PNG, where it survives a metadata strip.
+    /// A JPEG gets a standard signature, and the result says `robust: false`.
     pub robust: Option<bool>,
     /// Optional explicit format override ("png" | "jpeg" | "webp").
     pub format: Option<String>,
@@ -3256,7 +3257,8 @@ pub fn quickstart_private_key_password_js(
 // rejection, traversal rejection, NUL byte rejection, symlink rejection,
 // output-overwrite gate).
 //
-// Throws if `kind` is not `"input"` or `"output"`, or if the policy rejects.
+// Throws if `kind` is not `"input"`, `"output"` or `"in_place"`, or if the policy
+// rejects.
 // On accept, returns the resolved canonical path string.
 
 /// Resolve a path for an MCP file tool. With `agent`, also refuse that agent's
@@ -3271,9 +3273,10 @@ pub fn jacs_mcp_resolve_input_path(
     let kind_enum = match kind_str.as_str() {
         "input" => jacs_mcp::path_policy::PathKind::Input,
         "output" => jacs_mcp::path_policy::PathKind::Output,
+        "in_place" => jacs_mcp::path_policy::PathKind::InPlace,
         other => {
             return Err(napi::Error::from_reason(format!(
-                "invalid kind: {}, expected 'input' or 'output'",
+                "invalid kind: {}, expected 'input', 'output' or 'in_place'",
                 other
             )));
         }
@@ -3292,6 +3295,16 @@ pub fn jacs_mcp_resolve_input_path(
 pub fn jacs_mcp_resolve_key_dir(raw: Option<String>) -> Result<Option<String>> {
     jacs_mcp::path_policy::resolve_key_dir(raw.as_deref())
         .map(|dir| dir.map(|p| p.display().to_string()))
+        .map_err(|e| napi::Error::from_reason(format!("{}", e)))
+}
+
+/// Check a file or folder that `agent` may sign outside the base directory too:
+/// it must exist and hold none of the agent's own files. Returns the name to
+/// give to the agent, which is `raw` unless it would not find it by that name.
+#[napi(js_name = "jacsMcpResolveAnywhere")]
+pub fn jacs_mcp_resolve_anywhere(raw: String, agent: JacsMcpAgentStorage) -> Result<String> {
+    jacs_mcp::path_policy::resolve_anywhere(&raw, &agent.into())
+        .map(|p| p.display().to_string())
         .map_err(|e| napi::Error::from_reason(format!("{}", e)))
 }
 

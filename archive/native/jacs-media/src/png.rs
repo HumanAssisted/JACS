@@ -25,12 +25,13 @@ pub(crate) fn parse_chunks(bytes: &[u8]) -> Result<ChunkList<'_>, MediaError> {
             as usize;
         let type_start = pos + 4;
         let type_end = type_start + 4;
-        if type_end + len + 4 > bytes.len() {
+        // The length can be too large for the 32-bit `usize` of some platforms.
+        let crc_end = type_end.checked_add(len).and_then(|end| end.checked_add(4));
+        let Some(crc_end) = crc_end.filter(|&end| end <= bytes.len()) else {
             return Err(MediaError::Parse("truncated PNG chunk".to_string()));
-        }
+        };
         let body_start = type_end;
         let body_end = body_start + len;
-        let crc_end = body_end + 4;
         let chunk_type = &bytes[type_start..type_end];
         let body = &bytes[body_start..body_end];
         let full = &bytes[pos..crc_end];
@@ -43,16 +44,30 @@ pub(crate) fn parse_chunks(bytes: &[u8]) -> Result<ChunkList<'_>, MediaError> {
     Err(MediaError::Parse("PNG without IEND chunk".to_string()))
 }
 
+/// Colour type in the header of a PNG. 3 is a picture with a palette.
+pub(crate) fn png_color_type(chunks: &[(&[u8], &[u8], &[u8])]) -> Option<u8> {
+    match chunks.first() {
+        Some((b"IHDR", header, _)) => header.get(9).copied(),
+        _ => None,
+    }
+}
+
 /// Parse an iTXt chunk body into (keyword, text_bytes) pairs, returning the
 /// text only when we recognise it as a JACS signature (keyword == JACS-Signature,
 /// compression flag 0).
 fn parse_itxt_body(body: &[u8]) -> Option<String> {
-    // keyword\0compression_flag(1)compression_method(1)language_tag\0translated_keyword\0text
-    let keyword_end = body.iter().position(|&b| b == 0)?;
-    let keyword = &body[..keyword_end];
+    let keyword = body.split(|&b| b == 0).next()?;
     if keyword != PNG_KEYWORD.as_bytes() {
         return None;
     }
+    let text = itxt_text(body)?;
+    std::str::from_utf8(text).ok().map(|s| s.to_string())
+}
+
+/// The text of an iTXt chunk body, `None` if it is compressed or broken.
+pub(crate) fn itxt_text(body: &[u8]) -> Option<&[u8]> {
+    // keyword\0compression_flag(1)compression_method(1)language_tag\0translated_keyword\0text
+    let keyword_end = body.iter().position(|&b| b == 0)?;
     let after_keyword_nul = keyword_end + 1;
     if after_keyword_nul + 2 > body.len() {
         return None;
@@ -70,8 +85,7 @@ fn parse_itxt_body(body: &[u8]) -> Option<String> {
     let after_lang_nul = lang_end + 1;
     let tk_end = body[after_lang_nul..].iter().position(|&b| b == 0)? + after_lang_nul;
     let text_start = tk_end + 1;
-    let text = &body[text_start..];
-    std::str::from_utf8(text).ok().map(|s| s.to_string())
+    Some(&body[text_start..])
 }
 
 /// Build an iTXt chunk body for a `JACS-Signature` payload.

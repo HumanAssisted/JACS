@@ -554,6 +554,9 @@ impl CoreAgent {
     /// `placement_key`. Used by `sign_message` (placement key `"jacsSignature"`)
     /// and by `jacs-core::agreements` in Task 014.
     ///
+    /// A document signature over a media claim states that it signs no image, see
+    /// [`crate::signing::state_media_signature`].
+    ///
     /// Returns `CoreError::Locked` if the signer has been cleared.
     pub fn sign_document_inplace(
         &mut self,
@@ -562,7 +565,14 @@ impl CoreAgent {
     ) -> Result<(), CoreError> {
         let agent_id = required_identity_string(&self.agent_json, "jacsId")?;
         let agent_version = required_identity_string(&self.agent_json, "jacsVersion")?;
-        self.sign_document_for_identity(document, placement_key, agent_id, agent_version)
+        // Work on a copy, so that a document that cannot be signed stays as it was.
+        let mut signed = document.clone();
+        if placement_key == JACS_SIGNATURE_FIELDNAME {
+            crate::signing::state_media_signature(&mut signed, false);
+        }
+        self.sign_document_for_identity(&mut signed, placement_key, agent_id, agent_version)?;
+        *document = signed;
+        Ok(())
     }
 
     fn sign_document_for_identity(

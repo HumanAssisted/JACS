@@ -159,7 +159,7 @@ jacs.load("./jacs.config.json")
 # Markdown/text: append and verify an inline signature block.
 jacs.sign_text("README.md")
 text = jacs.verify_text("README.md")
-print(text.valid)  # True: a signature is valid for the text as it is now
+print(text.valid)  # True: every signature is valid for the text as it is now
 print([s.signer_id for s in text.signatures if s.status == "valid"])  # who signed it
 
 try:

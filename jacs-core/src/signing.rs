@@ -877,12 +877,6 @@ impl NativeMessageHeaderV1 {
     }
 
     fn into_message(self, content: &Value) -> Value {
-        let mut document = self.into_document(content);
-        state_media_signature(&mut document, false);
-        document
-    }
-
-    fn into_document(self, content: &Value) -> Value {
         let mut document = Map::new();
         self.insert_common_fields(&mut document, "message", "raw");
         document.insert("content".into(), content.clone());
@@ -955,11 +949,18 @@ pub enum MediaEmbeddingChannelV1 {
 }
 
 /// Signed top-level field that says whether a document with a media claim is the
-/// signature of an image. Image signing writes `true`. A message can hold any
-/// content, so every other way to sign a media claim writes `false`.
+/// signature of an image. A message can hold any content, so every other way to
+/// sign a media claim writes `false`. Image signing writes `true` for a standard
+/// signature, which covers the whole file. The hashes of a robust claim cover
+/// the pixel values alone, so there it writes an object with what else a viewer
+/// shows: `width`, `height`, and a list of values for each of `color`,
+/// `orientation` and `pixel_shape` that the file has.
+///
+/// The facts are here and not in [`MediaClaimV1`], because that type is closed:
+/// a program with version 0.17.0 could not read a claim with more fields.
 ///
 /// Signatures made by version 0.17.0 and older do not have the field. Prepared
-/// media claims leave it out too, because a stage that is rebuilt from stored
+/// standard claims leave it out too, because a stage that is rebuilt from stored
 /// values must keep its signature input.
 pub const MEDIA_SIGNATURE_FIELDNAME: &str = "jacsMediaSignature";
 
@@ -969,14 +970,6 @@ pub fn state_media_signature(document: &mut Value, signs_image: bool) {
     if document.pointer("/content/mediaSignatureVersion").is_some() {
         document[MEDIA_SIGNATURE_FIELDNAME] = Value::Bool(signs_image);
     }
-}
-
-/// Colour type of the decoded pixels that a robust claim covers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum MediaColorTypeV1 {
-    Rgb8,
-    Rgba8,
 }
 
 /// Closed, wire-compatible media claim signed by the current JACS image flow.
@@ -996,16 +989,6 @@ pub struct MediaClaimV1 {
     embedding_channels: Vec<MediaEmbeddingChannelV1>,
     robust: bool,
     pixel_hash: Option<String>,
-    /// Width, height and colour type of the hashed pixels. The hashes of a
-    /// robust claim cover the pixel values alone, which can be laid out as
-    /// another picture. Standard claims cover the whole file and have no layout,
-    /// nor do robust claims made by version 0.17.0 and older.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    width: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    height: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    color_type: Option<MediaColorTypeV1>,
 }
 
 impl MediaClaimV1 {
@@ -1025,9 +1008,6 @@ impl MediaClaimV1 {
             embedding_channels: vec![MediaEmbeddingChannelV1::Metadata],
             robust: false,
             pixel_hash: None,
-            width: None,
-            height: None,
-            color_type: None,
         };
         claim.validate()?;
         Ok(claim)
@@ -1050,31 +1030,9 @@ impl MediaClaimV1 {
             embedding_channels: vec![MediaEmbeddingChannelV1::Lsb],
             robust: true,
             pixel_hash: Some(pixel_hash.into()),
-            width: None,
-            height: None,
-            color_type: None,
         };
         claim.validate()?;
         Ok(claim)
-    }
-
-    /// Add the layout of the hashed pixels to a robust claim.
-    pub fn with_pixel_layout(
-        mut self,
-        width: u32,
-        height: u32,
-        color_type: MediaColorTypeV1,
-    ) -> Result<Self, CoreError> {
-        self.width = Some(width);
-        self.height = Some(height);
-        self.color_type = Some(color_type);
-        self.validate()?;
-        Ok(self)
-    }
-
-    /// Width, height and colour type of the hashed pixels, if the claim has them.
-    pub fn pixel_layout(&self) -> Option<(u32, u32, MediaColorTypeV1)> {
-        Some((self.width?, self.height?, self.color_type?))
     }
 
     pub fn format(&self) -> MediaClaimFormatV1 {
@@ -1114,23 +1072,6 @@ impl MediaClaimV1 {
         }
         validate_sha256_base64url(&self.content_hash, "contentHash", false)?;
         validate_sha256_base64url(&self.public_key_hash, "publicKeyHash", true)?;
-        let layout_is_valid = match (self.width, self.height, self.color_type) {
-            (None, None, None) => true,
-            (Some(1..), Some(1..), Some(color_type)) => {
-                self.robust
-                    && match self.format {
-                        MediaClaimFormatV1::Png => color_type == MediaColorTypeV1::Rgba8,
-                        MediaClaimFormatV1::Jpeg => color_type == MediaColorTypeV1::Rgb8,
-                        MediaClaimFormatV1::Webp => false,
-                    }
-            }
-            _ => false,
-        };
-        if !layout_is_valid {
-            return Err(CoreError::MalformedDocument(
-                "media claim width, height, and color type are inconsistent".into(),
-            ));
-        }
         match self.canonicalization {
             MediaCanonicalizationV1::Standard
                 if !self.robust
@@ -1668,9 +1609,24 @@ pub fn prepare_document_v2(
 
 /// Freeze document-v2 bytes under an authenticated semantic profile and the
 /// caller-owned, typed TP-29 operation context.
+///
+/// A document with a media claim states that it signs no image, see
+/// [`state_media_signature`]. Only [`prepare_media_claim_v2`] signs images.
 pub fn prepare_document_v2_for_context(
     scope: &SigningKeyScope,
     document: &Value,
+    metadata: SignatureMetadataV2,
+    selection: SigningContextSelectionV1,
+) -> Result<PreparedDocumentV2, CoreError> {
+    let mut document = document.clone();
+    state_media_signature(&mut document, false);
+    prepare_stated_document_v2(scope, document, metadata, selection)
+}
+
+/// Freeze a document that already says whether it signs an image, or that must not say it.
+fn prepare_stated_document_v2(
+    scope: &SigningKeyScope,
+    mut envelope: Value,
     metadata: SignatureMetadataV2,
     selection: SigningContextSelectionV1,
 ) -> Result<PreparedDocumentV2, CoreError> {
@@ -1679,7 +1635,6 @@ pub fn prepare_document_v2_for_context(
     scope.validate_assurance()?;
     metadata.validate()?;
 
-    let mut envelope = document.clone();
     let envelope_object = envelope.as_object().ok_or_else(|| {
         CoreError::MalformedDocument("document-v2 input must be a JSON object".into())
     })?;
@@ -1931,7 +1886,31 @@ pub fn prepare_media_claim_v2(
 ) -> Result<PreparedDocumentV2, CoreError> {
     claim.validate()?;
     header.validate()?;
-    prepare_document_v2(scope, &header.into_document(&claim.to_value()?), metadata)
+    let selection = local_document_v2_selection(scope.algorithm())?;
+    let document = header.into_message(&claim.to_value()?);
+    prepare_stated_document_v2(scope, document, metadata, selection)
+}
+
+/// [`prepare_media_claim_v2`] for a robust claim. `display` is signed as
+/// [`MEDIA_SIGNATURE_FIELDNAME`]; `jacs-media` reads it from the image.
+pub fn prepare_robust_media_claim_v2(
+    scope: &SigningKeyScope,
+    claim: &MediaClaimV1,
+    display: Map<String, Value>,
+    header: NativeMessageHeaderV1,
+    metadata: SignatureMetadataV2,
+) -> Result<PreparedDocumentV2, CoreError> {
+    claim.validate()?;
+    header.validate()?;
+    if claim.canonicalization() != MediaCanonicalizationV1::Robust {
+        return Err(CoreError::MalformedDocument(
+            "display data belongs to a robust media claim".into(),
+        ));
+    }
+    let selection = local_document_v2_selection(scope.algorithm())?;
+    let mut document = header.into_message(&claim.to_value()?);
+    document[MEDIA_SIGNATURE_FIELDNAME] = Value::Object(display);
+    prepare_stated_document_v2(scope, document, metadata, selection)
 }
 
 /// One-operation signer whose private key never leaves the facade.
@@ -2291,7 +2270,7 @@ mod tests {
 
     /// The content of a message can be a media claim that someone else wrote.
     #[test]
-    fn prepared_messages_say_that_they_sign_no_image() {
+    fn prepared_documents_say_that_they_sign_no_image() {
         let (_, scope, _) = material_and_scope(
             [SigningPurpose::Document],
             PurposeIsolationAssurance::SeparatePurposeKey,
@@ -2309,7 +2288,11 @@ mod tests {
 
         let header = NativeMessageHeaderV1::now();
         let selection = local_document_v2_selection(scope.algorithm()).unwrap();
+        // A caller can also bring the whole document, with any value in the field.
+        let mut document = header.clone().into_message(&content);
+        document[MEDIA_SIGNATURE_FIELDNAME] = json!(true);
         for message in [
+            prepare_document_v2(&scope, &document, SignatureMetadataV2::now()),
             prepare_message_v2(&scope, &content, SignatureMetadataV2::now()),
             prepare_native_message_v2_for_context(
                 &scope,
@@ -2329,46 +2312,48 @@ mod tests {
         assert_eq!(field(&media), None);
     }
 
+    /// Version 0.17.0 refuses a claim with other fields than these.
     #[test]
-    fn media_claim_pixel_layout_is_optional_and_closed() {
-        use MediaClaimFormatV1::{Jpeg, Png};
-        use MediaColorTypeV1::{Rgb8, Rgba8};
+    fn robust_claims_keep_their_fields_and_display_data_is_signed_next_to_them() {
+        let (_, scope, _) = material_and_scope(
+            [SigningPurpose::Document],
+            PurposeIsolationAssurance::SeparatePurposeKey,
+        );
         let digest = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([7_u8; 32]);
         let key_hash = format!("sha256-b64url:{digest}");
-        let robust = |format| MediaClaimV1::robust(format, &digest, &key_hash, &key_hash).unwrap();
-
-        // A claim without a layout keeps its older form.
-        let older = robust(Png).to_value().unwrap();
-        assert_eq!(older.as_object().unwrap().len(), 9);
-        let read: MediaClaimV1 = serde_json::from_value(older).unwrap();
-        assert_eq!(read.pixel_layout(), None);
-        read.validate().unwrap();
-
-        let claim = robust(Png).with_pixel_layout(300, 200, Rgba8).unwrap();
-        let value = claim.to_value().unwrap();
-        assert_eq!(value["width"], 300);
-        assert_eq!(value["height"], 200);
-        assert_eq!(value["colorType"], "rgba8");
+        let robust =
+            MediaClaimV1::robust(MediaClaimFormatV1::Png, &digest, &key_hash, &key_hash).unwrap();
+        let fields = robust.to_value().unwrap();
+        let fields: Vec<_> = fields.as_object().unwrap().keys().cloned().collect();
         assert_eq!(
-            serde_json::from_value::<MediaClaimV1>(value).unwrap(),
-            claim
+            fields.join(" "),
+            "canonicalization contentHash embeddingChannels format hashAlgorithm \
+             mediaSignatureVersion pixelHash publicKeyHash robust"
         );
-        assert_eq!(claim.pixel_layout(), Some((300, 200, Rgba8)));
-        robust(Jpeg).with_pixel_layout(1, 1, Rgb8).unwrap();
 
-        let standard = MediaClaimV1::standard(Png, &digest, &key_hash).unwrap();
-        for refused in [
-            standard.with_pixel_layout(300, 200, Rgba8),
-            robust(Png).with_pixel_layout(0, 200, Rgba8),
-            robust(Png).with_pixel_layout(300, 0, Rgba8),
-            robust(Png).with_pixel_layout(300, 200, Rgb8),
-            robust(Jpeg).with_pixel_layout(300, 200, Rgba8),
-        ] {
-            assert!(refused.is_err());
-        }
-        let mut partial = robust(Png);
-        partial.width = Some(300);
-        assert!(partial.validate().is_err());
+        let display = json!({"width": 300, "height": 200, "orientation": ["6"]});
+        let prepare = |claim| {
+            prepare_robust_media_claim_v2(
+                &scope,
+                claim,
+                display.as_object().unwrap().clone(),
+                NativeMessageHeaderV1::now(),
+                SignatureMetadataV2::now(),
+            )
+        };
+        let prepared = prepare(&robust).unwrap();
+        let envelope = prepared.unsigned_envelope();
+        assert_eq!(envelope[MEDIA_SIGNATURE_FIELDNAME], display);
+        let signed = &envelope["jacsSignature"]["fields"];
+        assert!(
+            signed
+                .as_array()
+                .unwrap()
+                .contains(&json!(MEDIA_SIGNATURE_FIELDNAME))
+        );
+
+        let standard = MediaClaimV1::standard(MediaClaimFormatV1::Png, &digest, &key_hash).unwrap();
+        assert!(prepare(&standard).is_err());
     }
 
     fn material_and_scope(

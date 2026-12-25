@@ -43,12 +43,12 @@ fn parse_chunks(bytes: &[u8]) -> Result<(ChunkList<'_>, u32), MediaError> {
     }
     let riff_size = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
     // File ends at byte 8 + riff_size.
-    let file_end = 8usize + riff_size as usize;
-    if file_end > bytes.len() {
+    let file_end = 8usize.checked_add(riff_size as usize);
+    let Some(file_end) = file_end.filter(|&end| end <= bytes.len()) else {
         return Err(MediaError::Parse(
             "WebP RIFF size exceeds file bytes".to_string(),
         ));
-    }
+    };
     let mut pos = 12usize;
     let mut out = Vec::new();
     while pos + 8 <= file_end {
@@ -60,18 +60,17 @@ fn parse_chunks(bytes: &[u8]) -> Result<(ChunkList<'_>, u32), MediaError> {
             bytes[pos + 7],
         ]) as usize;
         let body_start = pos + 8;
-        let body_end = body_start + chunk_size;
-        // Padding byte for odd-length chunks.
-        let padded_end = if chunk_size % 2 == 1 {
-            body_end + 1
-        } else {
-            body_end
-        };
-        if padded_end > file_end {
+        // Padding byte for odd-length chunks. The size can be too large for the
+        // 32-bit `usize` of some platforms.
+        let padded_end = chunk_size
+            .checked_next_multiple_of(2)
+            .and_then(|size| body_start.checked_add(size));
+        let Some(padded_end) = padded_end.filter(|&end| end <= file_end) else {
             return Err(MediaError::Parse(
                 "WebP chunk exceeds RIFF bounds".to_string(),
             ));
-        }
+        };
+        let body_end = body_start + chunk_size;
         out.push((
             fourcc,
             &bytes[body_start..body_end],

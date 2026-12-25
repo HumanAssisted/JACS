@@ -151,7 +151,7 @@ await jacs.load('./jacs.config.json');
 // Markdown/text: append and verify an inline signature block.
 await jacs.signText('README.md');
 const text = await jacs.verifyText('README.md');
-console.log(text.valid);  // true: a signature is valid for the text as it is now
+console.log(text.valid);  // true: every signature is valid for the text as it is now
 console.log(text.signatures.filter((s) => s.status === 'valid').map((s) => s.signer_id));  // who signed it
 
 try {

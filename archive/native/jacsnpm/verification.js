@@ -45,15 +45,15 @@ function authenticatedSignatureMetadata(document) {
 }
 /**
  * `{ unsignedSections }` with the names of the top-level sections of a verified
- * document that its signature does not cover, or `{}` when there are none.
- * Verification already checked `jacsSha256`.
+ * document that its signature does not cover, or `{}` when there are none. A
+ * signature that does not list its fields covers no section. Verification
+ * already checked `jacsSha256`.
  */
 function unsignedSections(document) {
     if (!isRecord(document) || !isRecord(document.jacsSignature))
         return {};
-    const { fields } = document.jacsSignature;
-    if (!Array.isArray(fields))
-        return {};
+    const listed = document.jacsSignature.fields;
+    const fields = Array.isArray(listed) ? listed : [];
     const covered = new Set(['jacsSignature', 'jacsSha256', ...fields]);
     const sections = Object.keys(document).filter((name) => !covered.has(name)).sort();
     return sections.length > 0 ? { unsignedSections: sections } : {};

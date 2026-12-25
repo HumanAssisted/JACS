@@ -228,6 +228,44 @@ async fn text_verification_success_follows_the_current_text() {
 
 #[tokio::test]
 #[serial_test::serial(mcp_local_signing_env)]
+async fn text_verification_needs_every_signature_to_be_valid() {
+    let (config, base) = support::prepare_temp_workspace();
+    let _workspace = Workspace(base.clone());
+    let _password = support::ScopedEnvVar::set("JACS_PRIVATE_KEY_PASSWORD", support::TEST_PASSWORD);
+    let _root = support::ScopedEnvVar::set("JACS_MCP_BASE_DIR", &base);
+    let server = JacsMcpServer::local_signing_from_config(&config).unwrap();
+    let note = base.join("policy.md");
+    let (author, _) = jacs::simple::SimpleAgent::ephemeral(Some("pq2025")).unwrap();
+    let signed = jacs::inline::sign_inline("Pay up to 100.\n", &author).unwrap();
+    std::fs::write(&note, signed.replace("100", "500")).unwrap();
+    let arguments = json!({"file_path":"policy.md"});
+    server
+        .jacs_sign_text(Parameters(
+            serde_json::from_value(arguments.clone()).unwrap(),
+        ))
+        .await;
+
+    let result: Value = serde_json::from_str(
+        &server
+            .jacs_verify_text(Parameters(serde_json::from_value(arguments).unwrap()))
+            .await,
+    )
+    .unwrap();
+    assert_eq!(result["success"], false, "{result}");
+    assert_eq!(result["valid"], false, "{result}");
+    assert_eq!(
+        result["signatures"][0]["status"], "hash_mismatch",
+        "{result}"
+    );
+    assert_eq!(result["signatures"][1]["status"], "valid", "{result}");
+    assert_eq!(
+        result["message"], "1 of 2 signature blocks valid for the current text",
+        "{result}"
+    );
+}
+
+#[tokio::test]
+#[serial_test::serial(mcp_local_signing_env)]
 async fn content_grant_excludes_identity_storage_and_backup_targets() {
     let (config, base) = support::prepare_temp_workspace();
     let _workspace = Workspace(base.clone());
