@@ -247,23 +247,48 @@ def test_a_child_can_use_an_agent_that_other_threads_used_at_the_fork(work):
     assert done.returncode == 0, done.stderr
 
 
-def test_a_fork_handler_can_use_jacs(work):
-    """Handlers that were there first run while the calls of others wait."""
-    code = (
-        "import os, sys\n"
-        "agents = []\n"
-        "sign = lambda: agents and agents[0].sign_string('text')\n"
-        "os.register_at_fork(before=sign, after_in_parent=sign, after_in_child=sign)\n"
-        "from jacs import JacsAgent\n"
-        "agents.append(JacsAgent())\n"
-        "agents[0].load(sys.argv[1])\n"
-        "child = os.fork()\n"
-        "if child == 0: os._exit(0)\n"
-        "sys.exit(os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]))\n"
-    )
-    if hasattr(os, "fork"):
-        command = [sys.executable, "-W", "ignore", "-c", code, work.config]
-        assert subprocess.run(command, timeout=300).returncode == 0
+# Another library has a handler that takes its lock, and holds it to sign.
+HANDLER = """
+import os, signal, sys, threading, time
+
+lock = threading.Lock()
+agents = []
+
+def before():
+    agents[0].sign_string("handler")
+    lock.acquire()
+
+os.register_at_fork(before=before, after_in_parent=lock.release, after_in_child=lock.release)
+from jacs import JacsAgent
+
+agents.append(JacsAgent())
+agents[0].load(sys.argv[1])
+stop = False
+
+def sign():
+    while not stop:
+        with lock:
+            time.sleep(0.001)
+            agents[0].sign_string("text")
+        time.sleep(0.001)
+
+thread = threading.Thread(target=sign)
+thread.start()
+signal.alarm(120)
+for _ in range(5):
+    child = os.fork()
+    if child == 0:
+        os._exit(0)
+    os.waitpid(child, 0)
+stop = True
+thread.join()
+"""
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
+def test_fork_handlers_of_others_can_sign_and_wait_for_threads_that_sign(work):
+    command = [sys.executable, "-W", "ignore", "-c", HANDLER, work.config]
+    assert subprocess.run(command, timeout=300).returncode == 0
 
 
 def test_loading_never_sees_half_a_key_rotation(work):
