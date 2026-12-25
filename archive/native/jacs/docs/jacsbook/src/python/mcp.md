@@ -148,8 +148,8 @@ Expose signing and trust mutations only to callers authorized by your host
 policy. Agreement inspection does not establish application consent.
 
 File tools accept relative paths inside `JACS_MCP_BASE_DIR` (by default the
-working directory of the process) and refuse the agent's own configuration and
-keys, the agents and documents that JACS has stored, and the trust store.
+working directory of the process) and refuse the agent's own configuration,
+keys, data and trust store.
 
 ## Useful Helper APIs
 

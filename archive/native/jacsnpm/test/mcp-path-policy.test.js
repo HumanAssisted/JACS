@@ -235,14 +235,7 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
     }
   });
 
-  it('jacs_sign_file refers to a file in the data directory without embedding it', async function () {
-    const signed = await call('jacs_sign_file', { file_path: path.join(root, 'jacs_data/user.txt') });
-    expect(signed).to.have.property('success', true);
-    expect(JSON.parse(signed.raw).jacsFiles[0]).to.include({ path: 'user.txt', embed: false });
-    expect(await client.verify(signed.raw)).to.have.property('valid', true);
-  });
-
-  it('no file tool touches the configuration, keys, stored documents or trust store', async function () {
+  it('no file tool touches the configuration, keys, data or trust store', async function () {
     const stored = fs.readdirSync(path.join(root, 'documents')).find((name) => name.includes(':'));
     const agent = fs.readdirSync(path.join(root, 'jacs_data', 'agent'))[0];
     const publicKey = fs.readdirSync(path.join(root, 'jacs_data', 'public_keys'))[0];
@@ -255,6 +248,7 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
       'JACS_KEYS/jacs.private.pem.enc',
       `jacs_data/agent/${agent}`,
       `jacs_data/public_keys/${publicKey}`,
+      'jacs_data/user.txt',
       `documents/${stored}`,
       'trusted/agent.json',
     ];
@@ -286,7 +280,7 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
       ['jacs_sign_image', { input_path: name, output_path: 'out.png' }],
       ['jacs_verify_image', { file_path: name }],
       ['jacs_extract_media_signature', { file_path: name }],
-    ]).concat(['jacs_keys/new.png', 'jacs_data/public_keys/new.png', 'trusted/new.png', 'jacs.config.json.bak'].map(
+    ]).concat(['jacs_keys/new.png', 'jacs_data/new.png', 'trusted/new.png', 'jacs.config.json.bak'].map(
       (name) => ['jacs_sign_image', { input_path: 'report.txt', output_path: name }],
     ));
     for (const [tool, args] of calls) {

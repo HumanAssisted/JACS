@@ -62,8 +62,8 @@ def _validate_mcp_file_path(
         file_path: caller-supplied path.
         kind: ``"input"`` (default) or ``"output"``. ``"output"`` triggers
             the overwrite-policy gate.
-        client: the client that will use the file. Its configuration and keys,
-            its stored agents and documents and the trust store are refused.
+        client: the client that will use the file. Its configuration, keys
+            and data and the trust store are refused as well.
 
     Returns:
         The authorized, base-directory-resolved filesystem path returned by Rust.

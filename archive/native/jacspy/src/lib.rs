@@ -2884,8 +2884,7 @@ fn audit_simple(config_path: Option<&str>, recent_n: Option<u32>) -> PyResult<St
 // `ValueError` with the rejection reason on policy failure.
 
 /// Resolve a path for an MCP file tool. With `agent_info`, also refuse that
-/// agent's configuration and keys, its stored agents and documents and the
-/// trust store.
+/// agent's configuration, keys and data and the trust store.
 #[pyfunction]
 #[pyo3(signature = (raw, kind="input", agent_info=None))]
 fn jacs_mcp_resolve_input_path(

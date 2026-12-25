@@ -126,8 +126,7 @@ impl AgentStorage {
     }
 
     /// Real paths of the folders where JACS stores agents and documents. The
-    /// user may keep files there too: a file in the data directory is the one
-    /// that a signed document can refer to without embedding it.
+    /// user may keep files there too.
     fn record_folders(&self) -> anyhow::Result<Vec<PathBuf>> {
         let mut folders = vec![self.data_directory.clone()];
         if !self.config_path.as_os_str().is_empty() {
@@ -137,9 +136,18 @@ impl AgentStorage {
         absolute_paths(folders)
     }
 
-    fn protects(&self, path: &Path) -> anyhow::Result<bool> {
+    fn protects(&self, base: PathBuf, path: &Path) -> anyhow::Result<bool> {
         let path = absolute_with_existing_parent(path.to_path_buf())?;
-        let protected = self.protected_paths()?;
+        let mut protected = self.protected_paths()?;
+        // Refuse the whole data directory, unless the base directory lies in
+        // it: then it is the project folder, which holds the user's files.
+        if !self.data_directory.as_os_str().is_empty() {
+            let base = absolute_with_existing_parent(base)?;
+            let data = absolute_with_existing_parent(self.data_directory.clone())?;
+            if !reserved_path_contains(&data, &base) {
+                protected.push(data);
+            }
+        }
         let record_folders = self.record_folders()?;
         let is_own = |path: &Path| {
             is_protected(&protected, path)
@@ -152,9 +160,8 @@ impl AgentStorage {
 
 /// [`resolve`] for the file tools of a loaded agent in the Node and Python
 /// clients. Like [`LocalFilePolicy`], it also refuses the agent's own
-/// configuration and keys, the agents and documents that it stores, and the
-/// trust store. It compares real paths, so another spelling, a symlink or a
-/// hard link makes no difference.
+/// configuration, keys and data and the trust store. It compares real paths,
+/// so another spelling, a symlink or a hard link makes no difference.
 pub fn resolve_for_agent(
     raw: &str,
     kind: PathKind,
@@ -162,7 +169,7 @@ pub fn resolve_for_agent(
 ) -> Result<PathBuf, JacsError> {
     let path = resolve(raw, kind)?;
     let protects = agent
-        .protects(&path)
+        .protects(mcp_base_dir()?, &path)
         .map_err(|e| JacsError::ValidationError(format!("MCP path policy failed: {e}")))?;
     if protects {
         return Err(protected_storage_error());
@@ -843,6 +850,7 @@ mod tests {
             "jacs_data/public_keys/hash.pem",
             "jacs_data/jacs_documents.sqlite3",
             "jacs_data/jacs_documents.sqlite3-wal",
+            "jacs_data/report.pdf",
             "trusted/agent.json",
             "secrets/password",
             &stored[0],
@@ -853,8 +861,6 @@ mod tests {
             "report.txt",
             "documents/contract.pdf",
             "documents/10:30.txt",
-            "jacs_data/report.pdf",
-            "jacs_data/documents/contract.pdf",
             "jacs_keys-notes.md",
             "secrets/notes.md",
         ];
@@ -891,7 +897,7 @@ mod tests {
             assert!(resolve_for_agent("report.txt", PathKind::Input, &ephemeral).is_ok());
             // Below the working directory, wherever the agent keeps its keys.
             let password = std::path::absolute("jacs_keys/.jacs_password").unwrap();
-            assert!(ephemeral.protects(&password).unwrap());
+            assert!(ephemeral.protects(root.into(), &password).unwrap());
             unsafe { std::env::remove_var("JACS_MCP_OVERWRITE_OK") };
         });
     }
@@ -931,6 +937,36 @@ mod tests {
                 assert!(error.to_string().contains("protected"), "{name}: {error}");
             }
             assert!(resolve_for_agent("report-copy.txt", PathKind::Input, &agent).is_ok());
+        });
+    }
+
+    #[test]
+    #[serial_test::serial(mcp_path_policy_env)]
+    fn project_folder_that_is_the_data_folder_stays_usable() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        let agent = agent_storage(root, "");
+        with_agent_folder(root, || {
+            for name in ["report.txt", "agent/prompt.md", "documents/contract.pdf"] {
+                assert!(
+                    resolve_for_agent(name, PathKind::Input, &agent).is_ok(),
+                    "{name}"
+                );
+            }
+            for name in [
+                &format!("agent/{RECORD}"),
+                &format!("documents/{RECORD}"),
+                "public_keys/hash.pem",
+                "jacs_documents.sqlite3",
+                "jacs_documents.sqlite3-wal",
+                "jacs_keys/jacs.private.pem.enc",
+                "jacs.config.json",
+            ] {
+                assert!(
+                    resolve_for_agent(name, PathKind::Input, &agent).is_err(),
+                    "{name}"
+                );
+            }
         });
     }
 

@@ -149,7 +149,7 @@ export interface JacsMcpAgentStorage {
 }
 /**
  * Resolve a path for an MCP file tool. With `agent`, also refuse that agent's
- * configuration and keys, its stored agents and documents and the trust store.
+ * configuration, keys and data and the trust store.
  */
 export declare function jacsMcpResolveInputPath(raw: string, kind?: string | undefined | null, agent?: JacsMcpAgentStorage | undefined | null): string
 /**

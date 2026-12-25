@@ -866,7 +866,7 @@ class TestFileToolsAndTheAgentsOwnFiles:
         return {name: tool["fn"] for name, tool in mcp.tools.items()}
 
     def test_files_beside_them_can_be_signed(self, tools):
-        for name in ("docs/report.txt", "documents/contract.txt", "jacs_data/notes.txt"):
+        for name in ("docs/report.txt", "documents/contract.txt"):
             signed = json.loads(tools["jacs_sign_file"](name, embed=True))
             (attachment,) = signed["jacsFiles"]
             content = gzip.decompress(base64.b64decode(attachment["contents"]))
@@ -886,6 +886,7 @@ class TestFileToolsAndTheAgentsOwnFiles:
             f"documents/{stored[0]}",
             f"jacs_data/agent/{agents[0]}",
             f"jacs_data/public_keys/{public_keys[0]}",
+            "jacs_data/notes.txt",
             "trusted/agent.json",
         ]
         before = {
@@ -909,7 +910,7 @@ class TestFileToolsAndTheAgentsOwnFiles:
             ("jacs_sign_image", {"input_path": "docs/report.txt", "output_path": name})
             for name in (
                 "jacs_keys/new.png",
-                "jacs_data/public_keys/new.png",
+                "jacs_data/new.png",
                 "jacs.config.json.bak",
             )
         ]

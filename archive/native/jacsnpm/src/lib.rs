@@ -3260,7 +3260,7 @@ pub fn quickstart_private_key_password_js(
 // On accept, returns the resolved canonical path string.
 
 /// Resolve a path for an MCP file tool. With `agent`, also refuse that agent's
-/// configuration and keys, its stored agents and documents and the trust store.
+/// configuration, keys and data and the trust store.
 #[napi(js_name = "jacsMcpResolveInputPath")]
 pub fn jacs_mcp_resolve_input_path(
     raw: String,
