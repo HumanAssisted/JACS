@@ -332,7 +332,8 @@ jacs-compat document extract -d ./documents/
 4. Creates backup of existing files (with timestamp)
 
 The command does not check the signature; use `jacs-compat document verify` for that. It refuses a
-document with a file for a reserved path: a stored agent, a key, the configuration or the trust store.
+document with a file for a reserved path: a stored agent, a key, a password file, the configuration, the
+trust store or the document database.
 It also refuses a document that differs from the stored document with the same id and version.
 
 ### Agreement Commands
