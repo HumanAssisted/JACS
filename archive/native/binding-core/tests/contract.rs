@@ -167,6 +167,37 @@ fn test_load_with_info_prefers_wrapper_password_and_restores_process_env() {
     }
 }
 
+/// A verification with its own key resolution order must not change the order
+/// for others that run at the same time.
+#[test]
+#[serial]
+fn standalone_verification_changes_the_key_resolution_only_for_itself() {
+    use jacs::config::get_key_resolution_order;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let (agent, _) = jacs::simple::SimpleAgent::ephemeral(Some("ring-Ed25519")).unwrap();
+    let signed = agent.sign_message(&json!({"n": 1})).unwrap().raw;
+    let before = get_key_resolution_order();
+    let done = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for _ in 0..20 {
+                let _ = jacs_binding_core::verify_document_standalone(
+                    &signed,
+                    Some("local"),
+                    None,
+                    None,
+                );
+            }
+            done.store(true, Ordering::Release);
+        });
+        while !done.load(Ordering::Acquire) {
+            assert_eq!(get_key_resolution_order(), before);
+        }
+    });
+    assert_eq!(get_key_resolution_order(), before);
+}
+
 #[cfg(feature = "pq-tests")]
 fn create_ephemeral_wrapper_pq() -> AgentWrapper {
     let wrapper = AgentWrapper::new();

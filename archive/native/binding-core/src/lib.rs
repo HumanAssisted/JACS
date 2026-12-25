@@ -2786,7 +2786,6 @@ pub fn verify_document_standalone(
 ) -> BindingResult<VerificationResult> {
     use std::collections::HashSet;
     use std::path::{Path, PathBuf};
-    use std::sync::{Mutex, OnceLock};
 
     // Preserve the long-standing standalone contract for ordinary malformed
     // syntax: verification returns valid=false rather than throwing. A
@@ -2990,15 +2989,6 @@ pub fn verify_document_standalone(
         written.len()
     }
 
-    fn standalone_verify_lock() -> &'static Mutex<()> {
-        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-        LOCK.get_or_init(|| Mutex::new(()))
-    }
-
-    let _lock = standalone_verify_lock()
-        .lock()
-        .map_err(|e| BindingCoreError::generic(format!("Failed to lock standalone verify: {e}")))?;
-
     let legacy_signature = jacs_core::strict_json::parse_strict_json(signed_document)
         .ok()
         .and_then(|value| value.get("jacsSignature").cloned())
@@ -3118,47 +3108,14 @@ pub fn verify_document_standalone(
     // This eliminates the 16-key JenvGuard save/clear/restore pattern.
     // The config file is authoritative — no ambient JACS_* vars can pollute it.
     //
-    // JACS_KEY_RESOLUTION is the only runtime-read jenv key we still need to
-    // manage, since key_resolution_order() reads it at verification time.
-    use jacs::storage::jenv;
+    // JACS_KEY_RESOLUTION is the only setting that is still read at verification
+    // time. The order for this call applies to this thread only.
+    let key_resolution = key_resolution
+        .map(str::to_string)
+        .or_else(|| std::env::var("JACS_KEY_RESOLUTION").ok())
+        .unwrap_or_default();
 
-    // Minimal guard for JACS_KEY_RESOLUTION only (Issue 014-safe).
-    struct KeyResolutionGuard {
-        had_override: bool,
-        prev_value: Option<String>,
-    }
-    impl Drop for KeyResolutionGuard {
-        fn drop(&mut self) {
-            if self.had_override {
-                if let Some(ref val) = self.prev_value {
-                    let _ = jacs::storage::jenv::set_env_var("JACS_KEY_RESOLUTION", val);
-                } else {
-                    let _ = jacs::storage::jenv::clear_env_var("JACS_KEY_RESOLUTION");
-                }
-            } else {
-                let _ = jacs::storage::jenv::clear_env_var("JACS_KEY_RESOLUTION");
-            }
-        }
-    }
-    let kr_had_override = jenv::has_jenv_override("JACS_KEY_RESOLUTION");
-    let kr_prev = if kr_had_override {
-        jenv::get_env_var("JACS_KEY_RESOLUTION", false)
-            .ok()
-            .flatten()
-    } else {
-        None
-    };
-    if let Some(kr) = key_resolution {
-        let _ = jenv::set_env_var("JACS_KEY_RESOLUTION", kr);
-    } else {
-        let _ = jenv::clear_env_var("JACS_KEY_RESOLUTION");
-    }
-    let _kr_guard = KeyResolutionGuard {
-        had_override: kr_had_override,
-        prev_value: kr_prev,
-    };
-
-    let result: BindingResult<VerificationResult> = (|| {
+    let verify = || -> BindingResult<VerificationResult> {
         let identity_binding_status =
             jacs::trust::verify_document_identity_binding(&parsed_document).map_err(|e| {
                 BindingCoreError::verification_failed(format!("Identity binding check failed: {e}"))
@@ -3237,7 +3194,8 @@ pub fn verify_document_standalone(
             timestamp: timestamp.clone(),
             agent_version: agent_version.clone(),
         })
-    })();
+    };
+    let result = jacs::config::with_key_resolution(&key_resolution, verify);
 
     // `private_work_dir` Drop guard cleans up both temp config and staged keycache.
     drop(private_work_dir);
