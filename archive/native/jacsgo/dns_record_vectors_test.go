@@ -227,6 +227,11 @@ func TestGetDnsRecordIsTheRecordThatVerifiersAccept(t *testing.T) {
 				t.Errorf("GetDnsRecord(%d) = %q, want %q", ttl, record, want)
 			}
 		}
+		for _, domain := range []string{"", "https://agent.example.com", "$(id)"} {
+			if record, err := GetDnsRecord(domain, 0); err == nil || !strings.Contains(err.Error(), "bare DNS hostname") {
+				t.Errorf("GetDnsRecord(%q) = %q, %v", domain, record, err)
+			}
+		}
 		// The same record as the native instructions, which the Rust tests give to the resolver.
 		setupJSON, err := globalAgent.GetSetupInstructions(vectors.Domain, 600)
 		if err != nil {
