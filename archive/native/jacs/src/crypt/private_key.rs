@@ -346,6 +346,45 @@ impl std::fmt::Debug for LockedVec {
 }
 
 // ---------------------------------------------------------------------------
+// Copies of a key on the stack
+// ---------------------------------------------------------------------------
+
+/// Stack to wipe after a key derivation or an Ed25519 signature, in 8 byte words.
+///
+/// Such a size covers the copies that were found, with a margin, and is about
+/// what the work itself needs, so that wiping needs no larger stack. Without
+/// optimization, the same work uses several times as much.
+pub(crate) const SMALL_STACK: usize = if cfg!(debug_assertions) { 64 } else { 16 } * 1024 / 8;
+/// The same for an ML-DSA-87 signature, which itself needs more than 300 KiB.
+pub(crate) const LARGE_STACK: usize = 128 * 1024 / 8;
+
+/// Runs `work`, which handles a secret, and then wipes the top of the stack that
+/// it used.
+///
+/// The cryptographic libraries wipe a key when they drop it, but they also move
+/// it, and each move can leave a copy behind in a part of the stack that is not
+/// in use any more. What `work` returns must not hold a secret itself, only
+/// point to one.
+#[inline(never)]
+pub(crate) fn wiping_the_stack<const WORDS: usize, T>(work: impl FnOnce() -> T) -> T {
+    // Both functions get their stack from the same address on.
+    #[inline(never)]
+    fn run<T>(work: impl FnOnce() -> T) -> T {
+        work()
+    }
+    #[inline(never)]
+    fn wipe<const WORDS: usize>() {
+        let mut stack = [0u64; WORDS];
+        // Written in a way that the compiler does not leave out.
+        stack.zeroize();
+        std::hint::black_box(&stack);
+    }
+    let result = run(work);
+    wipe::<WORDS>();
+    result
+}
+
+// ---------------------------------------------------------------------------
 // UnlockedKey — a decrypted key kept between signatures
 // ---------------------------------------------------------------------------
 

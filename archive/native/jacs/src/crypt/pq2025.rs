@@ -6,6 +6,7 @@
 //! `sign_string`, `verify_string`) plus the existing `tracing` log
 //! lines (PRD §10.1 — operational surface unchanged).
 
+use crate::crypt::private_key::{LARGE_STACK, wiping_the_stack};
 use crate::error::JacsError;
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use jacs_core::sign::{DetachedSigner, Pq2025Signer};
@@ -16,6 +17,10 @@ use tracing::{debug, trace, warn};
 /// Returns `(private_key_bytes, public_key_bytes)`.
 #[must_use = "generated keys must be stored securely"]
 pub fn generate_keys() -> Result<(Vec<u8>, Vec<u8>), JacsError> {
+    wiping_the_stack::<LARGE_STACK, _>(generate)
+}
+
+fn generate() -> Result<(Vec<u8>, Vec<u8>), JacsError> {
     let signer = Pq2025Signer::generate()
         .map_err(|e| JacsError::CryptoError(format!("ML-DSA-87 key generation failed: {e}")))?;
     let pk_bytes = signer.public_key().to_vec();
@@ -34,12 +39,16 @@ pub fn generate_keys() -> Result<(Vec<u8>, Vec<u8>), JacsError> {
 }
 
 /// Sign string data with an ML-DSA-87 private key. Zeroizes the owned
-/// `secret_key` buffer on return.
+/// `secret_key` buffer, and the copies that signing makes, on return.
 #[must_use = "signature must be stored or transmitted"]
 pub fn sign_string(secret_key: Vec<u8>, data: &String) -> Result<String, JacsError> {
     let secret_key = zeroize::Zeroizing::new(secret_key);
+    wiping_the_stack::<LARGE_STACK, _>(|| sign(&secret_key, data))
+}
+
+fn sign(secret_key: &[u8], data: &str) -> Result<String, JacsError> {
     trace!(data_len = data.len(), "ML-DSA-87 signing starting");
-    let signer = Pq2025Signer::from_private_bytes(&secret_key).map_err(|e| {
+    let signer = Pq2025Signer::from_private_bytes(secret_key).map_err(|e| {
         // Preserve the historical message shape that existing tests
         // (`test_sign_invalid_private_key_length_rejected`) accept.
         let msg = e.to_string();

@@ -10,6 +10,7 @@
 //! but no `ring::*` types remain in this file. Removal from the
 //! workspace is deferred to a follow-up per PRD §9.
 
+use crate::crypt::private_key::{SMALL_STACK, wiping_the_stack};
 use crate::error::JacsError;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use jacs_core::sign::{DetachedSigner, Ed25519DalekSigner};
@@ -24,6 +25,10 @@ use tracing::{debug, trace, warn};
 /// writes the same on-disk format.
 #[must_use = "generated keys must be stored securely"]
 pub fn generate_keys() -> Result<(Vec<u8>, Vec<u8>), JacsError> {
+    wiping_the_stack::<SMALL_STACK, _>(generate)
+}
+
+fn generate() -> Result<(Vec<u8>, Vec<u8>), JacsError> {
     trace!("Generating Ed25519 keypair");
     let signer = Ed25519DalekSigner::generate().map_err(|e| {
         JacsError::CryptoError(format!("Ed25519 cryptographic operation failed: {e:?}"))
@@ -42,12 +47,16 @@ pub fn generate_keys() -> Result<(Vec<u8>, Vec<u8>), JacsError> {
 }
 
 /// Sign `data` with `secret_key` (PKCS#8 v1 or v2 bytes). Zeroizes the owned
-/// `secret_key` buffer on return.
+/// `secret_key` buffer, and the copies that signing makes, on return.
 #[must_use = "signature must be stored or transmitted"]
 pub fn sign_string(secret_key: Vec<u8>, data: &String) -> Result<String, JacsError> {
     let secret_key = zeroize::Zeroizing::new(secret_key);
+    wiping_the_stack::<SMALL_STACK, _>(|| sign(&secret_key, data))
+}
+
+fn sign(secret_key: &[u8], data: &str) -> Result<String, JacsError> {
     trace!(data_len = data.len(), "Ed25519 signing starting");
-    let signer = Ed25519DalekSigner::from_pkcs8(&secret_key).map_err(|e| {
+    let signer = Ed25519DalekSigner::from_pkcs8(secret_key).map_err(|e| {
         JacsError::CryptoError(format!(
             "Ed25519 key parsing failed (invalid PKCS#8 format or corrupted key): {e:?}"
         ))

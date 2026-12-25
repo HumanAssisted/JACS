@@ -14,6 +14,7 @@
 
 use crate::agent::Agent;
 use crate::agent::boilerplate::BoilerPlate;
+use crate::crypt::private_key::{LARGE_STACK, wiping_the_stack};
 use crate::error::JacsError;
 use crate::media_signing::{PreparedMediaV2, prepare_media_v2, prepare_media_v2_with_id};
 use chrono::{DateTime, Utc};
@@ -310,8 +311,10 @@ impl<'a> LocalSigningProvider<'a> {
                 expected_authority_context_digest,
             )
             .map_err(local_setup_error)?;
-        let provider = self.one_operation_provider_typed()?;
-        provider.sign_prepared_document_before(prepared_document, deadline)
+        wiping_the_stack::<LARGE_STACK, _>(|| {
+            let provider = self.one_operation_provider_typed()?;
+            provider.sign_prepared_document_before(prepared_document, deadline)
+        })
     }
 
     /// Prepare and sign the compatibility message envelope in one call.
@@ -332,6 +335,13 @@ impl<'a> LocalSigningProvider<'a> {
     }
 
     fn with_one_operation_provider<T>(
+        &self,
+        operation: impl FnOnce(RestrictedSigningProvider) -> Result<T, JacsError>,
+    ) -> Result<T, JacsError> {
+        wiping_the_stack::<LARGE_STACK, _>(|| self.unlock_and_run(operation))
+    }
+
+    fn unlock_and_run<T>(
         &self,
         operation: impl FnOnce(RestrictedSigningProvider) -> Result<T, JacsError>,
     ) -> Result<T, JacsError> {

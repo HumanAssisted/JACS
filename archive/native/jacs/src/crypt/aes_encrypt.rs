@@ -4,6 +4,7 @@ use crate::crypt::constants::{
     MODERATE_UNIQUENESS_THRESHOLD, SEVERE_UNIQUENESS_PENALTY, SEVERE_UNIQUENESS_THRESHOLD,
     SINGLE_CLASS_MIN_ENTROPY_BITS, SPECIAL_CHAR_POOL_SIZE, UPPERCASE_POOL_SIZE,
 };
+use crate::crypt::private_key::{SMALL_STACK, wiping_the_stack};
 use crate::error::JacsError;
 use crate::observability::convenience::{
     SecurityOutcome, SecurityPolicy, SecuritySource, record_security_outcome,
@@ -472,7 +473,8 @@ pub fn encrypt_private_key_with_password(
 ) -> Result<Vec<u8>, JacsError> {
     // Validate password strength
     validate_password(password)?;
-    core_env::encrypt_private_key(private_key, password).map_err(translate_envelope_error)
+    wiping_the_stack::<SMALL_STACK, _>(|| core_env::encrypt_private_key(private_key, password))
+        .map_err(translate_envelope_error)
 }
 
 /// Decrypt a private key with a password using AES-256-GCM.
@@ -547,7 +549,10 @@ pub fn decrypt_private_key_secure_with_password(
     // envelope (with the 100k iteration fallback) in one call. The
     // native facade only owns password resolution and error-message
     // shaping; the crypto is portable.
-    match core_env::decrypt_private_key(encrypted_key_with_salt_and_nonce, password) {
+    let decrypted = wiping_the_stack::<SMALL_STACK, _>(|| {
+        core_env::decrypt_private_key(encrypted_key_with_salt_and_nonce, password)
+    });
+    match decrypted {
         Ok(zv) => Ok(zv),
         Err(CoreError::MalformedEnvelope(reason)) => {
             record_kdf_policy_rejection(&reason);
