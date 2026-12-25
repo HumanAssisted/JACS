@@ -251,7 +251,7 @@ same surface as the [`sign-text`](../guides/inline-text-signing.md) and
 - `jacs_sign_text` — append a YAML-bodied signature block to a markdown / text file.
 - `jacs_verify_text` — verify all signature blocks in a file (permissive default; `strict` opt-in). Check `valid` and who signed: `success` and `valid` are false for a file that was changed after signing.
 - `jacs_sign_image` — embed a signature in PNG iTXt / JPEG APP11 / WebP XMP.
-- `jacs_verify_image` — verify the embedded image signature (permissive default; `strict` opt-in).
+- `jacs_verify_image` — verify the embedded image signature (permissive default; `strict` opt-in). `unsigned_display_data`, when present, names data of the file that a robust signature does not cover; `strict` refuses it.
 - `jacs_extract_media_signature` — read out the embedded signature payload (decoded JSON by default; `raw_payload` opt-in for the base64url wire form).
 
 ## Examples

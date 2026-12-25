@@ -2843,6 +2843,13 @@ fn handle_sign_image(sub: &clap::ArgMatches) {
 
     match sign_image(&agent, in_path, out_path, opts) {
         Ok(signed) => {
+            if robust && !signed.robust {
+                eprintln!(
+                    "Note: JPEG compression destroys a signature in the pixels, so this file has \
+                     a standard signature in its metadata. It covers the whole file, but does not \
+                     survive a service that strips metadata. Sign a PNG for that."
+                );
+            }
             if json_output {
                 println!(
                     "{}",
@@ -2871,6 +2878,33 @@ fn handle_sign_image(sub: &clap::ArgMatches) {
     }
 }
 
+/// Lines for stderr when the file shows something else than what was signed.
+/// The error for a strict check names the data itself.
+fn display_data_notes(result: &jacs::simple::types::MediaVerificationResult) -> Vec<String> {
+    use jacs::simple::types::MediaVerifyStatus::{HashMismatch, Valid};
+    let unsigned = &result.unsigned_display_data;
+    let missing = &result.missing_display_data;
+    let mut notes = Vec::new();
+    if matches!(result.status, Valid | HashMismatch) && !unsigned.is_empty() {
+        let refuse = if result.status == Valid {
+            " Use --strict to refuse such a file."
+        } else {
+            ""
+        };
+        notes.push(format!(
+            "Note: the signature does not cover this data of the file, which others can add or \
+             change: {unsigned:?}.{refuse}"
+        ));
+    }
+    if result.status == Valid && !missing.is_empty() {
+        notes.push(format!(
+            "Note: this signed data is not in the file any more, so viewers can show the picture \
+             in another way: {missing:?}."
+        ));
+    }
+    notes
+}
+
 fn handle_verify_image(sub: &clap::ArgMatches) {
     use jacs::inline::VerifyOptions;
     use jacs::simple::advanced::verify_image;
@@ -2890,19 +2924,40 @@ fn handle_verify_image(sub: &clap::ArgMatches) {
         scan_robust,
     };
 
-    match verify_image(&agent, file_path, opts) {
+    let result = verify_image(&agent, file_path, opts);
+    let mut display_data = serde_json::Map::new();
+    if let Ok(result) = &result {
+        for note in display_data_notes(result) {
+            eprintln!("{note}");
+        }
+        for (name, values) in [
+            ("unsigned_display_data", &result.unsigned_display_data),
+            ("missing_display_data", &result.missing_display_data),
+        ] {
+            if !values.is_empty() {
+                display_data.insert(name.to_string(), json!(values));
+            }
+        }
+    }
+    let with_display_data = |mut answer: serde_json::Value| {
+        if let Some(fields) = answer.as_object_mut() {
+            fields.extend(display_data.clone());
+        }
+        answer
+    };
+    match result {
         Ok(result) => match result.status {
             MediaVerifyStatus::Valid => {
                 if json_output {
                     println!(
                         "{}",
-                        serde_json::to_string_pretty(&json!({
+                        serde_json::to_string_pretty(&with_display_data(json!({
                             "status": "valid",
                             "signer_id": result.signer_id,
                             "algorithm": result.algorithm,
                             "format": result.format,
                             "embedding_channels": result.embedding_channels,
-                        }))
+                        })))
                         .unwrap()
                     );
                 } else {
@@ -2924,7 +2979,10 @@ fn handle_verify_image(sub: &clap::ArgMatches) {
             }
             MediaVerifyStatus::Malformed(detail) => {
                 if json_output {
-                    println!("{}", json!({"status": "malformed", "error": detail}));
+                    println!(
+                        "{}",
+                        with_display_data(json!({"status": "malformed", "error": detail}))
+                    );
                 } else {
                     eprintln!("malformed image signature in {}: {}", file_path, detail);
                 }
@@ -2941,11 +2999,11 @@ fn handle_verify_image(sub: &clap::ArgMatches) {
                 if json_output {
                     println!(
                         "{}",
-                        json!({
+                        with_display_data(json!({
                             "status": status_str,
                             "signer_id": result.signer_id,
                             "format": result.format,
-                        })
+                        }))
                     );
                 } else {
                     eprintln!("Status: {}", status_str.replace('_', " ").to_uppercase());

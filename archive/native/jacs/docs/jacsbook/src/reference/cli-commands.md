@@ -489,7 +489,7 @@ jacs-compat sign-image <input> --out <output> [--robust] [--refuse-overwrite]
 
 Options:
 - `--out <path>` — output file (required).
-- `--robust` — opt-in LSB embedding fallback for PNG/JPEG (off by default; WebP deferred).
+- `--robust` — hide the signature in the pixels of a PNG, where it survives a metadata strip (off by default; a JPEG gets a standard signature, with a note on stderr; WebP deferred).
 - `--refuse-overwrite` — exit non-zero if the input already carries a JACS signature (default is overwrite).
 
 The signing agent is chosen as for `sign-text`.
@@ -500,8 +500,12 @@ Verify the embedded signature on an image. Same permissive / strict model as `ve
 
 **Usage:**
 ```bash
-jacs-compat verify-image <file> [--strict] [--key-dir <dir>]
+jacs-compat verify-image <file> [--strict] [--key-dir <dir>] [--robust]
 ```
+
+Options:
+- `--robust` — also look for a signature in the pixels.
+- `--strict` — also refuse colour, rotation or other data that a [robust signature does not cover](../guides/media-signing.md#what-a-robust-signature-covers). Without it, a note on stderr names the data.
 
 ### `jacs-compat extract-media-signature`
 

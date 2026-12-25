@@ -40,7 +40,7 @@ The embedded payload is **base64url-encoded JACS signed-document JSON** (deliber
 
 Wrapped in a JACS signed document, the same shape supplies the content claims inspected by `verify-image`. Successful checks do not independently establish signer identity or a trusted timestamp.
 
-The signed document also says `"jacsMediaSignature": true` next to `content`. Only image signing writes this value, so `verify-image` reports any other signed document in an image as malformed. Signatures made by version 0.17.0 and older do not have the field and still verify. Upgrade every agent that signs, so that its new signatures have the field.
+The signed document also says `"jacsMediaSignature": true` next to `content`, or [an object](#what-a-robust-signature-covers) in robust mode. Only image signing writes these values, so `verify-image` reports any other signed document in an image as malformed. Signatures made by version 0.17.0 and older do not have the field and still verify. Upgrade every agent that signs, so that its new signatures have the field.
 
 ## Inline text vs media — why the asymmetry
 
@@ -53,15 +53,43 @@ The default mode embeds in metadata chunks, which survives most pipelines but do
 | Format | Robust support |
 |--------|----------------|
 | PNG | Yes (`--robust`) |
-| JPEG | Yes (`--robust`) |
-| WebP | Deferred to a future release |
+| JPEG | No: the file gets a standard signature, and the result says `robust: false` |
+| WebP | Deferred to a future release: an error |
+
+JPEG compression changes the lowest bits of the pixels, so a signature hidden there cannot be read back. Version 0.17.0 wrote such signatures and reported success, but none of them could be verified. A standard signature covers every byte of the JPEG, also its EXIF data, colour profile and thumbnail, and leaves the photo as it is. If the signature of a photo has to survive a metadata strip, convert the photo to PNG and sign that.
 
 Robust claims use `embeddingChannels: ["lsb"]`, canonicalization `jacs-media-v1-robust` and a `pixelHash` with the `sha256-b64url:` prefix. Capacity depends on image dimensions and encoding overhead; small images may not fit.
 
-The robust hash covers the decoded pixels, so that it survives a metadata strip. Two rules cover the rest of what a viewer shows:
+### What a robust signature covers
 
-- The claim also states `width`, `height` and `colorType`, and verification compares them. Robust signatures made by version 0.17.0 and older do not have these fields and still verify, but they do not protect the width and height of the picture. Sign such a picture again to protect them.
-- A file with animation frames, a colour profile, a rotation or other data that changes how the pixels are shown is reported as malformed. Text, sRGB information and other harmless metadata that tools add are allowed.
+The robust hash covers the decoded pixels, so that it survives a metadata strip. Viewers also use other data of the file. Phones, for example, store a turned photo as it is, with a note to rotate it. A robust-signed PNG keeps this display data, and the signature states it in `jacsMediaSignature`, next to the size of the picture:
+
+```json
+"jacsMediaSignature": {"width": 4032, "height": 3024, "color": ["display-p3"], "orientation": ["6"]}
+```
+
+| Name | What it is |
+|------|------------|
+| `color` | Colour profile, gamma and other colour data that is not sRGB |
+| `orientation` | Rotation or mirroring, from EXIF or XMP |
+| `pixel_shape` | Pixels that are not square |
+
+All other metadata of the given file, such as the camera, the place and comments, is left out of a robust-signed file.
+
+`verify-image` compares the file with what the signature states:
+
+| The file has | Result |
+|--------------|--------|
+| Another size, or display data that was added or changed | `hash_mismatch`; `unsigned_display_data` has the names |
+| Signed display data that is gone, for example after a metadata strip | `valid`; `missing_display_data` has the names. The pixels are the signed ones, but viewers can show them turned or in other colours |
+| Data that viewers ignore: chunks that are not known (`chunk:XXXX`) or bytes after the end (`trailing_data`) | `valid`; `unsigned_display_data` has the names |
+| Animation, or a damaged structure that viewers show in different ways | `malformed` |
+
+Harmless data that tools add when they save a picture again has no effect: text, sRGB information, square pixels, EXIF without a rotation.
+
+Robust signatures made by version 0.17.0 and older state none of this. They still verify, and `unsigned_display_data` names all display data that the file has. They also do not protect the width and height of the picture. Sign such a picture again to protect both.
+
+With `--strict`, a file with `unsigned_display_data` is not `valid` but `malformed`, and the reason has the names. Verify without `--strict` to accept it. The CLI writes a note about unsigned and missing display data to stderr.
 
 Robust mode is OFF by default because LSB embedding mutates pixel values. Opt in only when the metadata-strip threat model justifies the change.
 
@@ -101,7 +129,7 @@ This is intentionally narrower than inline text: text is reviewed and counter-si
 
 ## Permissive vs strict verification
 
-Require the returned media `status` to be `valid`. Other statuses include `invalid_signature`, `hash_mismatch`, `key_not_found`, `unsupported_format` and `missing_signature`; not every failure throws. For a malformed signature, Node and Python return an object with the reason, `{"malformed": "..."}`, as the status, and Go returns an error. Strict mode makes a missing signature an error. See [text verification](./inline-text-signing.md#permissive-vs-strict-verification) for the related per-block contract.
+Require the returned media `status` to be `valid`. Other statuses include `invalid_signature`, `hash_mismatch`, `key_not_found`, `unsupported_format` and `missing_signature`; not every failure throws. For a malformed signature, Node and Python return an object with the reason, `{"malformed": "..."}`, as the status, and Go returns an error. Strict mode makes a missing signature an error, and refuses [data that a robust signature does not cover](#what-a-robust-signature-covers). See [text verification](./inline-text-signing.md#permissive-vs-strict-verification) for the related per-block contract.
 
 ## `.bak` policy
 

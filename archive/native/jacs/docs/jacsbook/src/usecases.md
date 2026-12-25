@@ -56,7 +56,7 @@ jacs-compat extract-media-signature signed.png
 
 - Embedded PNG iTXt, JPEG APP11, or WebP XMP signatures
 - Pixel-content integrity checks
-- Optional robust mode for PNG/JPEG metadata-strip threat models
+- Optional robust mode for PNG metadata-strip threat models
 
 ## 4. Sign email with Rust
 

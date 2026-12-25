@@ -337,6 +337,58 @@ async fn jacs_verify_image_strict_missing_signature_envelope() -> anyhow::Result
 // an output whose extract_media_signature returns a non-None payload.
 // ============================================================================
 
+/// The answer names data of the file that a robust signature does not cover.
+#[tokio::test]
+async fn jacs_verify_image_names_display_data_envelope() -> anyhow::Result<()> {
+    let s = Session::spawn().await?;
+    let mut picture = std::io::Cursor::new(Vec::new());
+    image::RgbImage::new(512, 512).write_to(&mut picture, image::ImageFormat::Png)?;
+    fs::write(s.base.join("in.png"), picture.into_inner())?;
+    let signed = s
+        .call(
+            "jacs_sign_image",
+            serde_json::json!({"input_path": "in.png", "output_path": "out.png", "robust": true}),
+        )
+        .await?;
+    assert_eq!(
+        (&signed["success"], &signed["robust"]),
+        (&true.into(), &true.into())
+    );
+
+    let verify = |strict: bool| {
+        s.call(
+            "jacs_verify_image",
+            serde_json::json!({"file_path": "out.png", "robust": true, "strict": strict}),
+        )
+    };
+    let plain = verify(true).await?;
+    assert_eq!(plain["status"], "valid", "{plain}");
+    assert!(plain.get("unsigned_display_data").is_none(), "{plain}");
+
+    let mut longer = fs::read(s.base.join("out.png"))?;
+    longer.extend(b"more");
+    fs::write(s.base.join("out.png"), longer)?;
+    let named = verify(false).await?;
+    assert_eq!(
+        (&named["success"], &named["status"]),
+        (&true.into(), &"valid".into())
+    );
+    assert_eq!(
+        named["unsigned_display_data"],
+        serde_json::json!(["trailing_data"])
+    );
+    assert!(named["message"].as_str().unwrap().contains("trailing_data"));
+    let refused = verify(true).await?;
+    assert_eq!(refused["success"], false, "{refused}");
+    assert_eq!(
+        refused["unsigned_display_data"],
+        named["unsigned_display_data"]
+    );
+
+    s.client.cancellation_token().cancel();
+    Ok(())
+}
+
 async fn sign_and_extract_round_trip(
     s: &Session,
     fname_in: &str,

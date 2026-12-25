@@ -397,7 +397,7 @@ Embed a JACS signature inside a PNG, JPEG, or WebP image. The signature lives in
 **Parameters:**
 - `path` (string): input image
 - `out` (string): output path
-- `options` (object, optional): `{ robust?: boolean, refuseOverwrite?: boolean }`. `robust` opts in to LSB fallback for PNG/JPEG (off by default; WebP deferred). `refuseOverwrite` rejects with `AlreadySigned` if the input already carries a signature.
+- `options` (object, optional): `{ robust?: boolean, refuseOverwrite?: boolean }`. `robust` hides the signature in the pixels of a PNG, where it survives a metadata strip (off by default; a JPEG gets a standard signature and the report says `robust: false`; WebP deferred). `refuseOverwrite` rejects with `AlreadySigned` if the input already carries a signature.
 
 **Returns:** `Promise<any>` — the native signing report
 

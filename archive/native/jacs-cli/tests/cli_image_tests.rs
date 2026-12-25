@@ -213,6 +213,140 @@ fn sign_image_robust_flag_round_trip() {
         .success();
 }
 
+/// A signed PNG with chunks after its header (8 + 25 bytes).
+fn with_png_chunk(png: &[u8], kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    let mut crc = !0u32;
+    for &byte in kind.iter().chain(body) {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0xedb8_8320 & (crc & 1).wrapping_neg());
+        }
+    }
+    let length = (body.len() as u32).to_be_bytes();
+    [
+        &png[..33],
+        &length,
+        kind,
+        body,
+        &(!crc).to_be_bytes(),
+        &png[33..],
+    ]
+    .concat()
+}
+
+/// Exit code, stdout and stderr of `verify-image --robust`.
+fn verify_robust(dir: &TempDir, image: &[u8], options: &[&str]) -> (i32, String, String) {
+    let path = write_fixture(dir, "check.png", image);
+    let output = cmd()
+        .current_dir(dir.path())
+        .args(["verify-image", "--robust"])
+        .args(options)
+        .arg(path)
+        .output()
+        .unwrap();
+    (
+        output.status.code().unwrap(),
+        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8(output.stderr).unwrap(),
+    )
+}
+
+/// Stdout has the answer. What the signature does not cover is on stderr, and in
+/// the JSON.
+#[test]
+fn verify_image_robust_names_display_data() {
+    let dir = fresh_tmpdir();
+    bootstrap_agent(&dir, "ed25519");
+    let gamma = 50_000u32.to_be_bytes();
+    let photo = with_png_chunk(&make_png(512, 512), b"gAMA", &gamma);
+    let in_path = write_fixture(&dir, "in.png", &photo);
+    let out_path = dir.path().join("out.png");
+    cmd()
+        .current_dir(dir.path())
+        .args(["sign-image", "--robust"])
+        .arg(in_path)
+        .arg("--out")
+        .arg(&out_path)
+        .assert()
+        .success();
+    let signed = std::fs::read(out_path).unwrap();
+
+    let (code, stdout, stderr) = verify_robust(&dir, &signed, &["--json", "--strict"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(!stdout.contains("display_data") && !stderr.contains("Note:"));
+
+    let more = with_png_chunk(&signed, b"caBX", b"manifest");
+    let (code, stdout, stderr) = verify_robust(&dir, &more, &[]);
+    assert_eq!((code, stdout.starts_with("Status:    VALID")), (0, true));
+    assert!(
+        stderr.contains("chunk:caBX") && stderr.contains("--strict"),
+        "{stderr}"
+    );
+    let (code, stdout, _) = verify_robust(&dir, &more, &["--json"]);
+    let answer: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!((code, &answer["status"]), (0, &serde_json::json!("valid")));
+    assert_eq!(
+        answer["unsigned_display_data"],
+        serde_json::json!(["chunk:caBX"])
+    );
+    assert!(answer.get("missing_display_data").is_none());
+    let (code, _, stderr) = verify_robust(&dir, &more, &["--strict"]);
+    assert_eq!(code, 1);
+    assert!(
+        stderr.contains("chunk:caBX") && stderr.contains("without strict"),
+        "{stderr}"
+    );
+
+    // The gamma chunk (4 bytes and 12 around them) directly follows the header.
+    assert_eq!(&signed[37..41], b"gAMA");
+    let stripped = [&signed[..33], &signed[49..]].concat();
+    let (code, stdout, stderr) = verify_robust(&dir, &stripped, &["--json", "--strict"]);
+    let answer: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(code, 0);
+    assert_eq!(answer["missing_display_data"], serde_json::json!(["color"]));
+    assert!(stderr.contains("not in the file any more"), "{stderr}");
+
+    let changed = with_png_chunk(&stripped, b"gAMA", &90_000u32.to_be_bytes());
+    let (code, stdout, stderr) = verify_robust(&dir, &changed, &["--json"]);
+    let answer: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(
+        (code, &answer["status"]),
+        (1, &serde_json::json!("hash_mismatch"))
+    );
+    assert_eq!(
+        answer["unsigned_display_data"],
+        serde_json::json!(["color"])
+    );
+    assert!(
+        stderr.contains("does not cover") && !stderr.contains("--strict"),
+        "{stderr}"
+    );
+}
+
+/// A JPEG cannot hold a robust signature, and the user has to know.
+#[test]
+fn sign_image_robust_says_that_a_jpeg_gets_a_standard_signature() {
+    let dir = fresh_tmpdir();
+    bootstrap_agent(&dir, "ed25519");
+    let in_path = write_fixture(&dir, "in.jpg", &make_jpeg(64, 64));
+    let output = cmd()
+        .current_dir(dir.path())
+        .args(["sign-image", "--robust", "--json"])
+        .arg(in_path)
+        .args(["--out", "out.jpg"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let answer: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(answer["robust"], false);
+    assert!(String::from_utf8_lossy(&output.stderr).contains("standard signature"));
+    cmd()
+        .current_dir(dir.path())
+        .args(["verify-image", "--strict", "out.jpg"])
+        .assert()
+        .success();
+}
+
 #[test]
 fn sign_image_format_override() {
     // --format png on a renamed file (extension doesn't match) still works

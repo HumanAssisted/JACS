@@ -313,7 +313,7 @@ Embed a JACS signature inside a PNG, JPEG, or WebP image. The signature lives in
 **Parameters:**
 - `input_path` (str): input image
 - `output_path` (str): required output path.
-- `robust` (bool, keyword-only): opt-in LSB embedding fallback for PNG/JPEG (off by default; WebP deferred).
+- `robust` (bool, keyword-only): hide the signature in the pixels of a PNG, where it survives a metadata strip (off by default; a JPEG gets a standard signature and the result has `robust=False`; WebP deferred).
 - `refuse_overwrite` (bool, keyword-only): raise an error if the input already carries a signature.
 
 **Returns:** `SignImageResult`
@@ -324,17 +324,20 @@ jacs.sign_image("photo.png", "signed.png")
 
 ---
 
-### verify_image(path, *, strict=False, key_dir=None)
+### verify_image(path, *, strict=False, key_dir=None, robust=False)
 
 Verify the embedded signature on an image. Same permissive / strict model as `verify_text`.
 
-**Parameters:** as for `verify_text`.
+**Parameters:** as for `verify_text`, and `robust` (bool, keyword-only) to also look for a signature in the pixels.
 
 **Returns:** `VerifyImageResult` with `.status`, optional `.signer_id` and
 `.format`. Status values include `valid`, `invalid_signature`, `hash_mismatch`,
 `missing_signature`, `key_not_found` and `unsupported_format`. A malformed
 signature gives a dict with the reason, `{"malformed": "..."}`, as the status.
-Require `valid`, and check who signed.
+Require `valid`, and check who signed. For a robust signature,
+`.unsigned_display_data` and `.missing_display_data` name colour, rotation or
+other data that the signature does not cover, or that is gone: see
+[what a robust signature covers](../guides/media-signing.md#what-a-robust-signature-covers).
 
 ```python
 v = jacs.verify_image("signed.png")

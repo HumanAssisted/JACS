@@ -100,7 +100,7 @@ payload itself, and do not assume every tool has a `valid` field.
 | `jacs_verify_agreement_v2` | `success`, `valid`, `result`, optional `error` | `success` means inspection executed. `valid` stays **false**. Mathematical coverage is `result.cryptographicResult` (`"valid"` or `"invalid"`) and the per-proof entries in `result.partyProofs`. |
 | `jacs_detect_agreement_v2_branch_conflict` | `success`, `result`, optional `error` | Branch analysis, not consent or authorization. |
 | `jacs_verify_text` | `success`, `valid` (new after 0.17.0), `status`, `signatures[]`, optional `error` | `valid: true` means that at least one signature is valid for the text as it is now; check the `signer_id` of the entry with status `valid`, too. `success` is false when no signature is valid. Permissive missing-signature inspection can succeed without a signature. |
-| `jacs_verify_image` | `success`, `status`, optional `error` | `status: "valid"` reports image-signature verification; there is no generic top-level `valid` boolean. |
+| `jacs_verify_image` | `success`, `status`, optional `unsigned_display_data`, `missing_display_data` and `error` | `status: "valid"` reports image-signature verification; `unsigned_display_data` names data of the file that a robust signature does not cover; there is no generic top-level `valid` boolean. |
 
 In this table, `result.cryptographicResult` is relative to the **parsed text
 payload**, not the JSON-RPC envelope. The Agreement-v2 coverage report has
