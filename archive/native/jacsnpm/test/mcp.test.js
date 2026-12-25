@@ -149,7 +149,7 @@ function createMockJacsClient(agent) {
     }),
     verifyText: sinon.stub().resolves({
       status: 'signed',
-      signatures: [{ signerId: 'agent-b', status: 'Valid' }],
+      signatures: [{ signer_id: 'agent-b', status: 'valid' }],
     }),
     signImage: sinon.stub().resolves({
       outPath: '/base/out.png',

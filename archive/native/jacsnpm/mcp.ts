@@ -30,6 +30,14 @@ function resolveMcpPath(
   return jacsMcpResolveInputPath(raw, kind, (client as any).info ?? {});
 }
 
+/**
+ * `success` of a verify tool: a valid signature, or no signature at all, which
+ * `strict` turns into an error. A changed file is no success.
+ */
+function verifySucceeded(valid: boolean, status: unknown): boolean {
+  return valid || status === 'missing_signature';
+}
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -1053,7 +1061,7 @@ export function getJacsMcpToolDefinitions(): JacsMcpToolDef[] {
     },
     {
       name: 'jacs_verify_text',
-      description: 'Verify inline JACS signatures in a text/markdown file.',
+      description: 'Verify inline JACS signatures in a text/markdown file. Check `valid` and who signed: `valid` is true when a signature is valid for the current text.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -1453,11 +1461,14 @@ export async function handleJacsMcpToolCall(
         if (typeof args.strict === 'boolean') opts.strict = args.strict;
         if (typeof args.key_dir === 'string') opts.keyDir = args.key_dir;
         const result = await client.verifyText(filePath, opts);
+        const signatures: any[] = result?.signatures ?? [];
+        const valid = result?.valid ?? signatures.some((entry) => entry?.status === 'valid');
         return text(JSON.stringify({
-          success: true,
+          success: verifySucceeded(valid, result?.status),
+          valid,
           file_path: filePath,
           result: result?.status ?? result,
-          signatures: result?.signatures ?? [],
+          signatures,
         }));
       }
 
