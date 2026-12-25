@@ -8,6 +8,7 @@ use crate::agent::canonicalize_json;
 use crate::agent::loaders::{FileLoader, encode_document_content};
 use crate::agent::security::SecurityTraits;
 use crate::error::JacsError;
+use crate::keystore::KeyPaths;
 use crate::storage::{MultiStorage, StorageDocumentTraits};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 
@@ -24,8 +25,9 @@ use similar::{ChangeTag, TextDiff};
 use std::collections::HashMap;
 use std::fmt;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use tracing::{error, warn};
+use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -496,6 +498,126 @@ impl Agent {
                 .join("/")
         })
     }
+
+    /// Returns the path that an embedded file is extracted to, below the data directory.
+    ///
+    /// Refuses a path that decides who this agent is or whom it trusts: stored agents, public and
+    /// private keys, the keyring, the configuration and the trust store.
+    fn attachment_export_path(&self, path: &str) -> Result<String, JacsError> {
+        let export_path = self
+            .make_data_directory_path(path)
+            .map_err(|e| format!("Invalid embedded export path '{}': {}", path, e))?;
+        let data_directory = export_path.strip_suffix(path).unwrap_or_default();
+        if self.is_reserved_path(&export_path, data_directory)? {
+            warn!(
+                event = "attachment_export_refused",
+                path = path,
+                "Refused to extract an attachment to a reserved path"
+            );
+            return Err(JacsError::ValidationError(format!(
+                "Refusing to extract the attachment '{}': this path is reserved for an agent, a key, the configuration or the trust store",
+                path
+            )));
+        }
+        Ok(export_path)
+    }
+
+    /// True if a file at `path` could replace an identity, a key, the configuration or trust data.
+    ///
+    /// Another spelling of such a path and a link to it count as well.
+    fn is_reserved_path(&self, path: &str, data_directory: &str) -> Result<bool, JacsError> {
+        let locations = |path: &Path| match self.storage.root() {
+            Some(root) => comparable_locations(&root.join(path)),
+            None => comparable_locations(path),
+        };
+        let targets = locations(Path::new(path));
+        let [_, data] = locations(Path::new(data_directory));
+        // The target is in the reserved folder, or it would take the place of that folder.
+        let hits = |target: &[String], reserved: &[String]| {
+            // Around the data directory, a reserved folder reaches up to the data directory.
+            let in_data = data.len() > reserved.len()
+                && data.starts_with(reserved)
+                && target.starts_with(&data);
+            !in_data && (target.starts_with(reserved) || reserved.starts_with(target))
+        };
+
+        let mut reserved = vec![
+            PathBuf::from(format!("{data_directory}agent")),
+            PathBuf::from(format!("{data_directory}public_keys")),
+            std::path::absolute(crate::paths::trust_store_dir())?,
+        ];
+        if let Some(config) = &self.config {
+            reserved.extend(config.source_path().map(Path::to_path_buf));
+            // The configuration that is loaded when nobody names another one.
+            reserved.push(config.resolve_config_relative_path("jacs.config.json")?);
+        }
+        let is_reserved = reserved
+            .iter()
+            .flat_map(|path| locations(path))
+            .any(|reserved| targets.iter().any(|target| hits(target, &reserved)));
+        let Some(paths) = self.key_paths() else {
+            return Ok(is_reserved);
+        };
+        Ok(is_reserved
+            || locations(Path::new(&paths.key_directory))
+                .iter()
+                .any(|keys| {
+                    // Other files can lie beside the keys if the data directory is the key
+                    // directory or lies in it. Only the names of key files are reserved then.
+                    let shared = data.starts_with(keys);
+                    targets.iter().any(|target| {
+                        hits(target, keys)
+                            && (!shared
+                                || target
+                                    .get(keys.len())
+                                    .is_none_or(|name| is_key_file_name(name, paths)))
+                    })
+                }))
+    }
+}
+
+/// True for the names that files have in a key directory, archived keys included.
+fn is_key_file_name(name: &str, paths: &KeyPaths) -> bool {
+    let first_part = |name: &str| {
+        let name = name.to_lowercase();
+        let name = name.trim_start_matches('.');
+        name.split('.').next().unwrap_or(name).to_string()
+    };
+    name.starts_with("jacs.")
+        || name.starts_with(".jacs")
+        || first_part(name) == first_part(&paths.private_key_filename)
+        || first_part(name) == first_part(&paths.public_key_filename)
+}
+
+/// Where `path` itself is, and where it leads to if it is a link.
+///
+/// Both come as the parts of an absolute path, in a form in which two names are equal if a file
+/// system can treat them as equal.
+fn comparable_locations(path: &Path) -> [Vec<String>; 2] {
+    let itself = match (path.parent(), path.file_name()) {
+        (Some(folder), Some(name)) => resolve_links(folder).join(name),
+        _ => path.to_path_buf(),
+    };
+    [itself, resolve_links(path)].map(|path| {
+        path.components()
+            .filter(|part| *part != Component::CurDir)
+            .map(|part| {
+                let name: String = part.as_os_str().to_string_lossy().nfkc().collect();
+                // Windows ignores dots and spaces at the end of a name.
+                name.trim_end_matches(['.', ' ']).to_lowercase()
+            })
+            .collect()
+    })
+}
+
+/// Resolves the links in the part of `path` that exists.
+fn resolve_links(path: &Path) -> PathBuf {
+    path.ancestors()
+        .find_map(|existing| {
+            let resolved = existing.canonicalize().ok()?;
+            Some(resolved.join(path.strip_prefix(existing).ok()?))
+        })
+        .unwrap_or_else(|| path.to_path_buf())
 }
 
 impl DocumentTraits for Agent {
@@ -933,49 +1055,53 @@ impl DocumentTraits for Agent {
 
         let is_extract_only = extract_only.unwrap_or_default();
 
+        // Check every place before anything is written.
+        let mut exports: Vec<(&str, String)> = Vec::new();
+        if export_embedded.unwrap_or_default()
+            && let Some(jacs_files) = original_document.value["jacsFiles"].as_array()
+        {
+            for item in jacs_files {
+                if item["embed"].as_bool().unwrap_or(false) {
+                    let contents = item["contents"].as_str().ok_or("Contents not found")?;
+                    let path = item["path"].as_str().ok_or("Path not found")?;
+                    exports.push((contents, self.attachment_export_path(path)?));
+                }
+            }
+        }
+
         if !is_extract_only {
             let _ = self.fs_document_save(document_key, &document_string, output_filename)?;
             // Also store in the documents/ index so list_document_keys() can find it.
             let _ = self.storage.store_document(&original_document);
         }
 
-        let do_export = export_embedded.unwrap_or_default();
+        if !exports.is_empty()
+            && let Err(e) = self.check_data_directory()
+        {
+            error!("Failed to check data directory: {}", e);
+        }
+        for (contents, export_path) in exports {
+            let inflated_contents = decode_embedded_gzip_base64(contents)?;
 
-        if do_export && let Some(jacs_files) = original_document.value["jacsFiles"].as_array() {
-            if let Err(e) = self.check_data_directory() {
-                error!("Failed to check data directory: {}", e);
+            let storage = self.storage.clone();
+
+            // Backup the existing file if it exists
+            if storage.file_exists(&export_path, None)? {
+                let backup_path = format!(
+                    "{}.{}.bkp",
+                    export_path,
+                    Local::now().format("%Y%m%d_%H%M%S")
+                );
+                storage.rename_file(&export_path, &backup_path)?;
             }
-            for item in jacs_files {
-                if item["embed"].as_bool().unwrap_or(false) {
-                    let contents = item["contents"].as_str().ok_or("Contents not found")?;
-                    let path = item["path"].as_str().ok_or("Path not found")?;
-                    let export_path = self
-                        .make_data_directory_path(path)
-                        .map_err(|e| format!("Invalid embedded export path '{}': {}", path, e))?;
 
-                    let inflated_contents = decode_embedded_gzip_base64(contents)?;
+            // Save the inflated contents to the file
+            storage.save_file(&export_path, &inflated_contents)?;
 
-                    let storage = self.storage.clone();
-
-                    // Backup the existing file if it exists
-                    if storage.file_exists(&export_path, None)? {
-                        let backup_path = format!(
-                            "{}.{}.bkp",
-                            export_path,
-                            Local::now().format("%Y%m%d_%H%M%S")
-                        );
-                        storage.rename_file(&export_path, &backup_path)?;
-                    }
-
-                    // Save the inflated contents to the file
-                    storage.save_file(&export_path, &inflated_contents)?;
-
-                    // Mark the file as not executable
-                    #[cfg(not(target_arch = "wasm32"))]
-                    if !self.use_filesystem() {
-                        self.mark_file_not_executable(Path::new(&export_path))?;
-                    }
-                }
+            // Mark the file as not executable
+            #[cfg(not(target_arch = "wasm32"))]
+            if !self.use_filesystem() {
+                self.mark_file_not_executable(Path::new(&export_path))?;
             }
         }
         Ok(())
@@ -1223,6 +1349,50 @@ mod tests {
                 assert_eq!(entries.len(), 1);
                 assert_eq!(entries[0]["path"], recorded);
             }
+        }
+    }
+
+    #[test]
+    fn extraction_protects_the_configuration_and_the_keys_in_the_data_directory() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let root = temp.path().canonicalize().expect("canonical temp dir");
+        let path = |name: &str| root.join(name).to_string_lossy().into_owned();
+        std::fs::create_dir(root.join("keys")).expect("key folder");
+        let mut config = crate::config::Config::builder()
+            .data_directory(&path(""))
+            .key_directory(&path("keys"))
+            .build();
+        config.set_config_dir(Some(root.clone()));
+        config.set_source_path(Some(root.join("other.config.json")));
+        let mut agent = Agent::ephemeral("ring-Ed25519").expect("agent");
+        agent.config = Some(config);
+        agent.set_key_paths(KeyPaths {
+            key_directory: path("keys"),
+            private_key_filename: "a.private.pem.enc".to_string(),
+            public_key_filename: "a.public.pem".to_string(),
+        });
+        agent.set_storage(MultiStorage::_new("fs".to_string(), "/".into()).expect("storage"));
+
+        for reserved in [
+            "jacs.config.json",
+            "JACS.config.json",
+            "other.config.json",
+            "other.config.json/nested",
+            "keys",
+            "keys/a.private.pem.enc",
+            "Keys/a.public.pem",
+            "keys/jacs.keyring.json",
+            "keys/new.txt",
+            "agent/new.json",
+            "public_keys/new.pem",
+        ] {
+            assert!(
+                agent.attachment_export_path(reserved).is_err(),
+                "{reserved}"
+            );
+        }
+        for allowed in ["report.txt", "keys.txt", "notes/keys/a.public.pem"] {
+            assert!(agent.attachment_export_path(allowed).is_ok(), "{allowed}");
         }
     }
 

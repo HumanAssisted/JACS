@@ -328,8 +328,11 @@ jacs-compat document extract -d ./documents/
 **Extract Process:**
 1. Reads embedded file contents from document
 2. Decodes base64-encoded data
-3. Writes files to their original paths
+3. Writes files below the data directory, at the paths recorded in the document
 4. Creates backup of existing files (with timestamp)
+
+The command does not check the signature; use `jacs-compat document verify` for that. It refuses a
+document with a file for a reserved path: a stored agent, a key, the configuration or the trust store.
 
 ### Agreement Commands
 

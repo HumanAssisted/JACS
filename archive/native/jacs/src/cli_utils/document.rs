@@ -303,8 +303,7 @@ pub fn extract_documents(
             Some(true),
             Some(true),
             load_only,
-        )
-        .expect("reason");
+        )?;
         println!("{}", result);
     }
 

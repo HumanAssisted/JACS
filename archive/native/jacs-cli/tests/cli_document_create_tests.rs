@@ -111,8 +111,13 @@ fn agent_and_other_folder() -> TempDir {
     for name in ["agent", "elsewhere"] {
         std::fs::create_dir(directory.path().join(name)).expect("create folder");
     }
+    create_agent(&directory.path().join("agent"));
+    directory
+}
+
+fn create_agent(folder: &std::path::Path) {
     cmd()
-        .current_dir(directory.path().join("agent"))
+        .current_dir(folder)
         .args([
             "quickstart",
             "--name",
@@ -124,7 +129,6 @@ fn agent_and_other_folder() -> TempDir {
         ])
         .assert()
         .success();
-    directory
 }
 
 /// Extracts the only file of a signed document into the data folder of the agent and reads it.
@@ -197,6 +201,48 @@ fn a_document_without_its_attachment_is_a_clean_failure() {
             .stderr(predicate::str::contains("FileNotFound"))
             .stderr(predicate::str::contains(missing))
             .stderr(predicate::str::contains("panicked").not());
+    }
+}
+
+#[test]
+#[serial]
+fn document_extract_does_not_replace_identities_keys_or_trust() {
+    let directory = agent_and_other_folder();
+    let root = directory.path().canonicalize().expect("canonical temp dir");
+    let (agent_folder, sender) = (root.join("agent"), root.join("elsewhere"));
+    create_agent(&sender);
+
+    // The trust store of this agent is in its data folder.
+    let trust_store = agent_folder.join("jacs_data/trusted");
+    std::fs::create_dir(&trust_store).expect("trust store");
+    for name in ["agent/new.json", "public_keys/new.pem", "trusted/new.json"] {
+        let attached = sender.join("jacs_data").join(name);
+        std::fs::create_dir_all(attached.parent().expect("folder")).expect("create folder");
+        std::fs::write(&attached, "from the sender").expect("write file");
+        let signed = cmd()
+            .current_dir(&sender)
+            .args(["document", "create", "--no-save", "--embed", "true"])
+            .arg("--attach")
+            .arg(&attached)
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        let document: serde_json::Value = serde_json::from_slice(&signed).expect("document");
+        assert_eq!(document["jacsFiles"][0]["path"], name);
+        std::fs::write(agent_folder.join("received.json"), &signed).expect("write document");
+
+        cmd()
+            .current_dir(&agent_folder)
+            .env("JACS_TRUST_STORE_DIR", &trust_store)
+            .args(["document", "extract", "-f", "received.json"])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("Refusing to extract"))
+            .stderr(predicate::str::contains(name))
+            .stderr(predicate::str::contains("panicked").not());
+        assert!(!agent_folder.join("jacs_data").join(name).exists());
     }
 }
 

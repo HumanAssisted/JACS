@@ -1,4 +1,5 @@
 //! A signed document contains every file that the caller asked to attach, or signing fails.
+//! Extracting the files of a document never touches an agent, a key, the configuration or trust data.
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use jacs::agent::Agent;
@@ -9,7 +10,7 @@ use jacs::error::JacsError;
 use jacs::shared::document_create;
 use jacs::simple::{CreateAgentParams, SimpleAgent};
 use serde_json::{Value, json};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
@@ -24,6 +25,10 @@ struct Workspace {
 
 impl Workspace {
     fn new() -> Self {
+        Self::with_folders("agent/jacs_data", "agent/jacs_keys")
+    }
+
+    fn with_folders(data: &str, keys: &str) -> Self {
         let tmp = TempDir::new().expect("temp dir");
         let root = tmp.path().canonicalize().expect("canonical temp dir");
         std::fs::create_dir(root.join("agent")).expect("agent folder");
@@ -33,8 +38,8 @@ impl Workspace {
                 .name("file-attachment-test")
                 .password(TEST_PASSWORD)
                 .algorithm("ring-Ed25519")
-                .data_directory(&path("agent/jacs_data"))
-                .key_directory(&path("agent/jacs_keys"))
+                .data_directory(&path(data))
+                .key_directory(&path(keys))
                 .config_path(&path("agent/jacs.config.json"))
                 .build(),
         )
@@ -420,4 +425,201 @@ fn a_link_keeps_its_own_name() {
         embedded(&document),
         [entry("latest.txt", "signed contents")]
     );
+}
+
+/// Extracts a document that nobody signed, with one embedded file for each of `paths`.
+fn extract(agent: &mut Agent, paths: &[&str], contents: &str) -> Result<(), JacsError> {
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), Default::default());
+    encoder.write_all(contents.as_bytes()).expect("gzip");
+    let contents = STANDARD.encode(encoder.finish().expect("gzip"));
+
+    let mut value = agent
+        .create_document_and_load(DOCUMENT, None, None)
+        .expect("create document")
+        .value;
+    value["jacsId"] = json!(uuid::Uuid::new_v4().to_string());
+    value["jacsSignature"]["signature"] = json!("AAAA");
+    value["jacsFiles"] = paths
+        .iter()
+        .map(|path| {
+            json!({
+                "mimetype": "text/plain",
+                "path": path,
+                "embed": true,
+                "contents": contents,
+                "sha256": jacs::crypt::hash::hash_bytes(contents.as_bytes()),
+            })
+        })
+        .collect();
+    value["jacsSha256"] = json!(agent.hash_doc(&value).expect("hash document"));
+    let document = agent
+        .load_document(&value.to_string())
+        .expect("load document");
+    agent.save_document(&document.getkey(), None, Some(true), Some(true))
+}
+
+/// Every file below `folder` with its contents.
+fn snapshot(folder: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut found = Vec::new();
+    for item in std::fs::read_dir(folder).expect("read folder") {
+        let path = item.expect("folder item").path();
+        if path.is_dir() {
+            found.extend(snapshot(&path));
+        } else {
+            let contents = std::fs::read(&path).expect("read file");
+            found.push((path, contents));
+        }
+    }
+    found.sort();
+    found
+}
+
+/// Every one of `paths` is refused, and so is every other file of the same document.
+fn assert_refused(workspace: &Workspace, agent: &mut Agent, paths: &[&str]) {
+    let before = snapshot(&workspace.root);
+    for path in paths {
+        let error = extract(agent, &["notes/first.txt", path], "replaced")
+            .expect_err(&format!("{path} must be refused"));
+        assert!(error.to_string().contains(path), "{error}");
+    }
+    let after = snapshot(&workspace.root);
+    // Loading a document stores it. Nothing else may change.
+    let changed: Vec<_> = after
+        .iter()
+        .filter(|file| !before.contains(file))
+        .filter(|(path, _)| {
+            !path
+                .components()
+                .any(|part| part.as_os_str() == "documents")
+        })
+        .map(|(path, _)| path)
+        .collect();
+    assert!(changed.is_empty(), "changed files: {changed:?}");
+}
+
+#[test]
+fn extraction_never_writes_to_the_agent_or_its_keys() {
+    let workspace = Workspace::new();
+    let mut agent = workspace.agent();
+    let config: Value = serde_json::from_slice(
+        &std::fs::read(workspace.root.join("agent/jacs.config.json")).expect("read config"),
+    )
+    .expect("config JSON");
+    let id = config["jacs_agent_id_and_version"].as_str().expect("id");
+    assert!(
+        workspace
+            .root
+            .join(format!("agent/jacs_data/agent/{id}.json"))
+            .is_file()
+    );
+
+    let identity = format!("agent/{id}.json");
+    let other_case = format!("Agent/{id}.json");
+    let doubled = format!("agent//{id}.json");
+    let dotted = format!("./agent/{id}.json");
+    let inner_dot = format!("agent/./{id}.json");
+    assert_refused(
+        &workspace,
+        &mut agent,
+        &[
+            &identity,
+            &other_case,
+            &doubled,
+            &dotted,
+            &inner_dot,
+            "agent/new/nested.json",
+            "public_keys",
+            "public_keys/new.pem",
+            "PUBLIC_KEYS/new.pem",
+            "public_keys./new.pem",
+            "public_key\u{17f}/new.pem",
+            "public_keys/new.enc_type",
+        ],
+    );
+}
+
+#[test]
+fn extraction_works_beside_the_keys_when_they_share_the_data_folder() {
+    let workspace = Workspace::with_folders("agent/store", "agent/store");
+    let mut agent = workspace.agent();
+    assert_refused(
+        &workspace,
+        &mut agent,
+        &[
+            "jacs.private.pem.enc",
+            "jacs.public.pem",
+            "JACS.Private.pem.enc",
+            "jacs.keyring.json",
+            ".jacs_rotation_journal.json",
+        ],
+    );
+    extract(&mut agent, &["report.txt", "notes/report.txt"], "text").expect("extract");
+    for name in ["report.txt", "notes/report.txt"] {
+        let extracted = workspace.root.join("agent/store").join(name);
+        assert_eq!(std::fs::read_to_string(extracted).expect("file"), "text");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn extraction_does_not_follow_a_link_to_a_reserved_folder() {
+    let workspace = Workspace::new();
+    let mut agent = workspace.agent();
+    let data = workspace.root.join("agent/jacs_data");
+    for (target, link) in [
+        ("../jacs_keys", "keys-link"),
+        ("..", "parent-link"),
+        ("agent", "agent-link"),
+        ("../jacs.config.json", "config-link"),
+    ] {
+        std::os::unix::fs::symlink(target, data.join(link)).expect("create link");
+    }
+    let before = std::fs::read(workspace.root.join("agent/jacs.config.json")).expect("config");
+    for path in [
+        "keys-link/jacs.private.pem.enc",
+        "keys-link/new.pem",
+        "parent-link/jacs.config.json",
+        "parent-link/jacs_keys/jacs.public.pem",
+        "parent-link/jacs_data/public_keys/new.pem",
+        "agent-link/new.json",
+        "config-link",
+    ] {
+        extract(&mut agent, &[path], "replaced").expect_err(&format!("{path} must be refused"));
+    }
+    let after = std::fs::read(workspace.root.join("agent/jacs.config.json")).expect("config");
+    assert_eq!(before, after);
+    assert!(!workspace.root.join("agent/jacs_keys/new.pem").exists());
+    assert!(!data.join("public_keys/new.pem").exists());
+    assert!(!data.join("agent/new.json").exists());
+}
+
+#[test]
+fn extraction_writes_other_files_as_before() {
+    let workspace = Workspace::new();
+    let mut agent = workspace.agent();
+    let data = workspace.root.join("agent/jacs_data");
+    let names = [
+        "report.txt",
+        "agent.txt",
+        "agents/report.txt",
+        "public_keys.txt",
+        "notes/agent/report.txt",
+        "notes/public_keys/key.pem",
+        "jacs.config.json.txt",
+    ];
+    extract(&mut agent, &names, "first").expect("extract");
+    extract(&mut agent, &names, "second").expect("extract again");
+
+    for name in names {
+        let path = data.join(name);
+        assert_eq!(std::fs::read_to_string(&path).expect("file"), "second");
+        // The earlier file is kept under a new name.
+        let start = format!("{}.", text(&path));
+        let backups: Vec<_> = snapshot(path.parent().expect("folder"))
+            .into_iter()
+            .filter(|(path, _)| text(path).starts_with(&start) && text(path).ends_with(".bkp"))
+            .collect();
+        assert_eq!(backups.len(), 1, "{name}");
+        assert_eq!(backups[0].1, b"first");
+    }
 }
