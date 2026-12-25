@@ -3289,9 +3289,9 @@ pub fn jacs_mcp_resolve_input_path(
     .map_err(|e| napi::Error::from_reason(format!("{}", e)))
 }
 
-/// Check a file that `agent` may sign outside the base directory too: it must
-/// be an existing regular file and none of the agent's own. Returns the name to
-/// give to the agent, which is `raw` unless it would not find the file.
+/// Check a file or folder that `agent` may sign outside the base directory too:
+/// it must exist and hold none of the agent's own files. Returns the name to
+/// give to the agent, which is `raw` unless it would not find it by that name.
 #[napi(js_name = "jacsMcpResolveAnywhere")]
 pub fn jacs_mcp_resolve_anywhere(raw: String, agent: JacsMcpAgentStorage) -> Result<String> {
     jacs_mcp::path_policy::resolve_anywhere(&raw, &agent.into())

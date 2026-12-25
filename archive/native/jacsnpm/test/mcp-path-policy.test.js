@@ -225,11 +225,59 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
   });
 
   it('jacs_sign_file refuses a path that names no regular file', async function () {
-    for (const name of ['docs', outside, 'missing.txt', path.join(outside, 'missing.txt'), '/dev/null', '.', '']) {
+    for (const name of ['missing.txt', path.join(outside, 'missing.txt'), '/dev/null', '']) {
       const result = await call('jacs_sign_file', { file_path: name, embed: true });
       expect(result, name).to.have.property('success', false);
       expect(result.error, name).to.match(/not an existing regular file/);
     }
+  });
+
+  it('jacs_sign_file signs every file in a folder, but none of the agent\'s own', async function () {
+    const folder = path.join(outside, 'folder-to-sign');
+    fs.mkdirSync(path.join(folder, 'more'), { recursive: true });
+    fs.writeFileSync(path.join(folder, 'a.txt'), 'a');
+    fs.writeFileSync(path.join(folder, 'more/b.txt'), 'b');
+    fs.symlinkSync(path.join(outside, 'private.txt'), path.join(folder, 'more/c.txt'));
+    fs.mkdirSync(path.join(root, 'empty'));
+    // The working directory has a folder of this name, the project has not.
+    fs.mkdirSync(path.join(root, 'test'));
+
+    const inFolder = ['a.txt', 'more/b.txt', 'more/c.txt'].map((name) => `folder-to-sign/${name}`);
+    for (const [name, expected] of [
+      ['docs', ['docs/report.txt']],
+      ['./docs/', ['docs/report.txt']],
+      ['docs/../docs', ['docs/report.txt']],
+      [path.join(root, 'docs'), ['docs/report.txt']],
+      [folder, inFolder],
+      ['empty', []],
+      ['test', []],
+    ]) {
+      const result = await call('jacs_sign_file', { file_path: name, embed: true });
+      expect(result, `${name}: ${result.error}`).to.have.property('success', true);
+      const files = JSON.parse(result.raw).jacsFiles ?? [];
+      expect(files.map((file) => file.path).sort(), name).to.deep.equal(expected);
+      expect(await client.verify(result.raw), name).to.have.property('valid', true);
+    }
+
+    const key = path.join(root, 'jacs_keys/jacs.private.pem.enc');
+    const link = path.join(folder, 'more/d.txt');
+    const refused = async (name, reason) => {
+      const result = await call('jacs_sign_file', { file_path: name, embed: true });
+      expect(result, name).to.have.property('success', false);
+      expect(result, name).to.not.have.property('raw');
+      expect(result.error, name).to.match(/protected config\/key\/trust\/document storage/);
+      if (reason) expect(result.error, name).to.include(reason);
+    };
+    for (const [make, target, reason] of [
+      ['symlinkSync', key, "'more/d.txt'"],
+      ['linkSync', key, "'more/d.txt'"],
+      ['symlinkSync', path.dirname(key), "'more/d.txt/jacs."],
+    ]) {
+      fs[make](target, link);
+      await refused(folder, reason);
+      fs.unlinkSync(link);
+    }
+    for (const name of ['.', root, 'docs/..', 'jacs_keys', 'jacs_data']) await refused(name);
   });
 
   it('signing in place checks the name of the backup, too', async function () {

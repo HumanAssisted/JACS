@@ -207,9 +207,9 @@ export interface JacsMcpAgentStorage {
  */
 export declare function jacsMcpResolveInputPath(raw: string, kind?: string | undefined | null, agent?: JacsMcpAgentStorage | undefined | null): string
 /**
- * Check a file that `agent` may sign outside the base directory too: it must
- * be an existing regular file and none of the agent's own. Returns the name to
- * give to the agent, which is `raw` unless it would not find the file.
+ * Check a file or folder that `agent` may sign outside the base directory too:
+ * it must exist and hold none of the agent's own files. Returns the name to
+ * give to the agent, which is `raw` unless it would not find it by that name.
  */
 export declare function jacsMcpResolveAnywhere(raw: string, agent: JacsMcpAgentStorage): string
 /**

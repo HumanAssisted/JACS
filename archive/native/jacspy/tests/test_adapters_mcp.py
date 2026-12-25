@@ -891,8 +891,15 @@ class TestFileToolsAndTheAgentsOwnFiles:
         for path in ("jacs.config.json", str(folder / "jacs_keys/key.pem")):
             with pytest.raises(ValueError, match="protected"):
                 jacs_mcp_resolve_anywhere(path, info)
-        with pytest.raises(ValueError, match="regular file"):
-            jacs_mcp_resolve_anywhere("docs", info)
+        with pytest.raises(ValueError, match="regular file or folder"):
+            jacs_mcp_resolve_anywhere("missing", info)
+        # A folder stands for every file in it.
+        for path in ("docs", str(folder / "docs")):
+            assert jacs_mcp_resolve_anywhere(path, info) == path
+        (folder / "docs/link").symlink_to(folder / "jacs_keys")
+        for path in ("docs", ".", str(folder)):
+            with pytest.raises(ValueError, match="protected.*the folder contains"):
+                jacs_mcp_resolve_anywhere(path, info)
 
     def test_signing_in_place_checks_the_name_of_the_backup(
         self, folder, tools, monkeypatch

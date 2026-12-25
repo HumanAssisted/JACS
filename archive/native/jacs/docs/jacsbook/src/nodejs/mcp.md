@@ -117,9 +117,11 @@ for your callers.
 
 The text and image tools accept files inside `JACS_MCP_BASE_DIR` (by default
 the working directory of the process). `jacs_sign_file` signs any regular file
-that the process can read; a relative path starts at the folder of the agent's
-configuration file. All of them refuse the agent's own configuration and keys,
-the agents and documents that JACS has stored, and the trust store.
+that the process can read, or every file in a folder; a relative path starts at
+the folder of the agent's configuration file. All of them refuse the agent's own
+configuration and keys, the agents and documents that JACS has stored, and the
+trust store. That includes a folder that contains one of these files, also
+through a link: sign the other files and folders in it one by one.
 
 For a selected tool list, use `getJacsMcpToolDefinitions()` and
 `handleJacsMcpToolCall(client, name, args)` behind your own SDK schema handlers

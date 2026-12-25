@@ -853,11 +853,11 @@ export function getJacsMcpToolDefinitions(): JacsMcpToolDef[] {
     },
     {
       name: 'jacs_sign_file',
-      description: 'Sign a file with JACS. Optionally embed the file content.',
+      description: 'Sign a file, or every file in a folder, with JACS. Optionally embed the file content.',
       inputSchema: {
         type: 'object',
         properties: {
-          file_path: { type: 'string', description: 'Path to the file to sign' },
+          file_path: { type: 'string', description: 'Path to the file or folder to sign' },
           embed: { type: 'boolean', description: 'Embed file content in the document (default false)' },
         },
         required: ['file_path'],
@@ -1271,8 +1271,8 @@ export async function handleJacsMcpToolCall(
       }
 
       case 'jacs_sign_file': {
-        // Unlike the other tools, this one also signs files outside the base
-        // directory, but none of the agent's own.
+        // Unlike the other tools, this one also signs files and folders outside
+        // the base directory, but none of the agent's own.
         const filePath = jacsMcpResolveAnywhere(args.file_path, (client as any).info ?? {});
         const signed = await client.signFile(filePath, args.embed || false);
         return text(JSON.stringify({

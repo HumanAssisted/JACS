@@ -2915,9 +2915,9 @@ fn jacs_mcp_resolve_input_path(
     .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(format!("{}", e)))
 }
 
-/// Check a file that the agent may sign outside the base directory too: it must
-/// be an existing regular file and none of the agent's own. Returns the name to
-/// give to the agent, which is `raw` unless it would not find the file.
+/// Check a file or folder that the agent may sign outside the base directory
+/// too: it must exist and hold none of the agent's own files. Returns the name to
+/// give to the agent, which is `raw` unless it would not find it by that name.
 #[pyfunction]
 fn jacs_mcp_resolve_anywhere(raw: &str, agent_info: McpAgentStorage) -> PyResult<String> {
     jacs_mcp::path_policy::resolve_anywhere(raw, &agent_info.into())

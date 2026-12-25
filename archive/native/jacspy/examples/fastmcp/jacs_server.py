@@ -73,10 +73,10 @@ def verify_document(signed_document: str) -> dict:
 
 @mcp.tool()
 def sign_file(file_path: str, embed: bool = False) -> dict:
-    """Sign a file with JACS
+    """Sign a file, or every file in a folder, with JACS
 
     Args:
-        file_path: Path to the file to sign
+        file_path: Path to the file or folder to sign
         embed: Whether to embed file content in the document
 
     Returns:
