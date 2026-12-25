@@ -6,6 +6,7 @@
 
 const { existsSync, readdirSync, readFileSync } = require('fs')
 const { join } = require('path')
+const { linuxLibc } = require('./scripts/linux-libc.js')
 
 const { platform, arch } = process
 
@@ -13,19 +14,9 @@ let nativeBinding = null
 let localFileExisted = false
 let loadError = null
 
+// An unknown C library counts as glibc: Electron and most distributions use it.
 function isMusl() {
-  // For Node 10
-  if (!process.report || typeof process.report.getReport !== 'function') {
-    try {
-      const lddPath = require('child_process').execSync('which ldd').toString().trim()
-      return readFileSync(lddPath, 'utf8').includes('musl')
-    } catch (e) {
-      return true
-    }
-  } else {
-    const { glibcVersionRuntime } = process.report.getReport().header
-    return !glibcVersionRuntime
-  }
+  return linuxLibc() === 'musl'
 }
 
 // Say what to do when the platform package is missing. Every other load error,

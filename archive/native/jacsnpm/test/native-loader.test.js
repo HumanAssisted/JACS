@@ -2,11 +2,13 @@
  * The loader picks the native library for the running platform, and explains
  * what to do when its npm package is missing.
  *
- * Each case copies index.js into a scratch node_modules with stand-in packages,
- * so no case depends on the addon that was built on this machine.
+ * Each case copies the loader into a scratch node_modules with stand-in packages
+ * and replaces what it reads about the machine, so no case depends on this
+ * machine or on the addon that was built here.
  */
 
 const { expect } = require('chai');
+const childProcess = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -16,8 +18,10 @@ const RELEASED = {
   'darwin-x64': { platform: 'darwin', arch: 'x64' },
   'linux-arm64-gnu': { platform: 'linux', arch: 'arm64', glibc: '2.28' },
   'linux-x64-gnu': { platform: 'linux', arch: 'x64', glibc: '2.28' },
-  'linux-x64-musl': { platform: 'linux', arch: 'x64' },
+  'linux-x64-musl': { platform: 'linux', arch: 'x64', musl: true },
 };
+// What a dynamically linked Linux program names near its start.
+const INTERPRETERS = { glibc: '\x7fELF\0/lib64/ld-linux-x86-64.so.2\0', musl: '\x7fELF\0/lib/ld-musl-x86_64.so.1\0' };
 
 describe('native library loader', function () {
   let modules;
@@ -25,8 +29,10 @@ describe('native library loader', function () {
   beforeEach(function () {
     // Node reports real paths in errors; the macOS temporary folder is a link.
     modules = path.join(fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'jacs-loader-'))), 'node_modules');
-    fs.mkdirSync(path.join(modules, '@hai.ai/jacs'), { recursive: true });
-    fs.copyFileSync(path.join(__dirname, '../index.js'), path.join(modules, '@hai.ai/jacs/index.js'));
+    fs.mkdirSync(path.join(modules, '@hai.ai/jacs/scripts'), { recursive: true });
+    for (const file of ['index.js', 'scripts/linux-libc.js']) {
+      fs.copyFileSync(path.join(__dirname, '..', file), path.join(modules, '@hai.ai/jacs', file));
+    }
     writeManifest(Object.fromEntries(Object.keys(RELEASED).map((name) => [`@hai.ai/jacs-${name}`, '1.2.3'])));
   });
 
@@ -46,16 +52,37 @@ describe('native library loader', function () {
     fs.writeFileSync(path.join(folder, 'library.js'), source);
   }
 
-  /** Load the copied index.js as if Node ran on the given machine. */
-  function load({ platform, arch, glibc }) {
+  /**
+   * Load the copied index.js as if Node ran on the given machine. `files` holds
+   * the system files that say something about its C library; `report` replaces
+   * Node's process report.
+   */
+  function load({ platform, arch, glibc, musl, files = {}, ...machine }) {
+    const report = 'report' in machine ? machine.report : {
+      getReport: () => ({
+        header: glibc ? { glibcVersionRuntime: glibc } : {},
+        sharedObjects: musl ? ['/usr/local/bin/node', '/lib/ld-musl-x86_64.so.1'] : [],
+      }),
+    };
     const saved = ['platform', 'arch', 'report'].map((key) => [key, Object.getOwnPropertyDescriptor(process, key)]);
-    const report = { getReport: () => ({ header: glibc ? { glibcVersionRuntime: glibc } : {} }) };
     for (const [key, value] of Object.entries({ platform, arch, report })) {
       Object.defineProperty(process, key, { value, configurable: true });
     }
+    const system = fs.mkdtempSync(path.join(path.dirname(modules), 'system-'));
+    const { openSync } = fs;
+    fs.openSync = (file, ...options) => {
+      if (!/^\/(proc|etc|usr)\//.test(file)) return openSync(file, ...options);
+      const copy = path.join(system, path.basename(file));
+      if (file in files) fs.writeFileSync(copy, files[file]);
+      return openSync(copy, ...options);
+    };
+    const { execSync } = childProcess;
+    childProcess.execSync = () => { throw new Error('the loader must not start a program'); };
     try {
       return require(path.join(modules, '@hai.ai/jacs'));
     } finally {
+      fs.openSync = openSync;
+      childProcess.execSync = execSync;
       for (const [key, descriptor] of saved) Object.defineProperty(process, key, descriptor);
     }
   }
@@ -86,6 +113,39 @@ describe('native library loader', function () {
     });
   }
 
+  // Electron and other embedded runtimes can lack a usable process report, and a
+  // small container has no `which` and sometimes no `ldd`.
+  const REPORTS = {
+    'no process report': undefined,
+    'a process report that fails': { getReport: () => { throw new Error('disabled'); } },
+    'an empty process report': { getReport: () => ({}) },
+    'a process report without the C library': { getReport: () => ({ header: {}, sharedObjects: [] }) },
+  };
+  for (const [name, report] of Object.entries(REPORTS)) {
+    it(`finds the C library with ${name}`, function () {
+      Object.keys(RELEASED).forEach((other) => installPlatformPackage(other));
+      const expected = [
+        [{ '/proc/self/exe': INTERPRETERS.glibc, '/etc/alpine-release': '3.22.0' }, 'linux-x64-gnu'],
+        [{ '/proc/self/exe': INTERPRETERS.musl, '/usr/bin/ldd': 'GNU libc' }, 'linux-x64-musl'],
+        [{ '/etc/alpine-release': '3.22.0' }, 'linux-x64-musl'],
+        [{ '/usr/bin/ldd': '# This file is part of the GNU C Library. (GNU libc)' }, 'linux-x64-gnu'],
+        [{ '/usr/bin/ldd': 'exec /lib/ld-musl-x86_64.so.1 --list' }, 'linux-x64-musl'],
+        [{}, 'linux-x64-gnu'],
+      ];
+      for (const [files, library] of expected) {
+        delete require.cache[path.join(modules, '@hai.ai/jacs/index.js')];
+        const loaded = load({ platform: 'linux', arch: 'x64', report, files });
+        expect(loaded.hashString(), JSON.stringify(files)).to.equal(library);
+      }
+    });
+  }
+
+  it('believes the running Node, not the distribution', function () {
+    Object.keys(RELEASED).forEach((other) => installPlatformPackage(other));
+    const machine = { ...RELEASED['linux-x64-gnu'], files: { '/etc/alpine-release': '3.22.0' } };
+    expect(load(machine).hashString()).to.equal('linux-x64-gnu');
+  });
+
   it('prefers a locally built library over the installed package', function () {
     installPlatformPackage('linux-x64-gnu');
     const local = path.join(modules, '@hai.ai/jacs/jacs.linux-x64-gnu.node');
@@ -95,7 +155,7 @@ describe('native library loader', function () {
   });
 
   it('lists the released platforms on a platform without a package', function () {
-    for (const machine of [{ platform: 'win32', arch: 'x64' }, { platform: 'linux', arch: 'arm64' }]) {
+    for (const machine of [{ platform: 'win32', arch: 'x64' }, { platform: 'linux', arch: 'arm64', musl: true }]) {
       const { message } = loadError(machine);
       expect(message).to.match(/no native library for (win32-x64-msvc|linux-arm64-musl)\./);
       expect(message).to.include(Object.keys(RELEASED).join(', '));

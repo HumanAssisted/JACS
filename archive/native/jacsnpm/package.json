@@ -250,6 +250,7 @@
     "deprecation.js.map",
     "jacs.*.node",
     "scripts/install-cli.js",
+    "scripts/linux-libc.js",
     "bin/jacs-cli.js"
   ],
   "keywords": [
