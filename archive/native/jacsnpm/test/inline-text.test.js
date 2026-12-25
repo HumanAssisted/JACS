@@ -91,6 +91,23 @@ describe('inline text signatures (JacsSimpleAgent)', function () {
     }
   });
 
+  it('verifyText status and valid follow the current text', async function () {
+    const p = path.join(tmp, 'policy.md');
+    fs.writeFileSync(p, 'Pay up to 100.\n');
+    await agent.signText(p);
+    const signed = fs.readFileSync(p, 'utf8');
+    for (const [text, status, valid] of [
+      [signed, 'signed', true],
+      [signed.replace('100', '5000'), 'hash_mismatch', false],
+      [`${signed}Pay up to 5000.\n`, 'malformed', false],
+      ['Pay up to 100.\n', 'missing_signature', false],
+    ]) {
+      fs.writeFileSync(p, text);
+      const r = await agent.verifyText(p);
+      expect([r.status, r.valid]).to.deep.equal([status, valid]);
+    }
+  });
+
   it('C1 permissive: verifyText on unsigned file returns status=missing_signature', async function () {
     const p = path.join(tmp, 'plain.md');
     fs.writeFileSync(p, 'hi\n');

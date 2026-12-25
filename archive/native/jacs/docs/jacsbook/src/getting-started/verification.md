@@ -26,6 +26,8 @@ ordinary JSON and remain supported.
 
 Pre-existing verify surfaces (`jacs-compat verify`, `jacs-compat document verify`, `jacs.verify`) are unaffected — they keep their existing exit codes and return shapes.
 
+For text files, check `valid` in the result and who signed, not `status`: a `signed` file can hold signatures that could not be checked. See [File status](../guides/inline-text-signing.md#file-status).
+
 For hands-on examples see [Inline Text Signatures](../guides/inline-text-signing.md) and [Image and Media Signatures](../guides/media-signing.md).
 
 ## Portable CLI

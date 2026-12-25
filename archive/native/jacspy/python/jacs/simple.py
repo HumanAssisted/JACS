@@ -1722,7 +1722,10 @@ def sign_text(file_path: str, *, no_backup: bool = False):
 
 
 def verify_text(file_path: str, *, strict: bool = False, key_dir: Optional[str] = None):
-    """Verify inline JACS signatures in a text/markdown file (PRD §4.1, C1)."""
+    """Verify inline JACS signatures in a text/markdown file (PRD §4.1, C1).
+
+    Check ``valid`` on the result, and who signed, not only ``status``.
+    """
     from .types import VerifyTextResult, SignatureEntry
 
     sa = _get_simple_agent()
@@ -1736,7 +1739,11 @@ def verify_text(file_path: str, *, strict: bool = False, key_dir: Optional[str] 
         )
         for s in result.get("signatures", [])
     ]
-    return VerifyTextResult(status=result.get("status", "malformed"), signatures=signatures)
+    return VerifyTextResult(
+        status=result.get("status", "malformed"),
+        signatures=signatures,
+        valid=result.get("valid", False),
+    )
 
 
 def sign_image(

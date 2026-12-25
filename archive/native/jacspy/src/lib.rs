@@ -2043,8 +2043,10 @@ impl SimpleAgent {
     ///         offline verification.
     ///
     /// Returns:
-    ///     dict with `status` (`"signed"` | `"missing_signature"` | `"malformed"`)
-    ///     and `signatures` list.
+    ///     dict with `valid` (True when at least one signature is valid for the
+    ///     text as it is now; check this and who signed), `status` (`"signed"` |
+    ///     `"hash_mismatch"` | `"invalid_signature"` | `"missing_signature"` |
+    ///     `"malformed"`) and, for a file with signature blocks, a `signatures` list.
     #[pyo3(signature = (file_path, *, strict=false, key_dir=None))]
     fn verify_text_file(
         &self,

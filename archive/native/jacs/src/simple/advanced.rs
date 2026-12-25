@@ -1171,7 +1171,8 @@ pub fn sign_text_file(
 ///
 /// Per-block failures (bad YAML, invalid signature, unknown signer) NEVER
 /// escalate to `Err` — they appear as `SignatureStatus` entries inside the
-/// returned `Signed { signatures }` variant.
+/// returned `Signed { signatures }` variant. So `Signed` alone proves nothing:
+/// check `is_valid()` on the result, and which signer the valid entry names.
 pub fn verify_text_file(
     agent: &SimpleAgent,
     path: &str,

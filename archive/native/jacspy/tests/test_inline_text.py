@@ -104,6 +104,29 @@ def test_verify_text_valid_after_sign(tmp_path, jacs_agent):
     assert result.signatures[0].status == "valid"
 
 
+@pytest.mark.parametrize(
+    ("change", "status", "valid"),
+    [
+        (lambda signed: signed, "signed", True),
+        (lambda signed: signed.replace("100", "5000"), "hash_mismatch", False),
+        (lambda signed: signed + "Pay up to 5000.\n", "malformed", False),
+        (lambda signed: "Pay up to 100.\n", "missing_signature", False),
+    ],
+)
+def test_verify_text_status_and_valid_follow_the_current_text(
+    tmp_path, jacs_agent, change, status, valid
+):
+    """``valid`` says whether a signature holds for the text as it is now."""
+    path = tmp_path / "policy.md"
+    path.write_text("Pay up to 100.\n")
+    jacs_agent.sign_text(str(path))
+    path.write_text(change(path.read_text()))
+
+    result = jacs_agent.verify_text(str(path))
+
+    assert (result.status, result.valid) == (status, valid)
+
+
 def test_verify_text_strict_valid_does_not_raise(tmp_path, jacs_agent):
     """C1: strict only changes the missing-signature branch — valid still passes."""
     path = tmp_path / "ok2.md"

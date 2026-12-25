@@ -151,7 +151,8 @@ await jacs.load('./jacs.config.json');
 // Markdown/text: append and verify an inline signature block.
 await jacs.signText('README.md');
 const text = await jacs.verifyText('README.md');
-console.log(text.status);  // 'signed' | 'missing_signature' | 'malformed'
+console.log(text.valid);  // true: a signature is valid for the text as it is now
+console.log(text.signatures.filter((s) => s.status === 'valid').map((s) => s.signer_id));  // who signed it
 
 try {
   await jacs.verifyText('README.md', { strict: true });
@@ -172,6 +173,10 @@ console.log(image.status);  // 'valid'
 
 const payload = await jacs.extractMediaSignature('signed.png');
 ```
+
+For text files, check `valid` and who signed, not `status`. `valid` is new after 0.17.0. In
+0.17.0 and earlier, `status` stays `signed` when the text was changed after signing: look for a
+signature entry whose own status is `valid`.
 
 The same methods are available on the instance-based `JacsClient` for multi-agent processes. These signatures prove that an agent signed specific canonical bytes at its claimed time; they do not prove first creation or legal ownership.
 

@@ -1568,6 +1568,10 @@ export function signTextSync(filePath: string, opts?: SignTextOpts): any {
   return requireSimpleAgent().signTextSync(filePath, opts?.noBackup ?? false);
 }
 
+/**
+ * Verify inline JACS signatures in a text/markdown file. Check `valid` on the
+ * result, and who signed, not only `status`: see `JacsClient.verifyText`.
+ */
 export async function verifyText(filePath: string, opts?: VerifyTextOpts): Promise<any> {
   return requireSimpleAgent().verifyText(filePath, {
     strict: opts?.strict ?? false,

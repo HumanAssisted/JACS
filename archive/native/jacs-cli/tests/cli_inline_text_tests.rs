@@ -498,6 +498,53 @@ fn verify_text_json_output_shape() {
 }
 
 #[test]
+fn verify_text_json_status_and_valid_follow_the_current_text() {
+    let dir = fresh_tmpdir();
+    bootstrap_agent(&dir, "ed25519");
+    let original = "Pay up to 100.\n";
+    let path = write_text(&dir, "policy.md", original);
+    cmd()
+        .current_dir(dir.path())
+        .args(["sign-text"])
+        .arg(&path)
+        .assert()
+        .success();
+    let signed = std::fs::read_to_string(&path).expect("read signed text");
+    let with_note = format!("{signed}Pay up to 5000.\n");
+
+    for (text, status, valid, code) in [
+        (signed.clone(), "signed", true, 0),
+        (signed.replace("100", "5000"), "hash_mismatch", false, 1),
+        (with_note.clone(), "malformed", false, 1),
+        (original.to_string(), "missing_signature", false, 2),
+    ] {
+        std::fs::write(&path, text).expect("write text");
+        let assert = cmd()
+            .current_dir(dir.path())
+            .args(["verify-text", "--json"])
+            .arg(&path)
+            .assert()
+            .code(code);
+        let value: serde_json::Value =
+            serde_json::from_slice(&assert.get_output().stdout).expect("parse JSON");
+        assert_eq!(value["status"], status, "{value}");
+        assert_eq!(value["valid"], valid, "{value}");
+    }
+
+    // Signing must neither drop the text below the block nor leave it unsigned.
+    std::fs::write(&path, &with_note).expect("write text");
+    cmd()
+        .current_dir(dir.path())
+        .args(["sign-text"])
+        .arg(&path)
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("refusing to sign"))
+        .stderr(predicate::str::contains("belongs above that marker"));
+    assert_eq!(std::fs::read_to_string(&path).expect("read"), with_note);
+}
+
+#[test]
 fn verify_text_strict_json_error_shape() {
     // Strict + missing-signature + JSON: error envelope on stderr, exit 1.
     let dir = fresh_tmpdir();

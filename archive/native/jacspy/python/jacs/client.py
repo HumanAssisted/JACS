@@ -437,6 +437,9 @@ class JacsClient:
     ):
         """Verify inline JACS signatures in a text/markdown file (PRD §4.1, C1).
 
+        Check ``valid`` on the result, and who signed, before relying on the
+        file: ``status == 'signed'`` alone does not mean that a signature is valid.
+
         In permissive mode (default), files without a signature return a
         :class:`VerifyTextResult` with ``status='missing_signature'`` rather than
         raising. In strict mode (``strict=True``), the same case raises
@@ -461,6 +464,7 @@ class JacsClient:
         return VerifyTextResult(
             status=result.get("status", "malformed"),
             signatures=signatures,
+            valid=result.get("valid", False),
         )
 
     def verify_text_file(

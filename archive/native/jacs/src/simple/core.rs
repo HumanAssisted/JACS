@@ -1785,6 +1785,11 @@ impl SimpleAgent {
     /// verification, which checks both the embedded JACS footer signature/hash
     /// and the footer's `content.signedContentHash` against the current
     /// canonical text body.
+    ///
+    /// For inline text, `valid` in the result needs every signature to be valid.
+    /// `data["valid"]` and `data["status"]` follow
+    /// [`VerifyTextResult`](crate::inline::VerifyTextResult): one signature that
+    /// is valid for the current text is enough.
     #[must_use = "verification result must be checked"]
     pub fn verify_with_mime(
         &self,
@@ -1878,6 +1883,7 @@ impl SimpleAgent {
         result: crate::inline::VerifyTextResult,
         mime_type: Option<&str>,
     ) -> Result<VerificationResult, JacsError> {
+        let (text_status, text_valid) = (result.status(), result.is_valid());
         match result {
             crate::inline::VerifyTextResult::MissingSignature => {
                 if self.strict {
@@ -1889,7 +1895,8 @@ impl SimpleAgent {
                     data: json!({
                         "verificationType": "inline-text",
                         "mimeType": mime_type.unwrap_or("text/plain"),
-                        "status": "missing_signature",
+                        "status": text_status,
+                        "valid": text_valid,
                     }),
                     signer_id: String::new(),
                     signer_name: None,
@@ -1911,7 +1918,8 @@ impl SimpleAgent {
                     data: json!({
                         "verificationType": "inline-text",
                         "mimeType": mime_type.unwrap_or("text/plain"),
-                        "status": "malformed",
+                        "status": text_status,
+                        "valid": text_valid,
                         "error": detail,
                     }),
                     signer_id: String::new(),
@@ -1981,7 +1989,8 @@ impl SimpleAgent {
                     data: json!({
                         "verificationType": "inline-text",
                         "mimeType": mime_type.unwrap_or("text/plain"),
-                        "status": "signed",
+                        "status": text_status,
+                        "valid": text_valid,
                         "signatures": entries,
                     }),
                     signer_id,

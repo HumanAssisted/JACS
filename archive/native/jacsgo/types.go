@@ -303,10 +303,19 @@ type SignatureEntry struct {
 
 // VerifyTextResult is returned by VerifyText / VerifyTextFile in permissive
 // mode. In strict mode missing-signature returns an error instead.
+//
+// Check Valid, and the SignerID of the entry whose own Status is "valid",
+// before relying on a file.
 type VerifyTextResult struct {
-	// Status is one of "signed" | "missing_signature" | "malformed".
+	// Status is one of "signed" | "hash_mismatch" | "invalid_signature" |
+	// "missing_signature" | "malformed" (a block cannot be read). "signed" alone
+	// is no proof: the signer's key can be unknown. A file with text that no
+	// signature covers is returned as an error.
 	Status     string           `json:"status"`
 	Signatures []SignatureEntry `json:"signatures"`
+	// Valid is true when at least one signature is valid for the text as it is
+	// now.
+	Valid bool `json:"valid"`
 }
 
 // SignImageOpts controls the behaviour of [JacsSimpleAgent.SignImage].

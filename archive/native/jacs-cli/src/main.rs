@@ -2693,14 +2693,14 @@ fn handle_verify_text(sub: &clap::ArgMatches) {
     let opts = VerifyOptions { strict, key_dir };
 
     match verify_text_file(&agent, file_path, opts) {
-        Ok(VerifyTextResult::Signed { signatures }) => {
+        Ok(ref result @ VerifyTextResult::Signed { ref signatures }) => {
             let any_failed = signatures
                 .iter()
                 .any(|s| s.status != SignatureStatus::Valid);
             if json_output {
-                emit_verify_text_signed_json(&signatures);
+                emit_verify_text_signed_json(result, signatures);
             } else {
-                for entry in &signatures {
+                for entry in signatures {
                     let status = match &entry.status {
                         SignatureStatus::Valid => "VALID".to_string(),
                         SignatureStatus::InvalidSignature => "INVALID".to_string(),
@@ -2727,13 +2727,16 @@ fn handle_verify_text(sub: &clap::ArgMatches) {
             // Permissive only: strict path returns Err.
             eprintln!("no JACS signature found in {}", file_path);
             if json_output {
-                println!("{}", json!({"status": "missing_signature"}));
+                println!("{}", json!({"status": "missing_signature", "valid": false}));
             }
             process::exit(2);
         }
         Ok(VerifyTextResult::Malformed(detail)) => {
             if json_output {
-                println!("{}", json!({"status": "malformed", "error": detail}));
+                println!(
+                    "{}",
+                    json!({"status": "malformed", "valid": false, "error": detail})
+                );
             } else {
                 eprintln!("malformed signature block in {}: {}", file_path, detail);
             }
@@ -2766,7 +2769,10 @@ fn handle_verify_text(sub: &clap::ArgMatches) {
     }
 }
 
-fn emit_verify_text_signed_json(signatures: &[jacs::inline::SignatureEntry]) {
+fn emit_verify_text_signed_json(
+    result: &jacs::inline::VerifyTextResult,
+    signatures: &[jacs::inline::SignatureEntry],
+) {
     use jacs::inline::SignatureStatus;
     use serde_json::json;
     let entries: Vec<serde_json::Value> = signatures
@@ -2794,7 +2800,12 @@ fn emit_verify_text_signed_json(signatures: &[jacs::inline::SignatureEntry]) {
         .collect();
     println!(
         "{}",
-        serde_json::to_string_pretty(&json!({"status": "signed", "signatures": entries})).unwrap()
+        serde_json::to_string_pretty(&json!({
+            "status": result.status(),
+            "valid": result.is_valid(),
+            "signatures": entries,
+        }))
+        .unwrap()
     );
 }
 

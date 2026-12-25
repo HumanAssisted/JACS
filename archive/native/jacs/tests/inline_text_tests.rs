@@ -270,6 +270,61 @@ fn generic_verify_with_markdown_mime_rejects_tampered_body() {
 }
 
 #[test]
+fn file_status_and_generic_verify_follow_the_current_text() {
+    let author = ephemeral_ed25519();
+    let editor = ephemeral_ed25519();
+    let (_d, path) = write_temp_file("Pay up to 100.\n");
+    let file = path.to_str().unwrap();
+    let sign = |agent: &SimpleAgent| sign_text_file(agent, file, SignTextOptions::default());
+    // The file API and the generic JSON result must report the same.
+    let check = |agent: &SimpleAgent, status: &str, valid: bool, every_signature_valid: bool| {
+        let result = verify_text_file(agent, file, VerifyOptions::default()).expect("verify file");
+        assert_eq!((result.status(), result.is_valid()), (status, valid));
+        let text = fs::read_to_string(file).unwrap();
+        let generic = agent.verify(&text).expect("generic verify");
+        assert_eq!(generic.data["status"], status, "{:?}", generic.data);
+        assert_eq!(generic.data["valid"], valid, "{:?}", generic.data);
+        assert_eq!(generic.valid, every_signature_valid, "{:?}", generic.data);
+    };
+
+    sign(&author).expect("author signs");
+    check(&author, "signed", true, true);
+    // The editor does not know the author's key: nothing shows a change.
+    check(&editor, "signed", false, false);
+
+    let changed = fs::read_to_string(file).unwrap().replace("100", "5000");
+    fs::write(file, changed).unwrap();
+    check(&author, "hash_mismatch", false, false);
+
+    // The editor signs the text as it is now; the author's signature is stale.
+    sign(&editor).expect("editor signs");
+    check(&editor, "signed", true, false);
+    check(&author, "hash_mismatch", false, false);
+
+    let signed = fs::read_to_string(file).unwrap();
+    fs::write(file, format!("{signed}Pay up to 9000.\n")).unwrap();
+    check(&editor, "malformed", false, false);
+    let strict = VerifyOptions {
+        strict: true,
+        key_dir: None,
+    };
+    let error = verify_text_file(&editor, file, strict).expect_err("strict refuses");
+    assert!(
+        error.to_string().contains("malformed signature block"),
+        "{error}"
+    );
+    let before = fs::read_to_string(file).unwrap();
+    for agent in [&author, &editor, &ephemeral_ed25519()] {
+        let error = sign(agent).expect_err("signing refuses the uncovered text");
+        assert!(
+            error.to_string().contains("belongs above that marker"),
+            "{error}"
+        );
+    }
+    assert_eq!(fs::read_to_string(file).unwrap(), before, "file unchanged");
+}
+
+#[test]
 fn sign_text_file_multi_signer_unordered_mixed_algos() {
     let agent_a = ephemeral_ed25519();
     let agent_b = ephemeral_pq2025();

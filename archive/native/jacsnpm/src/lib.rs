@@ -2332,8 +2332,10 @@ impl JacsSimpleAgent {
     }
 
     /// Verify an inline JACS signature in a text/markdown file. Returns the
-    /// parsed `VerifyTextResult` object. With `{ strict: true }`, missing-
-    /// signature rejects the Promise with /no JACS signature found/.
+    /// parsed `VerifyTextResult` object: check `valid` (at least one signature is
+    /// valid for the text as it is now) and who signed, not `status`. With
+    /// `{ strict: true }`, missing-signature rejects the Promise with
+    /// /no JACS signature found/.
     #[napi(
         js_name = "verifyTextFile",
         ts_return_type = "Promise<VerifyTextResult>"

@@ -158,6 +158,76 @@ async fn explicit_content_grant_reuses_loaded_signer_and_captures_file_policy() 
 
 #[tokio::test]
 #[serial_test::serial(mcp_local_signing_env)]
+async fn text_verification_success_follows_the_current_text() {
+    let (config, base) = support::prepare_temp_workspace();
+    let _workspace = Workspace(base.clone());
+    let _password = support::ScopedEnvVar::set("JACS_PRIVATE_KEY_PASSWORD", support::TEST_PASSWORD);
+    let _root = support::ScopedEnvVar::set("JACS_MCP_BASE_DIR", &base);
+    let server = JacsMcpServer::local_signing_from_config(&config).unwrap();
+    let note = base.join("policy.md");
+    let original = "Pay up to 100.\n";
+    std::fs::write(&note, original).unwrap();
+    let signed: Value = serde_json::from_str(
+        &server
+            .jacs_sign_text(Parameters(
+                serde_json::from_value(json!({"file_path":"policy.md"})).unwrap(),
+            ))
+            .await,
+    )
+    .unwrap();
+    assert_eq!(signed["success"], true, "{signed}");
+    let text = std::fs::read_to_string(&note).unwrap();
+
+    for (text, strict, success, status, valid) in [
+        (text.clone(), true, true, "signed", true),
+        (
+            text.replace("100", "5000"),
+            false,
+            false,
+            "hash_mismatch",
+            false,
+        ),
+        (
+            format!("{text}Pay up to 5000.\n"),
+            false,
+            false,
+            "malformed",
+            false,
+        ),
+        // As for images: without `strict`, a missing signature is no failure.
+        (
+            original.to_string(),
+            false,
+            true,
+            "missing_signature",
+            false,
+        ),
+        (
+            original.to_string(),
+            true,
+            false,
+            "missing_signature",
+            false,
+        ),
+    ] {
+        std::fs::write(&note, text).unwrap();
+        let result: Value = serde_json::from_str(
+            &server
+                .jacs_verify_text(Parameters(
+                    serde_json::from_value(json!({"file_path":"policy.md","strict":strict}))
+                        .unwrap(),
+                ))
+                .await,
+        )
+        .unwrap();
+        assert_eq!(result["success"], success, "{result}");
+        assert_eq!(result["status"], status, "{result}");
+        assert_eq!(result["valid"], valid, "{result}");
+    }
+}
+
+#[tokio::test]
+#[serial_test::serial(mcp_local_signing_env)]
 async fn content_grant_excludes_identity_storage_and_backup_targets() {
     let (config, base) = support::prepare_temp_workspace();
     let _workspace = Workspace(base.clone());

@@ -512,6 +512,8 @@ def _make_verify_text(mcp, cl, *, strict=False):
         name="jacs_verify_text",
         description=(
             "Verify inline JACS signatures in a text/markdown file. "
+            "Check `valid` and who signed: `valid` is true when a signature is valid "
+            "for the current text. "
             "Permissive by default; strict=True turns missing-signature into an error."
         ),
     )
@@ -526,11 +528,16 @@ def _make_verify_text(mcp, cl, *, strict=False):
             result = cl.verify_text(
                 resolved_path, strict=strict, key_dir=resolved_key_dir
             )
+            status = getattr(result, "status", str(result))
+            valid = getattr(result, "valid", False)
             return json.dumps(
                 {
-                    "success": True,
+                    # A changed file is no success. Without strict, a file that
+                    # has no signature is.
+                    "success": valid or status == "missing_signature",
+                    "valid": valid,
                     "file_path": file_path,
-                    "result": getattr(result, "status", str(result)),
+                    "result": status,
                     "signatures": getattr(result, "signatures", []),
                 },
                 default=str,

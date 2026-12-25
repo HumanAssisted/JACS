@@ -97,7 +97,8 @@ pub struct SignatureEntry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VerifyTextResult {
     /// File has at least one signature block (one `SignatureEntry` per block,
-    /// including malformed blocks).
+    /// including malformed blocks). This says nothing about the text: see
+    /// [`VerifyTextResult::is_valid`].
     Signed { signatures: Vec<SignatureEntry> },
     /// No `-----BEGIN JACS SIGNATURE-----` marker found anywhere.
     MissingSignature,
@@ -105,6 +106,41 @@ pub enum VerifyTextResult {
     /// EOF; too many blocks; text that no signature covers; etc.). We cannot
     /// confidently partition content from signatures.
     Malformed(String),
+}
+
+impl VerifyTextResult {
+    /// True when at least one signature is valid for the text as it is now, and
+    /// no block is malformed: text in a block that JACS cannot read is as
+    /// unsigned as text outside the blocks. Check this and the `signer_id` of
+    /// the valid entries, not `status`.
+    pub fn is_valid(&self) -> bool {
+        self.status() == "signed" && self.has(|status| matches!(status, SignatureStatus::Valid))
+    }
+
+    /// File-level status that every JACS surface reports.
+    ///
+    /// `malformed` covers a block that cannot be read, too. Otherwise `signed`
+    /// needs one valid signature, or only signatures that could not be checked
+    /// (unknown key or algorithm), because those show no change. Without a valid
+    /// signature, a changed text gives `hash_mismatch` and a failed check gives
+    /// `invalid_signature`.
+    pub fn status(&self) -> &'static str {
+        use SignatureStatus::*;
+        match self {
+            Self::MissingSignature => "missing_signature",
+            Self::Malformed(_) => "malformed",
+            _ if self.has(|status| matches!(status, Malformed(_))) => "malformed",
+            _ if self.has(|status| matches!(status, Valid)) => "signed",
+            _ if self.has(|status| matches!(status, HashMismatch)) => "hash_mismatch",
+            _ if self.has(|status| matches!(status, InvalidSignature)) => "invalid_signature",
+            _ => "signed",
+        }
+    }
+
+    fn has(&self, wanted: fn(&SignatureStatus) -> bool) -> bool {
+        matches!(self, Self::Signed { signatures }
+            if signatures.iter().any(|entry| wanted(&entry.status)))
+    }
 }
 
 /// Options for `verify_inline`. C1 resolution: callers pick strict vs
@@ -1677,6 +1713,32 @@ signature: BBBB
     }
 
     #[test]
+    fn text_in_an_unreadable_block_is_not_valid() {
+        let (_, signed, resolver) = signed_by_two();
+        let body = first_block_body(&signed);
+        let blocks = [
+            "Pay up to 5000.".to_string(),
+            "note: Pay up to 5000.".to_string(),
+            format!("jacsLevel: Pay up to 5000.\n{body}"),
+            format!("{body}\n---\nnote: Pay up to 5000."),
+            format!("{body}\n...\nPay up to 5000."),
+        ];
+        for block in blocks {
+            // Beside the two genuine blocks, and in place of the first one.
+            let added = format!("{signed}{BEGIN_MARKER}\n{block}\n{END_MARKER}\n");
+            let replaced = signed.replacen(body, &block, 1);
+            for framed in [added, replaced] {
+                let result = verify_inline(&framed, &resolver, VerifyOptions::default()).unwrap();
+                assert_eq!(
+                    (result.status(), result.is_valid()),
+                    ("malformed", false),
+                    "{block}: {result:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn white_space_around_the_blocks_changes_nothing() {
         let (_, signed, resolver) = signed_by_two();
         let end_line = format!("{END_MARKER}\n");
@@ -1698,6 +1760,58 @@ signature: BBBB
         ];
         for (case, framed) in cases {
             assert_every_signature_valid(&framed, &resolver, case);
+        }
+    }
+
+    #[test]
+    fn file_status_follows_the_signatures() {
+        use SignatureStatus::*;
+        let cases = [
+            (vec![Valid], "signed", true),
+            // One person signs, another edits and signs.
+            (vec![HashMismatch, Valid], "signed", true),
+            (vec![InvalidSignature, KeyNotFound, Valid], "signed", true),
+            // Nothing could be checked, so nothing shows a change.
+            (vec![KeyNotFound], "signed", false),
+            (vec![KeyNotFound, UnsupportedAlgorithm], "signed", false),
+            (vec![HashMismatch], "hash_mismatch", false),
+            (
+                vec![KeyNotFound, InvalidSignature, HashMismatch],
+                "hash_mismatch",
+                false,
+            ),
+            (vec![InvalidSignature], "invalid_signature", false),
+            (
+                vec![KeyNotFound, InvalidSignature],
+                "invalid_signature",
+                false,
+            ),
+            (vec![Malformed("bad".into())], "malformed", false),
+            (vec![Valid, Malformed("bad".into())], "malformed", false),
+        ];
+        for (statuses, status, valid) in cases {
+            let result = VerifyTextResult::Signed {
+                signatures: statuses
+                    .iter()
+                    .map(|status| SignatureEntry {
+                        signer_id: "signer".into(),
+                        algorithm: "ed25519".into(),
+                        timestamp: String::new(),
+                        status: status.clone(),
+                    })
+                    .collect(),
+            };
+            assert_eq!(
+                (result.status(), result.is_valid()),
+                (status, valid),
+                "{statuses:?}"
+            );
+        }
+        for (result, status) in [
+            (VerifyTextResult::MissingSignature, "missing_signature"),
+            (VerifyTextResult::Malformed("bad".into()), "malformed"),
+        ] {
+            assert_eq!((result.status(), result.is_valid()), (status, false));
         }
     }
 

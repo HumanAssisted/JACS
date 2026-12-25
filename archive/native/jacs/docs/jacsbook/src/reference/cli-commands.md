@@ -460,6 +460,7 @@ jacs-compat verify-text <file> [--strict] [--key-dir <dir>]
 Options:
 - `--strict` — treat missing signature as exit `1` (instead of `2`); stderr: `no JACS signature found`.
 - `--key-dir <dir>` — directory of `<signer_id>.public.pem` files used in addition to the local trust store.
+- `--json` — print `status`, `valid` and `signatures`. Check `valid` and who signed, not `status`: see [File status](../guides/inline-text-signing.md#file-status).
 
 ### `jacs-compat sign-image`
 

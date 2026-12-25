@@ -217,6 +217,40 @@ class TestVerifySelfTool:
 
 
 # ---------------------------------------------------------------------------
+# jacs_verify_text tool
+# ---------------------------------------------------------------------------
+
+
+class TestVerifyTextTool:
+    def test_success_and_valid_follow_the_current_text(
+        self, client, tmp_path, monkeypatch
+    ):
+        monkeypatch.setenv("JACS_MCP_BASE_DIR", str(tmp_path))
+        original = "Pay up to 100.\n"
+        path = tmp_path / "policy.md"
+        path.write_text(original)
+        client.sign_text(str(path))
+        signed = path.read_text()
+
+        mcp = FakeMCP()
+        register_jacs_tools(mcp, client=client, tools=["verify_text"])
+        verify = mcp.tools["jacs_verify_text"]["fn"]
+        for text, status, success, valid in [
+            (signed, "signed", True, True),
+            (signed.replace("100", "5000"), "hash_mismatch", False, False),
+            (signed + "Pay up to 5000.\n", "malformed", False, False),
+            (original, "missing_signature", True, False),
+        ]:
+            path.write_text(text)
+            answer = json.loads(verify("policy.md"))
+            assert (answer["result"], answer["success"], answer["valid"]) == (
+                status,
+                success,
+                valid,
+            )
+
+
+# ---------------------------------------------------------------------------
 # jacs_agent_info tool
 # ---------------------------------------------------------------------------
 

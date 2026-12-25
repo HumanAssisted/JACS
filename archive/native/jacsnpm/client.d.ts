@@ -176,9 +176,16 @@ export declare class JacsClient {
     signTextSync(filePath: string, options?: SignTextOptions): any;
     /**
      * Verify inline JACS signatures in a text/markdown file (PRD §4.1, C1).
+     *
+     * Check `valid` on the result, and the `signer_id` of the entry in
+     * `signatures` whose own status is `valid`. `valid` is true when at least one
+     * signature is valid for the text as it is now. `status` is `signed`,
+     * `hash_mismatch`, `invalid_signature`, `missing_signature` or `malformed`;
+     * `signed` alone is no proof, because the signer's key can be unknown.
+     *
      * In permissive mode (default), missing-signature returns
-     * `{ status: 'missing_signature' }`. In strict mode the Promise rejects
-     * with `/no JACS signature found/`.
+     * `{ status: 'missing_signature', valid: false }`. In strict mode the Promise
+     * rejects with `/no JACS signature found/`.
      */
     verifyText(filePath: string, options?: VerifyTextOptions): Promise<any>;
     verifyTextSync(filePath: string, options?: VerifyTextOptions): any;

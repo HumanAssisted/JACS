@@ -350,13 +350,20 @@ class SignTextResult:
 class VerifyTextResult:
     """Result of :meth:`jacs.client.JacsClient.verify_text`.
 
-    ``status`` is one of ``signed`` | ``missing_signature`` | ``malformed``.
-    Permissive-mode callers inspect ``status`` to branch on outcomes without
-    try/except. Strict-mode callers instead catch :class:`MissingSignatureError`.
+    Check ``valid``, and the ``signer_id`` of the entry whose own status is
+    ``valid``, before relying on a file. ``valid`` is true when at least one
+    signature is valid for the text as it is now.
+
+    ``status`` is one of ``signed`` | ``hash_mismatch`` | ``invalid_signature``
+    | ``missing_signature`` | ``malformed``. ``signed`` alone is no proof: the
+    signer's key can be unknown. Permissive-mode callers use ``status`` to branch
+    on outcomes without try/except. Strict-mode callers instead catch
+    :class:`MissingSignatureError`.
     """
 
     status: str
     signatures: List[SignatureEntry] = field(default_factory=list)
+    valid: bool = False
 
 
 @dataclass

@@ -118,6 +118,9 @@ let text = verify_text_file(
     "README.md",
     VerifyOptions { strict: false, key_dir: None },
 )?;
+// `is_valid()` (new after 0.17.0): at least one signature is valid for the text as it
+// is now. Check who signed, too: `VerifyTextResult::Signed` holds every signer and status.
+assert!(text.is_valid());
 
 // Images: embed a JACS signature in PNG iTXt, JPEG APP11, or WebP XMP.
 sign_image(&agent, "photo.png", "signed.png", SignImageOptions::default())?;

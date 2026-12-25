@@ -173,7 +173,8 @@ func (a *JacsSimpleAgent) verifyTextInner(filePath string, opts *VerifyTextOpts)
 }
 
 // VerifyText verifies inline JACS signatures in a text/markdown file
-// (PRD §4.1, C1). Pass nil for the permissive default; pass
+// (PRD §4.1, C1). Check Valid on the result, and who signed, not only
+// Status. Pass nil for the permissive default; pass
 // &VerifyTextOpts{Strict: true} for strict-mode behaviour where missing
 // signatures return an error wrapping ErrMissingSignature.
 func (a *JacsSimpleAgent) VerifyText(filePath string, opts *VerifyTextOpts) (*VerifyTextResult, error) {

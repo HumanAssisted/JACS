@@ -365,6 +365,10 @@ export declare function resolveAgreementV2BranchConflict(base: any, previous: an
 export declare function resolveAgreementV2BranchConflictSync(base: any, previous: any, side: any, mutation: any): string;
 export declare function signText(filePath: string, opts?: SignTextOpts): Promise<any>;
 export declare function signTextSync(filePath: string, opts?: SignTextOpts): any;
+/**
+ * Verify inline JACS signatures in a text/markdown file. Check `valid` on the
+ * result, and who signed, not only `status`: see `JacsClient.verifyText`.
+ */
 export declare function verifyText(filePath: string, opts?: VerifyTextOpts): Promise<any>;
 export declare function verifyTextSync(filePath: string, opts?: VerifyTextOpts): any;
 export declare function signImage(inputPath: string, outputPath: string, opts?: SignImageOpts): Promise<any>;

@@ -961,7 +961,7 @@
     },
     {
       "name": "jacs_verify_text",
-      "description": "Verify inline JACS signatures embedded in a text/markdown file. By default (permissive mode, C1), a file with no signature returns `status: \"missing_signature\"` with `success: true`. With `strict: true`, missing signatures cause `success: false` with an explicit error. Pass `key_dir` (PRD §4.1.5) for offline verification using pre-shared `<signer_id>.public.pem` files.",
+      "description": "Verify inline JACS signatures embedded in a text/markdown file. Check `valid` and the `signer_id` of the valid entry, not `status`: `valid` is true when at least one signature is valid for the text as it is now. A file that was changed after signing returns `success: false` with `status: \"hash_mismatch\"`, `\"invalid_signature\"` or `\"malformed\"`. By default (permissive mode, C1), a file with no signature returns `status: \"missing_signature\"` with `success: true`. With `strict: true`, missing signatures cause `success: false` with an explicit error. Pass `key_dir` (PRD §4.1.5) for offline verification using pre-shared `<signer_id>.public.pem` files.",
       "input_schema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "description": "Parameters for `jacs_verify_text` (PRD §4.1.5, C1).",

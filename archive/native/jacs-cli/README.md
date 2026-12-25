@@ -45,7 +45,7 @@ jacs-compat sign-text README.md
 # Another agent can counter-sign the same content.
 jacs-compat sign-text README.md
 
-# Permissive verify: 0 valid, 1 invalid, 2 missing signature.
+# Permissive verify: 0 every signature valid, 1 otherwise, 2 missing signature.
 jacs-compat verify-text README.md
 
 # Strict mode treats a missing signature as failure.
@@ -54,6 +54,11 @@ jacs-compat verify-text --strict README.md
 # Override trust store with <signer_id>.public.pem files.
 jacs-compat verify-text README.md --key-dir ./trusted-keys/
 ```
+
+With `--json`, check `valid` (new after 0.17.0) and the `signer_id` of the entry whose
+own status is `valid`, not the top-level `status`. `valid` is true when at least one
+signature is valid for the text as it is now, so it stays true when a later signer
+changed the text and an earlier signature is out of date.
 
 ### Images
 

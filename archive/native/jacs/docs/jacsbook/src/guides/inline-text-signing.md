@@ -83,12 +83,25 @@ By default, verification is **permissive**: a missing signature is a typed statu
 
 | Outcome | CLI exit | Library result |
 |---------|----------|----------------|
-| All blocks valid | `0` | Signed result; every signature entry is valid |
-| A block is invalid or its key is unavailable | `1` | Per-block status in `signatures`; not necessarily an exception |
+| All blocks valid | `0` | `valid: true`; every signature entry is valid |
+| A block is out of date or invalid, or its key is unavailable | `1` | Per-block status in `signatures`; `valid` is still true if another block is valid; not necessarily an exception |
 | No signature, permissive mode | `2` | Missing-signature status |
 | No signature, strict mode | `1` | Missing-signature error |
 
-A `signed` result only means blocks were found. Inspect **every** signature entry and require the expected signer set; otherwise a valid block can hide a failed or missing required signer. Rust returns `VerifyTextResult::Signed { signatures }` with `SignatureStatus` entries. File-level malformed input and I/O can fail separately. Strict mode does not convert every per-block failure into an exception.
+### File status
+
+Check `valid`, and the `signer_id` of the entries whose own status is `valid`. Do not rely on the file's `status`. `valid` is new after 0.17.0; in 0.17.0 and earlier, `status` stays `signed` when the text was changed after signing, so look only at the entries.
+
+| `status` | `valid` | Meaning |
+|----------|---------|---------|
+| `signed` | `true` | At least one signature is valid for the text as it is now. An earlier signature can be out of date (`hash_mismatch`) because a later signer changed the text. |
+| `signed` | `false` | No signature could be checked: its key or its algorithm is unknown. Nothing shows a change, and nothing is proven. |
+| `hash_mismatch` | `false` | No signature is valid, and at least one was made for a different text. |
+| `invalid_signature` | `false` | No signature is valid, and at least one failed its check. |
+| `malformed` | `false` | A block cannot be read, or the file holds text that no signature covers. |
+| `missing_signature` | `false` | The file has no signature block. |
+
+If you need certain signers, look for a `valid` entry of each one: a valid block can hide a failed or missing required signer. Rust returns `VerifyTextResult`, with `is_valid()` and `status()` for the two values above and `SignatureStatus` entries in `Signed { signatures }`. Go returns file-level malformed input as an error. File-level malformed input and I/O can fail separately. Strict mode does not convert every per-block failure into an exception.
 
 ## Worked example — countersigned README
 
