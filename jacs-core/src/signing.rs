@@ -877,12 +877,6 @@ impl NativeMessageHeaderV1 {
     }
 
     fn into_message(self, content: &Value) -> Value {
-        let mut document = self.into_document(content);
-        state_media_signature(&mut document, false);
-        document
-    }
-
-    fn into_document(self, content: &Value) -> Value {
         let mut document = Map::new();
         self.insert_common_fields(&mut document, "message", "raw");
         document.insert("content".into(), content.clone());
@@ -1668,9 +1662,24 @@ pub fn prepare_document_v2(
 
 /// Freeze document-v2 bytes under an authenticated semantic profile and the
 /// caller-owned, typed TP-29 operation context.
+///
+/// A document with a media claim states that it signs no image, see
+/// [`state_media_signature`]. Only [`prepare_media_claim_v2`] signs images.
 pub fn prepare_document_v2_for_context(
     scope: &SigningKeyScope,
     document: &Value,
+    metadata: SignatureMetadataV2,
+    selection: SigningContextSelectionV1,
+) -> Result<PreparedDocumentV2, CoreError> {
+    let mut document = document.clone();
+    state_media_signature(&mut document, false);
+    prepare_stated_document_v2(scope, document, metadata, selection)
+}
+
+/// Freeze a document that already says whether it signs an image, or that must not say it.
+fn prepare_stated_document_v2(
+    scope: &SigningKeyScope,
+    mut envelope: Value,
     metadata: SignatureMetadataV2,
     selection: SigningContextSelectionV1,
 ) -> Result<PreparedDocumentV2, CoreError> {
@@ -1679,7 +1688,6 @@ pub fn prepare_document_v2_for_context(
     scope.validate_assurance()?;
     metadata.validate()?;
 
-    let mut envelope = document.clone();
     let envelope_object = envelope.as_object().ok_or_else(|| {
         CoreError::MalformedDocument("document-v2 input must be a JSON object".into())
     })?;
@@ -1931,7 +1939,9 @@ pub fn prepare_media_claim_v2(
 ) -> Result<PreparedDocumentV2, CoreError> {
     claim.validate()?;
     header.validate()?;
-    prepare_document_v2(scope, &header.into_document(&claim.to_value()?), metadata)
+    let selection = local_document_v2_selection(scope.algorithm())?;
+    let document = header.into_message(&claim.to_value()?);
+    prepare_stated_document_v2(scope, document, metadata, selection)
 }
 
 /// One-operation signer whose private key never leaves the facade.
@@ -2291,7 +2301,7 @@ mod tests {
 
     /// The content of a message can be a media claim that someone else wrote.
     #[test]
-    fn prepared_messages_say_that_they_sign_no_image() {
+    fn prepared_documents_say_that_they_sign_no_image() {
         let (_, scope, _) = material_and_scope(
             [SigningPurpose::Document],
             PurposeIsolationAssurance::SeparatePurposeKey,
@@ -2309,7 +2319,11 @@ mod tests {
 
         let header = NativeMessageHeaderV1::now();
         let selection = local_document_v2_selection(scope.algorithm()).unwrap();
+        // A caller can also bring the whole document, with any value in the field.
+        let mut document = header.clone().into_message(&content);
+        document[MEDIA_SIGNATURE_FIELDNAME] = json!(true);
         for message in [
+            prepare_document_v2(&scope, &document, SignatureMetadataV2::now()),
             prepare_message_v2(&scope, &content, SignatureMetadataV2::now()),
             prepare_native_message_v2_for_context(
                 &scope,
