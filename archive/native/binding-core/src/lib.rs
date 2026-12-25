@@ -1615,9 +1615,12 @@ impl AgentWrapper {
         extract_only: Option<bool>,
     ) -> BindingResult<String> {
         let mut agent = self.lock()?;
-        let doc = agent.load_document(document_string).map_err(|e| {
-            BindingCoreError::document_failed(format!("Failed to load signed document: {}", e))
-        })?;
+        // The stored copy is saved.
+        let doc = agent
+            .load_document_as_stored(document_string)
+            .map_err(|e| {
+                BindingCoreError::document_failed(format!("Failed to load signed document: {}", e))
+            })?;
         let document_key = doc.getkey();
         agent
             .save_document(&document_key, outputfilename, export_embedded, extract_only)

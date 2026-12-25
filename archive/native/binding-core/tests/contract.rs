@@ -746,6 +746,9 @@ fn legacy_v1_agreements_are_used_as_given_and_not_as_stored() {
         .sign_agreement(&changed(&unsigned), None)
         .expect_err("the agreement hash does not fit");
     create(&changed(&unsigned)).expect_err("another document with the same id and version");
+    wrapper
+        .save_signed_document(&changed(&signed), None, None, None)
+        .expect_err("the stored document would be saved in place of the given one");
 }
 
 // =============================================================================
