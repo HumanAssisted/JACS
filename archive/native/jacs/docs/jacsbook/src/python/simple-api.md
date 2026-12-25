@@ -332,7 +332,9 @@ Verify the embedded signature on an image. Same permissive / strict model as `ve
 
 **Returns:** `VerifyImageResult` with `.status`, optional `.signer_id` and
 `.format`. Status values include `valid`, `invalid_signature`, `hash_mismatch`,
-`missing_signature`, `key_not_found`, `unsupported_format` and `malformed`.
+`missing_signature`, `key_not_found` and `unsupported_format`. A malformed
+signature gives a dict with the reason, `{"malformed": "..."}`, as the status.
+Require `valid`, and check who signed.
 
 ```python
 v = jacs.verify_image("signed.png")

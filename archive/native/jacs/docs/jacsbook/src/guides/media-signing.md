@@ -101,7 +101,7 @@ This is intentionally narrower than inline text: text is reviewed and counter-si
 
 ## Permissive vs strict verification
 
-Require the returned media `status` to be `valid`. Other statuses include `invalid_signature`, `hash_mismatch`, `key_not_found`, `unsupported_format` and `missing_signature`; not every failure throws. Strict mode makes a missing signature an error. See [text verification](./inline-text-signing.md#permissive-vs-strict-verification) for the related per-block contract.
+Require the returned media `status` to be `valid`. Other statuses include `invalid_signature`, `hash_mismatch`, `key_not_found`, `unsupported_format` and `missing_signature`; not every failure throws. For a malformed signature, Node and Python return an object with the reason, `{"malformed": "..."}`, as the status, and Go returns an error. Strict mode makes a missing signature an error. See [text verification](./inline-text-signing.md#permissive-vs-strict-verification) for the related per-block contract.
 
 ## `.bak` policy
 

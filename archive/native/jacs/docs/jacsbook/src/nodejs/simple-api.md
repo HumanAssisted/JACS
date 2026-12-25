@@ -413,11 +413,11 @@ Verify the embedded signature on an image. Same permissive / strict model as `ve
 
 **Parameters:** as for `verifyText`.
 
-**Returns:** `Promise<VerifyImageResult>` — `.status` is `'valid' | 'invalid' | 'missing_signature'`; `.signerId`, `.signedAt`, `.algorithm` populated when valid.
+**Returns:** `Promise<VerifyImageResult>` — require `.status` to be `'valid'`, and check who signed in `.signer_id`. The other statuses are `'hash_mismatch'`, `'invalid_signature'`, `'key_not_found'`, `'missing_signature'` and `'unsupported_format'`. A malformed signature gives an object with the reason, `{ malformed: string }`, as the status. `.signer_id` is also set for `'key_not_found'`, so it is no proof on its own.
 
 ```typescript
 const v = await jacs.verifyImage('signed.png');
-console.log(v.status);  // 'valid'
+console.log(v.status, v.signer_id);  // 'valid', and who signed
 ```
 
 See the [media signing guide](../guides/media-signing.md) for the full feature set.

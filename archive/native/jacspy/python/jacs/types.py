@@ -387,8 +387,8 @@ class VerifyImageResult:
     """Result of :meth:`jacs.client.JacsClient.verify_image`.
 
     ``status`` is one of ``valid`` | ``invalid_signature`` | ``hash_mismatch``
-    | ``missing_signature`` | ``key_not_found`` | ``unsupported_format``
-    | ``malformed``.
+    | ``missing_signature`` | ``key_not_found`` | ``unsupported_format``, or
+    for a malformed signature a dict with the reason, ``{"malformed": "..."}``.
     """
 
     status: str
