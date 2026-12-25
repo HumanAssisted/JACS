@@ -47,6 +47,58 @@
   `es-toolkit` 1.54.0, `hono` 4.13.28 and `semver` 7.8.6 to clear three
   advisories. Published packages don't include those versions.
 
+### Stricter checks on what is signed and verified
+
+Genuine documents, files and signatures from 0.17.0 keep verifying, and 0.17.0
+verifies new ones. The changes below reject input that was wrong before.
+
+**Signing**
+
+- A document with an attachment is signed only if the file can be read. Before,
+  a missing file gave a document without it. Paths with `..` now work.
+- `jacs-compat sign-text` and `sign-image` stop when the configured agent cannot
+  be loaded, and use the agent that `JACS_CONFIG` names. Without any
+  configuration they still sign with a temporary key, and now say so.
+- The MCP file tools in Rust, Node and Python refuse the agent's own keys,
+  passwords, configuration and stored data. `jacs_sign_file` in Node takes
+  files, not folders, and fails if the file is missing.
+
+**Verifying**
+
+- Verification answers for the exact document, payload, attestation or agreement
+  that it is given, never for a stored copy with the same ID.
+- Text verification has a new field `valid`. For text that was changed after
+  signing, `status` is now `hash_mismatch` or `invalid_signature`. A file with
+  text that no signature covers is `malformed`. The MCP tools answer
+  `success: false` in these cases, and for an image that was changed or whose
+  signer is unknown.
+- A signed JPEG, PNG or WebP is covered in full except for the signature itself.
+  Robust signatures also hold the picture size, and are refused for files that
+  show more than their pixels. New image signatures say that they are one
+  (`jacsMediaSignature`). Images signed by 0.17.0 give the same results.
+- Results name the top-level sections that a signature leaves out:
+  `unsigned_sections`, or `unsignedSections` in Node. The CLIs print one more line
+  on stderr.
+- The FastAPI middleware verifies a signed body in every encoding that the handler
+  can read.
+
+**Storing and running**
+
+- Extracting attachments never writes over agents, keys, passwords, the
+  configuration, the trust store or the document database.
+- `jacs-compat document verify` stores a document only after it passes.
+  `save_signed_document` and v1 agreements fail when a stored document with the
+  same ID and version differs from the given one.
+- The replay store remembers a nonce for as long as its message is valid, also
+  when it is full or the system clock changes. A full store (6,000,000 messages
+  by default, about 1.1 GB) refuses new messages.
+- Go refuses text with a zero byte, and `Close` is safe during other calls.
+- Express and Koa keep running when an A2A document cannot be built.
+- Messages that shorten long text no longer panic on non-ASCII characters.
+- Building the `jacs` crate writes only to its own output folder.
+- The Node MCP tools report the signer and the backup path, which were always
+  empty. Go's `VerifyImage` says why an image signature is malformed.
+
 ## 0.17.0
 
 Released 2026-12-10. [Verified artifacts](release/0.17.0-verification.json)
