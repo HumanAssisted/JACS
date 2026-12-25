@@ -372,7 +372,13 @@ fn verify_document(args: Value) -> Result<Value, ErrorData> {
             "MCP document verification failed"
         );
     }
-    Ok(json!({"valid":outcome.valid, "signer_id":outcome.signer_id, "algorithm":algorithm}))
+    let mut answer =
+        json!({"valid":outcome.valid, "signer_id":outcome.signer_id, "algorithm":algorithm});
+    let unsigned_sections = jacs_core::verify::unsigned_sections(&signed);
+    if outcome.valid && !unsigned_sections.is_empty() {
+        answer["unsigned_sections"] = json!(unsigned_sections);
+    }
+    Ok(answer)
 }
 
 fn persist_new_material(

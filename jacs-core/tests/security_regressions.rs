@@ -8,7 +8,7 @@ use jacs_core::envelope::{
 };
 use jacs_core::sign::{DetachedSigner, Ed25519DalekSigner, Pq2025Signer, SigningAlgorithm};
 use jacs_core::strict_json::parse_strict_json;
-use jacs_core::verify::{verify_detached, verify_document};
+use jacs_core::verify::{unsigned_sections, verify_detached, verify_document};
 use jacs_core::{CoreAgent, CoreError};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -429,6 +429,36 @@ fn core_h4_verify_document_strips_unsigned_sibling_fields_from_outcome_data() {
         outcome.data.get("jacsSha256").is_none(),
         "unsigned jacsSha256 must not be echoed in authenticated outcome.data"
     );
+}
+
+#[test]
+fn unsigned_sections_names_what_the_document_signature_leaves_out() {
+    let mut agent = CoreAgent::ephemeral(SigningAlgorithm::Pq2025).unwrap();
+    let signed = agent.sign_message(&json!({ "amount": 100 })).unwrap();
+    assert!(unsigned_sections(&signed).is_empty(), "{signed}");
+
+    // A correct checksum is no news; a wrong one is.
+    let mut document = signed.clone();
+    document["jacsSha256"] = json!(jacs_core::document_hash_v1(&document).unwrap());
+    assert!(unsigned_sections(&document).is_empty());
+    document["jacsSha256"] = json!("0".repeat(64));
+    assert_eq!(unsigned_sections(&document), ["jacsSha256"]);
+
+    // Every section that signing skips is named when somebody adds it.
+    for name in jacs_core::verify::JACS_IGNORE_FIELDS {
+        if ["jacsSignature", "jacsSha256"].contains(name) {
+            continue;
+        }
+        let mut document = signed.clone();
+        document[*name] = json!({ "note": "approved" });
+        let outcome =
+            CoreAgent::verify_with_key(&document, agent.public_key(), agent.algorithm()).unwrap();
+        assert!(outcome.valid, "{name}: added after signing by design");
+        assert_eq!(unsigned_sections(&document), [*name]);
+    }
+
+    assert!(unsigned_sections(&json!({ "jacsRegistration": {} })).is_empty());
+    assert!(unsigned_sections(&json!("text")).is_empty());
 }
 
 // =========================================================================

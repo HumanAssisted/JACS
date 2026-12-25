@@ -375,6 +375,31 @@ fn project_authenticated_data(
     Value::Object(projected)
 }
 
+/// Names of the top-level sections of `document` that its `jacsSignature` does
+/// not cover, in document order.
+///
+/// Some sections, such as `jacsAgreement` and `jacsRegistration`, are added
+/// after signing, so a valid document signature says nothing about them: anyone
+/// can add or change them. An agreement carries its own signatures, which need
+/// their own check. `jacsSha256` is listed only when it does not match the
+/// document. This names sections; it does not verify anything.
+pub fn unsigned_sections(document: &Value) -> Vec<String> {
+    let (Some(sections), Some(signature)) = (document.as_object(), document.get("jacsSignature"))
+    else {
+        return Vec::new();
+    };
+    let signed_fields = signature.get("fields").and_then(Value::as_array);
+    sections
+        .iter()
+        .filter(|(name, value)| match name.as_str() {
+            "jacsSignature" => false,
+            "jacsSha256" => crate::document_hash_v1(document).ok().as_deref() != value.as_str(),
+            name => !signed_fields.is_some_and(|fields| fields.iter().any(|field| field == name)),
+        })
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
 // =========================================================================
 // Helpers shared with the agreements module (Task 014)
 // =========================================================================

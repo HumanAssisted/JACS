@@ -140,6 +140,27 @@ fn pq_default_sign_verify_public_identity_and_tamper_rejection() {
         Some(&signed_text),
     ));
     assert_eq!(verified["valid"], true);
+    assert_eq!(verified.get("unsigned_sections"), None);
+
+    let mut extended = signed.clone();
+    extended["jacsAgreement"] = json!({"note":"approved"});
+    extended["jacsRegistration"] = json!({"note":"registered"});
+    let output = run(
+        &["verify", "--agent", text(&path), "--input", "-"],
+        None,
+        None,
+        Some(&extended.to_string()),
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let verified = success(output);
+    assert_eq!(verified["valid"], true);
+    assert_eq!(
+        verified["unsigned_sections"],
+        json!(["jacsAgreement", "jacsRegistration"])
+    );
+    assert_eq!(stderr.trim_end().lines().count(), 1, "{stderr}");
+    assert!(stderr.contains("jacsRegistration"), "{stderr}");
+
     let mut tampered = signed;
     tampered["content"]["hello"] = json!("changed");
     let output = run(

@@ -61,6 +61,8 @@ of the raw public-key bytes, not PEM. Parse the response's text content as JSON
 and require `valid: true`. For identity attribution, also compare `signer_id`
 to the independently selected public identity's `agent_id`. Malformed requests can return protocol/tool
 errors. Do not accept a key merely because it arrived beside an untrusted document.
+If the answer has `unsigned_sections` (after 0.17.0), do not rely on those parts of
+the document: the signature does not cover them.
 
 ## Enable local signing explicitly
 

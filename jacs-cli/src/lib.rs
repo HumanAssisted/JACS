@@ -204,7 +204,16 @@ pub fn execute(cli: Cli) -> Result<bool, CliError> {
             if !valid {
                 tracing::warn!("JACS signature or trusted identity verification failed");
             }
-            write_json(&json!({"valid": valid, "signer_id": signer_id}), None)?;
+            let mut answer = json!({"valid": valid, "signer_id": signer_id});
+            let unsigned_sections = jacs_core::verify::unsigned_sections(&signed);
+            if valid && !unsigned_sections.is_empty() {
+                tracing::warn!(
+                    ?unsigned_sections,
+                    "The signature does not cover these sections, which others can add or change. An agreement has its own signatures: check them separately"
+                );
+                answer["unsigned_sections"] = json!(unsigned_sections);
+            }
+            write_json(&answer, None)?;
             return Ok(valid);
         }
         Operation::Rotate {

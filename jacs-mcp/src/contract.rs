@@ -67,7 +67,7 @@ pub fn tools() -> Vec<Tool> {
         ),
         (
             TOOL_VERIFY_DOCUMENT,
-            "Verify signed JSON integrity against an explicitly supplied public key and algorithm. Identity, trust, authorization, human approval, truth, freshness and revocation are not established.",
+            "Verify signed JSON integrity against an explicitly supplied public key and algorithm. Identity, trust, authorization, human approval, truth, freshness and revocation are not established. `unsigned_sections`, when present, names top-level sections that the signature does not cover, such as an agreement added later: others can add or change them.",
             json!({"type":"object", "properties":{"document":document,"public_key":{"type":"string","maxLength":MAX_PUBLIC_KEY_B64_BYTES,"description":"Canonical standard-base64 raw public key, independently pinned by the caller"},"algorithm":{"type":"string","enum":["pq2025","ed25519","es256","mldsa87-ecdsa-p384-sha512"]}}, "required":["document","public_key","algorithm"], "additionalProperties":false}),
             true,
             false,

@@ -126,6 +126,33 @@ async fn verification_requires_the_explicit_matching_key_and_algorithm() {
 }
 
 #[tokio::test]
+async fn verification_names_the_sections_that_the_signature_leaves_out() {
+    let mut agent = jacs_core::CoreAgent::ephemeral(SigningAlgorithm::Pq2025).unwrap();
+    let signed = agent.sign_message(&json!({"amount":100})).unwrap();
+    let key = STANDARD.encode(agent.public_key());
+    let server = JacsMcpServer::verify_only();
+    let verify = |document: serde_json::Value| {
+        server.execute(
+            "jacs_verify_document",
+            json!({"document":document.to_string(), "public_key":key, "algorithm":"pq2025"}),
+        )
+    };
+    let result = verify(signed.clone()).await.unwrap();
+    assert_eq!(result["valid"], true);
+    assert_eq!(result.get("unsigned_sections"), None);
+
+    let mut extended = signed.clone();
+    extended["jacsAgreement"] = json!({"note":"approved"});
+    extended["jacsRegistration"] = json!({"note":"registered"});
+    let result = verify(extended).await.unwrap();
+    assert_eq!(result["valid"], true);
+    assert_eq!(
+        result["unsigned_sections"],
+        json!(["jacsAgreement", "jacsRegistration"])
+    );
+}
+
+#[tokio::test]
 #[cfg(unix)]
 async fn startup_scope_rejects_an_external_identity_even_with_the_same_password() {
     let directory = private_dir();
