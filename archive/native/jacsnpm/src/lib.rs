@@ -3257,7 +3257,8 @@ pub fn quickstart_private_key_password_js(
 // rejection, traversal rejection, NUL byte rejection, symlink rejection,
 // output-overwrite gate).
 //
-// Throws if `kind` is not `"input"` or `"output"`, or if the policy rejects.
+// Throws if `kind` is not `"input"`, `"output"` or `"in_place"`, or if the policy
+// rejects.
 // On accept, returns the resolved canonical path string.
 
 /// Resolve a path for an MCP file tool. With `agent`, also refuse that agent's
@@ -3272,9 +3273,10 @@ pub fn jacs_mcp_resolve_input_path(
     let kind_enum = match kind_str.as_str() {
         "input" => jacs_mcp::path_policy::PathKind::Input,
         "output" => jacs_mcp::path_policy::PathKind::Output,
+        "in_place" => jacs_mcp::path_policy::PathKind::InPlace,
         other => {
             return Err(napi::Error::from_reason(format!(
-                "invalid kind: {}, expected 'input' or 'output'",
+                "invalid kind: {}, expected 'input', 'output' or 'in_place'",
                 other
             )));
         }

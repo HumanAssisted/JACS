@@ -232,6 +232,36 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
     }
   });
 
+  it('signing in place checks the name of the backup, too', async function () {
+    setEnv('JACS_MCP_OVERWRITE_OK', '1');
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+    fs.writeFileSync(path.join(root, 'secret'), 'text\n');
+    fs.writeFileSync(path.join(root, 'secret.bak'), 'TestP@ss123!#');
+    fs.writeFileSync(path.join(root, 'in.png'), png);
+    setEnv('JACS_PASSWORD_FILE', path.join(root, 'secret.bak'));
+    const signText = { file_path: 'secret' };
+    const signImage = { input_path: 'in.png', output_path: 'secret' };
+    try {
+      for (const [tool, args] of [['jacs_sign_text', signText], ['jacs_sign_image', signImage]]) {
+        const result = await call(tool, args);
+        expect(result, tool).to.have.property('success', false);
+        expect(result.error, tool).to.match(/protected config\/key\/trust\/document storage/);
+      }
+      expect(fs.readFileSync(path.join(root, 'secret'), 'utf8')).to.equal('text\n');
+      expect(fs.readFileSync(path.join(root, 'secret.bak'), 'utf8')).to.equal('TestP@ss123!#');
+      // Without a backup there is nothing in the way.
+      const signed = await call('jacs_sign_text', { ...signText, no_backup: true });
+      expect(signed, signed.error).to.have.property('success', true);
+      fs.rmSync(path.join(root, 'secret'));
+      const written = await call('jacs_sign_image', signImage);
+      expect(written, written.error).to.have.property('success', true);
+      expect(fs.readFileSync(path.join(root, 'secret.bak'), 'utf8')).to.equal('TestP@ss123!#');
+    } finally {
+      setEnv('JACS_MCP_OVERWRITE_OK', undefined);
+      setEnv('JACS_PASSWORD_FILE', undefined);
+    }
+  });
+
   it('no file tool touches the configuration, keys, stored documents or trust store', async function () {
     const stored = fs.readdirSync(path.join(root, 'documents')).find((name) => name.includes(':'));
     const agent = fs.readdirSync(path.join(root, 'jacs_data', 'agent'))[0];

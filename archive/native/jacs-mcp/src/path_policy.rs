@@ -50,6 +50,9 @@ use std::path::{Component, Path, PathBuf};
 pub enum PathKind {
     Input,
     Output,
+    /// An existing file that JACS rewrites, after it wrote the old content to
+    /// `<file>.bak`. Otherwise like `Input`.
+    InPlace,
 }
 
 /// Six-layer path policy. Returns the resolved canonical path on success.
@@ -164,8 +167,8 @@ impl AgentStorage {
 /// [`resolve`] for the file tools of a loaded agent in the Node and Python
 /// clients. Like [`LocalFilePolicy`], it also refuses the agent's own
 /// configuration and keys, the agents and documents that it stores, and the
-/// trust store. It compares real paths, so another spelling, a symlink or a
-/// hard link makes no difference.
+/// trust store, also as the backup of a file that is written over. It compares
+/// real paths, so another spelling, a symlink or a hard link makes no difference.
 pub fn resolve_for_agent(
     raw: &str,
     kind: PathKind,
@@ -173,6 +176,11 @@ pub fn resolve_for_agent(
 ) -> Result<PathBuf, JacsError> {
     let path = resolve(raw, kind)?;
     refuse_agent_file(&path, agent)?;
+    if kind == PathKind::InPlace || (kind == PathKind::Output && path.exists()) {
+        let mut backup = path.clone().into_os_string();
+        backup.push(".bak");
+        refuse_agent_file(Path::new(&backup), agent)?;
+    }
     Ok(path)
 }
 
@@ -952,6 +960,40 @@ mod tests {
             // Below the working directory, wherever the agent keeps its keys.
             let password = std::path::absolute("jacs_keys/.jacs_password").unwrap();
             assert!(ephemeral.protects(&password).unwrap());
+            unsafe { std::env::remove_var("JACS_MCP_OVERWRITE_OK") };
+        });
+    }
+
+    /// Writing over `<file>` first writes its old content to `<file>.bak`.
+    #[test]
+    #[cfg(unix)]
+    #[serial_test::serial(mcp_path_policy_env)]
+    fn a_file_whose_backup_is_an_agent_file_is_not_written_over() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        let mut agent = agent_storage(root, "jacs_data");
+        agent.public_key_path = root.join("notes.md.bak");
+        for name in ["notes.md", "notes.md.bak", "other.md"] {
+            write(root, name);
+        }
+        std::os::unix::fs::symlink("notes.md", root.join("link.md")).unwrap();
+        with_agent_folder(root, || {
+            unsafe { std::env::set_var("JACS_MCP_OVERWRITE_OK", "1") };
+            unsafe { std::env::set_var("JACS_MCP_FOLLOW_SYMLINKS", "1") };
+            for name in ["notes.md", "link.md"] {
+                assert!(resolve_for_agent(name, PathKind::Input, &agent).is_ok());
+                for kind in [PathKind::InPlace, PathKind::Output] {
+                    let error = resolve_for_agent(name, kind, &agent).unwrap_err();
+                    assert!(error.to_string().contains("protected"), "{name}: {error}");
+                }
+            }
+            for kind in [PathKind::InPlace, PathKind::Output] {
+                assert!(resolve_for_agent("other.md", kind, &agent).is_ok());
+            }
+            // Nothing is written over, so there is no backup.
+            std::fs::remove_file(root.join("notes.md")).unwrap();
+            assert!(resolve_for_agent("notes.md", PathKind::Output, &agent).is_ok());
+            unsafe { std::env::remove_var("JACS_MCP_FOLLOW_SYMLINKS") };
             unsafe { std::env::remove_var("JACS_MCP_OVERWRITE_OK") };
         });
     }

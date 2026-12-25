@@ -2899,9 +2899,10 @@ fn jacs_mcp_resolve_input_path(
     let kind_enum = match kind {
         "input" => jacs_mcp::path_policy::PathKind::Input,
         "output" => jacs_mcp::path_policy::PathKind::Output,
+        "in_place" => jacs_mcp::path_policy::PathKind::InPlace,
         other => {
             return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
-                "invalid kind: {}, expected 'input' or 'output'",
+                "invalid kind: {}, expected 'input', 'output' or 'in_place'",
                 other
             )));
         }

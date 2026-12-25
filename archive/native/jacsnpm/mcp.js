@@ -1170,9 +1170,8 @@ async function handleJacsMcpToolCall(client, toolName, args) {
             // The five inline-text/media verbs do NOT live on the broader
             // `JacsAgent` class; routing through the client is the supported path.
             case 'jacs_sign_text': {
-                // sign_text writes the existing file in place; treat as Input
-                // (the Output kind would block existing files).
-                const filePath = resolveMcpPath(client, args.file_path, 'input');
+                // The Output kind would block existing files.
+                const filePath = resolveMcpPath(client, args.file_path, args.no_backup ? 'input' : 'in_place');
                 const outcome = await client.signText(filePath, {
                     noBackup: Boolean(args.no_backup),
                 });

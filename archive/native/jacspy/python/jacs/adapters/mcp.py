@@ -60,8 +60,9 @@ def _validate_mcp_file_path(
 
     Args:
         file_path: caller-supplied path.
-        kind: ``"input"`` (default) or ``"output"``. ``"output"`` triggers
-            the overwrite-policy gate.
+        kind: ``"input"`` (default), ``"output"``, which triggers the
+            overwrite-policy gate, or ``"in_place"`` for a file that JACS
+            rewrites after it wrote the old content to ``<file>.bak``.
         client: the client that will use the file. Its configuration and keys,
             its stored agents and documents and the trust store are refused.
 
@@ -497,7 +498,9 @@ def _make_sign_text(mcp, cl, *, strict=False):
     )
     def jacs_sign_text(file_path: str, no_backup: bool = False) -> str:
         try:
-            resolved_path = _validate_mcp_file_path(file_path, client=cl)
+            resolved_path = _validate_mcp_file_path(
+                file_path, "input" if no_backup else "in_place", cl
+            )
             outcome = cl.sign_text(resolved_path, no_backup=no_backup)
             return json.dumps(
                 {

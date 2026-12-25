@@ -894,6 +894,36 @@ class TestFileToolsAndTheAgentsOwnFiles:
         with pytest.raises(ValueError, match="regular file"):
             jacs_mcp_resolve_anywhere("docs", info)
 
+    def test_signing_in_place_checks_the_name_of_the_backup(
+        self, folder, tools, monkeypatch
+    ):
+        monkeypatch.setenv("JACS_MCP_OVERWRITE_OK", "1")
+        monkeypatch.setenv("JACS_PASSWORD_FILE", str(folder / "secret.bak"))
+        (folder / "secret").write_text("text\n")
+        (folder / "secret.bak").write_text("TestP@ss123!#")
+        (folder / "in.png").write_bytes(
+            base64.b64decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAC"
+                "hwGA60e6kgAAAABJRU5ErkJggg=="
+            )
+        )
+        in_place = {
+            "jacs_sign_text": {"file_path": "secret"},
+            "jacs_sign_image": {"input_path": "in.png", "output_path": "secret"},
+        }
+        for tool, arguments in in_place.items():
+            result = json.loads(tools[tool](**arguments))
+            assert result["success"] is False, tool
+            assert "protected config/key/trust" in result["error"], tool
+        assert (folder / "secret").read_text() == "text\n"
+        assert (folder / "secret.bak").read_text() == "TestP@ss123!#"
+        # Without a backup there is nothing in the way.
+        result = tools["jacs_sign_text"]("secret", no_backup=True)
+        assert "protected" not in result
+        (folder / "secret").unlink()
+        assert "protected" not in tools["jacs_sign_image"](**in_place["jacs_sign_image"])
+        assert (folder / "secret.bak").read_text() == "TestP@ss123!#"
+
     def test_no_file_tool_touches_them(self, folder, tools):
         stored = [name for name in os.listdir(folder / "documents") if ":" in name]
         assert stored
