@@ -2882,9 +2882,17 @@ fn audit_simple(config_path: Option<&str>, recent_n: Option<u32>) -> PyResult<St
 //
 // Returns the resolved canonical path string on accept; raises
 // `ValueError` with the rejection reason on policy failure.
+
+/// Resolve a path for an MCP file tool. With `agent_info`, also refuse that
+/// agent's configuration and keys, its stored agents and documents and the
+/// trust store.
 #[pyfunction]
-#[pyo3(signature = (raw, kind="input"))]
-fn jacs_mcp_resolve_input_path(raw: &str, kind: &str) -> PyResult<String> {
+#[pyo3(signature = (raw, kind="input", agent_info=None))]
+fn jacs_mcp_resolve_input_path(
+    raw: &str,
+    kind: &str,
+    agent_info: Option<McpAgentStorage>,
+) -> PyResult<String> {
     let kind_enum = match kind {
         "input" => jacs_mcp::path_policy::PathKind::Input,
         "output" => jacs_mcp::path_policy::PathKind::Output,
@@ -2895,9 +2903,45 @@ fn jacs_mcp_resolve_input_path(raw: &str, kind: &str) -> PyResult<String> {
             )));
         }
     };
-    jacs_mcp::path_policy::resolve(raw, kind_enum)
+    match agent_info {
+        Some(agent) => jacs_mcp::path_policy::resolve_for_agent(raw, kind_enum, &agent.into()),
+        None => jacs_mcp::path_policy::resolve(raw, kind_enum),
+    }
+    .map(|p| p.display().to_string())
+    .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(format!("{}", e)))
+}
+
+/// Check a file that the agent may sign outside the base directory too: it must
+/// be an existing regular file and none of the agent's own. Returns the name to
+/// give to the agent, which is `raw` unless it would not find the file.
+#[pyfunction]
+fn jacs_mcp_resolve_anywhere(raw: &str, agent_info: McpAgentStorage) -> PyResult<String> {
+    jacs_mcp::path_policy::resolve_anywhere(raw, &agent_info.into())
         .map(|p| p.display().to_string())
         .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(format!("{}", e)))
+}
+
+/// Where a loaded agent keeps its own files, read from the attributes of the
+/// client's `AgentInfo`. `None` and empty values are ignored.
+#[derive(FromPyObject)]
+struct McpAgentStorage {
+    config_path: Option<String>,
+    key_directory: Option<String>,
+    data_directory: Option<String>,
+    private_key_path: Option<String>,
+    public_key_path: Option<String>,
+}
+
+impl From<McpAgentStorage> for jacs_mcp::path_policy::AgentStorage {
+    fn from(agent: McpAgentStorage) -> Self {
+        Self {
+            config_path: agent.config_path.unwrap_or_default().into(),
+            key_directory: agent.key_directory.unwrap_or_default().into(),
+            data_directory: agent.data_directory.unwrap_or_default().into(),
+            private_key_path: agent.private_key_path.unwrap_or_default().into(),
+            public_key_path: agent.public_key_path.unwrap_or_default().into(),
+        }
+    }
 }
 
 #[pyfunction]
@@ -3012,6 +3056,7 @@ fn jacs(_py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     // MCP path policy delegate (PRD §4.2.6, Issue 022).
     m.add_function(wrap_pyfunction!(jacs_mcp_resolve_input_path, m)?)?;
+    m.add_function(wrap_pyfunction!(jacs_mcp_resolve_anywhere, m)?)?;
     m.add_function(wrap_pyfunction!(jacs_mcp_resolve_key_dir, m)?)?;
 
     Ok(())

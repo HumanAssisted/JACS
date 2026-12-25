@@ -136,7 +136,28 @@ export declare function hashPublicKeyBase64(publicKeyBase64: string): string
 export declare function buildJwkSetFromPublicKey(publicKeyBase64: string, keyAlgorithm: string, keyId: string): string
 export declare function resolvePrivateKeyPassword(configPath?: string | undefined | null, keyDirectory?: string | undefined | null, explicitPassword?: string | undefined | null): string
 export declare function quickstartPrivateKeyPassword(configPath?: string | undefined | null, keyDirectory?: string | undefined | null): string
-export declare function jacsMcpResolveInputPath(raw: string, kind?: string | undefined | null): string
+/**
+ * Where a loaded agent keeps its own files. The client's `AgentInfo` has
+ * these fields; empty or missing ones are ignored.
+ */
+export interface JacsMcpAgentStorage {
+  configPath?: string
+  keyDirectory?: string
+  dataDirectory?: string
+  privateKeyPath?: string
+  publicKeyPath?: string
+}
+/**
+ * Resolve a path for an MCP file tool. With `agent`, also refuse that agent's
+ * configuration and keys, its stored agents and documents and the trust store.
+ */
+export declare function jacsMcpResolveInputPath(raw: string, kind?: string | undefined | null, agent?: JacsMcpAgentStorage | undefined | null): string
+/**
+ * Check a file that `agent` may sign outside the base directory too: it must
+ * be an existing regular file and none of the agent's own. Returns the name to
+ * give to the agent, which is `raw` unless it would not find the file.
+ */
+export declare function jacsMcpResolveAnywhere(raw: string, agent: JacsMcpAgentStorage): string
 /**
  * JacsAgent is a handle to a JACS agent instance.
  * Each instance maintains its own loaded state and can be used independently.

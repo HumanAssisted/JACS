@@ -46,7 +46,9 @@ def _is_untrust_allowed() -> bool:
     return os.environ.get("JACS_MCP_ALLOW_UNTRUST", "").lower() in ("true", "1")
 
 
-def _validate_mcp_file_path(file_path: str, kind: str = "input") -> str:
+def _validate_mcp_file_path(
+    file_path: str, kind: str = "input", client: Optional[Any] = None
+) -> str:
     """Validate that a file path is safe for MCP tool use and return the resolved path.
 
     Delegates to the Rust ``jacs_mcp_resolve_input_path`` PyO3 export so that
@@ -60,6 +62,8 @@ def _validate_mcp_file_path(file_path: str, kind: str = "input") -> str:
         file_path: caller-supplied path.
         kind: ``"input"`` (default) or ``"output"``. ``"output"`` triggers
             the overwrite-policy gate.
+        client: the client that will use the file. Its configuration and keys,
+            its stored agents and documents and the trust store are refused.
 
     Returns:
         The authorized, base-directory-resolved filesystem path returned by Rust.
@@ -79,7 +83,9 @@ def _validate_mcp_file_path(file_path: str, kind: str = "input") -> str:
         ) from e
 
     try:
-        resolved = jacs_mcp_resolve_input_path(file_path, kind)
+        resolved = jacs_mcp_resolve_input_path(
+            file_path, kind, getattr(client, "_agent_info", None)
+        )
         return str(resolved)
     except ValueError:
         raise
@@ -263,7 +269,7 @@ def _make_sign_file(mcp, cl, *, strict=False):
     def jacs_sign_file(file_path: str, embed: bool = False) -> str:
         """Sign a file. Returns signed JACS document."""
         try:
-            resolved_path = _validate_mcp_file_path(file_path)
+            resolved_path = _validate_mcp_file_path(file_path, client=cl)
             st = os.lstat(resolved_path)
             if not stat.S_ISREG(st.st_mode):
                 raise ValueError(
@@ -491,7 +497,7 @@ def _make_sign_text(mcp, cl, *, strict=False):
     )
     def jacs_sign_text(file_path: str, no_backup: bool = False) -> str:
         try:
-            resolved_path = _validate_mcp_file_path(file_path)
+            resolved_path = _validate_mcp_file_path(file_path, client=cl)
             outcome = cl.sign_text(resolved_path, no_backup=no_backup)
             return json.dumps(
                 {
@@ -529,7 +535,7 @@ def _make_verify_text(mcp, cl, *, strict=False):
         key_dir: Optional[str] = None,
     ) -> str:
         try:
-            resolved_path = _validate_mcp_file_path(file_path)
+            resolved_path = _validate_mcp_file_path(file_path, client=cl)
             resolved_key_dir = _validate_mcp_key_dir(key_dir)
             result = cl.verify_text(
                 resolved_path, strict=strict, key_dir=resolved_key_dir
@@ -575,8 +581,8 @@ def _make_sign_image(mcp, cl, *, strict=False):
         refuse_overwrite: bool = False,
     ) -> str:
         try:
-            resolved_input = _validate_mcp_file_path(input_path, "input")
-            resolved_output = _validate_mcp_file_path(output_path, "output")
+            resolved_input = _validate_mcp_file_path(input_path, "input", cl)
+            resolved_output = _validate_mcp_file_path(output_path, "output", cl)
             outcome = cl.sign_image(
                 resolved_input,
                 resolved_output,
@@ -615,7 +621,7 @@ def _make_verify_image(mcp, cl, *, strict=False):
         key_dir: Optional[str] = None,
     ) -> str:
         try:
-            resolved_path = _validate_mcp_file_path(file_path)
+            resolved_path = _validate_mcp_file_path(file_path, client=cl)
             resolved_key_dir = _validate_mcp_key_dir(key_dir)
             result = cl.verify_image(
                 resolved_path, strict=strict, key_dir=resolved_key_dir
@@ -652,7 +658,7 @@ def _make_extract_media_signature(mcp, cl, *, strict=False):
     )
     def jacs_extract_media_signature(file_path: str, raw_payload: bool = False) -> str:
         try:
-            resolved_path = _validate_mcp_file_path(file_path)
+            resolved_path = _validate_mcp_file_path(file_path, client=cl)
             payload = cl.extract_media_signature(resolved_path, raw_payload=raw_payload)
             return json.dumps(
                 {

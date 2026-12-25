@@ -115,6 +115,11 @@ agreement and trust-store mutations as well as inspection; it does not inherit
 the portable server's verify-only profile. Expose only operations authorized
 for your callers.
 
+The text and image tools accept files inside `JACS_MCP_BASE_DIR` (by default
+the working directory of the process). `jacs_sign_file` signs any regular file
+that the process can read. All of them refuse the agent's own configuration and
+keys, the agents and documents that JACS has stored, and the trust store.
+
 For a selected tool list, use `getJacsMcpToolDefinitions()` and
 `handleJacsMcpToolCall(client, name, args)` behind your own SDK schema handlers
 and allowlist. Some setup/registry entries are stubs; listing an operation

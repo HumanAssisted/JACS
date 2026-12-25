@@ -167,8 +167,8 @@ These retained admin settings do not add tools or grant authority:
 File-tool arguments are relative paths beneath `JACS_MCP_BASE_DIR`. Absolute
 paths, `.`/`..` traversal, NULs, and symlinks are rejected (including symlinked
 ancestors). Hard-linked content files are refused on Unix. The selected
-config, encrypted-key directory, agent-data directory, document store and
-trust store are excluded even when they sit below the content root.
+config, encrypted-key directory, agent-data directory, document store, trust
+store and password file are excluded even when they sit below the content root.
 Case-equivalent reserved names are also refused before a protected backup or
 document directory exists.
 

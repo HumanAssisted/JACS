@@ -30,6 +30,8 @@
 //! Active local file tools use [`LocalFilePolicy`], captured at construction.
 //! They additionally exclude identity/key/trust/document-store material and
 //! validate implicit backups before invoking the shared atomic file helpers.
+//! The Node and Python file tools exclude the same material through
+//! [`resolve_for_agent`].
 //!
 //! REVIEW_006 / Issue 006: the policy is *containment-only*; absent leaf
 //! files inside `base_dir` pass the policy (the calling tool surfaces a clean
@@ -39,7 +41,7 @@
 //! See `tests/path_policy_test.rs` for the full case matrix.
 
 use jacs::error::JacsError;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// Operation kind. Today only `Input` is wired through every call site;
 /// `Output` is reserved for the in-place sign tools and is enforced by
@@ -63,6 +65,155 @@ pub fn resolve(raw: &str, kind: PathKind) -> Result<PathBuf, JacsError> {
         follow_symlinks_allowed(),
         overwrite_ok(),
     )
+}
+
+/// Where a loaded agent keeps its own files, as the Node and Python clients
+/// report it. An empty path means that there is no such file, as for an agent
+/// that only lives in memory.
+#[derive(Debug, Clone, Default)]
+pub struct AgentStorage {
+    pub config_path: PathBuf,
+    pub key_directory: PathBuf,
+    pub data_directory: PathBuf,
+    pub private_key_path: PathBuf,
+    pub public_key_path: PathBuf,
+}
+
+impl AgentStorage {
+    /// Folders where the agent may start a relative path, the likeliest first:
+    /// the folder of its configuration, or `/` if its keys or data lie elsewhere.
+    fn storage_roots(&self) -> Vec<&Path> {
+        let home = self.config_path.parent().unwrap_or(Path::new(""));
+        let is_inside = |folder: &PathBuf| folder != home && folder.starts_with(home);
+        if is_inside(&self.key_directory) && is_inside(&self.data_directory) {
+            vec![home]
+        } else {
+            vec![Path::new("/"), home]
+        }
+    }
+
+    /// Real paths of the agent's configuration, keys and data, the password
+    /// files and the trust store. No file tool may read, sign or overwrite
+    /// anything below them.
+    fn protected_paths(&self) -> anyhow::Result<Vec<PathBuf>> {
+        let mut config_backup = self.config_path.clone().into_os_string();
+        if !config_backup.is_empty() {
+            config_backup.push(".bak");
+        }
+        let password_file = std::env::var("JACS_PASSWORD_FILE").unwrap_or_default();
+        let mut paths = vec![
+            self.config_path.clone(),
+            config_backup.into(),
+            self.key_directory.clone(),
+            self.private_key_path.clone(),
+            self.public_key_path.clone(),
+            // The two files that JACS reads the password of the key from.
+            password_file.trim().into(),
+            "jacs_keys/.jacs_password".into(),
+            jacs::paths::trust_store_dir(),
+        ];
+        if !self.data_directory.as_os_str().is_empty() {
+            paths.push(self.data_directory.join("public_keys"));
+            // SQLite keeps recent writes in two files beside the database.
+            paths.extend(["", "-wal", "-shm"].map(|suffix| {
+                let mut database =
+                    jacs::document::sqlite_database_path(&self.data_directory).into_os_string();
+                database.push(suffix);
+                PathBuf::from(database)
+            }));
+        }
+        absolute_paths(paths)
+    }
+
+    /// Real paths of the folders where JACS stores agents and documents. The
+    /// user may keep files there too: a file in the data directory is the one
+    /// that a signed document can refer to without embedding it.
+    fn record_folders(&self) -> anyhow::Result<Vec<PathBuf>> {
+        let mut folders = vec![self.data_directory.clone()];
+        if !self.config_path.as_os_str().is_empty() {
+            let roots = self.storage_roots();
+            folders.extend(roots.iter().map(|root| root.join("documents")));
+        }
+        absolute_paths(folders)
+    }
+
+    fn protects(&self, path: &Path) -> anyhow::Result<bool> {
+        let path = absolute_with_existing_parent(path.to_path_buf())?;
+        let protected = self.protected_paths()?;
+        let record_folders = self.record_folders()?;
+        let is_own = |path: &Path| {
+            is_protected(&protected, path)
+                || (has_record_name(path) && is_protected(&record_folders, path))
+        };
+        Ok(is_own(&path)
+            || has_hard_link_in([&protected[..], &record_folders].concat(), &path, is_own))
+    }
+}
+
+/// [`resolve`] for the file tools of a loaded agent in the Node and Python
+/// clients. Like [`LocalFilePolicy`], it also refuses the agent's own
+/// configuration and keys, the agents and documents that it stores, and the
+/// trust store. It compares real paths, so another spelling, a symlink or a
+/// hard link makes no difference.
+pub fn resolve_for_agent(
+    raw: &str,
+    kind: PathKind,
+    agent: &AgentStorage,
+) -> Result<PathBuf, JacsError> {
+    let path = resolve(raw, kind)?;
+    refuse_agent_file(&path, agent)?;
+    Ok(path)
+}
+
+/// Check a file that the agent may sign wherever it lies: it must be an
+/// existing regular file and, as in [`resolve_for_agent`], none of the agent's
+/// own. There is no base directory.
+///
+/// Returns the name to give to the agent. That is `raw` itself, which the
+/// signed document records, or the full path if the agent does not find the
+/// file by that name.
+pub fn resolve_anywhere(raw: &str, agent: &AgentStorage) -> Result<PathBuf, JacsError> {
+    // The agent's storage ignores `.` and a slash at the end, and so do the
+    // components of a path.
+    let locate = |root: &Path| root.join(raw).components().collect::<PathBuf>();
+    let roots = agent.storage_roots();
+    let files: Vec<PathBuf> = roots
+        .iter()
+        .map(|root| locate(root))
+        .filter(|path| path.is_file())
+        .collect();
+    let file = files.first().ok_or_else(|| {
+        JacsError::ValidationError(format!(
+            "MCP path policy rejected '{raw}': it is not an existing regular file"
+        ))
+    })?;
+    for file in &files {
+        refuse_agent_file(file, agent)?;
+    }
+    // The storage does not open a path with `..` in it.
+    let has_parent = Path::new(raw)
+        .components()
+        .any(|part| part == Component::ParentDir);
+    if !has_parent && *file == locate(roots[0]) {
+        return Ok(raw.into());
+    }
+    // Keep the name of the file, also of a link: the document records it.
+    let folder = file.parent().unwrap_or(file).to_path_buf();
+    absolute_with_existing_parent(folder)
+        .map(|folder| folder.join(file.file_name().unwrap_or_default()))
+        .map_err(policy_failure)
+}
+
+fn refuse_agent_file(path: &Path, agent: &AgentStorage) -> Result<(), JacsError> {
+    match agent.protects(path) {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(protected_storage_error()),
+        Err(e) => Err(policy_failure(e)),
+    }
+}
+
+fn policy_failure(error: anyhow::Error) -> JacsError {
+    JacsError::ValidationError(format!("MCP path policy failed: {error}"))
 }
 
 /// Resolve an optional `key_dir` override for non-Rust MCP adapters (e.g., Python).
@@ -221,17 +372,17 @@ impl LocalFilePolicy {
             )
         };
         let trust_directory = absolute_with_existing_parent(jacs::paths::trust_store_dir())?;
-        let excluded = vec![
-            config_path.to_path_buf(),
-            PathBuf::from(format!("{}.bak", config_path.display())),
-            configured_path(config.jacs_key_directory().clone(), "jacs_keys")?,
-            configured_path(config.jacs_data_directory().clone(), "jacs_data")?,
+        let agent = AgentStorage {
+            config_path: config_path.to_path_buf(),
+            key_directory: configured_path(config.jacs_key_directory().clone(), "jacs_keys")?,
+            data_directory: configured_path(config.jacs_data_directory().clone(), "jacs_data")?,
+            ..AgentStorage::default()
+        };
+        let mut excluded = agent.protected_paths()?;
+        excluded.extend(absolute_paths(vec![
+            agent.data_directory,
             config_dir.join("documents"),
-            trust_directory.clone(),
-        ]
-        .into_iter()
-        .map(absolute_with_existing_parent)
-        .collect::<anyhow::Result<Vec<_>>>()?;
+        ])?);
         ensure!(
             !excluded
                 .iter()
@@ -267,14 +418,8 @@ impl LocalFilePolicy {
         let canonical = absolute_with_existing_parent(path.clone()).map_err(|e| {
             JacsError::ValidationError(format!("MCP path policy could not resolve target: {e}"))
         })?;
-        if self
-            .excluded
-            .iter()
-            .any(|excluded| reserved_path_contains(excluded, &canonical))
-        {
-            return Err(JacsError::ValidationError(
-                "MCP path policy rejected protected config/key/trust/document storage".into(),
-            ));
+        if is_protected(&self.excluded, &canonical) {
+            return Err(protected_storage_error());
         }
         // Unlike legacy standalone helpers, an active grant never permits
         // symlinked ancestors (including dangling links) or hard-linked files.
@@ -314,11 +459,63 @@ impl LocalFilePolicy {
     }
 }
 
+fn protected_storage_error() -> JacsError {
+    JacsError::ValidationError(
+        "MCP path policy rejected protected config/key/trust/document storage".into(),
+    )
+}
+
+fn is_protected(protected: &[PathBuf], path: &Path) -> bool {
+    protected
+        .iter()
+        .any(|protected| reserved_path_contains(protected, path))
+}
+
+/// JACS names the agents and documents that it stores `<id>:<version>`.
+fn has_record_name(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str()?.split_once(':'))
+        .is_some_and(|(id, _)| uuid::Uuid::parse_str(id).is_ok())
+}
+
+/// A hard link is a second real path to the same file, so compare the files
+/// themselves. Most files have a single link and need no search.
+#[cfg(unix)]
+fn has_hard_link_in(
+    mut pending: Vec<PathBuf>,
+    path: &Path,
+    is_own: impl Fn(&Path) -> bool,
+) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let target = match std::fs::metadata(path) {
+        Ok(target) if target.is_file() && target.nlink() > 1 => (target.dev(), target.ino()),
+        _ => return false,
+    };
+    while let Some(next) = pending.pop() {
+        match std::fs::symlink_metadata(&next) {
+            Ok(found) if found.is_dir() => pending.extend(
+                std::fs::read_dir(&next)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .map(|entry| entry.path()),
+            ),
+            Ok(found) if (found.dev(), found.ino()) == target && is_own(&next) => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+#[cfg(not(unix))]
+fn has_hard_link_in(_: Vec<PathBuf>, _: &Path, _: impl Fn(&Path) -> bool) -> bool {
+    false
+}
+
 /// Reserve case-equivalent protected names even before the final component
 /// exists. Existing-parent canonicalization alone cannot normalize the absent
 /// `.bak` suffix or an as-yet-uncreated `documents` directory. Conservatively
 /// applying this on case-sensitive hosts also avoids platform-dependent grants.
-#[cfg(feature = "mcp")]
 fn reserved_path_contains(reserved: &Path, candidate: &Path) -> bool {
     let mut parts = candidate.components();
     reserved.components().all(|reserved| {
@@ -329,9 +526,16 @@ fn reserved_path_contains(reserved: &Path, candidate: &Path) -> bool {
     })
 }
 
+fn absolute_paths(paths: Vec<PathBuf>) -> anyhow::Result<Vec<PathBuf>> {
+    paths
+        .into_iter()
+        .filter(|path| !path.as_os_str().is_empty())
+        .map(absolute_with_existing_parent)
+        .collect()
+}
+
 /// Canonicalize the existing part without requiring a not-yet-created trust
 /// or document directory. Missing suffixes remain explicit protected paths.
-#[cfg(feature = "mcp")]
 fn absolute_with_existing_parent(path: PathBuf) -> anyhow::Result<PathBuf> {
     let path = if path.is_absolute() {
         path
@@ -342,7 +546,9 @@ fn absolute_with_existing_parent(path: PathBuf) -> anyhow::Result<PathBuf> {
         .ancestors()
         .find(|part| part.exists())
         .ok_or_else(|| anyhow::anyhow!("Path has no existing parent"))?;
-    Ok(anchor.canonicalize()?.join(path.strip_prefix(anchor)?))
+    let path = anchor.canonicalize()?.join(path.strip_prefix(anchor)?);
+    // Joining an empty rest adds a slash, and no file has such a path.
+    Ok(path.components().collect())
 }
 
 /// Convenience wrapper for input paths.
@@ -617,6 +823,244 @@ mod tests {
             }
             let got = resolve_input_path("hello.md").expect("safe path");
             assert!(got.ends_with("hello.md"));
+        });
+    }
+
+    fn write(root: &Path, name: &str) {
+        let path = root.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, b"content").unwrap();
+    }
+
+    const RECORD: &str =
+        "f3b0c442-98fc-4c14-9afb-f4c8996fb924:27ae41e4-649b-434c-a495-991b7852b855.json";
+
+    fn agent_storage(root: &Path, data_directory: &str) -> AgentStorage {
+        AgentStorage {
+            config_path: root.join("jacs.config.json"),
+            key_directory: root.join("jacs_keys"),
+            data_directory: root.join(data_directory),
+            private_key_path: root.join("jacs_keys/jacs.private.pem.enc"),
+            public_key_path: root.join("jacs_keys/jacs.public.pem"),
+        }
+    }
+
+    /// Runs `body` with `root` as the content folder and a trust store and a
+    /// password file inside it.
+    fn with_agent_folder<F: FnOnce()>(root: &Path, body: F) {
+        let set = |name: &str, value: Option<PathBuf>| unsafe {
+            // SAFETY: tests are gated by the serial guard.
+            match value {
+                Some(value) => std::env::set_var(name, value),
+                None => std::env::remove_var(name),
+            }
+        };
+        set("JACS_MCP_OVERWRITE_OK", None);
+        set("JACS_MCP_FOLLOW_SYMLINKS", None);
+        set("JACS_TRUST_STORE_DIR", Some(root.join("trusted")));
+        set("JACS_PASSWORD_FILE", Some(root.join("secrets/password")));
+        with_base_dir(root, body);
+        set("JACS_TRUST_STORE_DIR", None);
+        set("JACS_PASSWORD_FILE", None);
+        set("JACS_MCP_FOLLOW_SYMLINKS", None);
+    }
+
+    #[test]
+    #[serial_test::serial(mcp_path_policy_env)]
+    fn agent_storage_is_refused_and_other_files_stay_usable() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        let agent = agent_storage(root, "jacs_data");
+        let stored = [
+            format!("jacs_data/{RECORD}"),
+            format!("jacs_data/agent/{RECORD}"),
+            format!("documents/{RECORD}"),
+        ];
+        let protected = [
+            "jacs.config.json",
+            "jacs_keys/jacs.private.pem.enc",
+            "jacs_keys/jacs.keyring.json",
+            "jacs_data/public_keys/hash.pem",
+            "jacs_data/jacs_documents.sqlite3",
+            "jacs_data/jacs_documents.sqlite3-wal",
+            "trusted/agent.json",
+            "secrets/password",
+            &stored[0],
+            &stored[1],
+            &stored[2],
+        ];
+        let usable = [
+            "report.txt",
+            "documents/contract.pdf",
+            "documents/10:30.txt",
+            "jacs_data/report.pdf",
+            "jacs_data/documents/contract.pdf",
+            "jacs_keys-notes.md",
+            "secrets/notes.md",
+        ];
+        for name in protected.iter().chain(&usable) {
+            write(root, name);
+        }
+        with_agent_folder(root, || {
+            for kind in [PathKind::Input, PathKind::Output] {
+                unsafe { std::env::set_var("JACS_MCP_OVERWRITE_OK", "1") };
+                for name in protected {
+                    let error = resolve_for_agent(name, kind, &agent).unwrap_err();
+                    assert!(error.to_string().contains("protected"), "{name}: {error}");
+                }
+                // Not written yet, or another spelling of a protected name.
+                for name in [
+                    "jacs.config.json.bak",
+                    "jacs_keys/new.pem",
+                    "JACS_KEYS/jacs.private.pem.enc",
+                ] {
+                    assert!(resolve_for_agent(name, kind, &agent).is_err(), "{name}");
+                }
+                for name in usable {
+                    assert_eq!(
+                        resolve_for_agent(name, kind, &agent).unwrap(),
+                        root.canonicalize().unwrap().join(name)
+                    );
+                }
+            }
+            // The containment rules are those of `resolve`.
+            assert!(resolve_for_agent("../report.txt", PathKind::Input, &agent).is_err());
+            // An agent without files of its own still leaves the trust store alone.
+            let ephemeral = AgentStorage::default();
+            assert!(resolve_for_agent("trusted/agent.json", PathKind::Input, &ephemeral).is_err());
+            assert!(resolve_for_agent("report.txt", PathKind::Input, &ephemeral).is_ok());
+            // Below the working directory, wherever the agent keeps its keys.
+            let password = std::path::absolute("jacs_keys/.jacs_password").unwrap();
+            assert!(ephemeral.protects(&password).unwrap());
+            unsafe { std::env::remove_var("JACS_MCP_OVERWRITE_OK") };
+        });
+    }
+
+    #[test]
+    #[cfg(unix)]
+    #[serial_test::serial(mcp_path_policy_env)]
+    fn links_to_agent_storage_are_refused() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        let key = "jacs_keys/jacs.private.pem.enc";
+        write(root, key);
+        write(root, "report.txt");
+        // The configured key can itself be a link to the real file.
+        write(root, "vault/real.pem.enc");
+        std::os::unix::fs::symlink(
+            root.join("vault/real.pem.enc"),
+            root.join("jacs_keys/jacs.public.pem"),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(root.join(key), root.join("symlink.txt")).unwrap();
+        fs::hard_link(root.join(key), root.join("hardlink.txt")).unwrap();
+        let stored = format!("jacs_data/agent/{RECORD}");
+        write(root, &stored);
+        fs::hard_link(root.join(stored), root.join("record.txt")).unwrap();
+        fs::hard_link(root.join("report.txt"), root.join("report-copy.txt")).unwrap();
+        let agent = agent_storage(root, "jacs_data");
+        with_agent_folder(root, || {
+            unsafe { std::env::set_var("JACS_MCP_FOLLOW_SYMLINKS", "1") };
+            for name in [
+                "symlink.txt",
+                "hardlink.txt",
+                "record.txt",
+                "vault/real.pem.enc",
+            ] {
+                let error = resolve_for_agent(name, PathKind::Input, &agent).unwrap_err();
+                assert!(error.to_string().contains("protected"), "{name}: {error}");
+            }
+            assert!(resolve_for_agent("report-copy.txt", PathKind::Input, &agent).is_ok());
+        });
+    }
+
+    #[test]
+    #[cfg(unix)]
+    #[serial_test::serial(mcp_path_policy_env)]
+    fn a_file_to_sign_may_lie_anywhere_but_is_none_of_the_agents_own() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().canonicalize().unwrap().join("project");
+        let outside = root.with_file_name("outside");
+        let key = root.join("jacs_keys/jacs.private.pem.enc");
+        for name in [
+            "docs/report.txt",
+            "jacs.config.json",
+            "jacs_data/report.pdf",
+        ] {
+            write(&root, name);
+        }
+        write(&outside, "report.txt");
+        fs::create_dir(root.join("jacs_keys")).unwrap();
+        fs::write(&key, b"key").unwrap();
+        std::os::unix::fs::symlink(&key, outside.join("symlink.txt")).unwrap();
+        std::os::unix::fs::symlink(&root, outside.join("project")).unwrap();
+        std::os::unix::fs::symlink(outside.join("report.txt"), root.join("link.txt")).unwrap();
+        fs::hard_link(&key, outside.join("hardlink.txt")).unwrap();
+        let agent = agent_storage(&root, "jacs_data");
+        let full = |folder: &Path, name: &str| folder.join(name).display().to_string();
+
+        // The content folder of the other tools makes no difference.
+        with_agent_folder(&root.join("docs"), || {
+            // Relative paths start at the folder of the configuration.
+            for raw in [
+                "docs/report.txt",
+                "./docs/report.txt",
+                "docs//report.txt/",
+                "link.txt",
+                "jacs_data/report.pdf",
+                &full(&root, "docs/report.txt"),
+                &full(&outside, "report.txt"),
+                &full(&outside, "project/docs/report.txt"),
+            ] {
+                assert_eq!(resolve_anywhere(raw, &agent).unwrap(), Path::new(raw));
+            }
+            for (raw, file) in [
+                ("docs/../docs/report.txt", root.join("docs/report.txt")),
+                ("../outside/report.txt", outside.join("report.txt")),
+                ("docs/../link.txt", root.join("link.txt")),
+            ] {
+                assert_eq!(resolve_anywhere(raw, &agent).unwrap(), file);
+            }
+            for raw in [
+                "jacs.config.json",
+                "JACS.CONFIG.JSON",
+                "docs/../jacs_keys/jacs.private.pem.enc",
+                &full(&root, "jacs_keys/jacs.private.pem.enc"),
+                &full(&outside, "project/jacs_keys/jacs.private.pem.enc"),
+                &full(&outside, "symlink.txt"),
+                &full(&outside, "hardlink.txt"),
+            ] {
+                // Another spelling only names the file on some disks.
+                let error = resolve_anywhere(raw, &agent).unwrap_err().to_string();
+                let expected = if root.join(raw).exists() {
+                    "protected"
+                } else {
+                    "regular"
+                };
+                assert!(error.contains(expected), "{raw}: {error}");
+            }
+            for raw in [
+                "",
+                ".",
+                "docs",
+                "missing.txt",
+                "report.txt",
+                "/dev/null",
+                "a\0b",
+            ] {
+                let error = resolve_anywhere(raw, &agent).unwrap_err().to_string();
+                assert!(error.contains("regular file"), "{raw}: {error}");
+            }
+            // With its keys elsewhere, the agent starts relative paths at `/`.
+            let agent = AgentStorage {
+                key_directory: outside.join("keys"),
+                ..agent.clone()
+            };
+            let raw = full(&root, "docs/report.txt");
+            for (raw, name) in [(&raw[1..], &raw[1..]), ("docs/report.txt", &raw[..])] {
+                assert_eq!(resolve_anywhere(raw, &agent).unwrap(), Path::new(name));
+            }
+            assert!(resolve_anywhere("jacs.config.json", &agent).is_err());
         });
     }
 

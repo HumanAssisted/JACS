@@ -3258,8 +3258,15 @@ pub fn quickstart_private_key_password_js(
 //
 // Throws if `kind` is not `"input"` or `"output"`, or if the policy rejects.
 // On accept, returns the resolved canonical path string.
+
+/// Resolve a path for an MCP file tool. With `agent`, also refuse that agent's
+/// configuration and keys, its stored agents and documents and the trust store.
 #[napi(js_name = "jacsMcpResolveInputPath")]
-pub fn jacs_mcp_resolve_input_path(raw: String, kind: Option<String>) -> Result<String> {
+pub fn jacs_mcp_resolve_input_path(
+    raw: String,
+    kind: Option<String>,
+    agent: Option<JacsMcpAgentStorage>,
+) -> Result<String> {
     let kind_str = kind.unwrap_or_else(|| "input".to_string());
     let kind_enum = match kind_str.as_str() {
         "input" => jacs_mcp::path_policy::PathKind::Input,
@@ -3271,7 +3278,43 @@ pub fn jacs_mcp_resolve_input_path(raw: String, kind: Option<String>) -> Result<
             )));
         }
     };
-    jacs_mcp::path_policy::resolve(&raw, kind_enum)
+    match agent {
+        Some(agent) => jacs_mcp::path_policy::resolve_for_agent(&raw, kind_enum, &agent.into()),
+        None => jacs_mcp::path_policy::resolve(&raw, kind_enum),
+    }
+    .map(|p| p.display().to_string())
+    .map_err(|e| napi::Error::from_reason(format!("{}", e)))
+}
+
+/// Check a file that `agent` may sign outside the base directory too: it must
+/// be an existing regular file and none of the agent's own. Returns the name to
+/// give to the agent, which is `raw` unless it would not find the file.
+#[napi(js_name = "jacsMcpResolveAnywhere")]
+pub fn jacs_mcp_resolve_anywhere(raw: String, agent: JacsMcpAgentStorage) -> Result<String> {
+    jacs_mcp::path_policy::resolve_anywhere(&raw, &agent.into())
         .map(|p| p.display().to_string())
         .map_err(|e| napi::Error::from_reason(format!("{}", e)))
+}
+
+/// Where a loaded agent keeps its own files. The client's `AgentInfo` has
+/// these fields; empty or missing ones are ignored.
+#[napi(object)]
+pub struct JacsMcpAgentStorage {
+    pub config_path: Option<String>,
+    pub key_directory: Option<String>,
+    pub data_directory: Option<String>,
+    pub private_key_path: Option<String>,
+    pub public_key_path: Option<String>,
+}
+
+impl From<JacsMcpAgentStorage> for jacs_mcp::path_policy::AgentStorage {
+    fn from(agent: JacsMcpAgentStorage) -> Self {
+        Self {
+            config_path: agent.config_path.unwrap_or_default().into(),
+            key_directory: agent.key_directory.unwrap_or_default().into(),
+            data_directory: agent.data_directory.unwrap_or_default().into(),
+            private_key_path: agent.private_key_path.unwrap_or_default().into(),
+            public_key_path: agent.public_key_path.unwrap_or_default().into(),
+        }
+    }
 }

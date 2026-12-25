@@ -13,16 +13,21 @@
 import { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { JSONRPCMessage, JSONRPCMessageSchema } from "@modelcontextprotocol/sdk/types.js";
 import { randomUUID } from 'node:crypto';
-import { JacsAgent, JacsSimpleAgent, fetchRemoteKeyLookup, jacsMcpResolveInputPath } from './index.js';
+import { JacsAgent, JacsSimpleAgent, fetchRemoteKeyLookup, jacsMcpResolveAnywhere, jacsMcpResolveInputPath } from './index.js';
 import { JacsClient } from './client.js';
 import { allowUnsignedOutput, requireSignedEnvelope } from './output-policy.js';
 
 // PRD §4.2.6 / Issue 022 — single source of truth for MCP file-path
 // validation across Rust + Python + Node. Every Wave-3 MCP tool below
 // delegates to the Rust `jacs_mcp::path_policy::resolve` via this NAPI
-// helper so policy enforcement stays byte-identical across languages.
-function resolveMcpPath(raw: string, kind: 'input' | 'output' = 'input'): string {
-  return jacsMcpResolveInputPath(raw, kind);
+// helper so policy enforcement stays byte-identical across languages. The
+// client's info names the agent's own files, which no tool may touch.
+function resolveMcpPath(
+  client: JacsClient,
+  raw: string,
+  kind: 'input' | 'output' = 'input',
+): string {
+  return jacsMcpResolveInputPath(raw, kind, (client as any).info ?? {});
 }
 
 // ---------------------------------------------------------------------------
@@ -1255,7 +1260,10 @@ export async function handleJacsMcpToolCall(
       }
 
       case 'jacs_sign_file': {
-        const signed = await client.signFile(args.file_path, args.embed || false);
+        // Unlike the other tools, this one also signs files outside the base
+        // directory, but none of the agent's own.
+        const filePath = jacsMcpResolveAnywhere(args.file_path, (client as any).info ?? {});
+        const signed = await client.signFile(filePath, args.embed || false);
         return text(JSON.stringify({
           success: true, documentId: signed.documentId,
           agentId: signed.agentId, raw: signed.raw,
@@ -1427,7 +1435,7 @@ export async function handleJacsMcpToolCall(
       case 'jacs_sign_text': {
         // sign_text writes the existing file in place; treat as Input
         // (the Output kind would block existing files).
-        const filePath = resolveMcpPath(args.file_path, 'input');
+        const filePath = resolveMcpPath(client, args.file_path, 'input');
         const outcome = await client.signText(filePath, {
           noBackup: Boolean(args.no_backup),
         });
@@ -1440,7 +1448,7 @@ export async function handleJacsMcpToolCall(
       }
 
       case 'jacs_verify_text': {
-        const filePath = resolveMcpPath(args.file_path, 'input');
+        const filePath = resolveMcpPath(client, args.file_path, 'input');
         const opts: any = {};
         if (typeof args.strict === 'boolean') opts.strict = args.strict;
         if (typeof args.key_dir === 'string') opts.keyDir = args.key_dir;
@@ -1454,8 +1462,8 @@ export async function handleJacsMcpToolCall(
       }
 
       case 'jacs_sign_image': {
-        const inputPath = resolveMcpPath(args.input_path, 'input');
-        const outputPath = resolveMcpPath(args.output_path, 'output');
+        const inputPath = resolveMcpPath(client, args.input_path, 'input');
+        const outputPath = resolveMcpPath(client, args.output_path, 'output');
         const opts: any = {};
         if (typeof args.robust === 'boolean') opts.robust = args.robust;
         if (typeof args.refuse_overwrite === 'boolean') opts.refuseOverwrite = args.refuse_overwrite;
@@ -1471,7 +1479,7 @@ export async function handleJacsMcpToolCall(
       }
 
       case 'jacs_verify_image': {
-        const filePath = resolveMcpPath(args.file_path, 'input');
+        const filePath = resolveMcpPath(client, args.file_path, 'input');
         const opts: any = {};
         if (typeof args.strict === 'boolean') opts.strict = args.strict;
         if (typeof args.key_dir === 'string') opts.keyDir = args.key_dir;
@@ -1487,7 +1495,7 @@ export async function handleJacsMcpToolCall(
       }
 
       case 'jacs_extract_media_signature': {
-        const filePath = resolveMcpPath(args.file_path, 'input');
+        const filePath = resolveMcpPath(client, args.file_path, 'input');
         const opts: any = {};
         if (typeof args.raw_payload === 'boolean') opts.rawPayload = args.raw_payload;
         const payload = await client.extractMediaSignature(filePath, opts);

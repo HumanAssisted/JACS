@@ -13,9 +13,10 @@ const output_policy_js_1 = require("./output-policy.js");
 // PRD §4.2.6 / Issue 022 — single source of truth for MCP file-path
 // validation across Rust + Python + Node. Every Wave-3 MCP tool below
 // delegates to the Rust `jacs_mcp::path_policy::resolve` via this NAPI
-// helper so policy enforcement stays byte-identical across languages.
-function resolveMcpPath(raw, kind = 'input') {
-    return (0, index_js_1.jacsMcpResolveInputPath)(raw, kind);
+// helper so policy enforcement stays byte-identical across languages. The
+// client's info names the agent's own files, which no tool may touch.
+function resolveMcpPath(client, raw, kind = 'input') {
+    return (0, index_js_1.jacsMcpResolveInputPath)(raw, kind, client.info ?? {});
 }
 // ---------------------------------------------------------------------------
 // Helpers
@@ -1019,7 +1020,10 @@ async function handleJacsMcpToolCall(client, toolName, args) {
                 return text(JSON.stringify({ success: true, ...status }));
             }
             case 'jacs_sign_file': {
-                const signed = await client.signFile(args.file_path, args.embed || false);
+                // Unlike the other tools, this one also signs files outside the base
+                // directory, but none of the agent's own.
+                const filePath = (0, index_js_1.jacsMcpResolveAnywhere)(args.file_path, client.info ?? {});
+                const signed = await client.signFile(filePath, args.embed || false);
                 return text(JSON.stringify({
                     success: true, documentId: signed.documentId,
                     agentId: signed.agentId, raw: signed.raw,
@@ -1160,7 +1164,7 @@ async function handleJacsMcpToolCall(client, toolName, args) {
             case 'jacs_sign_text': {
                 // sign_text writes the existing file in place; treat as Input
                 // (the Output kind would block existing files).
-                const filePath = resolveMcpPath(args.file_path, 'input');
+                const filePath = resolveMcpPath(client, args.file_path, 'input');
                 const outcome = await client.signText(filePath, {
                     noBackup: Boolean(args.no_backup),
                 });
@@ -1172,7 +1176,7 @@ async function handleJacsMcpToolCall(client, toolName, args) {
                 }));
             }
             case 'jacs_verify_text': {
-                const filePath = resolveMcpPath(args.file_path, 'input');
+                const filePath = resolveMcpPath(client, args.file_path, 'input');
                 const opts = {};
                 if (typeof args.strict === 'boolean')
                     opts.strict = args.strict;
@@ -1187,8 +1191,8 @@ async function handleJacsMcpToolCall(client, toolName, args) {
                 }));
             }
             case 'jacs_sign_image': {
-                const inputPath = resolveMcpPath(args.input_path, 'input');
-                const outputPath = resolveMcpPath(args.output_path, 'output');
+                const inputPath = resolveMcpPath(client, args.input_path, 'input');
+                const outputPath = resolveMcpPath(client, args.output_path, 'output');
                 const opts = {};
                 if (typeof args.robust === 'boolean')
                     opts.robust = args.robust;
@@ -1206,7 +1210,7 @@ async function handleJacsMcpToolCall(client, toolName, args) {
                 }));
             }
             case 'jacs_verify_image': {
-                const filePath = resolveMcpPath(args.file_path, 'input');
+                const filePath = resolveMcpPath(client, args.file_path, 'input');
                 const opts = {};
                 if (typeof args.strict === 'boolean')
                     opts.strict = args.strict;
@@ -1224,7 +1228,7 @@ async function handleJacsMcpToolCall(client, toolName, args) {
                 }));
             }
             case 'jacs_extract_media_signature': {
-                const filePath = resolveMcpPath(args.file_path, 'input');
+                const filePath = resolveMcpPath(client, args.file_path, 'input');
                 const opts = {};
                 if (typeof args.raw_payload === 'boolean')
                     opts.rawPayload = args.raw_payload;
