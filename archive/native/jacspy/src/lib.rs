@@ -2887,7 +2887,8 @@ fn audit_simple(config_path: Option<&str>, recent_n: Option<u32>) -> PyResult<St
 // `ValueError` with the rejection reason on policy failure.
 
 /// Resolve a path for an MCP file tool. With `agent_info`, also refuse that
-/// agent's configuration, keys and data and the trust store.
+/// agent's configuration and keys, its stored agents and documents and the
+/// trust store, and writing into its data directory.
 #[pyfunction]
 #[pyo3(signature = (raw, kind="input", agent_info=None))]
 fn jacs_mcp_resolve_input_path(
@@ -2899,9 +2900,10 @@ fn jacs_mcp_resolve_input_path(
         "input" => jacs_mcp::path_policy::PathKind::Input,
         "output" => jacs_mcp::path_policy::PathKind::Output,
         "in_place" => jacs_mcp::path_policy::PathKind::InPlace,
+        "in_place_no_backup" => jacs_mcp::path_policy::PathKind::InPlaceNoBackup,
         other => {
             return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(format!(
-                "invalid kind: {}, expected 'input', 'output' or 'in_place'",
+                "invalid kind: {}, expected 'input', 'output', 'in_place' or 'in_place_no_backup'",
                 other
             )));
         }
@@ -2914,12 +2916,21 @@ fn jacs_mcp_resolve_input_path(
     .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(format!("{}", e)))
 }
 
-/// Check a file or folder that the agent may sign outside the base directory
-/// too: it must exist and hold none of the agent's own files. Returns the name to
-/// give to the agent, which is `raw` unless it would not find it by that name.
+/// Check a file or folder that the agent is asked to sign. It must really lie
+/// inside the base directory and hold none of the agent's own files. Returns the
+/// name to give to the agent, without links and `..`.
+///
+/// A relative path starts at the agent's folder or else at the base directory.
+/// With `base_first` it is the other way round, and the full path is returned.
 #[pyfunction]
-fn jacs_mcp_resolve_anywhere(raw: &str, agent_info: McpAgentStorage) -> PyResult<String> {
-    jacs_mcp::path_policy::resolve_anywhere(raw, &agent_info.into())
+#[pyo3(signature = (raw, agent_info=None, base_first=false))]
+fn jacs_mcp_resolve_file_to_sign(
+    raw: &str,
+    agent_info: Option<McpAgentStorage>,
+    base_first: bool,
+) -> PyResult<String> {
+    let agent = agent_info.map(Into::into).unwrap_or_default();
+    jacs_mcp::path_policy::resolve_file_to_sign(raw, &agent, base_first)
         .map(|p| p.display().to_string())
         .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(format!("{}", e)))
 }
@@ -2947,10 +2958,16 @@ impl From<McpAgentStorage> for jacs_mcp::path_policy::AgentStorage {
     }
 }
 
+/// Resolve the `key_dir` of an MCP verify tool. With `agent_info`, also refuse a
+/// folder where that agent keeps its own files.
 #[pyfunction]
-#[pyo3(signature = (raw=None))]
-fn jacs_mcp_resolve_key_dir(raw: Option<&str>) -> PyResult<Option<String>> {
-    jacs_mcp::path_policy::resolve_key_dir(raw)
+#[pyo3(signature = (raw=None, agent_info=None))]
+fn jacs_mcp_resolve_key_dir(
+    raw: Option<&str>,
+    agent_info: Option<McpAgentStorage>,
+) -> PyResult<Option<String>> {
+    let agent = agent_info.map(Into::into).unwrap_or_default();
+    jacs_mcp::path_policy::resolve_key_dir_for_agent(raw, &agent)
         .map(|opt| opt.map(|p| p.display().to_string()))
         .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(format!("{}", e)))
 }
@@ -3059,7 +3076,7 @@ fn jacs(_py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
 
     // MCP path policy delegate (PRD §4.2.6, Issue 022).
     m.add_function(wrap_pyfunction!(jacs_mcp_resolve_input_path, m)?)?;
-    m.add_function(wrap_pyfunction!(jacs_mcp_resolve_anywhere, m)?)?;
+    m.add_function(wrap_pyfunction!(jacs_mcp_resolve_file_to_sign, m)?)?;
     m.add_function(wrap_pyfunction!(jacs_mcp_resolve_key_dir, m)?)?;
 
     Ok(())

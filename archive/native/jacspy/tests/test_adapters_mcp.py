@@ -21,7 +21,7 @@ from jacs.adapters.mcp import (  # noqa: E402
     _is_untrust_allowed,
 )
 from jacs.client import JacsClient  # noqa: E402
-from jacs.jacs import jacs_mcp_resolve_anywhere  # noqa: E402
+from jacs.jacs import jacs_mcp_resolve_file_to_sign  # noqa: E402
 from jacs.types import VerifyImageResult  # noqa: E402
 from conftest import TEST_ALGORITHM, TEST_ALGORITHM_INTERNAL  # noqa: E402
 
@@ -775,57 +775,29 @@ class TestJacsMCPMiddlewareA2A:
 
 
 class TestSignFilePathTraversal:
-    """Confirm jacs_sign_file rejects path traversal attempts."""
+    """jacs_sign_file only signs what really lies in the base directory."""
 
-    def test_rejects_absolute_unix_path(self, client):
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/etc/passwd",
+            "data/../../../etc/shadow",
+            "C:\\Windows\\System32\\drivers\\etc\\hosts",
+            "safe\x00/etc/passwd",
+            "data/my-file.json",
+            "",
+        ],
+    )
+    def test_the_error_names_the_setting(self, client, path):
         mcp = FakeMCP()
         register_jacs_tools(mcp, client=client)
         fn = mcp.tools["jacs_sign_file"]["fn"]
 
-        result = json.loads(fn("/etc/passwd"))
+        result = json.loads(fn(path))
         assert result["success"] is False
-        # New path-policy wording: leading "/" splits into an empty first segment.
-        assert "empty segment" in result["error"]
-
-    def test_rejects_parent_directory_traversal(self, client):
-        mcp = FakeMCP()
-        register_jacs_tools(mcp, client=client)
-        fn = mcp.tools["jacs_sign_file"]["fn"]
-
-        result = json.loads(fn("data/../../../etc/shadow", embed=True))
-        assert result["success"] is False
-        assert "path traversal" in result["error"].lower()
-
-    def test_rejects_windows_drive_path(self, client):
-        mcp = FakeMCP()
-        register_jacs_tools(mcp, client=client)
-        fn = mcp.tools["jacs_sign_file"]["fn"]
-
-        result = json.loads(fn("C:\\Windows\\System32\\drivers\\etc\\hosts"))
-        assert result["success"] is False
-        assert "Windows drive prefix" in result["error"]
-
-    def test_rejects_null_byte(self, client):
-        mcp = FakeMCP()
-        register_jacs_tools(mcp, client=client)
-        fn = mcp.tools["jacs_sign_file"]["fn"]
-
-        result = json.loads(fn("safe\x00/etc/passwd"))
-        assert result["success"] is False
-        assert "null byte" in result["error"]
-
-    def test_allows_safe_relative_path(self, client, tmp_path):
-        """A safe relative path should not be blocked by path validation
-        (it may fail because file doesn't exist, but NOT with a path error)."""
-        mcp = FakeMCP()
-        register_jacs_tools(mcp, client=client)
-        fn = mcp.tools["jacs_sign_file"]["fn"]
-
-        result = json.loads(fn("data/my-file.json"))
-        # Should fail because file doesn't exist — NOT because of path validation
-        assert result["success"] is False
-        assert "Absolute paths" not in result["error"]
-        assert "Path traversal" not in result["error"]
+        # The same for a file that does not exist and for one outside.
+        assert "not an existing regular file" in result["error"]
+        assert "JACS_MCP_BASE_DIR" in result["error"]
 
 
 # ---------------------------------------------------------------------------
@@ -867,15 +839,107 @@ class TestFileToolsAndTheAgentsOwnFiles:
         register_jacs_tools(mcp, client=disk_client)
         return {name: tool["fn"] for name, tool in mcp.tools.items()}
 
-    def test_files_beside_them_can_be_signed(self, tools):
-        for name in ("docs/report.txt", "documents/contract.txt"):
-            signed = json.loads(tools["jacs_sign_file"](name, embed=True))
-            (attachment,) = signed["jacsFiles"]
-            content = gzip.decompress(base64.b64decode(attachment["contents"]))
-            assert content.decode() == name
+    @staticmethod
+    def signed_files(tools, path, **arguments):
+        signed = json.loads(tools["jacs_sign_file"](str(path), **arguments))
+        assert "jacsFiles" in signed, signed
+        return {
+            entry["path"]: gzip.decompress(base64.b64decode(entry["contents"])).decode()
+            for entry in signed["jacsFiles"]
+        }
 
-    def test_a_file_anywhere_can_be_checked(self, folder):
-        """The FastMCP example signs files outside the base directory too."""
+    def test_files_beside_them_can_be_signed(self, folder, tools):
+        (folder / "link.txt").symlink_to("docs/report.txt")
+        (folder / "linked").symlink_to("docs")
+        for name in (
+            "docs/report.txt",
+            "documents/contract.txt",
+            "jacs_data/notes.txt",
+            "docs/../docs/report.txt",
+            "link.txt",
+            "linked/report.txt",
+        ):
+            for path in (name, folder / name):
+                content = (folder / name).read_text()
+                # The document contains the file unless the caller says otherwise.
+                assert self.signed_files(tools, path) == {
+                    content.rsplit("/")[-1]: content
+                }, path
+
+    def test_a_folder_stands_for_every_file_in_it(self, folder, tools, tmp_path_factory):
+        (folder / "docs/more").mkdir()
+        (folder / "docs/more/b.txt").write_text("b")
+        expected = {"docs/report.txt": "docs/report.txt", "docs/more/b.txt": "b"}
+        for path in ("docs", folder / "docs"):
+            assert self.signed_files(tools, path) == expected
+        outside = tmp_path_factory.mktemp("outside").resolve() / "private.txt"
+        outside.write_text("private")
+        link = folder / "docs/more/z.txt"
+        for target, reason in (
+            (outside, "JACS_MCP_BASE_DIR"),
+            (folder / "jacs_keys/jacs.private.pem.enc", "protected config/key/trust"),
+        ):
+            link.symlink_to(target)
+            result = json.loads(tools["jacs_sign_file"]("docs"))
+            assert result["success"] is False
+            assert reason in result["error"]
+            assert "'more/z.txt'" in result["error"]
+            link.unlink()
+
+    def test_a_file_outside_needs_another_base_directory(
+        self, folder, tools, tmp_path_factory, monkeypatch
+    ):
+        outside = tmp_path_factory.mktemp("outside").resolve() / "private.txt"
+        outside.write_text("private")
+        (folder / "link.txt").symlink_to(outside)
+        paths = (outside, os.path.relpath(outside, folder), "link.txt")
+        for path in paths:
+            result = json.loads(tools["jacs_sign_file"](str(path)))
+            assert result["success"] is False
+            assert "JACS_MCP_BASE_DIR" in result["error"]
+        monkeypatch.setenv("JACS_MCP_BASE_DIR", "/")
+        for path in paths:
+            assert self.signed_files(tools, path) == {"private.txt": "private"}
+        # A relative path that does not start at `/` starts at the agent's folder.
+        assert self.signed_files(tools, "docs/report.txt")
+        result = json.loads(tools["jacs_sign_file"]("jacs.config.json"))
+        assert "protected config/key/trust" in result["error"]
+
+    def test_a_file_in_the_data_directory_can_be_referred_to(self, folder, tools):
+        signed = tools["jacs_sign_file"]("jacs_data/notes.txt", embed=False)
+        (entry,) = json.loads(signed)["jacsFiles"]
+        assert (entry["path"], entry["embed"]) == ("notes.txt", False)
+        assert json.loads(tools["jacs_verify_document"](signed))["valid"] is True
+
+    def test_the_data_directory_is_written_only_from_inside(
+        self, folder, tools, monkeypatch
+    ):
+        monkeypatch.setenv("JACS_MCP_OVERWRITE_OK", "1")
+        for no_backup in (True, False):
+            refused = json.loads(tools["jacs_sign_text"]("jacs_data/notes.txt", no_backup))
+            assert "protected config/key/trust" in refused["error"]
+            assert "JACS_MCP_BASE_DIR" in refused["error"]
+        assert (folder / "jacs_data/notes.txt").read_text() == "jacs_data/notes.txt"
+        monkeypatch.setenv("JACS_MCP_BASE_DIR", str(folder / "jacs_data"))
+        assert "protected" not in tools["jacs_sign_text"]("notes.txt")
+        for name in ("agent/new.png", "public_keys/new.png"):
+            refused = json.loads(tools["jacs_sign_image"]("notes.txt", name))
+            assert "protected config/key/trust" in refused["error"]
+
+    def test_a_key_dir_is_none_of_the_agents_own_folders(
+        self, folder, tools, monkeypatch
+    ):
+        (folder / "peers").mkdir()
+        verify = tools["jacs_verify_text"]
+        assert "JACS_MCP_ALLOW_KEY_DIR=true" in verify("docs/report.txt", key_dir="peers")
+        monkeypatch.setenv("JACS_MCP_ALLOW_KEY_DIR", "true")
+        assert "MCP path policy" not in verify("docs/report.txt", key_dir="peers")
+        for name in ("jacs_keys", "jacs_data", "trusted"):
+            refused = json.loads(verify("docs/report.txt", key_dir=name))
+            assert "protected config/key/trust" in refused["error"], name
+
+    def test_the_example_server_checks_the_same(self, folder):
+        """The FastMCP example passes on the information of the loaded agent."""
         info = SimpleNamespace(
             config_path=str(folder / "jacs.config.json"),
             key_directory=str(folder / "jacs_keys"),
@@ -886,20 +950,23 @@ class TestFileToolsAndTheAgentsOwnFiles:
         for name in ("jacs.config.json", "jacs_keys/key.pem"):
             (folder / name).parent.mkdir(exist_ok=True)
             (folder / name).write_text(name)
-        for path in ("docs/report.txt", str(folder / "docs/report.txt"), __file__):
-            assert jacs_mcp_resolve_anywhere(path, info) == path
+        full = str(folder / "docs/report.txt")
+        for path in ("docs/report.txt", full):
+            assert jacs_mcp_resolve_file_to_sign(path, info) == path
+            assert jacs_mcp_resolve_file_to_sign(path, info, base_first=True) == full
         for path in ("jacs.config.json", str(folder / "jacs_keys/key.pem")):
             with pytest.raises(ValueError, match="protected"):
-                jacs_mcp_resolve_anywhere(path, info)
-        with pytest.raises(ValueError, match="regular file or folder"):
-            jacs_mcp_resolve_anywhere("missing", info)
+                jacs_mcp_resolve_file_to_sign(path, info)
+        for path in ("missing", __file__):
+            with pytest.raises(ValueError, match="regular file or folder"):
+                jacs_mcp_resolve_file_to_sign(path, info)
         # A folder stands for every file in it.
         for path in ("docs", str(folder / "docs")):
-            assert jacs_mcp_resolve_anywhere(path, info) == path
+            assert jacs_mcp_resolve_file_to_sign(path, info) == path
         (folder / "docs/link").symlink_to(folder / "jacs_keys")
         for path in ("docs", ".", str(folder)):
             with pytest.raises(ValueError, match="protected.*the folder contains"):
-                jacs_mcp_resolve_anywhere(path, info)
+                jacs_mcp_resolve_file_to_sign(path, info)
 
     def test_signing_in_place_checks_the_name_of_the_backup(
         self, folder, tools, monkeypatch
@@ -945,7 +1012,6 @@ class TestFileToolsAndTheAgentsOwnFiles:
             f"documents/{stored[0]}",
             f"jacs_data/agent/{agents[0]}",
             f"jacs_data/public_keys/{public_keys[0]}",
-            "jacs_data/notes.txt",
             "trusted/agent.json",
         ]
         before = {
@@ -1179,8 +1245,7 @@ class TestSignFilePathTraversalSecond:
         fn = mcp.tools["jacs_sign_file"]["fn"]
         result = json.loads(fn("/etc/passwd", embed=True))
         assert result["success"] is False
-        # New path-policy wording: leading "/" splits into an empty first segment.
-        assert "empty segment" in result["error"]
+        assert "JACS_MCP_BASE_DIR" in result["error"]
 
     def test_rejects_parent_directory_traversal(self, client):
         mcp = FakeMCP()
@@ -1188,7 +1253,7 @@ class TestSignFilePathTraversalSecond:
         fn = mcp.tools["jacs_sign_file"]["fn"]
         result = json.loads(fn("data/../../../etc/shadow", embed=True))
         assert result["success"] is False
-        assert "path traversal" in result["error"].lower()
+        assert "JACS_MCP_BASE_DIR" in result["error"]
 
     def test_rejects_windows_drive_path(self, client):
         mcp = FakeMCP()
@@ -1196,7 +1261,7 @@ class TestSignFilePathTraversalSecond:
         fn = mcp.tools["jacs_sign_file"]["fn"]
         result = json.loads(fn("C:\\Windows\\System32\\drivers\\etc\\hosts"))
         assert result["success"] is False
-        assert "Windows drive prefix" in result["error"]
+        assert "JACS_MCP_BASE_DIR" in result["error"]
 
     def test_rejects_null_byte(self, client):
         mcp = FakeMCP()
@@ -1204,7 +1269,7 @@ class TestSignFilePathTraversalSecond:
         fn = mcp.tools["jacs_sign_file"]["fn"]
         result = json.loads(fn("data/file\x00.json"))
         assert result["success"] is False
-        assert "null byte" in result["error"]
+        assert "not an existing regular file" in result["error"]
 
     def test_allows_safe_relative_path(self, client):
         """A safe relative path should not be blocked by path validation

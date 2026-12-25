@@ -310,7 +310,7 @@ if (!nativeBinding) {
   throw new Error(`Failed to load native binding`)
 }
 
-const { JacsAgent, JacsSimpleAgent, hashString, createConfig, createAgentSync, createAgent, trustAgent, trustAgentWithKey, listTrustedAgents, untrustAgent, isTrusted, getTrustedAgent, auditSync, audit, legacyLoad, legacySignAgent, legacyVerifyString, legacySignString, legacyVerifyAgent, legacyUpdateAgent, verifyDocumentStandalone, legacyVerifyDocument, legacyUpdateDocument, legacyVerifySignature, legacyCreateAgreement, legacySignAgreement, legacyCreateDocument, legacyCheckAgreement, legacySignRequest, legacyVerifyResponse, legacyVerifyResponseWithAgentId, ensureNetworkAccess, fetchAgentCard, fetchAgentCardAsync, fetchRemoteKeyLookup, hashPublicKeyBase64, buildJwkSetFromPublicKey, resolvePrivateKeyPassword, quickstartPrivateKeyPassword, jacsMcpResolveInputPath, jacsMcpResolveKeyDir, jacsMcpResolveAnywhere } = nativeBinding
+const { JacsAgent, JacsSimpleAgent, hashString, createConfig, createAgentSync, createAgent, trustAgent, trustAgentWithKey, listTrustedAgents, untrustAgent, isTrusted, getTrustedAgent, auditSync, audit, legacyLoad, legacySignAgent, legacyVerifyString, legacySignString, legacyVerifyAgent, legacyUpdateAgent, verifyDocumentStandalone, legacyVerifyDocument, legacyUpdateDocument, legacyVerifySignature, legacyCreateAgreement, legacySignAgreement, legacyCreateDocument, legacyCheckAgreement, legacySignRequest, legacyVerifyResponse, legacyVerifyResponseWithAgentId, ensureNetworkAccess, fetchAgentCard, fetchAgentCardAsync, fetchRemoteKeyLookup, hashPublicKeyBase64, buildJwkSetFromPublicKey, resolvePrivateKeyPassword, quickstartPrivateKeyPassword, jacsMcpResolveInputPath, jacsMcpResolveKeyDir, jacsMcpResolveFileToSign } = nativeBinding
 
 module.exports.JacsAgent = JacsAgent
 module.exports.JacsSimpleAgent = JacsSimpleAgent
@@ -353,4 +353,4 @@ module.exports.resolvePrivateKeyPassword = resolvePrivateKeyPassword
 module.exports.quickstartPrivateKeyPassword = quickstartPrivateKeyPassword
 module.exports.jacsMcpResolveInputPath = jacsMcpResolveInputPath
 module.exports.jacsMcpResolveKeyDir = jacsMcpResolveKeyDir
-module.exports.jacsMcpResolveAnywhere = jacsMcpResolveAnywhere
+module.exports.jacsMcpResolveFileToSign = jacsMcpResolveFileToSign

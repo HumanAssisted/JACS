@@ -27,7 +27,6 @@ Requires: pip install jacs[mcp]   (fastmcp>=3.4.10,<4)
 import json
 import logging
 import os
-import stat
 from typing import Any, List, Optional
 
 from .base import BaseJacsAdapter
@@ -62,9 +61,12 @@ def _validate_mcp_file_path(
         file_path: caller-supplied path.
         kind: ``"input"`` (default), ``"output"``, which triggers the
             overwrite-policy gate, or ``"in_place"`` for a file that JACS
-            rewrites after it wrote the old content to ``<file>.bak``.
-        client: the client that will use the file. Its configuration, keys
-            and data and the trust store are refused as well.
+            rewrites after it wrote the old content to ``<file>.bak``
+            (``"in_place_no_backup"`` without the backup).
+        client: the client that will use the file. Its configuration and keys,
+            its stored agents and documents and the trust store are refused, and
+            so is writing into its data directory, unless ``JACS_MCP_BASE_DIR``
+            lies in there.
 
     Returns:
         The authorized, base-directory-resolved filesystem path returned by Rust.
@@ -92,12 +94,31 @@ def _validate_mcp_file_path(
         raise
 
 
-def _validate_mcp_key_dir(key_dir: Optional[str]) -> Optional[str]:
+def _validate_file_to_sign(file_path: str, client: Optional[Any] = None) -> str:
+    """Check a file or folder for ``jacs_sign_file`` and return its real path.
+
+    This tool also takes absolute paths, ``..`` and links. What they lead to must
+    lie inside ``JACS_MCP_BASE_DIR`` (by default the working directory) and be none
+    of the client's own files. The same Rust function serves the Node tool.
+    """
+    from jacs.jacs import jacs_mcp_resolve_file_to_sign
+
+    return str(
+        jacs_mcp_resolve_file_to_sign(
+            file_path, getattr(client, "_agent_info", None), base_first=True
+        )
+    )
+
+
+def _validate_mcp_key_dir(
+    key_dir: Optional[str], client: Optional[Any] = None
+) -> Optional[str]:
     """Validate optional key_dir override via the Rust PathPolicy delegate.
 
-    Mirrors Rust `jacs_mcp::path_policy::resolve_key_dir`, requiring explicit
-    operator opt-in and base-directory confinement so callers cannot redirect
-    verification key lookups arbitrarily.
+    Mirrors Rust `jacs_mcp::path_policy::resolve_key_dir_for_agent`, requiring
+    explicit operator opt-in and base-directory confinement so callers cannot
+    redirect verification key lookups arbitrarily. The client's own keys and data
+    are refused.
     """
     if key_dir is None:
         return None
@@ -107,7 +128,7 @@ def _validate_mcp_key_dir(key_dir: Optional[str]) -> Optional[str]:
         raise ValueError(
             f"Rust key_dir path policy delegate unavailable; rebuild jacspy: {e}"
         ) from e
-    resolved = jacs_mcp_resolve_key_dir(key_dir)
+    resolved = jacs_mcp_resolve_key_dir(key_dir, getattr(client, "_agent_info", None))
     return str(resolved) if resolved is not None else None
 
 
@@ -265,17 +286,17 @@ def _make_verify_document(mcp, cl, *, strict=False):
 def _make_sign_file(mcp, cl, *, strict=False):
     @mcp.tool(
         name="jacs_sign_file",
-        description="Sign a file to create a signed JACS document. Supports reference and embed modes.",
+        description=(
+            "Sign a file, or every file in a folder, to create a signed JACS document. "
+            "The document contains the files (`embed`, default true). With `embed` "
+            "false it only names them and their hashes, and can be verified only "
+            "while the files lie in the agent's data directory."
+        ),
     )
-    def jacs_sign_file(file_path: str, embed: bool = False) -> str:
-        """Sign a file. Returns signed JACS document."""
+    def jacs_sign_file(file_path: str, embed: bool = True) -> str:
+        """Sign a file or folder. Returns signed JACS document."""
         try:
-            resolved_path = _validate_mcp_file_path(file_path, client=cl)
-            st = os.lstat(resolved_path)
-            if not stat.S_ISREG(st.st_mode):
-                raise ValueError(
-                    "jacs_sign_file requires a regular file (directories and special files are not allowed)"
-                )
+            resolved_path = _validate_file_to_sign(file_path, cl)
             signed = cl.sign_file(resolved_path, embed=embed)
             return require_portable_v2_signed_raw(
                 signed.raw,
@@ -499,7 +520,7 @@ def _make_sign_text(mcp, cl, *, strict=False):
     def jacs_sign_text(file_path: str, no_backup: bool = False) -> str:
         try:
             resolved_path = _validate_mcp_file_path(
-                file_path, "input" if no_backup else "in_place", cl
+                file_path, "in_place_no_backup" if no_backup else "in_place", cl
             )
             outcome = cl.sign_text(resolved_path, no_backup=no_backup)
             return json.dumps(
@@ -539,7 +560,7 @@ def _make_verify_text(mcp, cl, *, strict=False):
     ) -> str:
         try:
             resolved_path = _validate_mcp_file_path(file_path, client=cl)
-            resolved_key_dir = _validate_mcp_key_dir(key_dir)
+            resolved_key_dir = _validate_mcp_key_dir(key_dir, cl)
             result = cl.verify_text(
                 resolved_path, strict=strict, key_dir=resolved_key_dir
             )
@@ -630,7 +651,7 @@ def _make_verify_image(mcp, cl, *, strict=False):
     ) -> str:
         try:
             resolved_path = _validate_mcp_file_path(file_path, client=cl)
-            resolved_key_dir = _validate_mcp_key_dir(key_dir)
+            resolved_key_dir = _validate_mcp_key_dir(key_dir, cl)
             result = cl.verify_image(
                 resolved_path, strict=strict, key_dir=resolved_key_dir
             )
