@@ -14,19 +14,18 @@ from pathlib import Path
 
 try:
     import verify_pypi_release_attestations as pypi_verifier
+    from native_bindings_npm_packages import released_platform_packages
     from release_tag import validate_semver
 except ModuleNotFoundError:  # Imported through the scripts namespace in tests.
     from scripts import verify_pypi_release_attestations as pypi_verifier
+    from scripts.native_bindings_npm_packages import released_platform_packages
     from scripts.release_tag import validate_semver
 
 
 MATRIX_LIMIT_BYTES = 1024 * 1024
 COMMAND_TIMEOUT_SECONDS = 300
 DIAGNOSTIC_LIMIT_CHARS = 4096
-NPM_PACKAGES = {
-    "@hai.ai/jacs": Path("@hai.ai") / "jacs",
-    "@hai.ai/jacs-wasm": Path("@hai.ai") / "jacs-wasm",
-}
+NPM_PACKAGES = ("@hai.ai/jacs", "@hai.ai/jacs-wasm")
 
 
 def _run_command(
@@ -87,6 +86,21 @@ def recorded_registry_releases(matrix: object) -> list[tuple[str, str, str]]:
     return releases
 
 
+def _installed_manifest(project: Path, package: str, version: str) -> dict:
+    manifest_path = project / "node_modules" / package / "package.json"
+    try:
+        installed = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise RuntimeError(
+            f"installed {package}@{version} has no readable package manifest"
+        ) from error
+    if installed.get("name") != package or installed.get("version") != version:
+        raise RuntimeError(
+            f"installed npm package identity mismatch for {package}@{version}"
+        )
+    return installed
+
+
 def verify_npm_release(
     package: str,
     version: str,
@@ -96,10 +110,8 @@ def verify_npm_release(
     ] = _run_command,
     timeout_seconds: int = COMMAND_TIMEOUT_SECONDS,
 ) -> None:
-    try:
-        package_path = NPM_PACKAGES[package]
-    except KeyError as error:
-        raise ValueError(f"unsupported npm package: {package!r}") from error
+    if package not in NPM_PACKAGES:
+        raise ValueError(f"unsupported npm package: {package!r}")
     validate_semver(version)
     if timeout_seconds < 1:
         raise ValueError("npm verification timeout must be positive")
@@ -110,32 +122,24 @@ def verify_npm_release(
             '{"name":"jacs-provenance-verifier","private":true,"version":"1.0.0"}\n',
             encoding="utf-8",
         )
-        install = run(
-            [
-                "npm",
-                "install",
-                "--ignore-scripts",
-                "--no-audit",
-                "--no-fund",
-                "--",
-                f"{package}@{version}",
-            ],
-            project,
-            timeout_seconds,
-        )
+        command = ["npm", "install", "--ignore-scripts", "--no-audit", "--no-fund"]
+        install = run([*command, "--", f"{package}@{version}"], project, timeout_seconds)
         _require_success(install, f"installing {package}@{version}")
+        installed = _installed_manifest(project, package, version)
 
-        manifest_path = project / "node_modules" / package_path / "package.json"
-        try:
-            installed = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as error:
-            raise RuntimeError(
-                f"installed {package}@{version} has no readable package manifest"
-            ) from error
-        if installed.get("name") != package or installed.get("version") != version:
-            raise RuntimeError(
-                f"installed npm package identity mismatch for {package}@{version}"
+        platforms = released_platform_packages(installed)
+        if platforms:
+            # npm installed only this machine's package; --force adds the others.
+            install = run(
+                [*command, "--force", "--", *(f"{name}@{version}" for name in platforms)],
+                project,
+                timeout_seconds,
             )
+            _require_success(install, f"installing platform packages of {package}@{version}")
+            for name, required in platforms.items():
+                if required != version:
+                    raise RuntimeError(f"{package}@{version} depends on {name}@{required}")
+                _installed_manifest(project, name, version)
 
         audit = run(
             ["npm", "audit", "signatures"],
@@ -175,10 +179,16 @@ def verify_recorded_releases(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("matrix", type=Path)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("matrix", type=Path, nargs="?", help="verify every recorded release")
+    source.add_argument("--npm", metavar="VERSION", help="verify one release of @hai.ai/jacs")
     args = parser.parse_args()
     try:
-        verify_recorded_releases(args.matrix)
+        if args.npm is not None:
+            verify_npm_release("@hai.ai/jacs", args.npm)
+            print(f"npm verified the signatures and provenance of @hai.ai/jacs {args.npm}.")
+        else:
+            verify_recorded_releases(args.matrix)
     except (OSError, RuntimeError, ValueError, json.JSONDecodeError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

@@ -91,6 +91,48 @@ class RecordedRegistryProvenanceTests(unittest.TestCase):
         self.assertIn("@hai.ai/jacs-wasm@0.11.4", calls[0])
         self.assertEqual(calls[1], ["npm", "audit", "signatures"])
 
+    def verify_native_release(self, manifest: dict, published: dict[str, str]) -> list[list[str]]:
+        """Verify @hai.ai/jacs 0.18.0 against a stand-in npm that serves `published`."""
+        calls: list[list[str]] = []
+
+        def run(command: list[str], cwd: Path, timeout_seconds: int):
+            calls.append(command)
+            specs = command[command.index("--") + 1 :] if "--" in command else []
+            for name in (spec.rpartition("@")[0] for spec in specs):
+                package_root = cwd / "node_modules" / name
+                package_root.mkdir(parents=True)
+                found = manifest if name == "@hai.ai/jacs" else {"version": published[name]}
+                (package_root / "package.json").write_text(json.dumps({"name": name, **found}))
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        load_module().verify_npm_release("@hai.ai/jacs", "0.18.0", run=run)
+        return calls
+
+    def test_every_platform_package_of_a_split_release_is_audited(self) -> None:
+        platforms = {f"@hai.ai/jacs-{name}": "0.18.0" for name in ("darwin-arm64", "linux-x64-musl")}
+        manifest = {"version": "0.18.0", "optionalDependencies": platforms}
+        first, second, audit = self.verify_native_release(manifest, platforms)
+        self.assertEqual(first[-1], "@hai.ai/jacs@0.18.0")
+        self.assertNotIn("--force", first)
+        # npm refuses packages of other platforms without --force.
+        self.assertIn("--force", second)
+        self.assertIn("--ignore-scripts", second)
+        self.assertEqual(second[-2:], [f"{name}@0.18.0" for name in platforms])
+        self.assertEqual(audit, ["npm", "audit", "signatures"])
+
+    def test_a_release_with_one_package_needs_no_platform_packages(self) -> None:
+        calls = self.verify_native_release({"version": "0.18.0"}, {})
+        self.assertEqual([command[1] for command in calls], ["install", "audit"])
+
+    def test_platform_packages_must_have_exactly_the_release_version(self) -> None:
+        name = "@hai.ai/jacs-linux-x64-gnu"
+        for required, published in (("^0.18.0", "0.18.0"), ("0.17.0", "0.18.0"), ("0.18.0", "0.18.1")):
+            manifest = {"version": "0.18.0", "optionalDependencies": {name: required}}
+            with self.subTest(required=required, published=published), self.assertRaisesRegex(
+                RuntimeError, "depends on|identity mismatch"
+            ):
+                self.verify_native_release(manifest, {name: published})
+
 
 if __name__ == "__main__":
     unittest.main()

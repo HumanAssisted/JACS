@@ -19,10 +19,12 @@ from typing import NamedTuple
 
 try:
     from http_policy import open_no_redirect
+    from native_bindings_npm_packages import PLATFORMS, package_name
     from release_tag import parse_release_ref, validate_semver
     from release_catalog import CRATES, CRATE_MANIFESTS
 except ModuleNotFoundError:  # Imported through the scripts namespace in tests.
     from scripts.http_policy import open_no_redirect
+    from scripts.native_bindings_npm_packages import PLATFORMS, package_name
     from scripts.release_tag import parse_release_ref, validate_semver
     from scripts.release_catalog import CRATES, CRATE_MANIFESTS
 
@@ -710,16 +712,29 @@ def probe_retry_surfaces(
     if rust_missing:
         missing.append("crate")
 
-    for surface, package in (("npm", "@hai.ai/jacs"), ("wasm", "@hai.ai/jacs-wasm")):
-        version = _surface_version(surface, root)
+    def npm_has(package: str, version: str) -> bool:
         encoded = urllib.parse.quote(package, safe="@")
-        if not _probe_url(
+        return _probe_url(
             f"https://registry.npmjs.org/{encoded}/{version}",
             f"npm {package} {version}",
             open_url=open_url,
             timeout_seconds=http_timeout_seconds,
-        ):
-            missing.append(surface)
+        )
+
+    for surface, package in (("npm", "@hai.ai/jacs"), ("wasm", "@hai.ai/jacs-wasm")):
+        version = _surface_version(surface, root)
+        if npm_has(package, version):
+            continue
+        if surface == "npm":
+            # Platform packages are published first. A new run would build other
+            # bytes for them, and npm never replaces a published version.
+            published = [name for name in map(package_name, PLATFORMS) if npm_has(name, version)]
+            if published:
+                raise ReleaseError(
+                    f"npm {version} is published in part ({', '.join(published)}). Do not push the tag "
+                    "again; finish the original workflow run: gh run rerun <run-id> --failed"
+                )
+        missing.append(surface)
 
     python_version = _surface_version("python", root)
     if not _probe_url(
