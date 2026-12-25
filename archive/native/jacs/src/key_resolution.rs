@@ -816,6 +816,17 @@ mod tests {
                 "{}",
                 setup.summary
             );
+            let value_line = format!("Value: {}", setup.dns_record_value);
+            for line in [
+                "Name:  _v1.agent.jacs.publisher.example",
+                value_line.as_str(),
+            ] {
+                assert!(
+                    setup.summary.lines().any(|l| l == line),
+                    "{}",
+                    setup.summary
+                );
+            }
 
             // Fields that this text held before it was the key document.
             let document: Value = serde_json::from_str(&setup.well_known_json).unwrap();

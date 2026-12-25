@@ -97,7 +97,8 @@ pub fn setup_instructions_for_agent(
 ) -> Result<SetupInstructions, JacsError> {
     use crate::dns::bootstrap::{
         DigestEncoding, build_dns_record, dnssec_guidance, emit_azure_cli, emit_cloudflare_curl,
-        emit_gcloud_dns, emit_plain_bind, emit_route53_change_batch, tld_requirement_text,
+        emit_gcloud_dns, emit_plain_bind, emit_provider_form, emit_route53_change_batch,
+        tld_requirement_text,
     };
 
     let agent_value = agent.get_value().cloned().unwrap_or(json!({}));
@@ -153,6 +154,8 @@ pub fn setup_instructions_for_agent(
          1. DNS: Publish the following TXT record:\n\
          {bind}\n\
          \n\
+         {form}\n\
+         \n\
          2. DNSSEC: {dnssec}\n\
          \n\
          3. Domain requirement: {tld}\n\
@@ -161,6 +164,7 @@ pub fn setup_instructions_for_agent(
         agent_id = agent_id,
         domain = domain,
         bind = dns_record_bind,
+        form = emit_provider_form(&rr),
         dnssec = dnssec_guidance("aws"),
         tld = tld_requirement,
     );

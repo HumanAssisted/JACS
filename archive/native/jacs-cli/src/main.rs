@@ -216,6 +216,7 @@ pub fn main() -> Result<(), Box<dyn Error>> {
                 );
 
                 println!("Plain/BIND:\n{}", dns_bootstrap::emit_plain_bind(&rr));
+                println!("\n{}", dns_bootstrap::emit_provider_form(&rr));
                 match provider {
                     "aws" => println!(
                         "\nRoute53 change-batch JSON:\n{}",

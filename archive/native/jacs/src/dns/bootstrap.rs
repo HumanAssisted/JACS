@@ -484,6 +484,19 @@ pub fn emit_plain_bind(rr: &DnsRecord) -> String {
     format!("{} {} IN TXT {}", rr.owner, rr.ttl, chunks)
 }
 
+/// The name and the bare value on their own lines, for the form of a DNS provider.
+pub fn emit_provider_form(rr: &DnsRecord) -> String {
+    format!(
+        "In the form of a DNS provider, enter:\n\
+         Name:  {name}\n\
+         Type:  TXT\n\
+         Value: {value}\n\
+         If the form adds the domain of the zone to the name itself, leave that part out.",
+        name = rr.owner.trim_end_matches('.'),
+        value = rr.txt
+    )
+}
+
 /// Name, without the final dot, and bare value of a line from [`emit_plain_bind`].
 /// Both are empty for other text.
 pub(crate) fn split_plain_bind(line: &str) -> (String, String) {
