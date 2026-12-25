@@ -626,11 +626,14 @@ def _make_verify_image(mcp, cl, *, strict=False):
             result = cl.verify_image(
                 resolved_path, strict=strict, key_dir=resolved_key_dir
             )
+            status = getattr(result, "status", str(result))
             return json.dumps(
                 {
-                    "success": True,
+                    # A changed image is no success. Without strict, an image
+                    # that has no signature is.
+                    "success": status in ("valid", "missing_signature"),
                     "file_path": file_path,
-                    "status": getattr(result, "status", str(result)),
+                    "status": status,
                     "signer_id": getattr(result, "signer_id", None),
                     "format": getattr(result, "format", None),
                 },

@@ -11,6 +11,8 @@ const path = require('path');
 const { JacsClient } = require('../client.js');
 const { handleJacsMcpToolCall } = require('../mcp.js');
 
+const PNG = path.resolve(__dirname, 'fixtures/images/unsigned_16x16.png');
+
 describe('MCP verify tools (Node)', function () {
   this.timeout(60000);
 
@@ -89,5 +91,24 @@ describe('MCP verify tools (Node)', function () {
     expect(await answer({ status: 'missing_signature', valid: false })).to.deep.equal([true, false]);
     expect(await answer({ status: 'signed', signatures: [{ status: 'key_not_found' }] })).to.deep.equal([false, false]);
     expect(await answer({ status: 'malformed', error: 'bad block' })).to.deep.equal([false, false]);
+  });
+
+  it('jacs_verify_image succeeds only for a valid signature or none', async function () {
+    fs.copyFileSync(PNG, path.join(root, 'plain.png'));
+    const { success, status } = await call('jacs_verify_image', { file_path: 'plain.png' });
+    expect([success, status]).to.deep.equal([true, 'missing_signature']);
+
+    for (const [verdict, expected] of [
+      ['valid', true],
+      ['missing_signature', true],
+      ['hash_mismatch', false],
+      ['invalid_signature', false],
+      ['key_not_found', false],
+      ['malformed', false],
+    ]) {
+      const client = { verifyImage: async () => ({ status: verdict }) };
+      const reply = await handleJacsMcpToolCall(client, 'jacs_verify_image', { file_path: 'plain.png' });
+      expect(JSON.parse(reply.content[0].text)).to.include({ success: expected, status: verdict });
+    }
   });
 });

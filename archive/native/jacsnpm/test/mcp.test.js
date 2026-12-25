@@ -158,7 +158,7 @@ function createMockJacsClient(agent) {
       robust: false,
     }),
     verifyImage: sinon.stub().resolves({
-      status: 'signed',
+      status: 'valid',
       signerId: 'agent-b',
       format: 'png',
     }),

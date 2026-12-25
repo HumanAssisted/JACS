@@ -22,6 +22,7 @@ from jacs.adapters.mcp import (  # noqa: E402
 )
 from jacs.client import JacsClient  # noqa: E402
 from jacs.jacs import jacs_mcp_resolve_anywhere  # noqa: E402
+from jacs.types import VerifyImageResult  # noqa: E402
 from conftest import TEST_ALGORITHM, TEST_ALGORITHM_INTERNAL  # noqa: E402
 
 
@@ -941,6 +942,33 @@ class TestFileToolsAndTheAgentsOwnFiles:
             assert "protected config/key/trust" in result["error"], (tool, arguments)
         for path, content in before.items():
             assert path.read_bytes() == content, path
+
+
+class TestVerifyImageTool:
+    @pytest.mark.parametrize(
+        ("status", "success"),
+        [
+            ("valid", True),
+            ("missing_signature", True),
+            ("hash_mismatch", False),
+            ("invalid_signature", False),
+            ("key_not_found", False),
+            ("malformed", False),
+        ],
+    )
+    def test_succeeds_only_for_a_valid_signature_or_none(
+        self, tmp_path, monkeypatch, status, success
+    ):
+        monkeypatch.setenv("JACS_MCP_BASE_DIR", str(tmp_path.resolve()))
+        (tmp_path / "image.png").write_bytes(b"image")
+        verifier = MagicMock(_agent_info=None)
+        verifier.verify_image.return_value = VerifyImageResult(status=status)
+        mcp = FakeMCP()
+        register_jacs_tools(mcp, client=verifier)
+
+        result = json.loads(mcp.tools["jacs_verify_image"]["fn"]("image.png"))
+
+        assert (result["success"], result["status"]) == (success, status)
 
 
 class TestValidateMcpFilePath:

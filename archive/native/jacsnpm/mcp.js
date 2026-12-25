@@ -1230,7 +1230,7 @@ async function handleJacsMcpToolCall(client, toolName, args) {
                     opts.robust = args.robust;
                 const result = await client.verifyImage(filePath, opts);
                 return text(JSON.stringify({
-                    success: true,
+                    success: verifySucceeded(result?.status === 'valid', result?.status),
                     file_path: filePath,
                     status: result?.status ?? null,
                     signer_id: result?.signerId ?? null,
