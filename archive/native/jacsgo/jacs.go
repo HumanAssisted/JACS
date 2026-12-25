@@ -448,6 +448,21 @@ func (a *JacsAgent) GetPublicKeyPEM() (string, error) {
 	return goStringResult(C.jacs_agent_get_public_key_pem(a.handle), errors.New("failed to get public key PEM"))
 }
 
+// GetSetupInstructions returns, as JSON, the DNS record, the key document and the
+// DNSSEC steps with which the owner of domain publishes this agent.
+func (a *JacsAgent) GetSetupInstructions(domain string, ttl uint32) (string, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.handle == nil {
+		return "", errAgentClosed
+	}
+
+	cDomain, freeDomain := cString(domain)
+	defer freeDomain()
+
+	return goStringResult(C.jacs_agent_get_setup_instructions(a.handle, cDomain, C.uint32_t(ttl)), errors.New("failed to get setup instructions (agent may not be loaded)"))
+}
+
 // CreateAttestation creates a signed attestation document.
 // paramsJSON is a JSON string with subject, claims, and optional evidence/derivation/policyContext.
 // Returns the signed attestation document as a JSON string.

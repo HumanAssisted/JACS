@@ -687,6 +687,38 @@ pub extern "C" fn jacs_agent_get_public_key_pem(handle: *mut JacsAgentHandle) ->
     })
 }
 
+/// Get the setup instructions for publishing the agent's DNS record and key
+/// document as JSON.
+/// Returns a C string that must be freed with jacs_free_string(), or null on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn jacs_agent_get_setup_instructions(
+    handle: *mut JacsAgentHandle,
+    domain: *const c_char,
+    ttl: u32,
+) -> *mut c_char {
+    ffi_guard(ptr::null_mut(), || {
+        if handle.is_null() || domain.is_null() {
+            return ptr::null_mut();
+        }
+
+        let domain_str = match unsafe { CStr::from_ptr(domain) }.to_str() {
+            Ok(s) => s,
+            Err(_) => return ptr::null_mut(),
+        };
+
+        let handle_ref = unsafe { &*handle };
+        let wrapper = jacs_binding_core::AgentWrapper::from_inner(Arc::clone(&handle_ref.agent));
+
+        match wrapper.get_setup_instructions(domain_str, ttl) {
+            Ok(result) => match CString::new(result) {
+                Ok(c_string) => c_string.into_raw(),
+                Err(_) => ptr::null_mut(),
+            },
+            Err(_) => ptr::null_mut(),
+        }
+    })
+}
+
 // ============================================================================
 // Attestation API (feature-gated)
 // ============================================================================

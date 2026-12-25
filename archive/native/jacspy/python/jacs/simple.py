@@ -1425,6 +1425,10 @@ def get_dns_record(domain: str, ttl: int = 3600) -> str:
 
     Format: _v1.agent.jacs.{domain}. TTL IN TXT "v=jacs; jacs_agent_id=...; ..."
 
+    This is a whole zone-file line. The form of a DNS provider wants the name and
+    the value separately: get_setup_instructions() returns them as ``dns_owner``
+    and ``dns_record_value``.
+
     Args:
         domain: The domain (e.g. "example.com")
         ttl: TTL in seconds (default 3600)
@@ -1432,15 +1436,7 @@ def get_dns_record(domain: str, ttl: int = 3600) -> str:
     Returns:
         The full DNS record line
     """
-    agent = _get_agent()
-    agent_doc = json.loads(agent.get_agent_json())
-    jacs_id = agent_doc.get("jacsId") or agent_doc.get("agentId") or ""
-    sig = agent_doc.get("jacsSignature") or {}
-    public_key_hash = sig.get("publicKeyHash") or ""
-    d = domain.rstrip(".")
-    owner = f"_v1.agent.jacs.{d}."
-    txt = f"v=jacs; jacs_agent_id={jacs_id}; alg=SHA-256; enc=base64; jac_public_key_hash={public_key_hash}"
-    return f'{owner} {ttl} IN TXT "{txt}"'
+    return get_setup_instructions(domain, ttl)["dns_record_bind"]
 
 
 def get_well_known_json() -> dict:

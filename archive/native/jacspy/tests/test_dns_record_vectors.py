@@ -1,0 +1,132 @@
+"""What the DNS helpers tell an owner to publish, checked with the shared vectors.
+
+The Python package has no record reader of its own, so `build_record` and
+`read_record` are test code. `dns_record_vectors.json`, which JACS and haiai share,
+proves that they build and refuse what the native code does.
+"""
+
+import base64
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("jacs")
+
+from jacs import simple
+
+VECTORS = json.loads(
+    (
+        Path(__file__).resolve().parents[4] / "tests" / "fixtures" / "dns_record_vectors.json"
+    ).read_text(encoding="utf-8")
+)
+KEYS = {
+    entry["algorithm"]: base64.b64decode(entry["public_key_raw_base64"])
+    for entry in VECTORS["valid"]
+}
+# A raw key is the end of the decoded PEM text, with or without an algorithm header.
+RAW_KEY_LENGTH = {"pq2025": 2592, "mldsa87-ecdsa-p384-sha512": 2689, "ring-Ed25519": 32}
+
+
+def build_record(agent_id, key, encoding="base64"):
+    digest = hashlib.sha256(key).digest()
+    text = base64.b64encode(digest).decode() if encoding == "base64" else digest.hex()
+    return (
+        f"v=jacs; jacs_agent_id={agent_id}; alg=SHA-256; enc={encoding}; "
+        f"jac_public_key_hash={text}"
+    )
+
+
+def read_record(txt):
+    """Return (agent ID, key digest), or None for a value that verifiers refuse."""
+    fields = {}
+    for part in txt.split(";"):
+        name, _, value = (text.strip() for text in part.partition("="))
+        if not value or name in fields:
+            return None
+        fields[name] = value
+    if fields.get("v") != "jacs" or fields.get("alg") != "SHA-256":
+        return None
+    if "jacs_agent_id" not in fields or not fields.get("uri", "https://").startswith("https://"):
+        return None
+    text = fields.get("jac_public_key_hash", "")
+    try:
+        if fields.get("enc") == "base64":
+            digest = base64.b64decode(text, validate=True)
+        elif fields.get("enc") == "hex":
+            digest = bytes.fromhex(text)
+        else:
+            return None
+    except ValueError:
+        return None
+    return (fields["jacs_agent_id"], digest) if len(digest) == 32 else None
+
+
+def records_match(records, agent_id, key):
+    """One broken record of this agent refuses the whole set; other agents do not count."""
+    own = [read_record(r) for r in records if r.startswith("v=jacs;") and agent_id in r]
+    return None not in own and (agent_id, hashlib.sha256(key).digest()) in own
+
+
+@pytest.mark.parametrize("entry", VECTORS["valid"], ids=lambda entry: entry["algorithm"])
+def test_valid_vectors_are_built_and_accepted(entry):
+    agent_id, key = entry["agent_id"], KEYS[entry["algorithm"]]
+    uri = f"https://{VECTORS['domain']}/.well-known/jacs-pubkey.json"
+    value = build_record(agent_id, key)
+    assert entry["txt_value"] == value
+    assert entry["txt_value_hex"] == build_record(agent_id, key, "hex")
+    assert entry["txt_value_with_uri"] == f"{value}; uri={uri}"
+    assert entry["zone_line"] == f'{VECTORS["record_name"]}. 3600 IN TXT "{value}"'
+    for field in ("txt_value", "txt_value_hex", "txt_value_with_uri"):
+        assert records_match([entry[field]], agent_id, key), field
+
+
+@pytest.mark.parametrize("entry", VECTORS["invalid"], ids=lambda entry: entry["name"])
+def test_invalid_vectors_are_refused(entry):
+    assert read_record(entry["txt_value"]) is None
+
+
+def test_a_record_for_other_key_bytes_does_not_match():
+    for entry in VECTORS["valid_form_but_wrong_key"]:
+        assert read_record(entry["txt_value"]) is not None
+        assert not records_match([entry["txt_value"]], entry["agent_id"], KEYS[entry["key_from"]])
+
+
+@pytest.mark.parametrize("entry", VECTORS["record_sets"], ids=lambda entry: entry["name"])
+def test_record_sets_give_the_stated_answer(entry):
+    key = KEYS[entry["key_from"]]
+    assert records_match(entry["records"], entry["agent_id"], key) is entry["matches"]
+
+
+@pytest.fixture(params=sorted(RAW_KEY_LENGTH))
+def published_agent(request, tmp_path, monkeypatch):
+    """A new agent for the vectors' domain, its algorithm and its raw public key."""
+    monkeypatch.chdir(tmp_path)
+    info = simple.create(
+        name="dns-agent",
+        password="TestP@ss123!#",
+        algorithm=request.param,
+        data_directory="jacs_data",
+        key_directory="keys",
+        config_path="jacs.config.json",
+        domain=VECTORS["domain"],
+    )
+    yield info, request.param, raw_key(simple.get_public_key(), request.param)
+    simple.reset()
+
+
+def raw_key(pem, algorithm):
+    body = "".join(line for line in pem.splitlines() if not line.startswith("-----"))
+    return base64.b64decode(body)[-RAW_KEY_LENGTH[algorithm] :]
+
+
+def test_get_dns_record_is_the_record_that_verifiers_accept(published_agent):
+    info, _algorithm, key = published_agent
+    value = build_record(info.agent_id, key)
+    line = simple.get_dns_record(VECTORS["domain"], 600)
+    assert line == f'{VECTORS["record_name"]}. 600 IN TXT "{value}"'
+    # The same record as the native instructions, which the Rust tests give to the resolver.
+    setup = simple.get_setup_instructions(VECTORS["domain"], 600)
+    assert line == setup["dns_record_bind"]
+    assert setup["dns_record_value"] == value

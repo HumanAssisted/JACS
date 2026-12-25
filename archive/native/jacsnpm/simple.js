@@ -1395,19 +1395,13 @@ function reset() {
     agentInfo = null;
     strictMode = false;
 }
+/**
+ * The DNS TXT record of the loaded agent as one zone-file line. The form of a DNS
+ * provider wants the name and the value separately: `getSetupInstructionsSync()`
+ * returns them as `dns_owner` and `dns_record_value`.
+ */
 function getDnsRecord(domain, ttl = 3600) {
-    if (!agentInfo) {
-        throw new Error('No agent loaded. Call quickstart({ name, domain }) for zero-config setup, or load() for a persistent agent.');
-    }
-    const agentDoc = JSON.parse(exportAgent());
-    const jacsId = agentDoc.jacsId || agentDoc.agentId || '';
-    const publicKeyHash = agentDoc.jacsSignature?.publicKeyHash ||
-        agentDoc.jacsSignature?.['publicKeyHash'] ||
-        '';
-    const d = domain.replace(/\.$/, '');
-    const owner = `_v1.agent.jacs.${d}.`;
-    const txt = `v=jacs; jacs_agent_id=${jacsId}; alg=SHA-256; enc=base64; jac_public_key_hash=${publicKeyHash}`;
-    return `${owner} ${ttl} IN TXT "${txt}"`;
+    return getSetupInstructionsSync(domain, ttl).dns_record_bind;
 }
 function getWellKnownJson() {
     if (!agentInfo) {

@@ -456,6 +456,11 @@ export declare function getAgentInfo(): AgentInfo | null;
 export declare function isLoaded(): boolean;
 export declare function debugInfo(): Record<string, unknown>;
 export declare function reset(): void;
+/**
+ * The DNS TXT record of the loaded agent as one zone-file line. The form of a DNS
+ * provider wants the name and the value separately: `getSetupInstructionsSync()`
+ * returns them as `dns_owner` and `dns_record_value`.
+ */
 export declare function getDnsRecord(domain: string, ttl?: number): string;
 export declare function getWellKnownJson(): {
     publicKey: string;
