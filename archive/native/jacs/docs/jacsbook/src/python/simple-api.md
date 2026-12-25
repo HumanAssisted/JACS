@@ -166,7 +166,7 @@ Sign a file with optional content embedding.
 
 **Returns:** `SignedDocument`
 
-**Raises:** `JacsError` if file not found or no agent loaded
+**Raises:** `JacsError` if the file cannot be read or no agent is loaded
 
 ```python
 # Reference only (stores hash)
@@ -175,6 +175,9 @@ signed = jacs.sign_file("contract.pdf", embed=False)
 # Embed content (creates portable document)
 embedded = jacs.sign_file("contract.pdf", embed=True)
 ```
+
+With `embed=False`, `verify()` needs the file in the agent's data directory. An
+ephemeral agent can only attach a file with `embed=True`.
 
 ---
 

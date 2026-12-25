@@ -564,15 +564,7 @@ impl FileLoader for Agent {
     }
 
     fn fs_get_document_content(&self, document_filepath: String) -> Result<String, JacsError> {
-        let contents = self.storage.get_file(&document_filepath, None)?;
-
-        // Compress the contents using gzip
-        let mut gz_encoder = GzEncoder::new(Vec::new(), Compression::default());
-        gz_encoder.write_all(&contents)?;
-        let compressed_contents = gz_encoder.finish()?;
-
-        // Encode the compressed contents using the standard base64 engine
-        Ok(STANDARD.encode(&compressed_contents))
+        encode_document_content(&self.storage.get_file(&document_filepath, None)?)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -766,6 +758,17 @@ impl FileLoader for Agent {
         debug!("Key directory path: {}", path);
         Ok(path)
     }
+}
+
+/// Encodes the contents of an attached file the way documents carry and hash them.
+pub(crate) fn encode_document_content(contents: &[u8]) -> Result<String, JacsError> {
+    // Compress the contents using gzip
+    let mut gz_encoder = GzEncoder::new(Vec::new(), Compression::default());
+    gz_encoder.write_all(contents)?;
+    let compressed_contents = gz_encoder.finish()?;
+
+    // Encode the compressed contents using the standard base64 engine
+    Ok(STANDARD.encode(&compressed_contents))
 }
 
 /// Public key information retrieved from a remote key service.

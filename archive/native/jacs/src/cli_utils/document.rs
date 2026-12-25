@@ -227,14 +227,12 @@ pub fn update_documents(
         .load_document(&original_document_string)
         .expect("document parse of original");
     let original_doc_key = original_doc.getkey();
-    let updated_document = agent
-        .update_document(
-            &original_doc_key,
-            &new_document_string,
-            attachment_links.clone(),
-            embed,
-        )
-        .expect("update document");
+    let updated_document = agent.update_document(
+        &original_doc_key,
+        &new_document_string,
+        attachment_links.clone(),
+        embed,
+    )?;
 
     let new_document_key = updated_document.getkey();
     let new_document_filename = format!("{}.json", new_document_key.clone());

@@ -105,6 +105,101 @@ fn document_create_reports_saved_path_and_that_path_verifies() {
         ));
 }
 
+/// A folder with an agent in `agent/`, and another folder `elsewhere/`.
+fn agent_and_other_folder() -> TempDir {
+    let directory = TempDir::new().expect("temp dir");
+    for name in ["agent", "elsewhere"] {
+        std::fs::create_dir(directory.path().join(name)).expect("create folder");
+    }
+    cmd()
+        .current_dir(directory.path().join("agent"))
+        .args([
+            "quickstart",
+            "--name",
+            "document-attach-test",
+            "--domain",
+            "example.test",
+            "--algorithm",
+            "ed25519",
+        ])
+        .assert()
+        .success();
+    directory
+}
+
+/// Extracts the only file of a signed document into the data folder of the agent and reads it.
+fn embedded_text(agent_folder: &std::path::Path, signed: &std::process::Output) -> String {
+    let document: serde_json::Value =
+        serde_json::from_slice(&signed.stdout).expect("signed document on stdout");
+    let files = document["jacsFiles"].as_array().expect("jacsFiles");
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0]["path"], "report.txt");
+
+    std::fs::write(agent_folder.join("signed.json"), &signed.stdout).expect("write document");
+    cmd()
+        .current_dir(agent_folder)
+        .args(["document", "extract", "-f", "signed.json"])
+        .assert()
+        .success();
+    std::fs::read_to_string(agent_folder.join("jacs_data/report.txt")).expect("extracted file")
+}
+
+#[test]
+#[serial]
+fn document_create_attaches_the_named_file() {
+    let directory = agent_and_other_folder();
+    let root = directory.path().canonicalize().expect("canonical temp dir");
+    let agent_folder = root.join("agent");
+    std::fs::write(root.join("elsewhere/report.txt"), "elsewhere").expect("write file");
+    let create = |folder: &str, file: &str| {
+        cmd()
+            .current_dir(root.join(folder))
+            .env("JACS_CONFIG", agent_folder.join("jacs.config.json"))
+            .args(["document", "create", "--no-save", "--embed", "true"])
+            .args(["--attach", file])
+            .assert()
+            .success()
+            .get_output()
+            .clone()
+    };
+
+    for (folder, file) in [
+        ("agent", "../elsewhere/report.txt"),
+        ("elsewhere", "report.txt"),
+    ] {
+        let signed = create(folder, file);
+        assert_eq!(embedded_text(&agent_folder, &signed), "elsewhere");
+    }
+
+    // A file of the agent with the same name comes first, as always, but not without a word.
+    std::fs::write(agent_folder.join("report.txt"), "agent").expect("write file");
+    let signed = create("elsewhere", "report.txt");
+    assert_eq!(embedded_text(&agent_folder, &signed), "agent");
+    let stderr = String::from_utf8_lossy(&signed.stderr);
+    assert!(
+        stderr.contains("Warning: attaching") && stderr.contains("elsewhere/report.txt"),
+        "{stderr}"
+    );
+}
+
+#[test]
+#[serial]
+fn a_document_without_its_attachment_is_a_clean_failure() {
+    let directory = agent_and_other_folder();
+
+    for missing in ["missing.txt", "../missing.txt"] {
+        cmd()
+            .current_dir(directory.path().join("agent"))
+            .args(["document", "create", "--no-save", "--attach", missing])
+            .assert()
+            .failure()
+            .stdout(predicate::str::is_empty())
+            .stderr(predicate::str::contains("FileNotFound"))
+            .stderr(predicate::str::contains(missing))
+            .stderr(predicate::str::contains("panicked").not());
+    }
+}
+
 #[test]
 fn documented_quickstarts_verify_the_path_document_create_writes() {
     let documented_create = "jacs document create -f mydata.json --output signed-document.json";

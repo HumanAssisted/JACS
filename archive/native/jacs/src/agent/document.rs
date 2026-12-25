@@ -5,10 +5,10 @@ use crate::agent::SHA256_FIELDNAME;
 use crate::agent::agreement::subtract_vecs;
 use crate::agent::boilerplate::BoilerPlate;
 use crate::agent::canonicalize_json;
-use crate::agent::loaders::FileLoader;
+use crate::agent::loaders::{FileLoader, encode_document_content};
 use crate::agent::security::SecurityTraits;
 use crate::error::JacsError;
-use crate::storage::StorageDocumentTraits;
+use crate::storage::{MultiStorage, StorageDocumentTraits};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 
 use crate::crypt::hash::{hash_bytes, hash_string};
@@ -24,7 +24,7 @@ use similar::{ChangeTag, TextDiff};
 use std::collections::HashMap;
 use std::fmt;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tracing::{error, warn};
 use uuid::Uuid;
 
@@ -306,6 +306,10 @@ pub trait DocumentTraits {
     ) -> Result<serde_json::Value, JacsError>;
     fn verify_document_files(&mut self, document: &Value) -> Result<(), JacsError>;
     /// util function for parsing arguments for attachments
+    ///
+    /// Returns the files that the agent's own storage holds for this argument. Any other path is
+    /// returned unchanged, so that signing reads it from the local disk or fails. An empty folder
+    /// gives `None`.
     fn parse_attachement_arg(&mut self, attachments: Option<&str>) -> Option<Vec<String>>;
     fn diff_strings(&self, string_one: &str, string_two: &str) -> (String, String, String);
 
@@ -332,6 +336,166 @@ pub trait DocumentTraits {
         &mut self,
         documents: &[&str],
     ) -> Result<Vec<JACSDocument>, JacsError>;
+}
+
+/// Builds one entry of `jacsFiles`.
+fn file_json(file: &Path, recorded_path: &str, base64_contents: String, embed: bool) -> Value {
+    let mut file_json = json!({
+        "mimetype": mime_guess::from_path(file).first_or_octet_stream().to_string(),
+        "path": recorded_path,
+        "embed": embed,
+        "sha256": hash_bytes(base64_contents.as_bytes())
+    });
+    if embed {
+        file_json["contents"] = json!(base64_contents);
+    }
+    file_json
+}
+
+/// Finds a file or folder on the local disk, starting at the current folder.
+///
+/// Returns its real absolute path and the absolute paths of all files that it stands for. The last
+/// part of the path keeps the caller's name, also when it is a link.
+fn find_local_files(path: &Path) -> std::io::Result<(PathBuf, Vec<PathBuf>)> {
+    let found = match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) => Path::new(".").join(parent).canonicalize()?.join(name),
+        _ => path.canonicalize()?,
+    };
+    let metadata = found.metadata()?;
+    let files = if metadata.is_dir() {
+        MultiStorage::_new("fs".to_string(), found.clone())
+            .and_then(|folder| folder.list("", None))
+            .map_err(std::io::Error::other)?
+            .iter()
+            .map(|file| found.join(file))
+            .collect()
+    } else if metadata.is_file() {
+        vec![found.clone()]
+    } else {
+        return Err(std::io::Error::other("it is not a regular file"));
+    };
+    Ok((found, files))
+}
+
+impl Agent {
+    /// Returns the `jacsFiles` entries for one attachment: a file, or every file in a folder.
+    ///
+    /// The agent's own storage comes first, then the local disk. An empty folder gives no entries.
+    /// A path that cannot be read is an error, so that no document is signed without a file that
+    /// the caller asked for.
+    fn attach(&mut self, path: &str, embed: bool) -> Result<Vec<Value>, JacsError> {
+        if let Some(stored) = self.stored_attachments(path) {
+            if let Some(root) = self.storage.root()
+                && let Ok(chosen) = root.join(path).canonicalize()
+                && let Ok(other) = Path::new(path).canonicalize()
+                && chosen != other
+            {
+                eprintln!(
+                    "Warning: attaching '{}' from the folder of the agent, not '{}'",
+                    chosen.display(),
+                    other.display()
+                );
+            }
+            return stored
+                .iter()
+                .map(|file| self.create_file_json(file, embed))
+                .collect();
+        }
+
+        let (attached, files) = self.local_attachments(path)?;
+        if !embed && !files.is_empty() && self.storage.is_memory() {
+            // Verification looks for a file that is not embedded in the storage of the agent, so
+            // the document would be invalid for the agent that signed it.
+            eprintln!(
+                "Warning: '{path}' is not in the signed document. An ephemeral agent can only attach a file with embed=true."
+            );
+            return Ok(Vec::new());
+        }
+        files
+            .iter()
+            .map(|file| {
+                let contents = std::fs::read(file).map_err(|error| JacsError::FileReadFailed {
+                    path: file.display().to_string(),
+                    reason: error.to_string(),
+                })?;
+                let recorded_path = self.recorded_attachment_path(file, &attached);
+                let base64_contents = encode_document_content(&contents)?;
+                Ok(file_json(file, &recorded_path, base64_contents, embed))
+            })
+            .collect()
+    }
+
+    /// The names of the files that an attachment stands for in the agent's own storage, if any.
+    fn stored_attachments(&self, path: &str) -> Option<Vec<String>> {
+        let given = Path::new(path);
+        let has_folder = match self.storage.root() {
+            // Listed names start at the storage root. For a folder outside of it, and for every
+            // folder when the root is "/", they would be absolute paths without the first slash.
+            Some(root) => {
+                root.parent().is_some() && (given.is_relative() || given.starts_with(root))
+            }
+            // A folder in memory is only a prefix, such as `documents` for what the agent signed.
+            None => !(self.storage.is_memory() && given.exists()),
+        };
+        if has_folder
+            && let Ok(files) = self.storage.list(path, None)
+            && !files.is_empty()
+        {
+            return Some(files);
+        }
+        matches!(self.storage.file_exists(path, None), Ok(true)).then(|| vec![path.to_string()])
+    }
+
+    /// Finds an attachment on the local disk, from the current folder or else from the folder of
+    /// the agent. See [`find_local_files`].
+    fn local_attachments(&self, path: &str) -> Result<(PathBuf, Vec<PathBuf>), JacsError> {
+        let found = find_local_files(Path::new(path))
+            .or_else(|error| match self.storage.root() {
+                Some(root) => find_local_files(&root.join(path)).map_err(|_| error),
+                None => Err(error),
+            })
+            .map_err(|error| match error.kind() {
+                std::io::ErrorKind::NotFound => JacsError::FileNotFound {
+                    path: path.to_string(),
+                },
+                _ => JacsError::FileReadFailed {
+                    path: path.to_string(),
+                    reason: error.to_string(),
+                },
+            })?;
+        if found.1.is_empty() {
+            eprintln!("No files to attach in: {}", path);
+        }
+        Ok(found)
+    }
+
+    /// The path that a document records for `file`, which belongs to the attachment `attached`.
+    ///
+    /// Never disclose an absolute server path in signed `jacsFiles[].path`: normalize to a
+    /// data-directory-relative POSIX path when under the configured data directory, or fall back
+    /// to the file basename, with its place in the folder when a whole folder is attached.
+    fn recorded_attachment_path(&self, file: &Path, attached: &Path) -> String {
+        let rel_to_data = self
+            .config
+            .as_ref()
+            .and_then(|c| c.jacs_data_directory().as_deref())
+            .and_then(|data_dir| {
+                let canon_dir = std::fs::canonicalize(data_dir).ok()?;
+                let canon_file = std::fs::canonicalize(file).ok()?;
+                canon_file
+                    .strip_prefix(&canon_dir)
+                    .ok()
+                    .map(|p| p.to_string_lossy().replace('\\', "/"))
+            });
+        rel_to_data.unwrap_or_else(|| {
+            file.strip_prefix(attached.parent().unwrap_or(attached))
+                .unwrap_or(file)
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/")
+        })
+    }
 }
 
 impl DocumentTraits for Agent {
@@ -373,63 +537,14 @@ impl DocumentTraits for Agent {
         // Get the file contents as base64
         let base64_contents = self.fs_get_document_content(filepath.to_string())?;
 
-        // Determine the MIME type using a Rust library (e.g., mime_guess)
-        let mime_type = mime_guess::from_path(filepath)
-            .first_or_octet_stream()
-            .to_string();
-
-        // Calculate the SHA256 hash of the contents
-        let sha256_hash = hash_bytes(base64_contents.as_bytes());
-
-        // Never disclose an absolute server path in signed `jacsFiles[].path`:
-        // normalize to a data-directory-relative POSIX path when under the
-        // configured data directory, or fall back to the file basename.
-        let recorded_path = if std::path::Path::new(filepath).is_absolute() {
-            let rel_to_data = self
-                .config
-                .as_ref()
-                .and_then(|c| c.jacs_data_directory().as_deref())
-                .and_then(|data_dir| {
-                    let canon_dir = std::fs::canonicalize(data_dir).ok()?;
-                    let canon_file = std::fs::canonicalize(filepath).ok()?;
-                    canon_file
-                        .strip_prefix(&canon_dir)
-                        .ok()
-                        .map(|p| p.to_string_lossy().replace('\\', "/"))
-                });
-            rel_to_data.unwrap_or_else(|| {
-                std::path::Path::new(filepath)
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| filepath.to_string())
-            })
+        let file = Path::new(filepath);
+        let recorded_path = if file.is_absolute() {
+            self.recorded_attachment_path(file, file)
         } else {
             filepath.to_string()
         };
 
-        // Create the JSON object
-        let file_json = json!({
-            "mimetype": mime_type,
-            "path": recorded_path,
-            "embed": embed,
-            "sha256": sha256_hash
-        });
-
-        // Add the contents field if embed is true
-        let file_json = if embed {
-            match file_json.as_object() {
-                Some(obj) => obj
-                    .clone()
-                    .into_iter()
-                    .chain(vec![("contents".to_string(), json!(base64_contents))])
-                    .collect(),
-                None => file_json, // Should never happen with json! macro
-            }
-        } else {
-            file_json
-        };
-
-        Ok(file_json)
+        Ok(file_json(file, &recorded_path, base64_contents, embed))
     }
 
     fn verify_document_files(&mut self, document: &Value) -> Result<(), JacsError> {
@@ -493,18 +608,8 @@ impl DocumentTraits for Agent {
         if let Some(attachment_list) = attachments {
             let mut files_array: Vec<Value> = Vec::new();
 
-            // Convert the single attachment string to a list of files
-            for attachment_string in &attachment_list {
-                if let Some(file_paths) = self.parse_attachement_arg(Some(attachment_string)) {
-                    // iterate over attachment files
-                    for file in &file_paths {
-                        let final_embed = embed.unwrap_or(false);
-                        let file_json = self.create_file_json(file, final_embed)?;
-
-                        // Add the file JSON to the files array
-                        files_array.push(file_json);
-                    }
-                }
+            for attachment_path in &attachment_list {
+                files_array.extend(self.attach(attachment_path, embed.unwrap_or(false))?);
             }
 
             // Create a new "files" field in the document
@@ -735,14 +840,15 @@ impl DocumentTraits for Agent {
 
         self.verify_document_files(&new_document)?;
         if let Some(attachment_list) = attachments {
-            // Iterate over each attachment
             for attachment_path in attachment_list {
-                // Call create_file_json with embed set to false
-                let final_embed = embed.unwrap_or(false);
-                let file_json = self.create_file_json(&attachment_path, final_embed)?;
-
-                // Add the file JSON to the files array
-                files_array.push(file_json);
+                let attached = self.attach(&attachment_path, embed.unwrap_or(false))?;
+                if attached.is_empty() {
+                    return Err(JacsError::FileReadFailed {
+                        path: attachment_path,
+                        reason: "there is nothing to attach".to_string(),
+                    });
+                }
+                files_array.extend(attached);
             }
         }
 
@@ -984,37 +1090,14 @@ impl DocumentTraits for Agent {
     }
 
     fn parse_attachement_arg(&mut self, attachments: Option<&str>) -> Option<Vec<String>> {
-        match attachments {
-            Some(path_str) => {
-                // Use the agent's existing storage
-                let storage = self.storage.clone(); // Assuming self.storage exists and is clonable
-
-                // First try to list files in case it's a directory
-                match storage.list(path_str, None) {
-                    Ok(file_paths) => {
-                        if !file_paths.is_empty() {
-                            // Path is a directory, return list of files
-                            Some(file_paths)
-                        } else {
-                            // Check if path is a single file
-                            match storage.file_exists(path_str, None) {
-                                Ok(true) => Some(vec![path_str.to_string()]),
-                                _ => {
-                                    // Consider returning Err instead of printing and returning None
-                                    eprintln!("Invalid path: {}", path_str);
-                                    None
-                                }
-                            }
-                        }
-                    }
-                    Err(_) => {
-                        // Consider returning Err instead of printing and returning None
-                        eprintln!("Failed to read path: {}", path_str);
-                        None
-                    }
-                }
-            }
-            None => None,
+        let path = attachments?;
+        if let Some(stored) = self.stored_attachments(path) {
+            return Some(stored);
+        }
+        match self.local_attachments(path) {
+            Ok((_, files)) if files.is_empty() => None,
+            // The call that signs the document reads the path from the local disk, or fails.
+            _ => Some(vec![path.to_string()]),
         }
     }
 
@@ -1108,6 +1191,39 @@ mod tests {
         encoder.write_all(input).expect("gzip write");
         let compressed = encoder.finish().expect("gzip finish");
         STANDARD.encode(compressed)
+    }
+
+    #[test]
+    fn an_attached_folder_does_not_reveal_where_it_is() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let root = temp.path().canonicalize().expect("canonical temp dir");
+        for file in ["files/a/note.txt", "data/reports/note.txt"] {
+            let file = root.join(file);
+            std::fs::create_dir_all(file.parent().expect("parent")).expect("folder");
+            std::fs::write(file, "note").expect("file");
+        }
+        let mut agent = Agent::ephemeral("ring-Ed25519").expect("agent");
+        agent.config = Some(
+            crate::config::Config::builder()
+                .data_directory(&root.join("data").to_string_lossy())
+                .build(),
+        );
+        // A data directory outside the folder of the configuration gives a storage root of "/".
+        agent.set_storage(MultiStorage::_new("fs".to_string(), "/".into()).expect("storage"));
+
+        for (folder, recorded) in [
+            ("files", "files/a/note.txt"),
+            ("data/reports", "reports/note.txt"),
+        ] {
+            let folder = root.join(folder);
+            for embed in [false, true] {
+                let entries = agent
+                    .attach(&folder.to_string_lossy(), embed)
+                    .expect("attach folder");
+                assert_eq!(entries.len(), 1);
+                assert_eq!(entries[0]["path"], recorded);
+            }
+        }
     }
 
     #[test]

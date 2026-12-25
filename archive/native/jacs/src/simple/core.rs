@@ -1673,7 +1673,8 @@ impl SimpleAgent {
     /// # Arguments
     ///
     /// * `file_path` - Path to the file to sign
-    /// * `embed` - If true, embed file content; if false, store only hash reference
+    /// * `embed` - If true, embed file content; if false, store only hash reference. An ephemeral
+    ///   agent can only attach a file when `embed` is true.
     ///
     /// # Returns
     ///

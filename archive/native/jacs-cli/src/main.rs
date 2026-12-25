@@ -656,7 +656,6 @@ pub fn main() -> Result<(), Box<dyn Error>> {
                     format!("failed to load agent from config (expected ./jacs.config.json or $JACS_CONFIG). Run 'jacs config create' and 'jacs agent create' first. cause: {e}").into()
                 })?;
 
-                let _attachment_links = agent.parse_attachement_arg(attachments);
                 let outputs = create_documents(
                     &mut agent,
                     filename,

@@ -212,7 +212,7 @@ jacs-compat document create [OPTIONS]
 - `--json` - Emit a machine-readable result containing each document key and saved path
 - `-n, --no-save` - Instead of saving files, print to stdout
 - `-s, --schema <schema>` - Path to JSON schema file to use for validation
-- `--attach <attach>` - Path to file or directory for file attachments
+- `--attach <attach>` - Path to file or directory for file attachments. The command fails if it cannot be read
 - `-e, --embed <embed>` - Embed documents or keep them external [possible values: true, false]
 - `-h, --help` - Print help information
 

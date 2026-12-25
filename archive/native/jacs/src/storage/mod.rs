@@ -329,6 +329,11 @@ impl MultiStorage {
         self.filesystem_base_dir.as_deref()
     }
 
+    /// True when this storage keeps everything in memory.
+    pub(crate) fn is_memory(&self) -> bool {
+        self.default_storage == StorageType::Memory
+    }
+
     /// Create a new `MultiStorage` with the default filesystem backend.
     pub fn default_new() -> Result<Self, ObjectStoreError> {
         let storage_type = "fs".to_string();

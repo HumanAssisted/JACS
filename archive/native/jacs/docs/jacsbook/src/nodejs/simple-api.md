@@ -249,6 +249,10 @@ const signed = await jacs.signFile('contract.pdf', false);
 const embedded = await jacs.signFile('contract.pdf', true);
 ```
 
+Without embedding, `verify()` needs the file in the agent's data directory. An
+ephemeral agent can only attach a file with `embed` set to `true`. The call
+fails if the file cannot be read.
+
 ---
 
 ### verify(signedDocument)
