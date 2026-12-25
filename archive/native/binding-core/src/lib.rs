@@ -1061,7 +1061,8 @@ impl AgentWrapper {
     /// process-global environment management while the current core library
     /// still resolves decryption passwords through `JACS_PRIVATE_KEY_PASSWORD`.
     ///
-    /// The agent forgets its unlocked private key at once, also for `None`.
+    /// It applies to every later call. The agent forgets its unlocked private key
+    /// at once, also for `None`.
     pub fn set_private_key_password(&self, password: Option<String>) -> BindingResult<()> {
         let mut slot = self
             .private_key_password
@@ -1070,13 +1071,14 @@ impl AgentWrapper {
         *slot = password
             .filter(|value| !value.is_empty())
             .map(|value| jacs::crypt::private_key::ZeroizingVec::new(value.into_bytes()));
-        // Same lock order as `with_private_key_password`. Forgetting must also
-        // work after a panic in another thread.
+        // Not all signing calls go through `with_private_key_password`, so the
+        // agent gets the password here as well. Same lock order as there. This
+        // must also work after a panic in another thread.
         self.inner
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .forget_unlocked_key();
-        Ok(())
+            .set_password_bytes(slot.as_ref().map(|bytes| bytes.as_slice()))
+            .map_err(|e| BindingCoreError::generic(e.to_string()))
     }
 
     fn configured_private_key_password_bytes(
@@ -1102,7 +1104,7 @@ impl AgentWrapper {
             .as_ref()
             .and_then(|b| std::str::from_utf8(b.as_slice()).ok());
         let new_agent = self.load_agent_from_config(&config_path, true, password)?;
-        *self.lock()? = new_agent;
+        self.replace_agent(new_agent)?;
         Ok("Agent loaded".to_string())
     }
 
@@ -1112,7 +1114,7 @@ impl AgentWrapper {
     /// environment variables to pollute it (Issue 008).
     pub fn load_file_only(&self, config_path: String) -> BindingResult<String> {
         let new_agent = self.load_agent_from_config(&config_path, false, None)?;
-        *self.lock()? = new_agent;
+        self.replace_agent(new_agent)?;
         Ok("Agent loaded (file-only)".to_string())
     }
 
@@ -1126,8 +1128,18 @@ impl AgentWrapper {
         let new_agent = self.load_agent_from_config(&resolved_config_path, true, password)?;
         let info = jacs::simple::build_loaded_agent_info(&new_agent, &resolved_config_path)
             .map_err(|e| BindingCoreError::agent_load(format!("Failed to load agent: {}", e)))?;
-        *self.lock()? = new_agent;
+        self.replace_agent(new_agent)?;
         serialize_agent_info(&info)
+    }
+
+    /// Put a newly loaded agent in the place of the current one. A host that
+    /// switched the unlocked key off through `inner_arc` does not have to do so
+    /// again.
+    fn replace_agent(&self, mut new_agent: Agent) -> BindingResult<()> {
+        let mut agent = self.lock()?;
+        new_agent.set_keep_key_unlocked(agent.keep_key_unlocked());
+        *agent = new_agent;
+        Ok(())
     }
 
     /// Internal helper: load an agent from config using the new pattern.

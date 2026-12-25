@@ -167,6 +167,83 @@ fn test_load_with_info_prefers_wrapper_password_and_restores_process_env() {
     }
 }
 
+/// The agent keeps its key unlocked between signatures, but only for the
+/// password that the wrapper has now.
+#[test]
+#[serial]
+fn a_new_wrapper_password_applies_to_every_signing_call_at_once() {
+    const PASSWORD: &str = "CorrectP@ss123!#";
+    let tmp = tempfile::TempDir::new().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let path = |name: &str| root.join(name).to_str().unwrap().to_string();
+    let params = jacs::simple::CreateAgentParams::builder()
+        .name("binding-unlocked-key")
+        .password(PASSWORD)
+        .algorithm("ring-Ed25519")
+        .data_directory(&path("jacs_data"))
+        .key_directory(&path("jacs_keys"))
+        .config_path(&path("jacs.config.json"))
+        .build();
+    jacs::simple::SimpleAgent::create_with_params(params).expect("create should succeed");
+    let keychain = std::env::var("JACS_KEYCHAIN_BACKEND").ok();
+    // SAFETY: tests that change the environment are #[serial].
+    unsafe {
+        std::env::set_var("JACS_KEYCHAIN_BACKEND", "disabled");
+        std::env::remove_var("JACS_PRIVATE_KEY_PASSWORD");
+    }
+
+    let wrapper = AgentWrapper::new();
+    let clone = wrapper.clone();
+    let inner = wrapper.inner_arc();
+    let has_key = || inner.lock().unwrap().has_unlocked_key();
+    let set = |password: Option<&str>| {
+        clone
+            .set_private_key_password(password.map(String::from))
+            .unwrap()
+    };
+    let sign: [&dyn Fn() -> bool; 4] = [
+        &|| wrapper.sign_string("text").is_ok(),
+        &|| wrapper.sign_batch(vec!["text".to_string()]).is_ok(),
+        &|| wrapper.sign_response(r#"{"n": 1}"#).is_ok(),
+        &|| wrapper.build_auth_header().is_ok(),
+    ];
+    set(Some(PASSWORD));
+    wrapper.load(path("jacs.config.json")).unwrap();
+    for (number, sign) in sign.iter().enumerate() {
+        assert!(sign(), "{number}");
+        assert!(sign(), "{number}");
+        assert!(has_key(), "{number}");
+        for password in [None, Some("WrongP@ss123!#")] {
+            set(password);
+            assert!(!has_key(), "{number}");
+            assert!(!sign(), "{number}: signed with {password:?}");
+            assert!(!has_key(), "{number}");
+        }
+        set(Some(PASSWORD));
+    }
+
+    // Switched off, it stays off when the wrapper loads the agent again.
+    inner.lock().unwrap().set_keep_key_unlocked(false);
+    wrapper.load(path("jacs.config.json")).unwrap();
+    wrapper.load_with_info(path("jacs.config.json")).unwrap();
+    assert!(sign[0]());
+    assert!(!has_key());
+    inner.lock().unwrap().set_keep_key_unlocked(true);
+    assert!(sign[0]());
+    assert!(has_key());
+
+    wrapper.reencrypt_key(PASSWORD, "An0ther!TestP@ss").unwrap();
+    assert!(!has_key());
+
+    // SAFETY: as above.
+    unsafe {
+        match keychain {
+            Some(value) => std::env::set_var("JACS_KEYCHAIN_BACKEND", value),
+            None => std::env::remove_var("JACS_KEYCHAIN_BACKEND"),
+        }
+    }
+}
+
 /// A verification with its own key resolution order must not change the order
 /// for others that run at the same time.
 #[test]
