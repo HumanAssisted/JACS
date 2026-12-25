@@ -146,12 +146,13 @@ impl JacsAgent {
 
     /// Load agent configuration from a file path.
     fn load(&self, py: Python, config_path: String) -> PyResult<String> {
-        py.native(|| self.inner.load(config_path)).to_py()
+        py.native_load(|| self.inner.load(config_path)).to_py()
     }
 
     /// Load agent configuration and return canonical loaded-agent metadata JSON.
     fn load_with_info(&self, py: Python, config_path: String) -> PyResult<String> {
-        py.native(|| self.inner.load_with_info(config_path)).to_py()
+        py.native_load(|| self.inner.load_with_info(config_path))
+            .to_py()
     }
 
     /// Configure a per-instance private-key password for later load/sign calls.
@@ -453,7 +454,8 @@ impl JacsAgent {
     ///     new_public_key_hash, transition_proof, etc.)
     #[pyo3(signature = (algorithm=None))]
     fn rotate_keys(&self, py: Python, algorithm: Option<&str>) -> PyResult<String> {
-        py.native(|| self.inner.rotate_keys(algorithm)).to_py()
+        py.native_alone(|| self.inner.rotate_keys(algorithm))
+            .to_py()
     }
 
     /// Re-encrypt the agent's private key with a new password.
@@ -462,7 +464,7 @@ impl JacsAgent {
     ///     old_password: Current password
     ///     new_password: New password (must meet password requirements)
     fn reencrypt_key(&self, py: Python, old_password: &str, new_password: &str) -> PyResult<()> {
-        py.native(|| self.inner.reencrypt_key(old_password, new_password))
+        py.native_alone(|| self.inner.reencrypt_key(old_password, new_password))
             .to_py()
     }
 
@@ -1158,7 +1160,7 @@ impl SimpleAgent {
     ) -> PyResult<(Self, Py<PyAny>)> {
         simple_agent_with_info(
             py,
-            py.native(|| SimpleAgentWrapper::create(name, purpose, key_algorithm)),
+            py.native_alone(|| SimpleAgentWrapper::create(name, purpose, key_algorithm)),
             "Failed to create agent",
             SIMPLE_AGENT_CREATE_INFO_KEYS,
         )
@@ -1175,7 +1177,7 @@ impl SimpleAgent {
     #[pyo3(signature = (config_path=None, strict=None))]
     fn load(py: Python, config_path: Option<&str>, strict: Option<bool>) -> PyResult<Self> {
         let wrapper = map_py_runtime_result(
-            py.native(|| SimpleAgentWrapper::load(config_path, strict)),
+            py.native_load(|| SimpleAgentWrapper::load(config_path, strict)),
             "Failed to load agent",
         )?;
         Ok(SimpleAgent { inner: wrapper })
@@ -1715,7 +1717,7 @@ impl SimpleAgent {
         let params_json = params.to_string();
         simple_agent_with_info(
             py,
-            py.native(|| SimpleAgentWrapper::create_with_params(&params_json)),
+            py.native_alone(|| SimpleAgentWrapper::create_with_params(&params_json)),
             "Failed to create agent",
             SIMPLE_AGENT_EXTENDED_INFO_KEYS,
         )
@@ -1736,7 +1738,7 @@ impl SimpleAgent {
     fn create_with_params(py: Python, params_json: &str) -> PyResult<(Self, Py<PyAny>)> {
         simple_agent_with_info(
             py,
-            py.native(|| SimpleAgentWrapper::create_with_params(params_json)),
+            py.native_alone(|| SimpleAgentWrapper::create_with_params(params_json)),
             "Failed to create agent with params",
             SIMPLE_AGENT_EXTENDED_INFO_KEYS,
         )
@@ -1800,7 +1802,7 @@ impl SimpleAgent {
     #[pyo3(signature = (algorithm=None))]
     fn rotate_keys(&self, py: Python, algorithm: Option<&str>) -> PyResult<String> {
         let result = py
-            .native(|| jacs_core::simple::advanced::rotate(self.inner.inner_ref(), algorithm))
+            .native_alone(|| jacs_core::simple::advanced::rotate(self.inner.inner_ref(), algorithm))
             .map_err(|e| {
                 PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(format!(
                     "Key rotation failed: {}",
@@ -1821,7 +1823,7 @@ impl SimpleAgent {
     ///     old_password: Current password
     ///     new_password: New password (must meet password requirements)
     fn reencrypt_key(&self, py: Python, old_password: &str, new_password: &str) -> PyResult<()> {
-        py.native(|| {
+        py.native_alone(|| {
             jacs_core::simple::advanced::reencrypt_key(
                 self.inner.inner_ref(),
                 old_password,
@@ -1847,7 +1849,7 @@ impl SimpleAgent {
     /// Returns:
     ///     JSON string of CompatKeyInfo (role, algorithm, kid, key paths)
     fn add_compat_key(&self, py: Python) -> PyResult<String> {
-        py.native(|| self.inner.add_compat_key_json()).to_py()
+        py.native_alone(|| self.inner.add_compat_key_json()).to_py()
     }
 
     /// Issue (or re-issue) the native-root-signed compatibility key binding.
@@ -1881,7 +1883,7 @@ impl SimpleAgent {
             })?,
             None => String::new(),
         };
-        py.native(|| {
+        py.native_alone(|| {
             self.inner
                 .issue_compat_binding_json(&scopes_json, expires_at)
         })
@@ -2138,7 +2140,7 @@ impl SimpleAgent {
     fn sign_text_file(&self, py: Python, file_path: &str, no_backup: bool) -> PyResult<Py<PyAny>> {
         let opts = serde_json::json!({"backup": !no_backup}).to_string();
         let json_str = py
-            .native(|| self.inner.sign_text_file_json(file_path, &opts))
+            .native_alone(|| self.inner.sign_text_file_json(file_path, &opts))
             .to_py()?;
         let value = parse_json_value(&json_str, "sign_text_file outcome")?;
         json_value_to_py(py, &value)
@@ -2229,7 +2231,7 @@ impl SimpleAgent {
         );
         let opts = serde_json::Value::Object(obj).to_string();
         let json_str = py
-            .native(|| self.inner.sign_image_json(input_path, output_path, &opts))
+            .native_alone(|| self.inner.sign_image_json(input_path, output_path, &opts))
             .to_py()?;
         let value = parse_json_value(&json_str, "sign_image outcome")?;
         json_value_to_py(py, &value)
@@ -2543,8 +2545,9 @@ fn get_trusted_agent(py: Python, agent_id: &str) -> PyResult<String> {
 ///     JSON string of the audit result (parse with json.loads() for a dict).
 #[pyfunction]
 #[pyo3(signature = (config_path=None, recent_n=None))]
-fn audit(config_path: Option<&str>, recent_n: Option<u32>) -> PyResult<String> {
-    jacs_binding_core::audit(config_path, recent_n).to_py()
+fn audit(py: Python, config_path: Option<&str>, recent_n: Option<u32>) -> PyResult<String> {
+    py.native_alone(|| jacs_binding_core::audit(config_path, recent_n))
+        .to_py()
 }
 
 // =============================================================================
@@ -2572,7 +2575,7 @@ fn log_to_python(py: Python, message: &str, log_level: &str) -> PyResult<()> {
 /// For stateful operations, use JacsAgent or SimpleAgent classes.
 #[pyfunction]
 fn load(py: Python, config_path: &str) -> PyResult<String> {
-    py.native(|| AgentWrapper::new().load(config_path.to_string()))
+    py.native_load(|| AgentWrapper::new().load(config_path.to_string()))
         .to_py()
 }
 
@@ -2891,7 +2894,7 @@ fn resolve_private_key_password(
     key_directory: Option<String>,
     explicit_password: Option<String>,
 ) -> PyResult<String> {
-    py.native(|| {
+    py.native_load(|| {
         jacs_binding_core::resolve_private_key_password(
             config_path.as_deref(),
             key_directory.as_deref(),
@@ -2904,13 +2907,16 @@ fn resolve_private_key_password(
 #[pyfunction]
 #[pyo3(signature = (config_path=None, key_directory=None))]
 fn quickstart_private_key_password(
+    py: Python,
     config_path: Option<String>,
     key_directory: Option<String>,
 ) -> PyResult<String> {
-    jacs_binding_core::quickstart_private_key_password(
-        config_path.as_deref(),
-        key_directory.as_deref(),
-    )
+    py.native_alone(|| {
+        jacs_binding_core::quickstart_private_key_password(
+            config_path.as_deref(),
+            key_directory.as_deref(),
+        )
+    })
     .to_py()
 }
 
@@ -2991,8 +2997,8 @@ fn get_trusted_agent_simple(py: Python, agent_id: &str) -> PyResult<String> {
 
 #[pyfunction]
 #[pyo3(signature = (config_path=None, recent_n=None))]
-fn audit_simple(config_path: Option<&str>, recent_n: Option<u32>) -> PyResult<String> {
-    audit(config_path, recent_n)
+fn audit_simple(py: Python, config_path: Option<&str>, recent_n: Option<u32>) -> PyResult<String> {
+    audit(py, config_path, recent_n)
 }
 
 // =============================================================================

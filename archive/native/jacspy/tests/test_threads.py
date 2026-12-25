@@ -25,13 +25,13 @@ from jacs import JacsAgent, SimpleAgent
 MEGABYTE = 1024 * 1024
 
 
-def _create(root: Path) -> str:
+def _create(root: Path, algorithm: str = "ed25519") -> str:
     """Create a stored agent and return its config path."""
     config = str(root / "jacs.config.json")
     SimpleAgent.create_agent(
         name=root.name,
         password=os.environ["JACS_PRIVATE_KEY_PASSWORD"],
-        algorithm="ed25519",
+        algorithm=algorithm,
         data_directory=str(root / "jacs_data"),
         key_directory=str(root / "jacs_keys"),
         config_path=config,
@@ -55,6 +55,7 @@ def work(tmp_path_factory, ensure_private_key_password):
     return SimpleNamespace(
         config=config,
         other_config=_create(root / "second"),
+        root=root,
         create=lambda: _create(root / f"new-{next(folders)}"),
         agent=agent,
         simple=simple,
@@ -264,6 +265,41 @@ def test_a_fork_handler_can_use_jacs(work):
         assert subprocess.run(command, timeout=300).returncode == 0
 
 
+def test_loading_never_sees_half_a_key_rotation(work):
+    config = _create(work.root / "rotates", "pq2025")
+    owner = SimpleAgent.load(config)
+    done = threading.Event()
+
+    def use(number):
+        if number == 0:
+            try:
+                for _ in range(3):
+                    owner.rotate_keys()
+            finally:
+                done.set()
+        while not done.is_set():
+            agent = SimpleAgent.load(config)
+            assert agent.verify(agent.sign_message({"n": 1})["raw"])["valid"]
+
+    _in_threads(3, use)
+    assert SimpleAgent.load(config).verify_self()["valid"]
+
+
+def test_two_signatures_at_the_same_time_both_stay_in_a_text_file(work):
+    signers = [SimpleAgent.load(work.config), SimpleAgent.load(work.other_config)]
+    for n in range(5):
+        file = work.root / f"signed-{n}.md"
+        file.write_text("text\n" * 2000)
+        start = threading.Barrier(2)
+
+        def sign(number):
+            start.wait()
+            signers[number].sign_text_file(str(file), no_backup=True)
+
+        _in_threads(2, sign)
+        assert len(signers[0].verify_text_file(str(file))["signatures"]) == 2
+
+
 def test_agent_card_can_come_from_a_server_in_the_same_program(monkeypatch):
     monkeypatch.setenv("JACS_ALLOW_AGENT_CARD_FETCH", "true")
     card = b'{"name": "Local Bot"}'
@@ -319,9 +355,6 @@ KEEP_THE_LOCK = {
     # Ask questions in the terminal.
     "handle_agent_create_py",
     "handle_config_create_py",
-    # Write a file whose name is always the same: two calls must not overlap.
-    "audit",
-    "quickstart_private_key_password",
 }
 
 

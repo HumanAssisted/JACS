@@ -1,9 +1,15 @@
 //! Native work without Python's interpreter lock.
 //!
-//! As long as the binding held that lock, another thread could not call
-//! `os.fork()` during a native call. Programs rely on that, so `os.fork()` waits
-//! for the native calls that run. A child has only the thread that forked, so an
-//! agent in use by another thread would stay locked in the child for ever.
+//! As long as the binding held that lock, two calls of one program never ran at
+//! the same time, and never while another thread called `os.fork()`. Programs
+//! rely on that in two places, so it still holds there:
+//!
+//! - A call that rewrites files runs alone among the calls that rewrite or load
+//!   them. Otherwise a load could see half a key rotation, or one of two
+//!   signatures added to the same text file could get lost.
+//! - `os.fork()` waits for the native calls that run. A child has only the thread
+//!   that forked, so an agent in use by another thread would stay locked in the
+//!   child for ever.
 //!
 //! Native work never waits for the interpreter lock, so a thread that holds it
 //! may wait for native work.
@@ -12,8 +18,11 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::sync::{PoisonError, RwLock};
 use std::time::Duration;
 
+/// Held shared by calls that load files, and alone by calls that rewrite them.
+static FILES: RwLock<()> = RwLock::new(());
 /// Native calls that run now.
 static RUNNING: AtomicUsize = AtomicUsize::new(0);
 /// Threads between the start and the end of an `os.fork()`.
@@ -39,7 +48,12 @@ fn wait_a_moment(py: Python<'_>) {
 
 /// Ways to run native work while other Python threads go on.
 pub(crate) trait NativeCall<'py> {
+    /// For work that shares no files with other calls.
     fn native<T: Send>(self, work: impl Send + FnOnce() -> T) -> T;
+    /// For work that loads files which another call could be rewriting.
+    fn native_load<T: Send>(self, work: impl Send + FnOnce() -> T) -> T;
+    /// For work that rewrites files, or creates files with a fixed name.
+    fn native_alone<T: Send>(self, work: impl Send + FnOnce() -> T) -> T;
 }
 
 impl<'py> NativeCall<'py> for Python<'py> {
@@ -58,6 +72,20 @@ impl<'py> NativeCall<'py> for Python<'py> {
         self.detach(move || {
             // Dropped before the thread waits for the interpreter lock again.
             let _running = running;
+            work()
+        })
+    }
+
+    fn native_load<T: Send>(self, work: impl Send + FnOnce() -> T) -> T {
+        self.native(|| {
+            let _files = FILES.read().unwrap_or_else(PoisonError::into_inner);
+            work()
+        })
+    }
+
+    fn native_alone<T: Send>(self, work: impl Send + FnOnce() -> T) -> T {
+        self.native(|| {
+            let _files = FILES.write().unwrap_or_else(PoisonError::into_inner);
             work()
         })
     }
