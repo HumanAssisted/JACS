@@ -63,6 +63,8 @@ PYTHON_NAME_MAP = {
     "get_public_key_pem": "get_public_key_pem",
     "get_public_key_base64": "get_public_key_base64",
     "diagnostics": "diagnostics",
+    "forget_unlocked_key": "forget_unlocked_key",
+    "set_keep_key_unlocked": "set_keep_key_unlocked",
     "verify_self": "verify_self",
     "verify_json": "verify",
     "verify_with_key_json": "verify_with_key",

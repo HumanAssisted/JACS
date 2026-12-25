@@ -165,6 +165,27 @@ impl JacsAgent {
             .to_py()
     }
 
+    /// Wipe the unlocked private key from memory at once.
+    ///
+    /// There is one only if the agent was told to keep it. The next signature
+    /// unlocks the key from the password again.
+    fn forget_unlocked_key(&self, py: Python) {
+        py.native(|| self.inner.forget_unlocked_key());
+    }
+
+    /// Switch keeping the unlocked private key in memory between signatures on
+    /// or off for this agent.
+    ///
+    /// It is off by default: the key is unlocked for each signature and wiped
+    /// right after it. On, signing is much faster, but whoever can read the
+    /// memory of the process can find the key there at any time. The password is
+    /// still needed for every signature. ``JACS_KEEP_KEY_UNLOCKED=true`` switches
+    /// it on for all agents of the process; any other value of that variable
+    /// forbids it for all of them.
+    fn set_keep_key_unlocked(&self, py: Python, keep: bool) {
+        py.native(|| self.inner.set_keep_key_unlocked(keep));
+    }
+
     /// Sign an external agent's document with this agent's registration signature.
     fn sign_agent(
         &self,
@@ -1567,6 +1588,27 @@ impl SimpleAgent {
     /// Get runtime diagnostic info as a JSON string.
     fn diagnostics(&self, py: Python) -> String {
         py.native(|| self.inner.diagnostics())
+    }
+
+    /// Wipe the unlocked private key from memory at once.
+    ///
+    /// There is one only if the agent was told to keep it. The next signature
+    /// unlocks the key from the password again.
+    fn forget_unlocked_key(&self, py: Python) {
+        py.native(|| self.inner.forget_unlocked_key());
+    }
+
+    /// Switch keeping the unlocked private key in memory between signatures on
+    /// or off for this agent.
+    ///
+    /// It is off by default: the key is unlocked for each signature and wiped
+    /// right after it. On, signing is much faster, but whoever can read the
+    /// memory of the process can find the key there at any time. The password is
+    /// still needed for every signature. ``JACS_KEEP_KEY_UNLOCKED=true`` switches
+    /// it on for all agents of the process; any other value of that variable
+    /// forbids it for all of them.
+    fn set_keep_key_unlocked(&self, py: Python, keep: bool) {
+        py.native(|| self.inner.set_keep_key_unlocked(keep));
     }
 
     /// Export this agent's did:wba identifier for W3C interop.

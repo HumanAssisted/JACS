@@ -358,6 +358,8 @@ class JacsClient:
         """Clear internal state. After calling reset() the client is
         no longer usable until re-initialised."""
         if self._agent is not None:
+            # Something else may still refer to the agent.
+            self._agent.set_keep_key_unlocked(False)
             try:
                 self._agent.set_private_key_password(None)
             except Exception:
@@ -365,6 +367,28 @@ class JacsClient:
         self._agent = None  # type: ignore[assignment]
         self._agent_info = None
         self._private_key_password = None
+
+    def forget_unlocked_key(self) -> None:
+        """Wipe the unlocked private key from memory at once.
+
+        There is one only after ``set_keep_key_unlocked(True)`` or with
+        ``JACS_KEEP_KEY_UNLOCKED=true``. The next signature unlocks the key from
+        the password again.
+        """
+        self._require_agent().forget_unlocked_key()
+
+    def set_keep_key_unlocked(self, keep: bool) -> None:
+        """Keep the unlocked private key in memory between signatures, or not.
+
+        It is off by default: the key is unlocked for each signature and wiped
+        right after it. On, signing is much faster, but whoever can read the
+        memory of the process can find the key there at any time. The password
+        is still needed for every signature.
+
+        ``JACS_KEEP_KEY_UNLOCKED=true`` switches it on for all agents of the
+        process; any other value of that variable forbids it for all of them.
+        """
+        self._require_agent().set_keep_key_unlocked(keep)
 
     # ------------------------------------------------------------------
     # Signing

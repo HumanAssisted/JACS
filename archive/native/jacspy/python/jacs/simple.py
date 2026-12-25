@@ -121,6 +121,31 @@ _strict: bool = False
 # methods are not available on ``JacsAgent``; simple.py instantiates a
 # ``SimpleAgent`` once at create/load/ephemeral time and forwards to it.
 _simple_agent = None
+# What set_keep_key_unlocked() was last called with, if it was.
+_keep_key_unlocked: Optional[bool] = None
+
+
+def _apply_keep_key_unlocked(agent) -> None:
+    """Pass what set_keep_key_unlocked() was called with on to an agent in use."""
+    while agent is not None:
+        keep = _keep_key_unlocked
+        if keep is None:
+            return
+        agent.set_keep_key_unlocked(keep)
+        # Another thread may have called set_keep_key_unlocked() meanwhile.
+        if keep is _keep_key_unlocked:
+            return
+
+
+def _discard_keys(*agents) -> None:
+    """Let agents that are not used any more forget their keys.
+
+    Now, and not only when nothing refers to them any more. Calls that still run
+    in other threads keep no key either.
+    """
+    for agent in agents:
+        if agent is not None:
+            agent.set_keep_key_unlocked(False)
 
 
 def _resolve_strict(explicit: Optional[bool]) -> bool:
@@ -141,7 +166,8 @@ def reset():
     After calling reset(), you must call load() or create() again before
     using any signing or verification functions.
     """
-    global _global_agent, _agent_info, _strict, _simple_agent
+    global _global_agent, _agent_info, _strict, _simple_agent, _keep_key_unlocked
+    _discard_keys(_global_agent, _simple_agent)
     if _global_agent is not None:
         try:
             _global_agent.set_private_key_password(None)
@@ -151,8 +177,38 @@ def reset():
     _agent_info = None
     _strict = False
     _simple_agent = None
+    _keep_key_unlocked = None
 
 
+def forget_unlocked_key() -> None:
+    """Wipe the unlocked private key of the loaded agent from memory at once.
+
+    There is one only after ``set_keep_key_unlocked(True)`` or with
+    ``JACS_KEEP_KEY_UNLOCKED=true``. The next signature unlocks the key from the
+    password again.
+    """
+    for agent in (_get_agent(), _simple_agent):
+        if agent is not None:
+            agent.forget_unlocked_key()
+
+
+def set_keep_key_unlocked(keep: bool) -> None:
+    """Keep the unlocked private key in memory between signatures, or not.
+
+    It is off by default: the key is unlocked for each signature and wiped right
+    after it. On, signing is much faster, but whoever can read the memory of the
+    process can find the key there at any time. The password is still needed for
+    every signature.
+
+    It applies to the loaded agent and to those loaded later, until ``reset()``.
+    ``JACS_KEEP_KEY_UNLOCKED=true`` switches it on for all agents of the process;
+    any other value of that variable forbids it for all of them.
+    """
+    global _keep_key_unlocked
+    agent = _get_agent()
+    _keep_key_unlocked = bool(keep)
+    _apply_keep_key_unlocked(agent)
+    _apply_keep_key_unlocked(_simple_agent)
 
 
 def _get_agent() -> JacsAgent:
@@ -167,6 +223,7 @@ def _get_agent() -> JacsAgent:
 def _adopt_client_state(client) -> AgentInfo:
     """Copy the loaded state from JacsClient into simple.py module globals."""
     global _global_agent, _agent_info, _strict, _simple_agent
+    _discard_keys(_global_agent, _simple_agent)
     _global_agent = client._agent
     _agent_info = client._agent_info
     _strict = client._strict
@@ -180,6 +237,7 @@ def _adopt_client_state(client) -> AgentInfo:
         _simple_agent = inner_native
     else:
         _simple_agent = None
+    _apply_keep_key_unlocked(_global_agent)
     if _agent_info is None:
         raise AgentNotLoadedError("No agent loaded on this JACS module instance.")
     return _agent_info
@@ -212,6 +270,7 @@ def _get_simple_agent():
     # Another thread may have called load() or reset() meanwhile.
     if _agent_info is info:
         _simple_agent = agent
+        _apply_keep_key_unlocked(agent)
     return agent
 
 
@@ -386,7 +445,10 @@ def create(
         # Also cache a SimpleAgent for sign_text / verify_text / sign_image etc.
         # (Task 10). These methods live only on SimpleAgent, not JacsAgent.
         simple_agent = _SimpleAgent.load(config_path)
+        _discard_keys(_global_agent, _simple_agent)
         _global_agent, _simple_agent = agent, simple_agent
+        _apply_keep_key_unlocked(agent)
+        _apply_keep_key_unlocked(simple_agent)
 
         _agent_info = AgentInfo(
             agent_id=info_dict.get("agent_id", ""),
@@ -1849,6 +1911,8 @@ __all__ = [
     "debug_info",
     # Strict mode
     "is_strict",
+    "forget_unlocked_key",
+    "set_keep_key_unlocked",
     # Test utilities
     "reset",
     # Setup

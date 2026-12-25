@@ -140,6 +140,8 @@ def test_a_timer_keeps_ticking_while_a_call_waits_for_a_busy_agent(work, name):
 
 def test_two_agents_sign_at_the_same_time(work):
     other = SimpleAgent.load(work.other_config)
+    # Its signatures must be short next to the long one, without a key derivation.
+    other.set_keep_key_unlocked(True)
     assert _others_run_during(
         lambda: work.agent.sign_string(work.text),
         other=lambda: other.sign_string("small"),

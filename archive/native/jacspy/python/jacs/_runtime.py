@@ -156,8 +156,17 @@ class EphemeralAgentAdapter:
     def reencrypt_key(self, old_password, new_password):
         return self._native.reencrypt_key(old_password, new_password)
 
+    def forget_unlocked_key(self):
+        """An ephemeral agent has its key only in memory: nothing to forget."""
+        self._native.forget_unlocked_key()
+
+    def set_keep_key_unlocked(self, keep):
+        self._native.set_keep_key_unlocked(keep)
+
     def diagnostics(self):
-        return json.dumps({"agent_loaded": True, "ephemeral": True})
+        return json.dumps(
+            {"agent_loaded": True, "ephemeral": True, "private_key_in_memory": True}
+        )
 
     def get_setup_instructions(self, domain, ttl=3600):
         raise JacsError(
