@@ -46,6 +46,21 @@
   They now use embedded images. The Node development lockfile moves to
   `es-toolkit` 1.54.0, `hono` 4.13.28 and `semver` 7.8.6 to clear three
   advisories. Published packages don't include those versions.
+- Release builds of the native Node, Python and Go libraries no longer contain
+  the names of internal functions. Compared with 0.17.0 on macOS arm64, the Node
+  library goes from 29.1 MB to 22.5 MB, the Python library from 29.0 MB to
+  22.2 MB and the Go library from 27.9 MB to 21.3 MB. Backtraces from these
+  builds show addresses instead of function names.
+- The npm release can now publish `@hai.ai/jacs` with one package per platform,
+  so that npm downloads only the library for the machine at hand. On macOS arm64
+  that is 9.7 MB to download and 23.5 MB installed, compared with 59.6 MB and
+  165.6 MB for 0.17.0. The names, versions and imports that an application uses
+  stay the same. The layout needs a
+  [one-time npm setup](RELEASING.md#one-package-per-platform); until it is
+  selected, releases keep the single package.
+- When the Node package finds no native library for the platform, for example
+  after `npm install --omit=optional`, the error now names what is missing and
+  how to repair the install. Its code is still `MODULE_NOT_FOUND`.
 
 ## 0.17.0
 
