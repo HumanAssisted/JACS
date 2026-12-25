@@ -33,9 +33,11 @@ pub fn generate_keys() -> Result<(Vec<u8>, Vec<u8>), JacsError> {
     Ok((sk_bytes, pk_bytes))
 }
 
-/// Sign string data with an ML-DSA-87 private key.
+/// Sign string data with an ML-DSA-87 private key. Zeroizes the owned
+/// `secret_key` buffer on return.
 #[must_use = "signature must be stored or transmitted"]
 pub fn sign_string(secret_key: Vec<u8>, data: &String) -> Result<String, JacsError> {
+    let secret_key = zeroize::Zeroizing::new(secret_key);
     trace!(data_len = data.len(), "ML-DSA-87 signing starting");
     let signer = Pq2025Signer::from_private_bytes(&secret_key).map_err(|e| {
         // Preserve the historical message shape that existing tests

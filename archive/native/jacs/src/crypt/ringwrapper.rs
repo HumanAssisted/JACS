@@ -41,9 +41,11 @@ pub fn generate_keys() -> Result<(Vec<u8>, Vec<u8>), JacsError> {
     Ok((pkcs8_bytes, public_key))
 }
 
-/// Sign `data` with `secret_key` (PKCS#8 v1 or v2 bytes).
+/// Sign `data` with `secret_key` (PKCS#8 v1 or v2 bytes). Zeroizes the owned
+/// `secret_key` buffer on return.
 #[must_use = "signature must be stored or transmitted"]
 pub fn sign_string(secret_key: Vec<u8>, data: &String) -> Result<String, JacsError> {
+    let secret_key = zeroize::Zeroizing::new(secret_key);
     trace!(data_len = data.len(), "Ed25519 signing starting");
     let signer = Ed25519DalekSigner::from_pkcs8(&secret_key).map_err(|e| {
         JacsError::CryptoError(format!(
