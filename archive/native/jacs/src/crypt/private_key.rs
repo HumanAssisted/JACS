@@ -11,14 +11,14 @@
 //!   via `madvise(MADV_DONTDUMP)` on Linux, and zeroizes on drop. Preferred for long-lived
 //!   key storage (e.g., `InMemoryKeyStore`).
 //! - `UnlockedKey` (crate-private): the decrypted key that a loaded agent keeps between
-//!   signatures, in a [`LockedVec`] and bound to its encrypted form and its password.
+//!   signatures, in a [`LockedVec`] and bound to its encrypted form, its password and
+//!   its process.
 
 use hkdf::hmac::digest::CtOutput;
 use hkdf::hmac::{Hmac, KeyInit, Mac};
 use rand::TryRng as _;
 use rand::rngs::SysRng;
 use sha2::Sha256;
-use std::sync::LazyLock;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 // ---------------------------------------------------------------------------
@@ -232,6 +232,17 @@ impl LockedVec {
         self.locked
     }
 
+    /// Give forked child processes zeros instead of a copy, where the system
+    /// can (Linux).
+    fn wipe_on_fork(&self) {
+        #[cfg(target_os = "linux")]
+        if let LockedBacking::Mmap { ptr, map_len, .. } = &self.backing {
+            unsafe {
+                libc::madvise(*ptr as *mut libc::c_void, *map_len, libc::MADV_WIPEONFORK);
+            }
+        }
+    }
+
     /// Get a reference to the underlying bytes.
     pub fn as_slice(&self) -> &[u8] {
         match &self.backing {
@@ -338,45 +349,69 @@ impl std::fmt::Debug for LockedVec {
 // UnlockedKey — a decrypted key kept between signatures
 // ---------------------------------------------------------------------------
 
-/// Key of the fingerprints below: random, one per process, in locked memory
-/// itself. `None` if the system has no randomness; then no key is ever kept.
-static FINGERPRINT_KEY: LazyLock<Option<LockedVec>> = LazyLock::new(|| {
-    let mut key = vec![0u8; 32];
-    SysRng.try_fill_bytes(&mut key).ok()?;
-    Some(LockedVec::new(key))
-});
-
 /// A decrypted private key that a loaded agent keeps between signatures.
 ///
 /// It belongs to one encrypted key and one password, and [`UnlockedKey::get`]
 /// answers only for exactly these two. Neither of them is stored: a fingerprint
-/// under a random key of this process stands for both, so that nothing here
-/// helps to guess the password outside of it.
+/// under a random key stands for both, so that nothing here helps to guess the
+/// password.
+///
+/// It also belongs to one process. A forked child does not inherit the lock on
+/// the memory, so it has to unlock the key again into memory of its own.
 ///
 /// There is no `Debug`, `Clone` or serialization on purpose.
 pub(crate) struct UnlockedKey {
-    key: LockedVec,
+    /// The random key of the fingerprint, then the private key.
+    secret: LockedVec,
     fingerprint: CtOutput<Hmac<Sha256>>,
+    process: u32,
 }
 
+const FINGERPRINT_KEY_LEN: usize = 32;
+
 impl UnlockedKey {
-    /// `None` only if no fingerprint can be made.
+    /// `None` if the system cannot lock the memory or has no randomness. Then
+    /// the key must not be kept.
     pub(crate) fn new(key: &[u8], encrypted_key: &[u8], password: &str) -> Option<Self> {
+        // `LockedVec` can lock memory on Unix only.
+        if cfg!(not(unix)) {
+            return None;
+        }
+        // The full capacity from the start: growing would leave a copy behind.
+        let mut secret = Vec::with_capacity(FINGERPRINT_KEY_LEN + key.len());
+        secret.resize(FINGERPRINT_KEY_LEN, 0);
+        SysRng.try_fill_bytes(&mut secret).ok()?;
+        secret.extend_from_slice(key);
+        let secret = LockedVec::new(secret);
+        if !secret.is_locked() {
+            return None;
+        }
+        secret.wipe_on_fork();
         Some(Self {
-            fingerprint: Self::fingerprint(encrypted_key, password)?,
-            key: LockedVec::new(key.to_vec()),
+            fingerprint: Self::fingerprint(&secret, encrypted_key, password)?,
+            secret,
+            process: std::process::id(),
         })
     }
 
-    /// The key, if this password unlocked it from this encrypted key.
+    /// The key, if this password unlocked it from this encrypted key in this
+    /// process.
     pub(crate) fn get(&self, encrypted_key: &[u8], password: &str) -> Option<&[u8]> {
+        if self.process != std::process::id() {
+            return None;
+        }
         // `CtOutput` compares in constant time.
-        (Self::fingerprint(encrypted_key, password)? == self.fingerprint)
-            .then(|| self.key.as_slice())
+        (Self::fingerprint(&self.secret, encrypted_key, password)? == self.fingerprint)
+            .then(|| &self.secret.as_slice()[FINGERPRINT_KEY_LEN..])
     }
 
-    fn fingerprint(encrypted_key: &[u8], password: &str) -> Option<CtOutput<Hmac<Sha256>>> {
-        let mut mac = Hmac::<Sha256>::new_from_slice(FINGERPRINT_KEY.as_ref()?.as_slice()).ok()?;
+    fn fingerprint(
+        secret: &LockedVec,
+        encrypted_key: &[u8],
+        password: &str,
+    ) -> Option<CtOutput<Hmac<Sha256>>> {
+        let fingerprint_key = secret.as_slice().get(..FINGERPRINT_KEY_LEN)?;
+        let mut mac = Hmac::<Sha256>::new_from_slice(fingerprint_key).ok()?;
         // The length keeps the two values apart.
         mac.update(&(encrypted_key.len() as u64).to_le_bytes());
         mac.update(encrypted_key);
@@ -557,7 +592,7 @@ mod tests {
 
     #[test]
     fn unlocked_key_answers_only_for_its_encrypted_key_and_password() {
-        let kept = UnlockedKey::new(b"key", b"encrypted", "password").expect("fingerprint");
+        let kept = UnlockedKey::new(b"key", b"encrypted", "password").expect("kept");
         assert_eq!(kept.get(b"encrypted", "password"), Some(&b"key"[..]));
         assert_eq!(kept.get(b"encrypted", "Password"), None);
         assert_eq!(kept.get(b"encrypted", ""), None);
@@ -568,23 +603,37 @@ mod tests {
     }
 
     #[test]
-    fn unlocked_key_fingerprint_is_keyed_and_stores_no_secret() {
-        use sha2::Digest;
-
-        let kept = UnlockedKey::new(b"key", b"encrypted", "password").expect("fingerprint");
-        assert_eq!(kept.key.as_slice(), b"key");
-        let mut plain = Sha256::new();
-        plain.update((b"encrypted".len() as u64).to_le_bytes());
-        plain.update(b"encrypted");
-        plain.update(b"password");
+    fn unlocked_key_fingerprints_have_a_random_key_each() {
+        let new = || UnlockedKey::new(b"key", b"encrypted", "password").expect("kept");
+        let (one, other) = (new(), new());
+        assert!(one.secret.is_locked());
+        // The same input: a hash without a random key would be the same, too,
+        // and could be used to guess the password.
+        assert_ne!(one.fingerprint.as_bytes(), other.fingerprint.as_bytes());
         assert_ne!(
-            kept.fingerprint.as_bytes().as_slice(),
-            plain.finalize().as_slice(),
-            "a hash without a key could be used to guess the password"
+            one.secret.as_slice()[..FINGERPRINT_KEY_LEN],
+            other.secret.as_slice()[..FINGERPRINT_KEY_LEN]
         );
-        let key = FINGERPRINT_KEY.as_ref().expect("system randomness");
-        assert_eq!(key.len(), 32);
-        assert!(key.as_slice().iter().any(|&byte| byte != 0));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unlocked_key_is_not_for_a_forked_child() {
+        let kept = UnlockedKey::new(b"key", b"encrypted", "password").expect("kept");
+        // SAFETY: the child reads memory, allocates nothing and leaves at once.
+        let child = unsafe { libc::fork() };
+        if child == 0 {
+            let usable = kept.get(b"encrypted", "password").is_some();
+            let copied = kept.secret.as_slice().iter().any(|&byte| byte != 0);
+            let copied = copied && cfg!(target_os = "linux");
+            unsafe { libc::_exit(i32::from(usable) + 2 * i32::from(copied)) };
+        }
+        assert!(child > 0, "fork failed");
+        let mut status = 0;
+        // SAFETY: waits for the child from above.
+        assert_eq!(unsafe { libc::waitpid(child, &mut status, 0) }, child);
+        assert_eq!(status, 0, "the child has the key of its parent");
+        assert!(kept.get(b"encrypted", "password").is_some());
     }
 
     #[test]

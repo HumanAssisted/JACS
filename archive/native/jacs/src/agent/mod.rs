@@ -1219,6 +1219,9 @@ impl Agent {
         )?;
         if keep {
             self.unlocked_key = UnlockedKey::new(key.as_slice(), encrypted_key, &password);
+            // Off for this agent if the system cannot lock the memory: each new
+            // try would only log the same warning again.
+            self.keep_key_unlocked = self.has_unlocked_key();
         }
         Ok(key)
     }
@@ -1240,12 +1243,18 @@ impl Agent {
     /// design. The environment variable `JACS_KEEP_KEY_UNLOCKED=false` switches
     /// it off for all agents of the process; `true` here does not undo that.
     ///
-    /// Ephemeral agents have no password and always hold their key.
+    /// It also goes off by itself when the system cannot lock the memory for the
+    /// key. Ephemeral agents have no password and always hold their key.
     pub fn set_keep_key_unlocked(&mut self, keep: bool) {
         self.keep_key_unlocked = keep;
         if !keep {
             self.forget_unlocked_key();
         }
+    }
+
+    /// What [`Agent::set_keep_key_unlocked`] has set; on by default.
+    pub fn keep_key_unlocked(&self) -> bool {
+        self.keep_key_unlocked
     }
 
     /// Whether the decrypted private key is in memory for the next signature.

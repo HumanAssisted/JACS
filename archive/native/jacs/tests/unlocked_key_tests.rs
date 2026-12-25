@@ -268,6 +268,43 @@ fn methods_forget_the_key_and_switch_it_off() {
     assert!(agent.has_unlocked_key());
 }
 
+#[cfg(unix)]
+#[test]
+#[serial(jacs_env)]
+fn a_key_is_not_kept_in_memory_that_cannot_be_locked() {
+    use jacs::crypt::private_key::LockedVec;
+
+    let _env = Env::new();
+    let stored = Stored::new("ring-Ed25519");
+    let mut agent = stored.load();
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: plain calls, and every test in this file is #[serial].
+    unsafe { assert_eq!(libc::getrlimit(libc::RLIMIT_MEMLOCK, &mut limit), 0) };
+    let nothing = libc::rlimit {
+        rlim_cur: 0,
+        ..limit
+    };
+    unsafe { assert_eq!(libc::setrlimit(libc::RLIMIT_MEMLOCK, &nothing), 0) };
+    // A privileged user has no limit.
+    let limited = !LockedVec::new(vec![1]).is_locked();
+    let signature = agent.sign_string("text");
+    let has_key = agent.has_unlocked_key();
+    unsafe { assert_eq!(libc::setrlimit(libc::RLIMIT_MEMLOCK, &limit), 0) };
+
+    let public_key = agent.get_public_key().unwrap();
+    assert!(verifies(&agent, &signature.unwrap(), public_key));
+    assert_eq!(has_key, !limited);
+    if limited {
+        assert!(!agent.keep_key_unlocked(), "it tries only once");
+        agent.set_keep_key_unlocked(true);
+        assert_signs(&mut agent);
+        assert!(agent.has_unlocked_key());
+    }
+}
+
 #[test]
 #[serial(jacs_env)]
 fn loading_again_forgets_the_key() {
