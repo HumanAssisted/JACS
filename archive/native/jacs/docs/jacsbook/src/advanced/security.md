@@ -116,7 +116,7 @@ Available in the language bindings for local diagnostics and automation.
 
 ### Replay Store Deployment
 
-The default replay backend is a bounded, atomic, process-local Moka cache. It
+The default replay backend is a bounded, atomic, process-local store in memory. It
 accepts exactly one concurrent use of a nonce within one process and is suitable
 for local development or a genuinely single-process service. It remembers every
 nonce until its message is no longer valid. Its default limit is far above what
