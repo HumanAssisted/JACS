@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -76,7 +78,11 @@ func TestVerifyNamesTheSectionsThatTheSignatureLeavesOut(t *testing.T) {
 }
 
 func TestUnsignedSectionsAgreeWithTheNativeLibrary(t *testing.T) {
-	data, err := os.ReadFile("../binding-core/tests/fixtures/unsigned_sections.json")
+	_, thisFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("runtime.Caller failed")
+	}
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(thisFile), "../binding-core/tests/fixtures/unsigned_sections.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
