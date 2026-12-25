@@ -7,7 +7,6 @@
 use crate::{JPEG_IDENTIFIER, MAX_PAYLOAD_BYTES_JPEG, MediaError};
 
 const SOI: [u8; 2] = [0xff, 0xd8];
-const APP0: u8 = 0xe0;
 const APP11: u8 = 0xeb;
 const SOS: u8 = 0xda;
 
@@ -138,10 +137,13 @@ fn build_jacs_app11(payload: &str) -> Vec<u8> {
     out
 }
 
+/// Write the signature segment. Nothing else of the picture changes, so a photo
+/// keeps its quality, colour profile and EXIF. `_robust` has no effect: see
+/// [`crate::robust_applies`].
 pub fn embed(
     bytes: &[u8],
     payload: &str,
-    robust: bool,
+    _robust: bool,
     refuse_overwrite: bool,
 ) -> Result<Vec<u8>, MediaError> {
     if payload.len() > MAX_PAYLOAD_BYTES_JPEG {
@@ -164,11 +166,6 @@ pub fn embed(
     out.extend_from_slice(&SOI);
     out.extend_from_slice(&build_jacs_app11(payload));
     out.extend_from_slice(&image[SOI.len()..]);
-
-    if robust {
-        out = crate::robust::embed_lsb_jpeg(&out, payload)?;
-    }
-
     Ok(out)
 }
 
@@ -212,23 +209,6 @@ pub fn bytes_without_jacs_segment(bytes: &[u8]) -> Result<Vec<u8>, MediaError> {
         Some((signature, _)) => Ok([&bytes[..signature.start], &bytes[signature.end..]].concat()),
         None => unsigned_image(bytes),
     }
-}
-
-/// Whether the header holds application data that can change what a viewer
-/// shows: anything but the signature and a JFIF header with square pixels.
-/// Examples are an EXIF rotation, a colour profile and an index of further
-/// pictures in the file.
-pub(crate) fn has_display_data(bytes: &[u8]) -> Result<bool, MediaError> {
-    let (segments, _) = parse_segments_until_sos(bytes)?;
-    Ok(segments.iter().any(|segment| match segment.marker {
-        APP0 => {
-            // `JFIF\0`, version (2), unit (1), horizontal and vertical density.
-            let body = &bytes[segment.start + 4..segment.end];
-            !body.starts_with(b"JFIF\0") || body.get(8..10) != body.get(10..12)
-        }
-        0xe1..=0xef => jacs_payload(bytes, segment).is_none(),
-        _ => false,
-    }))
 }
 
 #[cfg(test)]

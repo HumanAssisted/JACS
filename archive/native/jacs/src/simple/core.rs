@@ -1483,15 +1483,19 @@ impl SimpleAgent {
     /// Build the key-bound claim of an image and sign it without allowing
     /// shared-handle rotation to select a different key between those two
     /// operations. Only this makes a signature that counts for an image.
+    /// `statement` comes from [`crate::media_signing::image_signature_statement`].
     pub(crate) fn sign_image_claim_with_current_key(
         &self,
+        statement: Value,
         build_claim: impl FnOnce(&[u8]) -> Result<Value, JacsError>,
     ) -> Result<SignedDocument, JacsError> {
         let mut agent = self.agent.lock().map_err(|e| JacsError::Internal {
             message: format!("Failed to acquire agent lock: {}", e),
         })?;
         let claim = build_claim(&agent.get_public_key()?)?;
-        Self::sign_message_locked(&mut agent, &claim, create_image_signature)
+        Self::sign_message_locked(&mut agent, &claim, |agent, document| {
+            create_image_signature(agent, document, statement)
+        })
     }
 
     fn sign_message_locked(

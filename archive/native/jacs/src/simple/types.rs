@@ -582,9 +582,10 @@ pub struct SignTextOutcome {
 /// Options for [`super::advanced::sign_image`].
 #[derive(Debug, Clone)]
 pub struct SignImageOptions {
-    /// When true, additionally embed the signature payload into the visual
-    /// channel via LSB steganography (PNG + JPEG only; WebP returns
-    /// `Unsupported` per PRD §9). Default false (Q4 resolution).
+    /// When true, hide the signature in the lowest bits of the pixels of a PNG,
+    /// where it survives a metadata strip. A JPEG gets a standard signature, see
+    /// [`SignedMedia::robust`]. WebP returns `Unsupported` per PRD §9. Default
+    /// false (Q4 resolution).
     pub robust: bool,
     /// Optional format hint (forces a specific decode path). None = auto-detect
     /// from the input bytes.
@@ -620,7 +621,9 @@ pub struct SignedMedia {
     pub signer_id: String,
     /// Detected format: `"png"` | `"jpeg"` | `"webp"`.
     pub format: String,
-    /// Whether robust LSB embedding was applied.
+    /// Whether the signature is robust. `false` for a JPEG, also if the options
+    /// asked for it: compression would destroy a signature in the pixels, so it
+    /// is a standard one in the metadata.
     pub robust: bool,
     /// Path to the backup file, if one was created. None if no backup taken.
     pub backup_path: Option<String>,
@@ -651,12 +654,39 @@ pub struct MediaVerificationResult {
     /// `"metadata"` | `"metadata+lsb"` — populated when the verifier knows
     /// which channel(s) carried the payload (Valid only).
     pub embedding_channels: Option<String>,
+    /// Names of what the file shows or holds and a robust signature does not
+    /// cover: `color`, `orientation`, `pixel_shape`, `chunk:` with the type of a
+    /// PNG chunk, or `trailing_data`. With the status `Valid` the pixels are the
+    /// signed ones, and others can have added this data. With `HashMismatch` it
+    /// can be the reason: it was added or changed after signing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unsigned_display_data: Vec<String>,
+    /// Names of signed `color`, `orientation` or `pixel_shape` data that the
+    /// file does not have any more. Services that strip metadata remove it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing_display_data: Vec<String>,
+}
+
+impl MediaVerificationResult {
+    /// A result with this status and nothing else known.
+    pub(crate) fn failed(status: MediaVerifyStatus, format: Option<&str>) -> Self {
+        Self {
+            status,
+            signer_id: None,
+            algorithm: None,
+            format: format.map(str::to_string),
+            embedding_channels: None,
+            unsigned_display_data: Vec::new(),
+            missing_display_data: Vec::new(),
+        }
+    }
 }
 
 /// Options for [`super::advanced::verify_image`].
 #[derive(Debug, Clone, Default)]
 pub struct VerifyImageOptions {
-    /// Strict and key_dir, reused from inline text path.
+    /// Strict and key_dir, reused from inline text path. Strict also refuses a
+    /// robust signature for a file with display data that it does not cover.
     pub base: crate::inline::VerifyOptions,
     /// When true, scan the LSB channel if the metadata channel is absent.
     /// Default false (cost: full pixel decode).

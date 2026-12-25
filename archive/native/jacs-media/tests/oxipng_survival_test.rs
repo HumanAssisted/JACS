@@ -101,7 +101,11 @@ fn robust_signature_survives_oxipng_colour_reduction() {
         assert_eq!((signed[25], optimised[25]), (6, 3));
         let has_transparency = optimised.windows(4).any(|kind| kind == b"tRNS");
         assert_eq!(has_transparency, alpha != 255);
-        jacs_media::check_robust_display(jacs_media::MediaFormat::Png, &optimised).unwrap();
+        let display = jacs_media::display_data(jacs_media::MediaFormat::Png, &optimised).unwrap();
+        assert!(
+            display.shown.is_empty() && display.other.is_empty(),
+            "{display:?}"
+        );
         assert_eq!(
             jacs_media::canonical_hash_robust(&optimised).unwrap(),
             jacs_media::canonical_hash_robust(&signed).unwrap()

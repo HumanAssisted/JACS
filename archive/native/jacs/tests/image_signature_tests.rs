@@ -13,7 +13,9 @@ use jacs::simple::advanced::{
     extract_media_signature_with_options, sign_image, verify_image,
 };
 use jacs::simple::types::ExtractMediaOptions;
-use jacs::simple::types::{MediaVerifyStatus, SignImageOptions, SignedMedia, VerifyImageOptions};
+use jacs::simple::types::{
+    MediaVerificationResult, MediaVerifyStatus, SignImageOptions, SignedMedia, VerifyImageOptions,
+};
 use std::fs;
 use std::path::PathBuf;
 use tempfile::TempDir;
@@ -1534,15 +1536,30 @@ fn sign_bytes(agent: &SimpleAgent, name: &str, image: &[u8], robust: bool) -> Ve
 }
 
 fn verify_bytes(agent: &SimpleAgent, name: &str, image: &[u8]) -> MediaVerifyStatus {
+    verify_result(agent, name, image, false).status
+}
+
+fn verify_result(
+    agent: &SimpleAgent,
+    name: &str,
+    image: &[u8],
+    strict: bool,
+) -> MediaVerificationResult {
     let dir = TempDir::new().unwrap();
     let path = write_fixture(&dir, name, image);
     let opts = VerifyImageOptions {
+        base: VerifyOptions {
+            strict,
+            // The key of the signatures made by version 0.17.0.
+            key_dir: Some(image_fixtures()),
+        },
         scan_robust: true,
-        ..Default::default()
     };
-    verify_image(agent, path.to_str().unwrap(), opts)
-        .expect("verify returns a status")
-        .status
+    verify_image(agent, path.to_str().unwrap(), opts).expect("verify returns a status")
+}
+
+fn image_fixtures() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/images")
 }
 
 #[test]
@@ -1725,30 +1742,213 @@ fn verify_image_robust_covers_the_picture_size() {
     }
 }
 
+/// The size is signed next to the claim. The claim keeps the fields that version
+/// 0.17.0 knows, because it refuses others.
 #[test]
-fn sign_image_robust_claim_states_the_picture_size() {
+fn sign_image_robust_states_the_picture_size() {
     let agent = ephemeral_ed25519();
     for robust in [true, false] {
         let signed = sign_bytes(&agent, "in.png", &make_fixture_png(300, 200), robust);
         let document = signature_document(&signed);
-        let claim = &document["content"];
-        if robust {
-            assert_eq!(claim["width"], 300);
-            assert_eq!(claim["height"], 200);
-            assert_eq!(claim["colorType"], "rgba8");
+        let stated = if robust {
+            serde_json::json!({"width": 300, "height": 200})
         } else {
-            // The standard content hash covers the whole file.
-            for field in ["width", "height", "colorType"] {
-                assert!(claim.get(field).is_none(), "{field}");
-            }
+            serde_json::json!(true) // the hash covers the whole file
+        };
+        assert_eq!(document["jacsMediaSignature"], stated);
+        let claim = document["content"].as_object().unwrap();
+        assert_eq!(claim.len(), 9, "{claim:?}");
+    }
+}
+
+/// An EXIF block with an orientation.
+fn exif_orientation(orientation: u8) -> Vec<u8> {
+    let mut exif = b"MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0".to_vec();
+    exif.extend([orientation, 0, 0, 0, 0, 0, 0]);
+    png_chunk(b"eXIf", &exif)
+}
+
+fn gamma(value: u32) -> Vec<u8> {
+    png_chunk(b"gAMA", &value.to_be_bytes())
+}
+
+/// `png` without its chunks of this type.
+fn without_png_chunk(png: &[u8], kind: &[u8; 4]) -> Vec<u8> {
+    let mut out = png[..8].to_vec();
+    let mut rest = &png[8..];
+    while !rest.is_empty() {
+        let length = u32::from_be_bytes(rest[..4].try_into().unwrap()) as usize + 12;
+        if rest[4..8] != *kind {
+            out.extend(&rest[..length]);
         }
+        rest = &rest[length..];
+    }
+    out
+}
+
+/// Phones store a turned photo as it is, with a note for the viewer. Such a
+/// picture can be signed, looks the same afterwards, and the note is signed too.
+#[test]
+fn robust_signature_covers_orientation_and_colours() {
+    let agent = ephemeral_ed25519();
+    let photo = with_png_chunks(
+        &make_fixture_png(300, 200),
+        &[gamma(50_000), exif_orientation(6)],
+    );
+    let signed = sign_bytes(&agent, "in.png", &photo, true);
+    let find = |chunk: &[u8]| signed.windows(chunk.len()).any(|part| part == chunk);
+    assert!(find(&gamma(50_000)) && find(&exif_orientation(6)));
+    let check = |image: &[u8], strict| {
+        let result = verify_result(&agent, "in.png", image, strict);
+        let unsigned = result.unsigned_display_data.join(" ");
+        (
+            result.status,
+            unsigned,
+            result.missing_display_data.join(" "),
+        )
+    };
+    let verdict =
+        |status, unsigned: &str, missing: &str| (status, unsigned.to_string(), missing.to_string());
+    use MediaVerifyStatus::{HashMismatch, Valid};
+    for strict in [false, true] {
+        assert_eq!(check(&signed, strict), verdict(Valid, "", ""));
+
+        // A service that strips metadata takes it away.
+        let turned_back = without_png_chunk(&signed, b"eXIf");
+        assert_eq!(
+            check(&turned_back, strict),
+            verdict(Valid, "", "orientation")
+        );
+        let stripped = without_png_chunk(&turned_back, b"gAMA");
+        assert_eq!(
+            check(&stripped, strict),
+            verdict(Valid, "", "color orientation")
+        );
+
+        // Changed or added.
+        let upside_down = signed_with(&turned_back, exif_orientation(3));
+        let expected = verdict(HashMismatch, "orientation", "orientation");
+        assert_eq!(check(&upside_down, strict), expected);
+        let twice = signed_with(&signed, png_chunk(b"cHRM", &[0; 32]));
+        assert_eq!(check(&twice, strict), verdict(HashMismatch, "color", ""));
+        let plain = sign_bytes(&agent, "in.png", &make_fixture_png(300, 200), true);
+        let turned = signed_with(&plain, exif_orientation(6));
+        assert_eq!(
+            check(&turned, strict),
+            verdict(HashMismatch, "orientation", "")
+        );
+    }
+}
+
+/// `png` with one more chunk directly after the header.
+fn signed_with(png: &[u8], chunk: Vec<u8>) -> Vec<u8> {
+    [&png[..33], &chunk, &png[33..]].concat()
+}
+
+/// Viewers ignore this data, so the picture is the signed one. The result still
+/// says that the signature does not cover it, and strict refuses it.
+#[test]
+fn verify_image_robust_names_data_that_it_does_not_cover() {
+    let agent = ephemeral_ed25519();
+    let signed = sign_bytes(&agent, "in.png", &make_fixture_png(256, 256), true);
+    for (name, image) in [
+        ("trailing_data", [&signed[..], b"more"].concat()),
+        (
+            "chunk:caBX",
+            signed_with(&signed, png_chunk(b"caBX", b"manifest")),
+        ),
+    ] {
+        let result = verify_result(&agent, "in.png", &image, false);
+        assert_eq!(result.status, MediaVerifyStatus::Valid);
+        assert_eq!(result.unsigned_display_data, [name]);
+        let json = serde_json::to_value(&result).unwrap();
+        assert_eq!(json["unsigned_display_data"], serde_json::json!([name]));
+        assert!(json.get("missing_display_data").is_none());
+
+        let result = verify_result(&agent, "in.png", &image, true);
+        let MediaVerifyStatus::Malformed(reason) = result.status else {
+            panic!("{:?}", result.status);
+        };
+        assert!(
+            reason.contains(name) && reason.contains("without strict"),
+            "{reason}"
+        );
+        assert_eq!(result.unsigned_display_data, [name]);
+        assert_eq!(result.embedding_channels, None);
+    }
+}
+
+/// Signatures made by version 0.17.0 state no display data. They keep
+/// verifying, and the result names the display data that the file has.
+#[test]
+fn verify_image_names_display_data_next_to_an_older_robust_signature() {
+    let agent = ephemeral_ed25519();
+    let signed = fs::read(image_fixtures().join("robust_signed_by_0_17_0.png")).unwrap();
+    for (names, chunks) in [
+        (vec![], vec![]),
+        (vec![], vec![exif_orientation(1), gamma(45_455)]),
+        (vec!["orientation"], vec![exif_orientation(6)]),
+        (
+            vec!["color", "orientation"],
+            vec![exif_orientation(6), gamma(50_000)],
+        ),
+    ] {
+        let image = [&signed[..33], &chunks.concat(), &signed[33..]].concat();
+        let result = verify_result(&agent, "in.png", &image, false);
+        assert_eq!(result.status, MediaVerifyStatus::Valid);
+        assert_eq!(result.unsigned_display_data, names);
+        assert!(result.missing_display_data.is_empty());
+        let strict = verify_result(&agent, "in.png", &image, true).status;
+        assert_eq!(
+            strict == MediaVerifyStatus::Valid,
+            names.is_empty(),
+            "{strict:?}"
+        );
+    }
+}
+
+/// JPEG compression destroys a signature in the pixels: no robust signature that
+/// version 0.17.0 wrote to a JPEG could be read again. A JPEG gets a standard
+/// signature, which covers every byte, and the result says so.
+#[test]
+fn sign_image_robust_gives_a_jpeg_a_standard_signature() {
+    let agent = ephemeral_ed25519();
+    let plain = make_fixture_jpeg(256, 256);
+    let exif = [&b"\xff\xe1\0\x22Exif\0\0"[..], &exif_orientation(6)[8..34]].concat();
+    let photo = [&plain[..2], &exif, &plain[2..]].concat();
+
+    let dir = TempDir::new().unwrap();
+    let path = write_fixture(&dir, "in.jpg", &photo);
+    let path = path.to_str().unwrap();
+    let opts = SignImageOptions {
+        robust: true,
+        ..Default::default()
+    };
+    let result = sign_image(&agent, path, path, opts).unwrap();
+    assert!(!result.robust);
+    let signed = fs::read(path).unwrap();
+    assert!(
+        signed.ends_with(&photo[2..]),
+        "the photo itself stays as it is"
+    );
+
+    let result = verify_result(&agent, "in.jpg", &signed, true);
+    assert_eq!(result.status, MediaVerifyStatus::Valid);
+    assert_eq!(result.embedding_channels.as_deref(), Some("metadata"));
+    let orientation = signed.windows(4).position(|part| part == b"Exif").unwrap() + 6 + 19;
+    assert_eq!(signed[orientation], 6);
+    for position in [orientation, signed.len() - 40] {
+        let mut altered = signed.clone();
+        altered[position] ^= 1;
+        let status = verify_bytes(&agent, "in.jpg", &altered);
+        assert_eq!(status, MediaVerifyStatus::HashMismatch);
     }
 }
 
 /// Robust signatures made by version 0.17.0 and older do not state the size.
 #[test]
 fn verify_image_accepts_a_robust_signature_without_the_picture_size() {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/images");
+    let dir = image_fixtures();
     let path = dir.join("robust_signed_by_0_17_0.png");
     let opts = VerifyImageOptions {
         base: VerifyOptions {

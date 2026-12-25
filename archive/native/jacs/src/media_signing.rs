@@ -13,13 +13,12 @@ use crate::crypt::hash::{hash_bytes, hash_bytes_raw};
 use crate::error::JacsError;
 use base64::Engine as _;
 use jacs_core::signing::{
-    MEDIA_SIGNATURE_FIELDNAME, MediaClaimFormatV1, MediaClaimV1, MediaColorTypeV1,
-    NativeMessageHeaderV1, PreparedDocumentV2, SignatureMetadataV2, SigningKeyScope,
-    state_media_signature,
+    MEDIA_SIGNATURE_FIELDNAME, MediaClaimFormatV1, MediaClaimV1, NativeMessageHeaderV1,
+    PreparedDocumentV2, SignatureMetadataV2, SigningKeyScope,
 };
 use jacs_core::signing_context::{AuthoritySigningClassificationV1, SigningContextSelectionV1};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 
 /// Serialized prepared-media profile.
 pub const PREPARED_MEDIA_V2_PROFILE: &str = "jacs-prepared-media-v2";
@@ -121,15 +120,10 @@ impl PreparedMediaV2 {
             ));
         }
 
-        let build_claim = if self.robust && self.claim.pixel_layout().is_none() {
-            // A stage prepared by version 0.17.0 or older.
-            build_claim_without_layout
-        } else {
-            build_media_claim_v1
-        };
-        let rebuilt = build_claim(
+        let format = media_format_from_claim(self.format);
+        let rebuilt = build_media_claim_v1(
             hardened_bytes,
-            media_format_from_claim(self.format),
+            format,
             self.robust,
             &expected_public_key_hash,
         )?;
@@ -143,6 +137,17 @@ impl PreparedMediaV2 {
         {
             return Err(JacsError::ValidationError(
                 "prepared media envelope content does not equal its closed claim".into(),
+            ));
+        }
+        // A stage prepared by version 0.17.0 or older has no display data.
+        if let Some(display) = self
+            .prepared_document
+            .unsigned_envelope()
+            .get(MEDIA_SIGNATURE_FIELDNAME)
+            && *display != image_signature_statement(hardened_bytes, format, self.robust)?
+        {
+            return Err(JacsError::ValidationError(
+                "prepared media display data no longer matches the media bytes".into(),
             ));
         }
         self.prepared_document.validate(scope, public_key)?;
@@ -221,14 +226,23 @@ pub fn prepare_media_v2(
 ) -> Result<PreparedMediaV2, JacsError> {
     scope.validate_public_key(public_key)?;
     let format = resolve_media_format(hardened_bytes, format_hint, "prepared media")?;
+    let robust = jacs_media::robust_applies(format, robust);
     let claim = build_media_claim_v1(
         hardened_bytes,
         format,
         robust,
         &media_public_key_hash(public_key),
     )?;
-    let prepared_document =
-        jacs_core::signing::prepare_media_claim_v2(scope, &claim, header, signature_metadata)?;
+    let prepared_document = match image_signature_statement(hardened_bytes, format, robust)? {
+        Value::Object(display) => jacs_core::signing::prepare_robust_media_claim_v2(
+            scope,
+            &claim,
+            display,
+            header,
+            signature_metadata,
+        )?,
+        _ => jacs_core::signing::prepare_media_claim_v2(scope, &claim, header, signature_metadata)?,
+    };
     let authority_classification = AuthoritySigningClassificationV1::build_for_prepared_document(
         scope,
         public_key,
@@ -285,32 +299,14 @@ pub fn prepare_media_v2_with_id(
 }
 
 /// Build the exact existing v1 media claim from `jacs-media` canonical hashes.
-/// A robust claim also states the width, height and colour type of its pixels.
+/// `robust` has no effect for a JPEG, see [`jacs_media::robust_applies`].
 pub fn build_media_claim_v1(
     bytes: &[u8],
     format: jacs_media::MediaFormat,
     robust: bool,
     public_key_hash: &str,
 ) -> Result<MediaClaimV1, JacsError> {
-    let claim = build_claim_without_layout(bytes, format, robust, public_key_hash)?;
-    if !robust {
-        return Ok(claim);
-    }
-    let layout = jacs_media::pixel_layout(format, bytes).map_err(media_to_jacs_error)?;
-    let color_type = match format {
-        jacs_media::MediaFormat::Jpeg => MediaColorTypeV1::Rgb8,
-        _ => MediaColorTypeV1::Rgba8,
-    };
-    Ok(claim.with_pixel_layout(layout.width, layout.height, color_type)?)
-}
-
-/// The claim as version 0.17.0 and older make it.
-fn build_claim_without_layout(
-    bytes: &[u8],
-    format: jacs_media::MediaFormat,
-    robust: bool,
-    public_key_hash: &str,
-) -> Result<MediaClaimV1, JacsError> {
+    let robust = jacs_media::robust_applies(format, robust);
     // Hash the image as it is written around the signature: without an existing
     // signature or bytes that embedding drops.
     let image = jacs_media::unsigned_image(format, bytes).map_err(media_to_jacs_error)?;
@@ -340,14 +336,90 @@ fn build_claim_without_layout(
     }
 }
 
-/// Create the signature document of an image. Only image signing may call this:
+/// What the signature of the image `bytes` states in [`MEDIA_SIGNATURE_FIELDNAME`].
+pub(crate) fn image_signature_statement(
+    bytes: &[u8],
+    format: jacs_media::MediaFormat,
+    robust: bool,
+) -> Result<Value, JacsError> {
+    if !jacs_media::robust_applies(format, robust) {
+        return Ok(Value::Bool(true));
+    }
+    let display = jacs_media::robust_display_data(format, bytes).map_err(media_to_jacs_error)?;
+    let mut statement = Map::new();
+    statement.insert("width".into(), json!(display.width));
+    statement.insert("height".into(), json!(display.height));
+    let shown = display.shown.into_iter();
+    statement.extend(shown.map(|(name, values)| (name, json!(values))));
+    Ok(Value::Object(statement))
+}
+
+/// How the display data of a file compares with its robust signature.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct DisplayComparison {
+    /// Whether the file shows the signed pixels in another way.
+    pub changed: bool,
+    /// Names of what the file has and the signature does not cover.
+    pub unsigned: Vec<String>,
+    /// Names of what the signature states and the file does not have any more.
+    pub missing: Vec<String>,
+}
+
+/// Compare what the file shows with what its signature `document` states.
+///
+/// A service that strips metadata takes display data away, so the signature
+/// still counts and the result names what is missing. Data that was added or
+/// changed shows another picture. Signatures made by version 0.17.0 and older
+/// state nothing: there the result names all display data that the file has.
+pub(crate) fn compare_display(
+    document: &Value,
+    actual: &jacs_media::DisplayData,
+) -> DisplayComparison {
+    let mut result = DisplayComparison::default();
+    let statement = document
+        .get(MEDIA_SIGNATURE_FIELDNAME)
+        .and_then(Value::as_object);
+    let states = |name: &str, value: &str| {
+        let values = statement.and_then(|statement| statement.get(name)?.as_array());
+        values.is_some_and(|values| values.iter().any(|signed| signed == value))
+    };
+    for (name, values) in &actual.shown {
+        if !values.iter().all(|value| states(name, value)) {
+            result.changed |= statement.is_some();
+            result.unsigned.push(name.clone());
+        }
+    }
+    result.unsigned.extend(actual.other.iter().cloned());
+    if let Some(statement) = statement {
+        result.changed |= statement.get("width") != Some(&json!(actual.width))
+            || statement.get("height") != Some(&json!(actual.height));
+        for (name, signed) in statement {
+            let shown = actual.shown.get(name);
+            let has = |value: &Value| {
+                let value = value.as_str().unwrap_or_default();
+                shown.is_some_and(|values| values.contains(value))
+            };
+            if signed
+                .as_array()
+                .is_some_and(|signed| !signed.iter().all(has))
+            {
+                result.missing.push(name.clone());
+            }
+        }
+    }
+    result
+}
+
+/// Create the signature document of an image, with what
+/// [`image_signature_statement`] says about it. Only image signing may call this:
 /// [`DocumentTraits::create_document_and_load`] takes content that others chose.
 pub(crate) fn create_image_signature(
     agent: &mut Agent,
     json: &str,
+    statement: Value,
 ) -> Result<JACSDocument, JacsError> {
     let mut document = agent.schema.create(json)?;
-    state_media_signature(&mut document, true);
+    document[MEDIA_SIGNATURE_FIELDNAME] = statement;
     document[DOCUMENT_AGENT_SIGNATURE_FIELDNAME] =
         agent.signing_procedure(&document, None, DOCUMENT_AGENT_SIGNATURE_FIELDNAME)?;
     document[SHA256_FIELDNAME] = agent.hash_doc(&document)?.into();
@@ -369,7 +441,11 @@ pub(crate) fn check_image_signature(document: &Value) -> Result<(), JacsError> {
     });
     let signs_image = document
         .get(MEDIA_SIGNATURE_FIELDNAME)
-        .is_none_or(|stated| stated == true);
+        .is_none_or(|stated| stated == true || stated.is_object())
+        // Anyone can add a field that the signature leaves out.
+        && !jacs_core::verify::unsigned_sections(document)
+            .iter()
+            .any(|name| name == MEDIA_SIGNATURE_FIELDNAME);
     if document["jacsType"] == "message"
         && document["jacsLevel"] == "raw"
         && document.get("jacsPreviousVersion").is_none()
@@ -572,12 +648,92 @@ mod tests {
             assert!(!result.valid);
         }
 
-        let signed = agent
-            .sign_image_claim_with_current_key(|_| Ok(claim))
-            .unwrap();
-        let signed: Value = serde_json::from_str(&signed.raw).unwrap();
-        assert_eq!(signed[MEDIA_SIGNATURE_FIELDNAME], true);
-        check_image_signature(&signed).unwrap();
+        for statement in [json!(true), json!({"width": 2, "height": 1})] {
+            let signed = agent
+                .sign_image_claim_with_current_key(statement.clone(), |_| Ok(claim.clone()))
+                .unwrap();
+            let mut signed: Value = serde_json::from_str(&signed.raw).unwrap();
+            assert_eq!(signed[MEDIA_SIGNATURE_FIELDNAME], statement);
+            check_image_signature(&signed).unwrap();
+
+            // A statement that the signature does not cover counts for nothing.
+            let fields = signed["jacsSignature"]["fields"].as_array_mut().unwrap();
+            fields.retain(|name| name != MEDIA_SIGNATURE_FIELDNAME);
+            assert!(check_image_signature(&signed).is_err());
+        }
+    }
+
+    /// What a file shows, what its signature states, and the verdict.
+    #[test]
+    fn display_data_is_compared_with_the_signature() {
+        let shows = |shown: &[(&str, &[&str])], other: &[&str]| {
+            let shown = shown.iter().map(|(name, values)| {
+                let values = values.iter().map(|value| value.to_string()).collect();
+                (name.to_string(), values)
+            });
+            jacs_media::DisplayData {
+                width: 30,
+                height: 20,
+                shown: shown.collect(),
+                other: other.iter().map(|name| name.to_string()).collect(),
+            }
+        };
+        let compare = |statement: Value, actual: &jacs_media::DisplayData| {
+            let document = json!({MEDIA_SIGNATURE_FIELDNAME: statement});
+            let result = compare_display(&document, actual);
+            (
+                result.changed,
+                result.unsigned.join(" "),
+                result.missing.join(" "),
+            )
+        };
+        let verdict = |changed, unsigned: &str, missing: &str| {
+            (changed, unsigned.to_string(), missing.to_string())
+        };
+        let turned = json!({"width": 30, "height": 20, "orientation": ["6"], "color": ["a", "b"]});
+        let plain = json!({"width": 30, "height": 20});
+
+        let same = shows(&[("orientation", &["6"]), ("color", &["a", "b"])], &[]);
+        assert_eq!(compare(turned.clone(), &same), verdict(false, "", ""));
+        // Taken away.
+        let stripped = shows(&[], &[]);
+        assert_eq!(
+            compare(turned.clone(), &stripped),
+            verdict(false, "", "color orientation")
+        );
+        let partly = shows(&[("orientation", &["6"]), ("color", &["b"])], &[]);
+        assert_eq!(
+            compare(turned.clone(), &partly),
+            verdict(false, "", "color")
+        );
+        // Added or changed.
+        assert_eq!(
+            compare(plain.clone(), &same),
+            verdict(true, "color orientation", "")
+        );
+        let other_way = shows(&[("orientation", &["3"]), ("color", &["a", "b"])], &[]);
+        assert_eq!(
+            compare(turned.clone(), &other_way),
+            verdict(true, "orientation", "orientation")
+        );
+        let added = shows(&[("orientation", &["3", "6"]), ("color", &["a", "b"])], &[]);
+        assert_eq!(compare(turned, &added), verdict(true, "orientation", ""));
+        // Not shown, so the signature still counts.
+        let longer = shows(&[], &["trailing_data"]);
+        assert_eq!(compare(plain, &longer), verdict(false, "trailing_data", ""));
+        // The same pixels in other rows, or a statement without a size.
+        for size in [
+            json!({"width": 20, "height": 30}),
+            json!({"width": 30}),
+            json!({}),
+        ] {
+            assert_eq!(compare(size, &stripped), verdict(true, "", ""));
+        }
+
+        // Made by version 0.17.0 or older: nothing is stated.
+        let result = compare_display(&json!({}), &same);
+        assert_eq!((result.changed, result.unsigned.len()), (false, 2));
+        assert!(result.missing.is_empty());
     }
 
     /// Older image signatures do not state what they sign. They are always new
@@ -606,6 +762,9 @@ mod tests {
             ("note", json!("an application field")),
             (MEDIA_SIGNATURE_FIELDNAME, json!(false)),
             (MEDIA_SIGNATURE_FIELDNAME, json!("true")),
+            // Not in the list of signed fields.
+            (MEDIA_SIGNATURE_FIELDNAME, json!(true)),
+            (MEDIA_SIGNATURE_FIELDNAME, json!({"width": 1, "height": 1})),
         ] {
             let mut other = genuine.clone();
             other[field] = value;
@@ -613,10 +772,9 @@ mod tests {
         }
     }
 
-    /// Stages prepared by version 0.17.0 and older hold a robust claim without
-    /// the layout of its pixels.
+    /// Stages prepared by version 0.17.0 and older do not state display data.
     #[test]
-    fn prepared_robust_media_validates_with_and_without_a_pixel_layout() {
+    fn prepared_robust_media_validates_with_and_without_display_data() {
         let (signer, scope, authority_selection) = media_signer();
         let public_key = signer.public_key();
         let bytes = include_bytes!("../tests/fixtures/provenance/unsigned.png");
@@ -636,40 +794,44 @@ mod tests {
             authority_selection.clone(),
         )
         .expect("prepare robust media");
+        let envelope = prepared.prepared_document().unsigned_envelope();
         assert_eq!(
-            prepared.claim().pixel_layout(),
-            Some((16, 16, MediaColorTypeV1::Rgba8))
+            envelope[MEDIA_SIGNATURE_FIELDNAME],
+            json!({"width": 16, "height": 16})
         );
         prepared.validate(&scope, public_key, bytes).unwrap();
 
-        let claim = build_claim_without_layout(
-            bytes,
-            jacs_media::MediaFormat::Png,
-            true,
-            &media_public_key_hash(public_key),
-        )
-        .unwrap();
-        let prepared_document = jacs_core::signing::prepare_media_claim_v2(
-            &scope,
-            &claim,
-            NativeMessageHeaderV1::now(),
-            metadata,
-        )
-        .unwrap();
-        let older = PreparedMediaV2 {
+        let with_document = |prepared_document: PreparedDocumentV2| PreparedMediaV2 {
             authority_classification:
                 AuthoritySigningClassificationV1::build_for_prepared_document(
                     &scope,
                     public_key,
                     &prepared_document,
-                    authority_selection,
+                    authority_selection.clone(),
                 )
                 .unwrap(),
-            claim,
             prepared_document,
-            ..prepared
+            ..prepared.clone()
         };
+        let older = jacs_core::signing::prepare_media_claim_v2(
+            &scope,
+            prepared.claim(),
+            NativeMessageHeaderV1::now(),
+            metadata.clone(),
+        );
+        let older = with_document(older.unwrap());
         older.validate(&scope, public_key, bytes).unwrap();
+
+        let other_size = json!({"width": 32, "height": 8});
+        let other = jacs_core::signing::prepare_robust_media_claim_v2(
+            &scope,
+            prepared.claim(),
+            other_size.as_object().unwrap().clone(),
+            NativeMessageHeaderV1::now(),
+            metadata,
+        );
+        let error = with_document(other.unwrap()).validate(&scope, public_key, bytes);
+        assert!(error.unwrap_err().to_string().contains("display data"));
     }
 
     #[test]
