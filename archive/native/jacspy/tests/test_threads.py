@@ -64,14 +64,15 @@ def work(tmp_path_factory, ensure_private_key_password):
     )
 
 
-def _others_run_during(call, other=lambda: time.sleep(0.001), attempts=20):
+def _others_run_during(call, other=lambda: time.sleep(0.001), attempts=30, needed=3):
     """Whether another thread can repeat `other` all the time that `call` takes.
 
     If `call` holds the interpreter lock, the other thread stands still for
-    nearly all of it. A busy machine can also stop a thread for a moment, so one
-    good attempt is enough.
+    nearly all of it. A busy machine can also stop a thread for a moment, so not
+    every attempt must be good. One alone could be chance.
     """
     done = []
+    good = 0
     stop = threading.Event()
 
     def repeat():
@@ -88,7 +89,8 @@ def _others_run_during(call, other=lambda: time.sleep(0.001), attempts=20):
             end = time.perf_counter()
             moments = [start, *(t for t in list(done) if start < t < end), end]
             longest_pause = max(b - a for a, b in zip(moments, moments[1:]))
-            if longest_pause < (end - start) / 2:
+            good += longest_pause < (end - start) / 4
+            if good == needed:
                 return True
         return False
     finally:
