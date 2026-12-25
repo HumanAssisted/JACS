@@ -21,6 +21,8 @@ import "C"
 // Returns CompatKeyInfo JSON. Errors if the key already exists or the agent
 // is ephemeral.
 func (a *JacsSimpleAgent) AddCompatKey() (string, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	if a.handle == nil {
 		return "", errSimpleAgentClosed
 	}
@@ -41,6 +43,8 @@ func (a *JacsSimpleAgent) AddCompatKey() (string, error) {
 // scope is rejected. expiresAt is an optional RFC 3339 timestamp; "" means
 // no expiry. Returns the binding document JSON.
 func (a *JacsSimpleAgent) IssueCompatBinding(scopesJSON string, expiresAt string) (string, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	if a.handle == nil {
 		return "", errSimpleAgentClosed
 	}
@@ -61,6 +65,8 @@ func (a *JacsSimpleAgent) IssueCompatBinding(scopesJSON string, expiresAt string
 // ExportCompatibilityJwks exports the agent's compatibility JWKS (ES256
 // public key only — native-root material is never published here) as JSON.
 func (a *JacsSimpleAgent) ExportCompatibilityJwks() (string, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	if a.handle == nil {
 		return "", errSimpleAgentClosed
 	}
@@ -74,6 +80,8 @@ func (a *JacsSimpleAgent) ExportCompatibilityJwks() (string, error) {
 // compatibility key binding document as JSON, so relying parties can trace
 // the ES256 key back to the agent's native root.
 func (a *JacsSimpleAgent) ExportCompatibilityKeyBinding() (string, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	if a.handle == nil {
 		return "", errSimpleAgentClosed
 	}
@@ -87,6 +95,8 @@ func (a *JacsSimpleAgent) ExportCompatibilityKeyBinding() (string, error) {
 // checkout as a detached ES256 JWS. Requires the explicit `ap2-mandate`
 // binding scope — content exports never auto-issue a binding.
 func (a *JacsSimpleAgent) ExportAp2Mandate(checkoutJSON string) (string, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	if a.handle == nil {
 		return "", errSimpleAgentClosed
 	}
@@ -102,6 +112,8 @@ func (a *JacsSimpleAgent) ExportAp2Mandate(checkoutJSON string) (string, error) 
 // compatibility key (feature-gated in Rust under "a2a", enabled in the
 // default Go native lib).
 func (a *JacsSimpleAgent) ExportA2aAgentCard() (string, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	if a.handle == nil {
 		return "", errSimpleAgentClosed
 	}
@@ -116,6 +128,8 @@ func (a *JacsSimpleAgent) ExportA2aAgentCard() (string, error) {
 // explicit `agreement-vc` binding scope (feature-gated in Rust under
 // "agreements", enabled in the default Go native lib).
 func (a *JacsSimpleAgent) ExportAgreementV2AsVc(agreementJSON string) (string, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	if a.handle == nil {
 		return "", errSimpleAgentClosed
 	}

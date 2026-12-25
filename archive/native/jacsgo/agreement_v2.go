@@ -36,6 +36,8 @@ func callJSON[T any](result *C.char, fallback string) (*T, error) {
 // CreateAgreementV2 creates a standalone JACS agreement v2 document.
 // inputJSON must match the Rust CreateAgreementV2 wire shape.
 func (a *JacsSimpleAgent) CreateAgreementV2(inputJSON string) (string, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	if a.handle == nil {
 		return "", errSimpleAgentClosed
 	}
@@ -49,6 +51,8 @@ func (a *JacsSimpleAgent) CreateAgreementV2(inputJSON string) (string, error) {
 
 // ApplyAgreementV2 applies an agreement v2 mutation and returns the successor document JSON.
 func (a *JacsSimpleAgent) ApplyAgreementV2(documentJSON, mutationJSON string) (string, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	if a.handle == nil {
 		return "", errSimpleAgentClosed
 	}
@@ -65,6 +69,8 @@ func (a *JacsSimpleAgent) ApplyAgreementV2(documentJSON, mutationJSON string) (s
 // SignAgreementV2 adds this agent's signer, witness, or notary agreement signature.
 // Empty role defaults to "signer".
 func (a *JacsSimpleAgent) SignAgreementV2(documentJSON, role string) (string, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	if a.handle == nil {
 		return "", errSimpleAgentClosed
 	}
@@ -85,6 +91,8 @@ func (a *JacsSimpleAgent) SignAgreementV2(documentJSON, role string) (string, er
 // MathematicalChecksValid is not authorization: Valid and PolicyAccepted remain
 // false, and v2 party proofs do not authenticate role, quorum, or notary authority.
 func (a *JacsSimpleAgent) VerifyAgreementV2(documentJSON string) (*AgreementV2VerificationReport, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	if a.handle == nil {
 		return nil, errSimpleAgentClosed
 	}
@@ -98,6 +106,8 @@ func (a *JacsSimpleAgent) VerifyAgreementV2(documentJSON string) (*AgreementV2Ve
 
 // DetectAgreementV2BranchConflict reports whether two successor versions are transcript-only mergeable.
 func (a *JacsSimpleAgent) DetectAgreementV2BranchConflict(baseJSON, leftJSON, rightJSON string) (*AgreementV2MergeAnalysis, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	if a.handle == nil {
 		return nil, errSimpleAgentClosed
 	}
@@ -115,6 +125,8 @@ func (a *JacsSimpleAgent) DetectAgreementV2BranchConflict(baseJSON, leftJSON, ri
 
 // MergeAgreementV2TranscriptBranches auto-merges two transcript-only branches.
 func (a *JacsSimpleAgent) MergeAgreementV2TranscriptBranches(baseJSON, leftJSON, rightJSON string) (string, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	if a.handle == nil {
 		return "", errSimpleAgentClosed
 	}
@@ -132,6 +144,8 @@ func (a *JacsSimpleAgent) MergeAgreementV2TranscriptBranches(baseJSON, leftJSON,
 
 // ResolveAgreementV2BranchConflict resolves a conflicting branch with an explicit mutation.
 func (a *JacsSimpleAgent) ResolveAgreementV2BranchConflict(baseJSON, previousJSON, sideBranchJSON, mutationJSON string) (string, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	if a.handle == nil {
 		return "", errSimpleAgentClosed
 	}

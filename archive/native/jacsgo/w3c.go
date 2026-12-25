@@ -31,6 +31,8 @@ func parseJSONObject(payload string, op string) (map[string]interface{}, error) 
 
 // ExportW3cDid exports this agent's did:wba identifier.
 func (a *JacsSimpleAgent) ExportW3cDid(origin *string) (string, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	if a.handle == nil {
 		return "", errSimpleAgentClosed
 	}
@@ -46,6 +48,8 @@ func (a *JacsSimpleAgent) ExportW3cDid(origin *string) (string, error) {
 
 // ExportW3cDidDocument exports this agent's did:wba DID document.
 func (a *JacsSimpleAgent) ExportW3cDidDocument(origin *string) (map[string]interface{}, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	if a.handle == nil {
 		return nil, errSimpleAgentClosed
 	}
@@ -61,6 +65,8 @@ func (a *JacsSimpleAgent) ExportW3cDidDocument(origin *string) (map[string]inter
 
 // ExportW3cAgentDescription exports this agent's W3C agent description.
 func (a *JacsSimpleAgent) ExportW3cAgentDescription(origin *string) (map[string]interface{}, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	if a.handle == nil {
 		return nil, errSimpleAgentClosed
 	}
@@ -76,6 +82,8 @@ func (a *JacsSimpleAgent) ExportW3cAgentDescription(origin *string) (map[string]
 
 // GenerateW3cWellKnown generates W3C discovery documents keyed by URL path.
 func (a *JacsSimpleAgent) GenerateW3cWellKnown(origin *string) (map[string]interface{}, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	if a.handle == nil {
 		return nil, errSimpleAgentClosed
 	}
@@ -91,6 +99,8 @@ func (a *JacsSimpleAgent) GenerateW3cWellKnown(origin *string) (map[string]inter
 
 // SignW3cRequest creates a request-bound DID authentication proof.
 func (a *JacsSimpleAgent) SignW3cRequest(params W3cRequestProofParams) (map[string]interface{}, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	if a.handle == nil {
 		return nil, errSimpleAgentClosed
 	}
@@ -110,6 +120,8 @@ func (a *JacsSimpleAgent) SignW3cRequest(params W3cRequestProofParams) (map[stri
 
 // VerifyW3cRequest verifies a request-bound DID authentication proof.
 func (a *JacsSimpleAgent) VerifyW3cRequest(proofJSON, didDocumentJSON string, body *string, maxAgeSeconds uint64, expectedMethod *string, expectedURL *string) (map[string]interface{}, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	if a.handle == nil {
 		return nil, errSimpleAgentClosed
 	}

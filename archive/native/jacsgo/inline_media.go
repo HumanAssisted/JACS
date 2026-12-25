@@ -79,6 +79,12 @@ func (a *JacsSimpleAgent) callPathOpts(
 	filePath string,
 	optsJsonStr string,
 ) (string, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.handle == nil {
+		return "", errSimpleAgentClosed
+	}
+
 	cPath, freePath := cString(filePath)
 	defer freePath()
 
@@ -194,6 +200,12 @@ func (a *JacsSimpleAgent) VerifyTextFile(filePath string, opts *VerifyTextOpts) 
 // (PRD §4.2). `outputPath` may equal `inputPath` for in-place writes.
 // Pass nil for default options (Robust off — Q4).
 func (a *JacsSimpleAgent) SignImage(inputPath, outputPath string, opts *SignImageOpts) (*SignImageResult, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.handle == nil {
+		return nil, errSimpleAgentClosed
+	}
+
 	o := opts
 	if o == nil {
 		o = &SignImageOpts{}
