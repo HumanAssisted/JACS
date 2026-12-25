@@ -206,18 +206,16 @@ class JacsMiddleware(BaseHTTPMiddleware):
         if self.verify_requests and request.method == "POST":
             body = await request.body()
             if body:
-                raw_body = ""
                 data = None
                 try:
-                    raw_body = body.decode("utf-8")
-                except UnicodeDecodeError:
-                    raw_body = ""
-
-                if raw_body:
-                    try:
-                        data = json.loads(raw_body)
-                    except json.JSONDecodeError:
-                        data = None
+                    # Read the body as `request.json()` does in the handler, so
+                    # that no document gets there in an encoding unknown here.
+                    raw_body = body.decode(
+                        json.detect_encoding(body), "surrogatepass"
+                    )
+                    data = json.loads(raw_body)
+                except ValueError:
+                    pass  # no JSON, so there is no signed document
 
                 if isinstance(data, dict):
                     if "jacsSignature" in data:

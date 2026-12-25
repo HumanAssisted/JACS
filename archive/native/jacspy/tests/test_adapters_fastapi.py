@@ -144,6 +144,28 @@ class TestMiddlewareVerifiesRequests:
 
         assert resp.status_code == 401
 
+    @pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16", "utf-32-be"])
+    def test_every_json_encoding_of_the_body_is_verified(
+        self, ephemeral_client, encoding
+    ):
+        app = _make_app(ephemeral_client, sign_responses=False)
+        client = TestClient(app)
+        signed = ephemeral_client.sign_message({"action": "test"}).raw_json
+        changed = signed.replace("test", "changed")
+        assert changed != signed
+
+        def post(document):
+            return client.post(
+                "/echo",
+                content=document.encode(encoding),
+                headers={"Content-Type": "application/json"},
+            )
+
+        genuine = post(signed)
+        assert genuine.status_code == 200
+        assert genuine.json() == json.loads(signed)
+        assert post(changed).status_code == 401
+
     def test_invalid_claimed_signature_passthrough_requires_explicit_opt_in(
         self, ephemeral_client
     ):
