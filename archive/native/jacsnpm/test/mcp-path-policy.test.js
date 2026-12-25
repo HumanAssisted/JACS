@@ -271,7 +271,8 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
     for (const [make, target, reason] of [
       ['symlinkSync', key, "'more/d.txt'"],
       ['linkSync', key, "'more/d.txt'"],
-      ['symlinkSync', path.dirname(key), "'more/d.txt/jacs."],
+      // Which of the files in there it names first depends on the file system.
+      ['symlinkSync', path.dirname(key), "'more/d.txt/"],
     ]) {
       fs[make](target, link);
       await refused(folder, reason);
