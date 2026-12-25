@@ -118,7 +118,9 @@ Available in the language bindings for local diagnostics and automation.
 
 The default replay backend is a bounded, atomic, process-local Moka cache. It
 accepts exactly one concurrent use of a nonce within one process and is suitable
-for local development or a genuinely single-process service.
+for local development or a genuinely single-process service. It remembers every
+nonce until its message is no longer valid. Its default limit is far above what
+one process can verify; at the limit it refuses new messages with an error.
 
 Multi-replica production services must install an implementation of the Rust
 `ReplayStore` trait backed by a shared atomic primitive (for example Redis
