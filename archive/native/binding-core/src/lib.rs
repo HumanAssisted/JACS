@@ -1983,6 +1983,9 @@ impl AgentWrapper {
             jacs::error::JacsError::AgentNotLoaded => BindingCoreError::agent_load(
                 "Agent not loaded or has no jacsId. Call load() first.",
             ),
+            invalid @ jacs::error::JacsError::DnsRecordInvalid { .. } => {
+                BindingCoreError::invalid_argument(invalid.to_string())
+            }
             other => BindingCoreError::generic(other.to_string()),
         })?;
         serde_json::to_string_pretty(&instructions).map_err(|e| {

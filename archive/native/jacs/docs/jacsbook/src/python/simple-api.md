@@ -495,6 +495,8 @@ and `dns_record_value`.
 Versions up to 0.17.0 return a line with the wrong digest, which verifiers refuse.
 Use `get_setup_instructions()` there.
 
+`domain` is a DNS name such as `agent.example.com`, without scheme, port or path.
+
 **Returns:** str
 
 ---

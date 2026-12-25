@@ -89,16 +89,17 @@ pub fn get_setup_instructions(
 ///
 /// This is the single implementation. Both `get_setup_instructions()` (for
 /// `SimpleAgent`) and binding-core `AgentWrapper::get_setup_instructions()`
-/// call this.
+/// call this. `domain` must be a bare DNS hostname, with or without a final dot,
+/// because verifiers refuse the record of any other name.
 pub fn setup_instructions_for_agent(
     agent: &crate::agent::Agent,
     domain: &str,
     ttl: u32,
 ) -> Result<SetupInstructions, JacsError> {
     use crate::dns::bootstrap::{
-        DigestEncoding, build_dns_record, dnssec_guidance, emit_azure_cli, emit_cloudflare_curl,
-        emit_gcloud_dns, emit_plain_bind, emit_provider_form, emit_route53_change_batch,
-        tld_requirement_text,
+        DigestEncoding, build_agent_dns_record, dnssec_guidance, emit_azure_cli,
+        emit_cloudflare_curl, emit_gcloud_dns, emit_plain_bind, emit_provider_form,
+        emit_route53_change_batch, pubkey_digest_b64, tld_requirement_text,
     };
 
     let agent_value = agent.get_value().cloned().unwrap_or(json!({}));
@@ -110,8 +111,8 @@ pub fn setup_instructions_for_agent(
     let pk = agent.get_public_key().map_err(|e| JacsError::Internal {
         message: format!("Failed to get public key: {}", e),
     })?;
-    let digest = crate::dns::bootstrap::pubkey_digest_b64(&pk)?;
-    let rr = build_dns_record(domain, ttl, &agent_id, &digest, DigestEncoding::Base64);
+    let rr = build_agent_dns_record(domain, ttl, &agent_id, &pk, DigestEncoding::Base64)?;
+    let domain = domain.trim_end_matches('.');
 
     let dns_record_bind = emit_plain_bind(&rr);
     let dns_record_value = rr.txt.clone();
@@ -143,7 +144,7 @@ pub fn setup_instructions_for_agent(
     // names that callers may read; verifiers ignore them.
     let mut well_known = crate::key_resolution::public_key_document(agent)?;
     well_known["jacs_agent_id"] = json!(agent_id);
-    well_known["jacs_public_key_hash"] = json!(digest);
+    well_known["jacs_public_key_hash"] = json!(pubkey_digest_b64(&pk)?);
     well_known["jacs_dns_record"] = json!(dns_owner);
     let well_known_json = serde_json::to_string_pretty(&well_known).unwrap_or_default();
 

@@ -461,7 +461,8 @@ func (a *JacsAgent) GetWellKnownJson() (string, error) {
 }
 
 // GetSetupInstructions returns, as JSON, the DNS record, the key document and the
-// DNSSEC steps with which the owner of domain publishes this agent.
+// DNSSEC steps with which the owner of domain publishes this agent. domain is a DNS name
+// such as example.com, without scheme, port or path.
 func (a *JacsAgent) GetSetupInstructions(domain string, ttl uint32) (string, error) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()

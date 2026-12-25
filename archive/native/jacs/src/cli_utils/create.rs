@@ -531,28 +531,33 @@ fn handle_agent_create_inner(
     // If a domain is configured, emit DNS fingerprint instructions. The record names
     // the agent, so it can only be shown now that the agent has its ID.
     if create_keys
-        && let Some(domain) = agent
+        && let Some(configured) = agent
             .config
             .as_ref()
             .and_then(|c| c.jacs_agent_domain().clone())
             .filter(|s| !s.is_empty())
         && let Ok(pk) = agent.get_public_key()
     {
-        let digest = dns_bootstrap::pubkey_digest_b64(&pk)?;
-        let rr = dns_bootstrap::build_dns_record(
-            &domain,
-            3600,
-            &agent.get_id()?,
-            &digest,
-            dns_bootstrap::DigestEncoding::Base64,
-        );
-        println!("\nDNS (BIND):\n{}\n", dns_bootstrap::emit_plain_bind(&rr));
-        println!("{}\n", dns_bootstrap::emit_provider_form(&rr));
-        println!(
-            "Use 'jacs-compat agent dns --domain {} --provider <plain|aws|azure|cloudflare>' for provider-specific commands.",
-            domain
-        );
-        println!("Reminder: enable DNSSEC for the zone and publish DS at the registrar.");
+        if let Some(domain) = dns_bootstrap::configured_dns_domain(&configured) {
+            let rr = dns_bootstrap::build_agent_dns_record(
+                &domain,
+                3600,
+                &agent.get_id()?,
+                &pk,
+                dns_bootstrap::DigestEncoding::Base64,
+            )?;
+            println!("\nDNS (BIND):\n{}\n", dns_bootstrap::emit_plain_bind(&rr));
+            println!("{}\n", dns_bootstrap::emit_provider_form(&rr));
+            println!(
+                "Use 'jacs-compat agent dns --domain {} --provider <plain|aws|azure|cloudflare>' for provider-specific commands.",
+                domain
+            );
+            println!("Reminder: enable DNSSEC for the zone and publish DS at the registrar.");
+        } else {
+            println!(
+                "\nThe configured domain {configured:?} has no DNS name, so there is no DNS record for it."
+            );
+        }
     }
 
     // P2 Task 002: NEW agents get the ES256 ecosystem compatibility key

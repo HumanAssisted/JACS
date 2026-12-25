@@ -41,6 +41,16 @@ fn setup_instructions_come_from_the_shared_implementation() {
         value["well_known_json"] = json!(document);
     }
     assert_eq!(setup, shared);
+
+    let error = wrapper
+        .get_setup_instructions("https://example.com", 600)
+        .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::InvalidArgument);
+    assert!(
+        error.message.contains("bare DNS hostname such as"),
+        "{}",
+        error.message
+    );
 }
 
 /// The Rust tests of `jacs::key_resolution` give both forms to the resolver.
@@ -103,6 +113,32 @@ fn creation_gives_the_record_name_and_the_bare_value() {
         assert_eq!(record.jacs_agent_id, text("agent_id"));
         let key = std::fs::read(text("public_key_path")).unwrap();
         assert!(record_matches_public_key(&record, &key));
+    }
+
+    // The domain of an agent may also be an origin or an address. The record is that of
+    // the DNS name in it, if there is one.
+    for (number, domain, name) in [
+        (
+            3,
+            "https://agent.example.com",
+            "_v1.agent.jacs.agent.example.com",
+        ),
+        (4, "agent.example.com.", "_v1.agent.jacs.agent.example.com"),
+        (5, "https://127.0.0.1:8443", ""),
+    ] {
+        let params = json!({
+            "name": "dns-other",
+            "password": password,
+            "data_directory": path(&format!("data_{number}")),
+            "key_directory": path(&format!("keys_{number}")),
+            "config_path": path(&format!("{number}.config.json")),
+            "domain": domain,
+        });
+        let (_, info) = SimpleAgentWrapper::create_with_params(&params.to_string()).unwrap();
+        let info: Value = serde_json::from_str(&info).unwrap();
+        assert_eq!(info["dns_record_name"], name, "{domain}");
+        assert_eq!(info["dns_record"] == "", name.is_empty(), "{domain}");
+        assert_eq!(info["domain"], domain);
     }
 
     // Without a domain there is no record.

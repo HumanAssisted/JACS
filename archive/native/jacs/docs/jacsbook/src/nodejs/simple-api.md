@@ -522,7 +522,7 @@ In the current source, `create()` with a `domain` also returns them, as
 Versions up to 0.17.0 return a line with the wrong digest, which verifiers refuse.
 Use `getSetupInstructionsSync()` there.
 
-**Parameters:** `domain` (string), `ttl` (number, optional, default 3600)
+**Parameters:** `domain` (string, a DNS name such as `agent.example.com`, without scheme, port or path), `ttl` (number, optional, default 3600)
 
 **Returns:** string
 

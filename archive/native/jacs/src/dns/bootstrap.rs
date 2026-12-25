@@ -420,7 +420,9 @@ pub fn validate_agent_domain(domain: &str) -> Result<(), JacsError> {
     {
         return Err(JacsError::DnsRecordInvalid {
             domain: domain.into(),
-            reason: "agentDomain must be a bare DNS hostname".into(),
+            reason: "the agent domain must be a bare DNS hostname such as agent.example.com, \
+                     without scheme, port or path, and in its xn-- form if it is international"
+                .into(),
         });
     }
     validate_dns_owner(&record_owner(domain))
@@ -466,6 +468,44 @@ fn validate_dns_owner(owner: &str) -> Result<(), JacsError> {
     Ok(())
 }
 
+/// The DNS name in the configured domain of an agent, which may also be an HTTP(S) origin.
+/// `None` if it holds none, as with an IP address.
+pub fn configured_dns_domain(configured: &str) -> Option<String> {
+    let host = if configured.starts_with("https://") || configured.starts_with("http://") {
+        url::Url::parse(configured).ok()?.host_str()?.to_string()
+    } else {
+        configured.to_string()
+    };
+    validate_agent_domain(&host).is_ok().then_some(host)
+}
+
+/// The record that the owner of `domain` publishes for an agent. An error if verifiers
+/// would not accept it: `domain` must be a bare DNS hostname, with or without a final
+/// dot, and `public_key` a key as [`pubkey_digest_sha256_bytes`] takes it.
+pub fn build_agent_dns_record(
+    domain: &str,
+    ttl: u32,
+    agent_id: &str,
+    public_key: &[u8],
+    enc: DigestEncoding,
+) -> Result<DnsRecord, JacsError> {
+    validate_agent_domain(domain)?;
+    let digest = match enc {
+        DigestEncoding::Base64 => pubkey_digest_b64(public_key)?,
+        DigestEncoding::Hex => pubkey_digest_hex(public_key)?,
+    };
+    let record = build_dns_record(domain, ttl, agent_id, &digest, enc);
+    let fields = parse_agent_txt(&record.txt)?;
+    if fields.jacs_agent_id != agent_id || fields.uri.is_some() {
+        return Err(JacsError::DnsRecordInvalid {
+            domain: domain.into(),
+            reason: "Invalid agent ID".into(),
+        });
+    }
+    Ok(record)
+}
+
+/// Name and value of a record without checks. [`build_agent_dns_record`] checks them.
 pub fn build_dns_record(
     domain: &str,
     ttl: u32,

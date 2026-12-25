@@ -1432,7 +1432,7 @@ def get_dns_record(domain: str, ttl: int = 3600) -> str:
     and ``dns_record_value``.
 
     Args:
-        domain: The domain (e.g. "example.com")
+        domain: The DNS name (e.g. "example.com"), without scheme, port or path
         ttl: TTL in seconds (default 3600)
 
     Returns:
@@ -1670,7 +1670,8 @@ def get_setup_instructions(domain: str, ttl: int = 3600) -> dict:
     DNSSEC guidance, well-known JSON payload, and a human-readable summary.
 
     Args:
-        domain: The domain to publish the DNS TXT record under.
+        domain: The DNS name to publish the TXT record under (e.g. "example.com"),
+            without scheme, port or path.
         ttl: TTL in seconds for the DNS record (default: 3600).
 
     Returns:

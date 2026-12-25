@@ -81,6 +81,13 @@
     result was a digest that no verifier accepts. The Rust functions
     `pubkey_digest_b64`, `pubkey_digest_hex` and `pubkey_digest_sha256_bytes` return a
     `Result` for this; add `?` to calls in your code.
+  - The setup instructions, the record helpers and `jacs-compat agent dns` now refuse
+    a domain that is not a DNS name, such as `https://agent.example.com` or an empty
+    text. Verifiers never accepted the record they gave for it. Use
+    `agent.example.com`. The configured domain of an agent may still be an origin or an
+    address: the record is then that of the DNS name in it, if there is one.
+  - `jacs-compat agent dns` ends with an error message if the domain or the public key is
+    missing. Before, it panicked, or it used an empty domain from the configuration.
   - The provider commands of the setup instructions and of `jacs-compat agent dns`
     quote every name and value for the shell. The commands for ordinary records do
     not change. The Azure zone never ends with a dot.

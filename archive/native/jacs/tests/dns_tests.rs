@@ -229,6 +229,107 @@ fn a_shell_reads_nothing_in_the_values_of_the_commands() {
 }
 
 #[test]
+fn a_record_is_built_only_for_a_dns_name_and_a_plain_agent_id() {
+    let build = |domain: &str, id: &str| {
+        dns::build_agent_dns_record(domain, 600, id, b"key", dns::DigestEncoding::Base64)
+    };
+    let record = build("example.com", "agent").unwrap();
+    assert_eq!(record.owner, "_v1.agent.jacs.example.com.");
+    assert_eq!(build("example.com.", "agent").unwrap(), record);
+    let hex = dns::build_agent_dns_record(
+        "example.com",
+        600,
+        "agent",
+        b"key",
+        dns::DigestEncoding::Hex,
+    );
+    for record in [&record, &hex.unwrap()] {
+        let fields = dns::parse_agent_txt(&record.txt).unwrap();
+        assert!(dns::record_matches_public_key(&fields, b"key"));
+    }
+    for domain in [
+        "",
+        ".",
+        "https://example.com",
+        "example.com..",
+        "a b.example",
+        "$(id).example",
+    ] {
+        let error = build(domain, "agent").unwrap_err().to_string();
+        assert!(
+            error.contains("bare DNS hostname such as agent.example.com"),
+            "{error}"
+        );
+    }
+    for id in [
+        "",
+        "two words",
+        "agent; uri=https://other.example",
+        "agent; note=x",
+        "agent\n",
+    ] {
+        assert!(build("example.com", id).is_err(), "{id:?}");
+    }
+}
+
+#[test]
+fn a_configured_domain_gives_its_dns_name() {
+    for (configured, name) in [
+        ("agent.example.com", Some("agent.example.com")),
+        ("agent.example.com.", Some("agent.example.com.")),
+        ("https://agent.example.com", Some("agent.example.com")),
+        ("https://agent.example.com:8443/", Some("agent.example.com")),
+        ("http://agent.example.com", Some("agent.example.com")),
+        ("localhost", Some("localhost")),
+        ("", None),
+        ("127.0.0.1", None),
+        ("[::1]", None),
+        ("https://127.0.0.1:8443", None),
+        ("https://[::1]/", None),
+        ("https://", None),
+        ("ftp://agent.example.com", None),
+        ("two words", None),
+    ] {
+        assert_eq!(
+            dns::configured_dns_domain(configured).as_deref(),
+            name,
+            "{configured}"
+        );
+    }
+}
+
+#[test]
+fn setup_instructions_need_a_dns_name() {
+    use jacs::simple::{SimpleAgent, advanced::get_setup_instructions};
+    let (agent, _) = SimpleAgent::ephemeral(Some("ed25519")).unwrap();
+    let setup = |domain: &str| {
+        get_setup_instructions(&agent, domain, 600).map(|setup| {
+            let mut setup = serde_json::to_value(setup).unwrap();
+            // It has the current time.
+            setup
+                .as_object_mut()
+                .unwrap()
+                .remove("well_known_json")
+                .unwrap();
+            setup
+        })
+    };
+    let expected = setup("agent.example.com").unwrap();
+    assert_eq!(setup("agent.example.com.").unwrap(), expected);
+    let azure = expected["provider_commands"]["azure"].as_str().unwrap();
+    assert!(azure.contains(" -z agent.example.com -n "), "{azure}");
+    for domain in [
+        "",
+        "https://agent.example.com",
+        "agent.example.com/path",
+        "127.0.0.1",
+        "$(id)",
+    ] {
+        assert!(setup(domain).is_err(), "{domain}");
+    }
+}
+
+#[test]
 fn test_verify_pubkey_via_embedded_fallback() {
     let pk: Vec<u8> = b"test-public-key-bytes".to_vec();
     let hex = dns::pubkey_digest_hex(&pk).unwrap();

@@ -47,7 +47,8 @@ pub struct AgentInfo {
     /// The DNS TXT record to publish (if domain was configured), as a whole
     /// zone-file line. It does not belong in the value field of a DNS provider:
     /// use [`dns_record_name`](Self::dns_record_name) and
-    /// [`dns_record_value`](Self::dns_record_value) there.
+    /// [`dns_record_value`](Self::dns_record_value) there. Empty if the domain has no
+    /// DNS name, as with an IP address.
     #[serde(default)]
     pub dns_record: String,
     /// RFC 7638 thumbprint of the ES256 ecosystem compatibility key

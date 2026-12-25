@@ -6,8 +6,8 @@ use serde_json::json;
 use std::fs;
 use tempfile::TempDir;
 
-fn run(directory: &TempDir, answers: &str, args: &[&str]) -> String {
-    let output = Command::cargo_bin("jacs-compat")
+fn output(directory: &TempDir, answers: &str, args: &[&str]) -> std::process::Output {
+    Command::cargo_bin("jacs-compat")
         .unwrap()
         .current_dir(directory.path())
         .env("JACS_PRIVATE_KEY_PASSWORD", "TestP@ss123!#")
@@ -15,7 +15,11 @@ fn run(directory: &TempDir, answers: &str, args: &[&str]) -> String {
         .write_stdin(answers)
         .timeout(std::time::Duration::from_secs(120))
         .output()
-        .unwrap();
+        .unwrap()
+}
+
+fn run(directory: &TempDir, answers: &str, args: &[&str]) -> String {
+    let output = output(directory, answers, args);
     assert!(
         output.status.success(),
         "{}",
@@ -33,11 +37,10 @@ fn after<'a>(output: &'a str, label: &str) -> &'a str {
         .trim()
 }
 
-#[test]
-fn the_printed_record_names_the_new_agent_and_its_key() {
-    let directory = TempDir::new().unwrap();
+/// Create an agent whose configuration holds `domain`. Returns what the CLI printed.
+fn create(directory: &TempDir, domain: &str) -> String {
     let config = json!({
-        "jacs_agent_domain": "agent.example.com",
+        "jacs_agent_domain": domain,
         "jacs_dns_validate": false,
         "jacs_dns_required": false,
         "jacs_agent_key_algorithm": "pq2025",
@@ -53,11 +56,17 @@ fn the_printed_record_names_the_new_agent_and_its_key() {
     )
     .unwrap();
     // Four defaults, then "yes": this agent becomes the one in the configuration.
-    let created = run(
-        &directory,
+    run(
+        directory,
         "\n\n\n\nyes\n",
         &["agent", "create", "--create-keys", "true"],
-    );
+    )
+}
+
+#[test]
+fn the_printed_record_names_the_new_agent_and_its_key() {
+    let directory = TempDir::new().unwrap();
+    let created = create(&directory, "agent.example.com");
     let id = created
         .lines()
         .find(|line| line.ends_with(" created successfully!"))
@@ -81,4 +90,59 @@ fn the_printed_record_names_the_new_agent_and_its_key() {
     );
     assert!(shown.lines().any(|line| line == zone_line), "{shown}");
     assert_eq!(after(&shown, "Value:"), value);
+}
+
+#[test]
+fn the_domain_may_be_an_origin_in_the_configuration_but_must_have_a_dns_name() {
+    let directory = TempDir::new().unwrap();
+    let created = create(&directory, "https://agent.example.com");
+    let value = after(&created, "Value:");
+    assert_eq!(after(&created, "Name:"), "_v1.agent.jacs.agent.example.com");
+
+    let shown = run(&directory, "", &["agent", "dns", "--provider", "azure"]);
+    assert_eq!(after(&shown, "Name:"), "_v1.agent.jacs.agent.example.com");
+    assert_eq!(after(&shown, "Value:"), value);
+    let zone = " -g $RESOURCE_GROUP -z agent.example.com -n _v1.agent.jacs ";
+    assert_eq!(shown.matches(zone).count(), 2, "{shown}");
+    let with_dot = [
+        "agent",
+        "dns",
+        "--provider",
+        "azure",
+        "--domain",
+        "agent.example.com.",
+    ];
+    assert!(run(&directory, "", &with_dot).contains(zone));
+
+    let refused = |args: &[&str], reason: &str| refused(&directory, args, reason);
+    refused(
+        &["--domain", "https://agent.example.com"],
+        "bare DNS hostname",
+    );
+    refused(&["--domain", "$(id)"], "bare DNS hostname");
+    refused(&["--domain", ""], "a domain is required");
+    refused(
+        &["--agent-id", "a; uri=https://b.example"],
+        "Invalid agent ID",
+    );
+}
+
+#[test]
+fn without_a_domain_the_message_says_where_to_give_one() {
+    let directory = TempDir::new().unwrap();
+    let created = create(&directory, "");
+    assert!(!created.contains("_v1.agent.jacs"), "{created}");
+    refused(&directory, &[], "use --domain or set jacs_agent_domain");
+    let shown = run(&directory, "", &["agent", "dns", "--domain", "example.com"]);
+    assert_eq!(after(&shown, "Name:"), "_v1.agent.jacs.example.com");
+}
+
+/// `agent dns` ends with an error message: no panic, and no record that no verifier accepts.
+fn refused(directory: &TempDir, args: &[&str], reason: &str) {
+    let output = output(directory, "", &[&["agent", "dns"], args].concat());
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{args:?}");
+    assert!(output.stdout.is_empty(), "{args:?}");
+    assert!(message.contains(reason), "{args:?}: {message}");
+    assert!(!message.contains("panicked"), "{args:?}: {message}");
 }
