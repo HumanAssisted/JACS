@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // These tests check what the DNS helpers tell an owner to publish. The package has no
@@ -175,6 +176,21 @@ func TestDNSRecordVectors(t *testing.T) {
 	}
 }
 
+// withinAMinute fails instead of hanging when a helper waits for its own lock.
+func withinAMinute(t *testing.T, call func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		call()
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Minute):
+		t.Fatal("the helper did not return")
+	}
+}
+
 func rawPublicKey(t *testing.T, publicKeyPEM string) []byte {
 	t.Helper()
 	block, _ := pem.Decode([]byte(publicKeyPEM))
@@ -215,6 +231,52 @@ func TestGetDnsRecordIsTheRecordThatVerifiersAccept(t *testing.T) {
 		}
 		if setup["dns_record_value"] != value || setup["dns_owner"] != vectors.RecordName+"." {
 			t.Errorf("setup instructions: %v %v", setup["dns_owner"], setup["dns_record_value"])
+		}
+	})
+}
+
+func TestGetWellKnownJsonIsTheDocumentThatVerifiersAccept(t *testing.T) {
+	withLoadedAgent(t, func(t *testing.T, info *AgentInfo) {
+		var document map[string]interface{}
+		var err error
+		withinAMinute(t, func() { document, err = GetWellKnownJson() })
+		if err != nil {
+			t.Fatal(err)
+		}
+		publicKeyPEM, err := GetPublicKeyPEM()
+		if err != nil {
+			t.Fatal(err)
+		}
+		signed, err := SignMessage(map[string]int{"n": 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var envelope struct {
+			Signature map[string]interface{} `json:"jacsSignature"`
+		}
+		if err := json.Unmarshal([]byte(signed.Raw), &envelope); err != nil {
+			t.Fatal(err)
+		}
+		// What a resolver compares with the signature of a document.
+		for field, signatureField := range map[string]string{
+			"agentId":       "agentID",
+			"agentVersion":  "agentVersion",
+			"algorithm":     "signingAlgorithm",
+			"publicKeyHash": "publicKeyHash",
+		} {
+			if want := envelope.Signature[signatureField]; want == nil || document[field] != want {
+				t.Errorf("%s = %v, want %v", field, document[field], want)
+			}
+		}
+		if document["agentId"] != info.AgentID || document["algorithm"] != "ring-Ed25519" {
+			t.Errorf("wrong agent or algorithm: %v", document)
+		}
+		// What it compares with the DNS record.
+		if document["publicKey"] != publicKeyPEM {
+			t.Errorf("publicKey = %v, want %v", document["publicKey"], publicKeyPEM)
+		}
+		if timestamp, _ := document["timestamp"].(string); timestamp == "" {
+			t.Error("timestamp is missing")
 		}
 	})
 }

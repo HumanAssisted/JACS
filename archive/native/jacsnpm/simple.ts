@@ -2018,33 +2018,20 @@ export function getDnsRecord(domain: string, ttl: number = 3600): string {
   return getSetupInstructionsSync(domain, ttl).dns_record_bind as string;
 }
 
+/**
+ * The public key document to serve at `/.well-known/jacs-pubkey.json`. It describes
+ * the current version of the loaded agent: serve a new copy after every change of
+ * the agent, for example a key rotation. `algorithm` is the signing algorithm.
+ */
 export function getWellKnownJson(): {
   publicKey: string;
   publicKeyHash: string;
   algorithm: string;
   agentId: string;
+  agentVersion: string;
+  timestamp: string;
 } {
-  if (!agentInfo) {
-    throw new Error('No agent loaded. Call quickstart({ name, domain }) for zero-config setup, or load() for a persistent agent.');
-  }
-  const agentDoc = JSON.parse(exportAgent());
-  const jacsId = agentDoc.jacsId || agentDoc.agentId || '';
-  const publicKeyHash =
-    agentDoc.jacsSignature?.publicKeyHash ||
-    agentDoc.jacsSignature?.['publicKeyHash'] ||
-    '';
-  let publicKey = '';
-  try {
-    publicKey = getPublicKey();
-  } catch {
-    // optional if key file missing
-  }
-  return {
-    publicKey,
-    publicKeyHash,
-    algorithm: 'SHA-256',
-    agentId: jacsId,
-  };
+  return JSON.parse(requireAgent().getWellKnownJson());
 }
 
 // =============================================================================

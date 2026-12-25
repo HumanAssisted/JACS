@@ -137,5 +137,19 @@ for (const algorithm of Object.keys(RAW_KEY_LENGTH)) {
       expect(line).to.equal(setup.dns_record_bind);
       expect(setup.dns_record_value).to.equal(value);
     });
+
+    it('getWellKnownJson is the document that verifiers accept', () => {
+      const document = simple.getWellKnownJson();
+      const signature = JSON.parse(simple.signMessageSync({ n: 1 }).raw).jacsSignature;
+      // What a resolver compares with the signature of a document.
+      expect(document.agentId).to.equal(signature.agentID).and.to.equal(info.agentId);
+      expect(document.agentVersion).to.equal(signature.agentVersion);
+      expect(document.algorithm).to.equal(signature.signingAlgorithm).and.to.equal(algorithm);
+      expect(document.publicKeyHash).to.equal(signature.publicKeyHash);
+      // What it compares with the DNS record.
+      expect(document.publicKey).to.equal(simple.getPublicKey());
+      expect(rawKey(document.publicKey, algorithm).equals(key)).to.equal(true);
+      expect(document.timestamp).to.be.a('string').and.not.equal('');
+    });
   });
 }

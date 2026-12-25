@@ -817,33 +817,39 @@ mod tests {
                 setup.summary
             );
 
-            let publisher = Publisher {
-                txt: setup.dns_record_value,
-                key_document: serde_json::from_str(&setup.well_known_json).unwrap(),
-            };
-            let signed = agent.sign_message(&serde_json::json!({"n": 1})).unwrap();
-            let signed: Value = serde_json::from_str(&signed.raw).unwrap();
-            let mut request = Request::new(&signed).unwrap();
-            request.domain = Some("publisher.example");
-            request.explicit_domain_only = true;
-            let resolved = resolve_with_transport(
-                &verifier(),
-                &request,
-                &[KeyResolutionSource::Dns],
-                &publisher,
-            )
-            .unwrap_or_else(|error| panic!("{algorithm}: {error}"));
-            assert_eq!(resolved.public_key, raw);
-            assert_eq!(resolved.algorithm, algorithm);
-
             // Fields that this text held before it was the key document.
-            let document = &publisher.key_document;
+            let document: Value = serde_json::from_str(&setup.well_known_json).unwrap();
             assert_eq!(document["jacs_agent_id"], info.agent_id);
             assert_eq!(document["jacs_public_key_hash"], fields.digest);
             assert_eq!(
                 document["jacs_dns_record"],
                 "_v1.agent.jacs.publisher.example."
             );
+
+            // The language bindings write the key as PEM text.
+            let mut pem_document = public_key_document(&agent.agent.lock().unwrap()).unwrap();
+            pem_document["publicKey"] = crate::crypt::normalize_public_key_pem(&raw).into();
+
+            let signed = agent.sign_message(&serde_json::json!({"n": 1})).unwrap();
+            let signed: Value = serde_json::from_str(&signed.raw).unwrap();
+            let mut request = Request::new(&signed).unwrap();
+            request.domain = Some("publisher.example");
+            request.explicit_domain_only = true;
+            for key_document in [document, pem_document] {
+                let publisher = Publisher {
+                    txt: setup.dns_record_value.clone(),
+                    key_document,
+                };
+                let resolved = resolve_with_transport(
+                    &verifier(),
+                    &request,
+                    &[KeyResolutionSource::Dns],
+                    &publisher,
+                )
+                .unwrap_or_else(|error| panic!("{algorithm}: {error}"));
+                assert_eq!(resolved.public_key, raw);
+                assert_eq!(resolved.algorithm, algorithm);
+            }
         }
     }
 

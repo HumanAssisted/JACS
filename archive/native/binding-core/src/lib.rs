@@ -3581,6 +3581,27 @@ pub fn handle_config_create() -> BindingResult<()> {
 }
 
 // =============================================================================
+// DNS Publication
+// =============================================================================
+
+/// The key document that the owner of `agent` serves at
+/// `/.well-known/jacs-pubkey.json`, as JSON. The key is PEM text, which verifiers
+/// accept like the base64 text of `jacs::key_resolution::public_key_document`.
+pub fn well_known_key_document_json(agent: &AgentWrapper) -> BindingResult<String> {
+    let agent = agent.lock()?;
+    let load_error = |e: jacs::error::JacsError| BindingCoreError::agent_load(e.to_string());
+    let mut document = jacs::key_resolution::public_key_document(&agent).map_err(load_error)?;
+    let public_key = BoilerPlate::get_public_key(&*agent).map_err(load_error)?;
+    document["publicKey"] = json!(jacs::crypt::normalize_public_key_pem(&public_key));
+    serde_json::to_string_pretty(&document).map_err(|e| {
+        BindingCoreError::serialization_failed(format!(
+            "Failed to serialize the public key document: {}",
+            e
+        ))
+    })
+}
+
+// =============================================================================
 // DNS Verification
 // =============================================================================
 

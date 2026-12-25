@@ -457,42 +457,26 @@ func GetDnsRecord(domain string, ttl uint32) (string, error) {
 	return setup.DNSRecordBind, nil
 }
 
-// GetWellKnownJson returns the well-known JSON object for the loaded agent (e.g. for /.well-known/jacs-pubkey.json).
-// Keys: publicKey, publicKeyHash, algorithm, agentId.
+// GetWellKnownJson returns the public key document to serve at /.well-known/jacs-pubkey.json.
+// It describes the current version of the loaded agent: serve a new copy after every
+// change of the agent, for example a key rotation.
+// Keys: publicKey (PEM), publicKeyHash, algorithm (the signing algorithm), agentId,
+// agentVersion, timestamp.
 func GetWellKnownJson() (map[string]interface{}, error) {
 	globalMutex.Lock()
 	defer globalMutex.Unlock()
 	if globalAgent == nil {
 		return nil, ErrAgentNotLoaded
 	}
-	agentJSON, err := globalAgent.GetJSON()
+	documentJSON, err := globalAgent.GetWellKnownJson()
 	if err != nil {
 		return nil, err
 	}
-	var doc map[string]interface{}
-	if err := json.Unmarshal([]byte(agentJSON), &doc); err != nil {
+	var document map[string]interface{}
+	if err := json.Unmarshal([]byte(documentJSON), &document); err != nil {
 		return nil, err
 	}
-	jacsID := getStringField(doc, "jacsId")
-	if jacsID == "" {
-		if v, _ := doc["agentId"].(string); v != "" {
-			jacsID = v
-		}
-	}
-	sig, _ := doc["jacsSignature"].(map[string]interface{})
-	publicKeyHash := ""
-	if sig != nil {
-		if v, _ := sig["publicKeyHash"].(string); v != "" {
-			publicKeyHash = v
-		}
-	}
-	publicKey, _ := GetPublicKeyPEM()
-	return map[string]interface{}{
-		"publicKey":     publicKey,
-		"publicKeyHash": publicKeyHash,
-		"algorithm":     "SHA-256",
-		"agentId":       jacsID,
-	}, nil
+	return document, nil
 }
 
 // ReencryptKey re-encrypts the agent's private key with a new password.

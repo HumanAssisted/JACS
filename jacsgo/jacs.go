@@ -448,6 +448,18 @@ func (a *JacsAgent) GetPublicKeyPEM() (string, error) {
 	return goStringResult(C.jacs_agent_get_public_key_pem(a.handle), errors.New("failed to get public key PEM"))
 }
 
+// GetWellKnownJson returns the public key document to serve at
+// /.well-known/jacs-pubkey.json, as JSON.
+func (a *JacsAgent) GetWellKnownJson() (string, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.handle == nil {
+		return "", errAgentClosed
+	}
+
+	return goStringResult(C.jacs_agent_get_well_known_json(a.handle), errors.New("failed to get the public key document (agent may not be loaded)"))
+}
+
 // GetSetupInstructions returns, as JSON, the DNS record, the key document and the
 // DNSSEC steps with which the owner of domain publishes this agent.
 func (a *JacsAgent) GetSetupInstructions(domain string, ttl uint32) (string, error) {

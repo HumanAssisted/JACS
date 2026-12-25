@@ -130,3 +130,18 @@ def test_get_dns_record_is_the_record_that_verifiers_accept(published_agent):
     setup = simple.get_setup_instructions(VECTORS["domain"], 600)
     assert line == setup["dns_record_bind"]
     assert setup["dns_record_value"] == value
+
+
+def test_get_well_known_json_is_the_document_that_verifiers_accept(published_agent):
+    info, algorithm, key = published_agent
+    document = simple.get_well_known_json()
+    signature = json.loads(simple.sign_message({"n": 1}).raw)["jacsSignature"]
+    # What a resolver compares with the signature of a document.
+    assert document["agentId"] == signature["agentID"] == info.agent_id
+    assert document["agentVersion"] == signature["agentVersion"]
+    assert document["algorithm"] == signature["signingAlgorithm"] == algorithm
+    assert document["publicKeyHash"] == signature["publicKeyHash"]
+    # What it compares with the DNS record.
+    assert document["publicKey"] == simple.get_public_key()
+    assert raw_key(document["publicKey"], algorithm) == key
+    assert document["timestamp"]

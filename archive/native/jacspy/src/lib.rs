@@ -452,6 +452,15 @@ impl JacsAgent {
         self.inner.get_public_key_pem().to_py()
     }
 
+    /// Get the public key document to serve at `/.well-known/jacs-pubkey.json`.
+    ///
+    /// Returns:
+    ///     JSON string with publicKey (PEM), publicKeyHash, algorithm, agentId,
+    ///     agentVersion and timestamp
+    fn get_well_known_json(&self) -> PyResult<String> {
+        jacs_binding_core::well_known_key_document_json(&self.inner).to_py()
+    }
+
     /// Get setup instructions for publishing DNS records and DNSSEC.
     ///
     /// Args:

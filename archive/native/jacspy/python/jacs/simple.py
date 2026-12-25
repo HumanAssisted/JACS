@@ -1440,25 +1440,19 @@ def get_dns_record(domain: str, ttl: int = 3600) -> str:
 
 
 def get_well_known_json() -> dict:
-    """Return the well-known JSON object for the loaded agent (e.g. for /.well-known/jacs-pubkey.json).
+    """Return the public key document to serve at /.well-known/jacs-pubkey.json.
 
-    Keys: publicKey, publicKeyHash, algorithm, agentId.
+    It describes the current version of the loaded agent. Serve a new copy after
+    every change of the agent, for example a key rotation.
+
+    Keys: publicKey (PEM), publicKeyHash, algorithm (the signing algorithm),
+    agentId, agentVersion, timestamp.
     """
     agent = _get_agent()
-    agent_doc = json.loads(agent.get_agent_json())
-    jacs_id = agent_doc.get("jacsId") or agent_doc.get("agentId") or ""
-    sig = agent_doc.get("jacsSignature") or {}
-    public_key_hash = sig.get("publicKeyHash") or ""
     try:
-        public_key = get_public_key()
-    except Exception:
-        public_key = ""
-    return {
-        "publicKey": public_key,
-        "publicKeyHash": public_key_hash,
-        "algorithm": "SHA-256",
-        "agentId": jacs_id,
-    }
+        return json.loads(agent.get_well_known_json())
+    except Exception as e:
+        raise JacsError(f"Failed to get the public key document: {e}") from e
 
 
 def get_agent_info() -> Optional[AgentInfo]:

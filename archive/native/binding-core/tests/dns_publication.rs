@@ -1,7 +1,8 @@
 //! What the bindings tell an owner to publish: the DNS record and the key document.
 
+use jacs::key_resolution::public_key_document;
 use jacs::simple::advanced::setup_instructions_for_agent;
-use jacs_binding_core::{AgentWrapper, ErrorKind};
+use jacs_binding_core::{AgentWrapper, ErrorKind, well_known_key_document_json};
 use serde_json::{Value, json};
 
 fn without_timestamp(document: &str) -> Value {
@@ -36,4 +37,22 @@ fn setup_instructions_come_from_the_shared_implementation() {
         value["well_known_json"] = json!(document);
     }
     assert_eq!(setup, shared);
+}
+
+/// The Rust tests of `jacs::key_resolution` give both forms to the resolver.
+#[test]
+fn the_well_known_document_is_the_key_document_with_a_pem_key() {
+    let wrapper = AgentWrapper::new();
+    let error = well_known_key_document_json(&wrapper).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::AgentLoad);
+
+    for algorithm in ["pq2025", "mldsa87-ecdsa-p384-sha512", "ed25519"] {
+        wrapper.ephemeral(Some(algorithm)).unwrap();
+        let document = without_timestamp(&well_known_key_document_json(&wrapper).unwrap());
+        let agent = wrapper.inner_arc();
+        let expected = public_key_document(&agent.lock().unwrap()).unwrap();
+        let mut expected = without_timestamp(&expected.to_string());
+        expected["publicKey"] = json!(wrapper.get_public_key_pem().unwrap());
+        assert_eq!(document, expected);
+    }
 }

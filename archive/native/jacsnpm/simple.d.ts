@@ -462,11 +462,18 @@ export declare function reset(): void;
  * returns them as `dns_owner` and `dns_record_value`.
  */
 export declare function getDnsRecord(domain: string, ttl?: number): string;
+/**
+ * The public key document to serve at `/.well-known/jacs-pubkey.json`. It describes
+ * the current version of the loaded agent: serve a new copy after every change of
+ * the agent, for example a key rotation. `algorithm` is the signing algorithm.
+ */
 export declare function getWellKnownJson(): {
     publicKey: string;
     publicKeyHash: string;
     algorithm: string;
     agentId: string;
+    agentVersion: string;
+    timestamp: string;
 };
 export declare function getSetupInstructions(domain: string, ttl?: number): Promise<Record<string, unknown>>;
 export declare function getSetupInstructionsSync(domain: string, ttl?: number): Record<string, unknown>;
