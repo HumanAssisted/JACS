@@ -414,6 +414,104 @@ fn public_verification_is_available_without_private_storage() {
     assert_eq!(output["valid"], true);
 }
 
+/// The vectors that JACS and haiai share; see `tests/fixtures/README.md` at the
+/// repository root. The published package has this test without that file, so it is
+/// read only when the test runs.
+fn dns_record_vectors() -> Value {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/fixtures/dns_record_vectors.json"
+    );
+    serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+}
+
+#[test]
+fn dns_shows_name_and_value_from_the_public_identity_alone() {
+    let vectors = dns_record_vectors();
+    let temp = private_directory();
+    let path = temp.path().join("public.json");
+    let name = vectors["record_name"].as_str().unwrap();
+    for valid in vectors["valid"].as_array().unwrap() {
+        let identity = json!({
+            "agent_id": valid["agent_id"],
+            "algorithm": valid["algorithm"],
+            "public_key": valid["public_key_raw_base64"],
+        });
+        fs::write(&path, identity.to_string()).unwrap();
+        // No password, no terminal and no agent file.
+        let dns = |more: &[&str]| {
+            let args = ["dns", "--public-identity", text(&path), "--domain"];
+            run(&[&args, more].concat(), None, None, None)
+        };
+        let value = valid["txt_value"].as_str().unwrap();
+        assert_eq!(
+            success(dns(&["agent.example.com", "--json"])),
+            json!({"name": name, "type": "TXT", "value": value})
+        );
+        let output = dns(&["agent.example.com"]);
+        assert!(output.status.success());
+        let shown = String::from_utf8(output.stdout).unwrap();
+        let record = format!("Name:  {name}\nType:  TXT\nValue: {value}\n\n");
+        assert!(shown.starts_with(&record), "{shown}");
+        for domain in ["https://agent.example.com", "127.0.0.1", ""] {
+            let output = dns(&[domain]);
+            assert!(!output.status.success(), "accepted {domain:?}");
+            assert!(output.stdout.is_empty());
+        }
+    }
+    // A key of another form or another algorithm would give a record that nobody accepts.
+    let valid = &vectors["valid"][0];
+    for (field, wrong) in [
+        (
+            "public_key",
+            vectors["valid"][1]["public_key_raw_base64"].clone(),
+        ),
+        ("agent_id", json!("agent; uri=https://other.example")),
+        ("algorithm", json!("unknown")),
+    ] {
+        let mut identity = json!({
+            "agent_id": valid["agent_id"],
+            "algorithm": valid["algorithm"],
+            "public_key": valid["public_key_raw_base64"],
+        });
+        identity[field] = wrong;
+        fs::write(&path, identity.to_string()).unwrap();
+        let args = ["dns", "--public-identity", text(&path), "--domain"];
+        let output = run(
+            &[&args[..], &["agent.example.com"]].concat(),
+            None,
+            None,
+            None,
+        );
+        assert!(!output.status.success(), "accepted a wrong {field}");
+        assert!(output.stdout.is_empty());
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn dns_reads_the_output_of_create() {
+    let temp = private_directory();
+    let path = temp.path().join("public.json");
+    for algorithm in ["pq2025", "ed25519", "es256", "mldsa87-ecdsa-p384-sha512"] {
+        let agent = temp.path().join(algorithm);
+        let public = create(&agent, Some(algorithm));
+        fs::write(&path, public.to_string()).unwrap();
+        let args = ["dns", "--public-identity", text(&path), "--domain"];
+        let args = [&args[..], &["agent.example.com", "--json"]].concat();
+        let record = success(run(&args, None, None, None));
+        let expected = jacs_core::dns_record::agent_dns_record(
+            "agent.example.com",
+            public["agent_id"].as_str().unwrap(),
+            SigningAlgorithm::from_wire_str(algorithm).unwrap(),
+            &material(&agent).public_key,
+        )
+        .unwrap();
+        assert_eq!(record["name"], expected.name);
+        assert_eq!(record["value"], expected.value);
+    }
+}
+
 #[test]
 fn stored_composite_public_verification_fixture_verifies_and_rejects_tampering() {
     let fixture: Value =

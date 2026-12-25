@@ -5,7 +5,10 @@
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use clap::{Args, Command, CommandFactory, Parser, Subcommand, ValueEnum};
-use jacs_core::{AgentMaterial, CoreAgent, SigningAlgorithm, strict_json::parse_strict_json_slice};
+use jacs_core::{
+    AgentMaterial, CoreAgent, SigningAlgorithm, dns_record::agent_dns_record,
+    strict_json::parse_strict_json_slice,
+};
 use jacs_mcp::vault;
 use serde_json::{Value, json};
 use std::io::{Read, Write};
@@ -56,6 +59,18 @@ enum Operation {
         trust: TrustInput,
         #[arg(long)]
         input: String,
+    },
+    /// Show the DNS TXT record that connects a domain to a public identity.
+    Dns {
+        /// Public identity JSON, as printed by create.
+        #[arg(long)]
+        public_identity: PathBuf,
+        /// Bare DNS name, such as agent.example.com.
+        #[arg(long)]
+        domain: String,
+        /// Print one JSON object instead of text.
+        #[arg(long)]
+        json: bool,
     },
     /// Rotate keys while preserving the identity and proving the key transition.
     Rotate {
@@ -206,6 +221,34 @@ pub fn execute(cli: Cli) -> Result<bool, CliError> {
             }
             write_json(&json!({"valid": valid, "signer_id": signer_id}), None)?;
             return Ok(valid);
+        }
+        Operation::Dns {
+            public_identity,
+            domain,
+            json,
+        } => {
+            let (key, algorithm, id) = trusted_identity(TrustInput {
+                agent: None,
+                public_identity: Some(public_identity),
+            })?;
+            let record = agent_dns_record(&domain, &id, algorithm, &key).map_err(|_| {
+                failure(
+                    "dns",
+                    "A bare DNS name such as agent.example.com and a complete public identity are required",
+                )
+            })?;
+            let (name, value) = (record.name, record.value);
+            if json {
+                write_json(&json!({"name": name, "type": "TXT", "value": value}), None)?;
+            } else {
+                writeln!(
+                    std::io::stdout().lock(),
+                    "Name:  {name}\nType:  TXT\nValue: {value}\n\n\
+                     If the form of your DNS provider adds the domain of the zone to the name\n\
+                     itself, leave that part out."
+                )
+                .map_err(|_| failure("output", "Could not write the DNS record"))?;
+            }
         }
         Operation::Rotate {
             agent,

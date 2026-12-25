@@ -4,6 +4,7 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use jacs::crypt::hash::{hash_bytes, hash_public_key};
 use jacs::dns::bootstrap::{self as dns, DigestEncoding};
+use jacs_core::{SigningAlgorithm, dns_record::agent_dns_record};
 use serde_json::Value;
 
 const VECTORS: &str = include_str!("../../../../tests/fixtures/dns_record_vectors.json");
@@ -213,4 +214,58 @@ fn record_sets_give_the_stated_answer() {
             text(set, "name")
         );
     }
+}
+
+/// `jacs dns` of the portable CLI uses the builder of `jacs-core`.
+#[test]
+fn the_portable_builder_takes_the_same_domains_and_gives_the_same_record() {
+    let vectors = vectors();
+    let valid = &vectors["valid"][0];
+    let (id, key) = (text(valid, "agent_id"), raw_key(valid));
+    let algorithm = SigningAlgorithm::from_wire_str(text(valid, "algorithm")).unwrap();
+    let digest = dns::pubkey_digest_b64(&key);
+    let label = "a".repeat(63);
+    // "_v1.agent.jacs." takes 15 of the 253 bytes that a name can have.
+    let longest = [label.as_str(), &label, &label, &"a".repeat(46)].join(".");
+    let mut accepted = 0;
+    for domain in [
+        "example.com",
+        "agent.example.com.",
+        "xn--bcher-kva.example",
+        "localhost",
+        "1.2.3",
+        &longest,
+        "",
+        ".",
+        "https://example.com",
+        "example.com/path",
+        "example.com:443",
+        "user@example.com",
+        "127.0.0.1",
+        "127.0.0.1.",
+        "::1",
+        "[::1]",
+        "-bad.example",
+        "bad-.example",
+        "a..example",
+        ".example.com",
+        "example.com..",
+        "_v1.agent.jacs.example.com",
+        "example.com 3600 IN TXT",
+        "example.com\n",
+        "b\u{fc}cher.example",
+        &format!("{label}a.example"),
+        &format!("{longest}a"),
+    ] {
+        let portable = agent_dns_record(domain, id, algorithm, &key);
+        let native = dns::validate_agent_domain(domain);
+        assert_eq!(portable.is_ok(), native.is_ok(), "{domain:?}: {native:?}");
+        if let Ok(portable) = portable {
+            accepted += 1;
+            let native = dns::build_dns_record(domain, 3600, id, &digest, DigestEncoding::Base64);
+            assert_eq!(format!("{}.", portable.name), native.owner);
+            assert_eq!(portable.value, native.txt);
+        }
+    }
+    assert_eq!(accepted, 6);
 }
