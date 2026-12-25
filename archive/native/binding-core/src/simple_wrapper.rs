@@ -201,6 +201,21 @@ impl SimpleAgentWrapper {
         self.inner.diagnostics().to_string()
     }
 
+    /// Forget the unlocked private key at once.
+    ///
+    /// There is one only if the agent was told to keep it, see
+    /// [`Self::set_keep_key_unlocked`]. The next signature unlocks the key from
+    /// the password again.
+    pub fn forget_unlocked_key(&self) {
+        jacs::simple::advanced::forget_unlocked_key(&self.inner);
+    }
+
+    /// Switch keeping the unlocked private key between signatures on or off. It
+    /// is off by default. See [`jacs::simple::advanced::set_keep_key_unlocked`].
+    pub fn set_keep_key_unlocked(&self, keep: bool) {
+        jacs::simple::advanced::set_keep_key_unlocked(&self.inner, keep);
+    }
+
     // =========================================================================
     // W3C AI Agent Protocol interop
     // =========================================================================

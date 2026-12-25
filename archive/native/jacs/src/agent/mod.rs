@@ -100,16 +100,16 @@ fn env_truthy(name: &str) -> bool {
         .is_some_and(|value| value.eq_ignore_ascii_case("true") || value == "1")
 }
 
-/// Whether agents in this process may keep their private key unlocked.
+/// What the operator says about keeping private keys unlocked in this process.
+/// `None` if the variable is not set.
 ///
-/// On unless the variable is set. Any value but `true` or `1` switches it off,
-/// so that a typing mistake ends on the careful side.
-fn keep_key_unlocked_allowed() -> bool {
-    let unset = matches!(
-        crate::storage::jenv::get_env_var(KEEP_KEY_UNLOCKED_ENV, false),
-        Ok(None)
-    );
-    unset || env_truthy(KEEP_KEY_UNLOCKED_ENV)
+/// Any value but `true` or `1` means no, so that a typing mistake ends on the
+/// careful side.
+fn keep_key_unlocked_env() -> Option<bool> {
+    match crate::storage::jenv::get_env_var(KEEP_KEY_UNLOCKED_ENV, false) {
+        Ok(None) => None,
+        _ => Some(env_truthy(KEEP_KEY_UNLOCKED_ENV)),
+    }
 }
 
 /// Whether normal verification may accept legacy-v1 signature content.
@@ -385,7 +385,9 @@ pub(crate) fn decrypt_with_agent_password(
     password: Option<&str>,
     agent_id: Option<&str>,
 ) -> Result<ZeroizingVec, JacsError> {
-    let resolved = crate::crypt::aes_encrypt::resolve_private_key_password(password, agent_id)?;
+    let resolved = zeroize::Zeroizing::new(
+        crate::crypt::aes_encrypt::resolve_private_key_password(password, agent_id)?,
+    );
     crate::crypt::aes_encrypt::decrypt_private_key_secure_with_password(key, &resolved)
 }
 
@@ -444,12 +446,12 @@ pub struct Agent {
     /// returns this immediately without touching env/jenv. Enables safe concurrent
     /// multi-agent usage; zeroized automatically on drop.
     password: Option<zeroize::Zeroizing<String>>,
-    /// The decrypted private key after its first use, so that the next
-    /// signature need not derive it from the password again. Only
+    /// The decrypted private key after its first use, if it is to be kept. The
+    /// next signature then need not derive it from the password again. Only
     /// `unlock_private_key` reads it.
     unlocked_key: Option<UnlockedKey>,
-    /// False after `set_keep_key_unlocked(false)`.
-    keep_key_unlocked: bool,
+    /// What `set_keep_key_unlocked` has set. `None` leaves it to the environment.
+    keep_key_unlocked: Option<bool>,
     /// TEST-ONLY compatibility fixture mode. It models a pre-compat-key
     /// Ed25519 identity; normal public creation also supports Ed25519 but
     /// follows the current keyring/bootstrap behavior.
@@ -522,7 +524,7 @@ impl Agent {
             key_paths,
             password: None,
             unlocked_key: None,
-            keep_key_unlocked: true,
+            keep_key_unlocked: None,
             legacy_ed25519_keygen_for_fixtures: false,
             #[cfg(feature = "attestation")]
             adapters: crate::attestation::adapters::default_adapters(),
@@ -709,7 +711,7 @@ impl Agent {
             key_paths: None,
             password: password.map(|p| zeroize::Zeroizing::new(String::from(p))),
             unlocked_key: None,
-            keep_key_unlocked: true,
+            keep_key_unlocked: None,
             legacy_ed25519_keygen_for_fixtures: false,
             #[cfg(feature = "attestation")]
             adapters: crate::attestation::adapters::default_adapters(),
@@ -832,7 +834,7 @@ impl Agent {
             key_paths: None,
             password: None,
             unlocked_key: None,
-            keep_key_unlocked: true,
+            keep_key_unlocked: None,
             legacy_ed25519_keygen_for_fixtures: false,
             #[cfg(feature = "attestation")]
             adapters: crate::attestation::adapters::default_adapters(),
@@ -1057,7 +1059,7 @@ impl Agent {
             key_paths: None,
             password: None,
             unlocked_key: None,
-            keep_key_unlocked: true,
+            keep_key_unlocked: None,
             legacy_ed25519_keygen_for_fixtures,
             #[cfg(feature = "attestation")]
             adapters: crate::attestation::adapters::default_adapters(),
@@ -1191,18 +1193,19 @@ impl Agent {
         crate::crypt::aes_encrypt::resolve_private_key_password(self.password(), self.id.as_deref())
     }
 
-    /// Decrypt the private key for one signature or one save.
+    /// Decrypt the private key for one call. The caller drops it, which wipes
+    /// it, when the call ends.
     ///
     /// The password is resolved every time, so a missing or a wrong one fails
-    /// even right after a successful signature. Only the slow key derivation is
-    /// skipped, and only while the encrypted key and the password are those of
-    /// the last successful unlock.
+    /// even right after a successful signature. If the agent keeps its key, only
+    /// the slow key derivation is skipped, and only while the encrypted key and
+    /// the password are those of the last successful unlock.
     pub(crate) fn unlock_private_key(&mut self) -> Result<LockedVec, JacsError> {
         // Taken out first: whatever fails below, nothing stays behind.
         let kept = self.unlocked_key.take();
+        let keep = self.keeps_key_unlocked();
         let encrypted_key = self.get_private_key()?.expose_secret();
         let password = zeroize::Zeroizing::new(self.resolve_password()?);
-        let keep = self.keep_key_unlocked && keep_key_unlocked_allowed();
 
         if keep
             && let Some(kept) = kept
@@ -1219,42 +1222,64 @@ impl Agent {
         )?;
         if keep {
             self.unlocked_key = UnlockedKey::new(key.as_slice(), encrypted_key, &password);
-            // Off for this agent if the system cannot lock the memory: each new
-            // try would only log the same warning again.
-            self.keep_key_unlocked = self.has_unlocked_key();
+            if self.unlocked_key.is_none() {
+                warn!(
+                    "The private key is not kept unlocked, because the system cannot lock the \
+                     memory for it or cannot keep it from child processes. Every signature \
+                     unlocks it again, which is slower. On Linux, see `ulimit -l`."
+                );
+                // Off for this agent: a new try each time would log this again.
+                self.keep_key_unlocked = Some(false);
+            }
         }
         Ok(LockedVec::for_this_process(key.as_slice().to_vec()))
     }
 
     /// Forget the unlocked private key at once.
     ///
-    /// A stored agent keeps its decrypted private key in locked memory after
-    /// the first signature. It forgets the key by itself when the password or
-    /// the key changes, when it is loaded again and when it is dropped. The
-    /// next signature unlocks the key from the password again.
+    /// There is one only if the agent was told to keep it, see
+    /// [`Agent::set_keep_key_unlocked`]. The agent forgets it by itself when the
+    /// password or the key changes, when it is loaded again and when it is
+    /// dropped. The next signature unlocks the key from the password again.
     pub fn forget_unlocked_key(&mut self) {
         self.unlocked_key = None;
     }
 
     /// Switch keeping the unlocked private key between signatures on or off.
     ///
-    /// It is on by default. Off, a kept key is forgotten at once and every
-    /// signature derives the key from the password again, which is slow by
-    /// design. The environment variable `JACS_KEEP_KEY_UNLOCKED=false` switches
-    /// it off for all agents of the process; `true` here does not undo that.
+    /// It is off by default: the decrypted key exists only while a call uses it,
+    /// and every signature derives it from the password again, which is slow by
+    /// design. On, the decrypted key stays in locked memory after the first
+    /// signature, and later ones are fast. Whoever can read the memory of the
+    /// process can then find the key there at any time. Off, a kept key is
+    /// forgotten at once.
     ///
-    /// It also goes off by itself when the system cannot lock the memory for the
-    /// key. Ephemeral agents have no password and always hold their key.
+    /// The environment variable `JACS_KEEP_KEY_UNLOCKED` set to `true` or `1`
+    /// switches it on for all agents of the process that do not say otherwise
+    /// here. Any other value switches it off for all of them, and `true` here does
+    /// not undo that.
+    ///
+    /// The password is still needed for every signature. The key is not kept if
+    /// the system cannot lock the memory for it, which is always so on Windows.
+    /// Ephemeral agents have no password and always hold their key.
     pub fn set_keep_key_unlocked(&mut self, keep: bool) {
-        self.keep_key_unlocked = keep;
+        self.keep_key_unlocked = Some(keep);
         if !keep {
             self.forget_unlocked_key();
         }
     }
 
-    /// What [`Agent::set_keep_key_unlocked`] has set; on by default.
-    pub fn keep_key_unlocked(&self) -> bool {
+    /// What [`Agent::set_keep_key_unlocked`] has set. `None` if it was not called,
+    /// which leaves the decision to `JACS_KEEP_KEY_UNLOCKED`.
+    pub fn keep_key_unlocked(&self) -> Option<bool> {
         self.keep_key_unlocked
+    }
+
+    fn keeps_key_unlocked(&self) -> bool {
+        match (keep_key_unlocked_env(), self.keep_key_unlocked) {
+            (Some(false), _) => false,
+            (operator, own) => own.or(operator).unwrap_or(false),
+        }
     }
 
     /// Whether the decrypted private key is in memory for the next signature.
@@ -4435,7 +4460,7 @@ impl AgentBuilder {
             key_paths,
             password: None,
             unlocked_key: None,
-            keep_key_unlocked: true,
+            keep_key_unlocked: None,
             legacy_ed25519_keygen_for_fixtures: false,
             #[cfg(feature = "attestation")]
             adapters: crate::attestation::adapters::default_adapters(),
@@ -5203,8 +5228,10 @@ mod ephemeral_tests {
     }
 }
 
-/// The rules for the private key that an agent keeps unlocked. Files, the
-/// environment and the public API are covered in `tests/unlocked_key_tests.rs`.
+/// The rules for the private key of an agent that was told to keep it unlocked.
+/// Files, the environment and the public API are covered in
+/// `tests/unlocked_key_tests.rs`, and what is in memory in
+/// `tests/key_in_memory.rs`.
 #[cfg(test)]
 mod unlocked_key_tests {
     use super::*;
@@ -5218,8 +5245,15 @@ mod unlocked_key_tests {
         ringwrapper::verify_string(public_key.to_vec(), "text", signature).is_ok()
     }
 
-    /// An agent as after a load, without files: encrypted key, own password.
+    /// An agent as after a load, without files: encrypted key, own password. It
+    /// keeps its key.
     fn stored_agent() -> (Agent, Vec<u8>) {
+        let (mut agent, public_key) = default_agent();
+        agent.set_keep_key_unlocked(true);
+        (agent, public_key)
+    }
+
+    fn default_agent() -> (Agent, Vec<u8>) {
         let mut agent = crate::get_empty_agent();
         agent.config = Some(Config::builder().key_algorithm(ED25519).build());
         agent.set_password(Some(PASSWORD.to_string()));
@@ -5344,21 +5378,37 @@ mod unlocked_key_tests {
 
     #[test]
     #[serial(jacs_env)]
-    fn only_true_and_1_leave_it_on() {
+    fn the_key_is_kept_only_on_request() {
         use crate::storage::jenv::{clear_env_var, set_env_var};
 
-        let allowed_with = |value| {
-            set_env_var(KEEP_KEY_UNLOCKED_ENV, value).unwrap();
-            let allowed = keep_key_unlocked_allowed();
+        // For an agent on which `set_keep_key_unlocked` was called or not.
+        let keeps = |value: Option<&str>, own: Option<bool>| {
+            let (mut agent, _) = default_agent();
+            if let Some(keep) = own {
+                agent.set_keep_key_unlocked(keep);
+            }
+            match value {
+                Some(value) => set_env_var(KEEP_KEY_UNLOCKED_ENV, value).unwrap(),
+                None => clear_env_var(KEEP_KEY_UNLOCKED_ENV).unwrap(),
+            }
+            agent.sign_string("text").unwrap();
+            let kept = agent.has_unlocked_key();
+            assert_eq!(kept, agent.keeps_key_unlocked());
             clear_env_var(KEEP_KEY_UNLOCKED_ENV).unwrap();
-            allowed
+            kept
         };
+        assert!(!keeps(None, None));
+        assert!(!keeps(None, Some(false)));
+        assert!(keeps(None, Some(true)));
         for on in ["true", "TRUE", "1"] {
-            assert!(allowed_with(on), "{on:?}");
+            assert!(keeps(Some(on), None), "{on:?}");
+            assert!(keeps(Some(on), Some(true)), "{on:?}");
+            assert!(!keeps(Some(on), Some(false)), "{on:?}");
         }
-        // Also what looks like a mistake.
-        for off in ["false", "False", "0", "off", "no", "", " ", "ture"] {
-            assert!(!allowed_with(off), "{off:?}");
+        // Also what looks like a mistake. The operator decides over the program.
+        for off in ["false", "False", "0", "off", "no", "", " ", "ture", "yes"] {
+            assert!(!keeps(Some(off), None), "{off:?}");
+            assert!(!keeps(Some(off), Some(true)), "{off:?}");
         }
     }
 

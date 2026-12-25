@@ -1072,13 +1072,33 @@ impl AgentWrapper {
             .filter(|value| !value.is_empty())
             .map(|value| jacs::crypt::private_key::ZeroizingVec::new(value.into_bytes()));
         // Not all signing calls go through `with_private_key_password`, so the
-        // agent gets the password here as well. Same lock order as there. This
-        // must also work after a panic in another thread.
-        self.inner
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        // agent gets the password here as well. Same lock order as there.
+        self.lock_even_if_poisoned()
             .set_password_bytes(slot.as_ref().map(|bytes| bytes.as_slice()))
             .map_err(|e| BindingCoreError::generic(e.to_string()))
+    }
+
+    /// Forget the unlocked private key at once.
+    ///
+    /// There is one only if the agent was told to keep it, see
+    /// [`Self::set_keep_key_unlocked`]. The next signature unlocks the key from
+    /// the password again.
+    pub fn forget_unlocked_key(&self) {
+        self.lock_even_if_poisoned().forget_unlocked_key();
+    }
+
+    /// Switch keeping the unlocked private key between signatures on or off.
+    ///
+    /// It is off by default. It stays as it is when this wrapper loads another
+    /// agent. See [`Agent::set_keep_key_unlocked`] for what it means and for
+    /// `JACS_KEEP_KEY_UNLOCKED`, which decides for all agents of the process.
+    pub fn set_keep_key_unlocked(&self, keep: bool) {
+        self.lock_even_if_poisoned().set_keep_key_unlocked(keep);
+    }
+
+    /// To wipe a secret must also work after a panic in another thread.
+    fn lock_even_if_poisoned(&self) -> MutexGuard<'_, Agent> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn configured_private_key_password_bytes(
@@ -1132,9 +1152,8 @@ impl AgentWrapper {
         serialize_agent_info(&info)
     }
 
-    /// Put a newly loaded agent in the place of the current one. A host that
-    /// switched the unlocked key off through `inner_arc` does not have to do so
-    /// again.
+    /// Put a newly loaded agent in the place of the current one. What
+    /// `set_keep_key_unlocked` has set stays set.
     fn replace_agent(&self, mut new_agent: Agent) -> BindingResult<()> {
         // Another thread may have set a password while the agent loaded. Same
         // lock order as in `with_private_key_password`.
@@ -1146,7 +1165,9 @@ impl AgentWrapper {
             .ensure_password_bytes(password.as_ref().map(|bytes| bytes.as_slice()))
             .map_err(|e| BindingCoreError::generic(e.to_string()))?;
         let mut agent = self.lock()?;
-        new_agent.set_keep_key_unlocked(agent.keep_key_unlocked());
+        if let Some(keep) = agent.keep_key_unlocked() {
+            new_agent.set_keep_key_unlocked(keep);
+        }
         *agent = new_agent;
         Ok(())
     }
@@ -1968,6 +1989,8 @@ impl AgentWrapper {
         if let Ok(agent) = self.inner.lock() {
             if agent.ready() {
                 info["agent_loaded"] = json!(true);
+                info["private_key_in_memory"] =
+                    json!(agent.is_ephemeral() || agent.has_unlocked_key());
                 if let Some(value) = agent.get_value() {
                     info["agent_id"] = json!(value.get("jacsId").and_then(|v| v.as_str()));
                     info["agent_version"] =

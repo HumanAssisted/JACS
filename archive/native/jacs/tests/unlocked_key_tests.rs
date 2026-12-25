@@ -1,8 +1,10 @@
-//! The private key that a stored agent keeps unlocked between signatures.
+//! The private key that a stored agent keeps unlocked between signatures if it
+//! was told to.
 //!
 //! The password is resolved for every signature; only the slow key derivation
 //! is skipped. Which key a signature really used is covered by the unit tests
-//! in `src/agent/mod.rs`.
+//! in `src/agent/mod.rs`, and that nothing is kept by default by
+//! `key_in_memory.rs`.
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use jacs::agent::Agent;
@@ -27,6 +29,13 @@ const KEEP_ENV: &str = "JACS_KEEP_KEY_UNLOCKED";
 struct Env(Vec<(&'static str, Option<String>)>);
 
 impl Env {
+    /// The operator lets agents keep their key.
+    fn keeping() -> Self {
+        let mut env = Self::new();
+        env.set(KEEP_ENV, Some("true"));
+        env
+    }
+
     fn new() -> Self {
         let mut env = Self(Vec::new());
         // Never ask the keychain of the machine that runs the tests.
@@ -140,7 +149,7 @@ fn assert_refuses(agent: &mut Agent, reason: &str) {
 #[test]
 #[serial(jacs_env)]
 fn password_from_the_environment_is_needed_for_every_signature() {
-    let mut env = Env::new();
+    let mut env = Env::keeping();
     let stored = Stored::new("ring-Ed25519");
     let mut agent = stored.load();
 
@@ -169,7 +178,7 @@ fn password_from_the_environment_is_needed_for_every_signature() {
 fn password_file_is_read_for_every_signature() {
     use std::os::unix::fs::PermissionsExt;
 
-    let mut env = Env::new();
+    let mut env = Env::keeping();
     let stored = Stored::new("ring-Ed25519");
     let file = stored.root.join("password");
     let write = |password: &str| {
@@ -201,7 +210,7 @@ fn password_file_is_read_for_every_signature() {
 #[test]
 #[serial(jacs_env)]
 fn agent_password_is_needed_for_every_signature() {
-    let mut env = Env::new();
+    let mut env = Env::keeping();
     let stored = Stored::new("ring-Ed25519");
     env.set(PASSWORD_ENV, None);
     let config = jacs::config::Config::from_file(&stored.config()).unwrap();
@@ -219,34 +228,52 @@ fn agent_password_is_needed_for_every_signature() {
 
 #[test]
 #[serial(jacs_env)]
-fn environment_switches_it_off() {
+fn environment_switches_it_on_and_off() {
     let mut env = Env::new();
     let stored = Stored::new("ring-Ed25519");
     let mut agent = stored.load();
 
     assert_signs(&mut agent);
+    assert!(!agent.has_unlocked_key(), "off by default");
+    env.set(KEEP_ENV, Some("true"));
+    assert_signs(&mut agent);
     assert!(agent.has_unlocked_key());
-    env.set(KEEP_ENV, Some("false"));
+    // It applies to a running process from the next signature on.
+    env.set(KEEP_ENV, None);
     assert_signs(&mut agent);
     assert!(!agent.has_unlocked_key());
+
+    env.set(KEEP_ENV, Some("false"));
     // The method cannot undo the decision of the operator.
     agent.set_keep_key_unlocked(true);
     assert_signs(&mut agent);
     assert!(!agent.has_unlocked_key());
-
-    env.set(KEEP_ENV, Some("true"));
+    env.set(KEEP_ENV, None);
     assert_signs(&mut agent);
     assert!(agent.has_unlocked_key());
+
+    // One agent can stay without it.
+    env.set(KEEP_ENV, Some("true"));
+    agent.set_keep_key_unlocked(false);
+    assert_signs(&mut agent);
+    assert!(!agent.has_unlocked_key());
 }
 
 #[test]
 #[serial(jacs_env)]
-fn methods_forget_the_key_and_switch_it_off() {
+fn methods_forget_the_key_and_switch_it_on_and_off() {
     let _env = Env::new();
     let stored = Stored::new("ring-Ed25519");
     let mut agent = stored.load();
-    assert!(!agent.has_unlocked_key(), "loading alone keeps no key");
+    assert_eq!(agent.keep_key_unlocked(), None);
+    assert_signs(&mut agent);
+    assert!(!agent.has_unlocked_key(), "off by default");
 
+    agent.set_keep_key_unlocked(true);
+    assert!(
+        !agent.has_unlocked_key(),
+        "only a signature unlocks the key"
+    );
     assert_signs(&mut agent);
     assert!(agent.has_unlocked_key());
     agent.forget_unlocked_key();
@@ -258,14 +285,15 @@ fn methods_forget_the_key_and_switch_it_off() {
     assert!(!agent.has_unlocked_key());
     assert_signs(&mut agent);
     assert!(!agent.has_unlocked_key());
-    // Loading again does not switch it on.
-    agent.load_by_config(stored.config()).unwrap();
-    assert_signs(&mut agent);
-    assert!(!agent.has_unlocked_key());
 
-    agent.set_keep_key_unlocked(true);
-    assert_signs(&mut agent);
-    assert!(agent.has_unlocked_key());
+    // Loading again changes nothing.
+    for keep in [false, true] {
+        agent.set_keep_key_unlocked(keep);
+        agent.load_by_config(stored.config()).unwrap();
+        assert_eq!(agent.keep_key_unlocked(), Some(keep));
+        assert_signs(&mut agent);
+        assert_eq!(agent.has_unlocked_key(), keep);
+    }
 }
 
 #[cfg(unix)]
@@ -274,7 +302,7 @@ fn methods_forget_the_key_and_switch_it_off() {
 fn a_key_is_not_kept_in_memory_that_cannot_be_locked() {
     use jacs::crypt::private_key::LockedVec;
 
-    let _env = Env::new();
+    let _env = Env::keeping();
     let stored = Stored::new("ring-Ed25519");
     let mut agent = stored.load();
     let mut limit = libc::rlimit {
@@ -298,7 +326,7 @@ fn a_key_is_not_kept_in_memory_that_cannot_be_locked() {
     assert!(verifies(&agent, &signature.unwrap(), public_key));
     assert_eq!(has_key, !limited);
     if limited {
-        assert!(!agent.keep_key_unlocked(), "it tries only once");
+        assert_eq!(agent.keep_key_unlocked(), Some(false), "it tries only once");
         agent.set_keep_key_unlocked(true);
         assert_signs(&mut agent);
         assert!(agent.has_unlocked_key());
@@ -308,7 +336,7 @@ fn a_key_is_not_kept_in_memory_that_cannot_be_locked() {
 #[test]
 #[serial(jacs_env)]
 fn loading_again_forgets_the_key() {
-    let _env = Env::new();
+    let _env = Env::keeping();
     let stored = Stored::new("ring-Ed25519");
     let mut agent = stored.load();
 
@@ -330,7 +358,7 @@ fn loading_again_forgets_the_key() {
 #[test]
 #[serial(jacs_env)]
 fn rotation_signs_with_the_right_keys_while_one_is_kept() {
-    let _env = Env::new();
+    let _env = Env::keeping();
     let stored = Stored::new("pq2025");
     let mut agent = stored.load();
     assert_signs(&mut agent);
@@ -349,7 +377,7 @@ fn rotation_signs_with_the_right_keys_while_one_is_kept() {
 #[test]
 #[serial(jacs_env)]
 fn rotation_and_crash_recovery_work_while_a_key_is_kept() {
-    let _env = Env::new();
+    let _env = Env::keeping();
     let stored = Stored::new("pq2025");
     let mut other = stored.load();
     assert_signs(&mut other);
@@ -387,7 +415,7 @@ fn rotation_and_crash_recovery_work_while_a_key_is_kept() {
 #[test]
 #[serial(jacs_env)]
 fn reencryption_works_as_before_while_a_key_is_kept() {
-    let mut env = Env::new();
+    let mut env = Env::keeping();
     let stored = Stored::new("ring-Ed25519");
     let sign = |agent: &SimpleAgent| agent.sign_message(&json!({"n": 1}));
     sign(&stored.agent).unwrap();
@@ -403,7 +431,7 @@ fn reencryption_works_as_before_while_a_key_is_kept() {
 #[test]
 #[serial(jacs_env)]
 fn one_stored_agent_signs_from_several_threads() {
-    let _env = Env::new();
+    let _env = Env::keeping();
     let stored = Stored::new("ring-Ed25519");
     std::thread::scope(|scope| {
         for thread in 0..4 {
@@ -468,7 +496,7 @@ fn all_files(directory: &Path, found: &mut Vec<PathBuf>) {
 #[test]
 #[serial(jacs_env)]
 fn a_kept_key_shows_up_nowhere() {
-    let mut env = Env::new();
+    let mut env = Env::keeping();
     let stored = Stored::new("ring-Ed25519");
     let encrypted = std::fs::read(stored.private_key_file()).unwrap();
     let key = decrypt_private_key_secure_with_password(&encrypted, PASSWORD).unwrap();

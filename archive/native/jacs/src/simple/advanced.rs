@@ -69,28 +69,30 @@ pub fn reencrypt_key(
 
 /// Forgets the agent's unlocked private key at once.
 ///
-/// A stored agent keeps its decrypted private key in locked memory after the
-/// first signature. The next signature unlocks the key from the password again.
-/// See [`crate::agent::Agent::forget_unlocked_key`].
-pub fn forget_unlocked_key(agent: &SimpleAgent) -> Result<(), JacsError> {
-    let mut inner = agent.agent.lock().map_err(|e| JacsError::Internal {
-        message: format!("Failed to acquire agent lock: {}", e),
-    })?;
-    inner.forget_unlocked_key();
-    Ok(())
+/// There is one only if the agent was told to keep it, see
+/// [`set_keep_key_unlocked`]. The next signature unlocks the key from the password
+/// again. See [`crate::agent::Agent::forget_unlocked_key`].
+pub fn forget_unlocked_key(agent: &SimpleAgent) {
+    lock_even_if_poisoned(agent).forget_unlocked_key();
 }
 
 /// Switches keeping the agent's unlocked private key between signatures on or
-/// off. It is on by default.
+/// off. It is off by default.
 ///
-/// `JACS_KEEP_KEY_UNLOCKED=false` switches it off for all agents of the
-/// process. See [`crate::agent::Agent::set_keep_key_unlocked`].
-pub fn set_keep_key_unlocked(agent: &SimpleAgent, keep: bool) -> Result<(), JacsError> {
-    let mut inner = agent.agent.lock().map_err(|e| JacsError::Internal {
-        message: format!("Failed to acquire agent lock: {}", e),
-    })?;
-    inner.set_keep_key_unlocked(keep);
-    Ok(())
+/// On, signing is much faster, but whoever can read the memory of the process can
+/// find the key there at any time. `JACS_KEEP_KEY_UNLOCKED=true` switches it on
+/// for all agents of the process; any other value forbids it for all of them. See
+/// [`crate::agent::Agent::set_keep_key_unlocked`].
+pub fn set_keep_key_unlocked(agent: &SimpleAgent, keep: bool) {
+    lock_even_if_poisoned(agent).set_keep_key_unlocked(keep);
+}
+
+/// To wipe a key must also work after a panic in another thread.
+fn lock_even_if_poisoned(agent: &SimpleAgent) -> std::sync::MutexGuard<'_, crate::agent::Agent> {
+    agent
+        .agent
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Returns setup instructions for publishing the agent's DNS record
@@ -1850,17 +1852,40 @@ mod unlocked_key_tests {
         };
         let has_key = || agent.agent.lock().unwrap().has_unlocked_key();
 
-        sign();
-        assert!(has_key());
-        forget_unlocked_key(&agent).unwrap();
-        assert!(!has_key());
+        let in_diagnostics = || agent.diagnostics()["private_key_in_memory"] == true;
 
         sign();
-        set_keep_key_unlocked(&agent, false).unwrap();
+        assert!(!has_key() && !in_diagnostics());
+        set_keep_key_unlocked(&agent, true);
+        assert!(!has_key(), "only a signature unlocks the key");
+        sign();
+        assert!(has_key() && in_diagnostics());
+        forget_unlocked_key(&agent);
+        assert!(!has_key() && !in_diagnostics());
+
+        sign();
+        assert!(has_key());
+        set_keep_key_unlocked(&agent, false);
         assert!(!has_key());
         sign();
         assert!(!has_key());
-        set_keep_key_unlocked(&agent, true).unwrap();
+
+        // Forgetting must also work when another thread has panicked.
+        set_keep_key_unlocked(&agent, true);
+        sign();
+        std::thread::scope(|scope| {
+            let panics = scope.spawn(|| {
+                let _agent = agent.agent.lock().unwrap();
+                panic!("on purpose");
+            });
+            assert!(panics.join().is_err());
+        });
+        forget_unlocked_key(&agent);
+        agent.agent.clear_poison();
+        assert!(!has_key());
+
+        let (ephemeral, _) = SimpleAgent::ephemeral(Some("ed25519")).unwrap();
+        assert_eq!(ephemeral.diagnostics()["private_key_in_memory"], true);
         sign();
         assert!(has_key());
 

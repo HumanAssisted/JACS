@@ -2372,6 +2372,8 @@ impl SimpleAgent {
         if let Ok(agent) = self.agent.lock() {
             if agent.ready() {
                 info["agent_loaded"] = serde_json::json!(true);
+                info["private_key_in_memory"] =
+                    serde_json::json!(agent.is_ephemeral() || agent.has_unlocked_key());
                 if let Some(value) = agent.get_value() {
                     info["agent_id"] =
                         serde_json::json!(value.get("jacsId").and_then(|v| v.as_str()));

@@ -59,6 +59,8 @@ fn known_methods() -> Vec<&'static str> {
         "from_html",
         // Key management
         "rotate_keys",
+        "forget_unlocked_key",
+        "set_keep_key_unlocked",
         // Ecosystem compatibility (P2 Tasks 002/003/004/004b)
         "add_compat_key_json",
         "issue_compat_binding_json",

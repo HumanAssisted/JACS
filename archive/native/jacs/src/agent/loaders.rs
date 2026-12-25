@@ -160,7 +160,7 @@ impl FileLoader for Agent {
         let absolute_public_key_path = self.make_key_directory_path(&public_key_filename)?;
         let absolute_private_key_path = self.make_key_directory_path(&private_key_filename)?;
 
-        // ZeroizingVec will be zeroized when it goes out of scope
+        // Zeroized when it goes out of scope
         let key_vec = self.unlock_private_key()?;
 
         self.save_private_key(&absolute_private_key_path, key_vec.as_slice())?;
