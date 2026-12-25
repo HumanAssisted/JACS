@@ -2438,46 +2438,104 @@ fn serve_w3c_documents(
 // Inline-text + media verb handlers (Task 08).
 // =============================================================================
 
-/// Load an agent for sign operations: prefer the local config; fall back to a
-/// fresh ephemeral agent if none exists. Mirrors the resolution logic of the
-/// top-level `verify` handler so behaviour is consistent.
+const LOCAL_CONFIG: &str = "./jacs.config.json";
+
+/// Create the agent that lives only as long as this process.
 ///
-/// The fallback requests the documented `pq2025` default explicitly so its
-/// algorithm cannot vary with unrelated configuration.
-fn load_or_ephemeral_signer() -> jacs::simple::SimpleAgent {
-    use jacs::simple::SimpleAgent;
-    if std::path::Path::new("./jacs.config.json").exists() {
-        if let Err(e) = ensure_cli_private_key_password() {
-            eprintln!("Warning: Password bootstrap failed: {}", e);
+/// Requests the documented `pq2025` default explicitly so its algorithm cannot
+/// vary with unrelated configuration.
+fn temporary_agent() -> jacs::simple::SimpleAgent {
+    let (agent, _) = jacs::simple::SimpleAgent::ephemeral(Some("pq2025")).unwrap_or_else(|err| {
+        eprintln!("Failed to create ephemeral agent: {}", err);
+        process::exit(1);
+    });
+    agent
+}
+
+/// Load an agent for verify operations: prefer the local config; fall back to a
+/// temporary agent, because checking a signature needs no key of its own.
+/// Mirrors the resolution logic of the top-level `verify` handler so behaviour
+/// is consistent.
+fn load_or_temporary_verifier() -> jacs::simple::SimpleAgent {
+    if !std::path::Path::new(LOCAL_CONFIG).exists() {
+        return temporary_agent();
+    }
+    load_configured_agent(LOCAL_CONFIG).unwrap_or_else(|e| {
+        if is_password_error(&e) {
+            eprintln!(
+                "Warning: Could not load local agent from {}: {}",
+                LOCAL_CONFIG,
+                wrap_quickstart_error_with_password_help("loading agent", &e)
+            );
+        }
+        temporary_agent()
+    })
+}
+
+/// Load an agent for sign operations: from the local config, or else from the
+/// config that `JACS_CONFIG` names. Exits with the error when that agent cannot
+/// be loaded, so that no other key signs in its place.
+///
+/// Only without any configuration, a temporary key signs, with a warning.
+fn load_signer() -> jacs::simple::SimpleAgent {
+    // Not `exists()`: a config that is there but cannot be read must not count as absent.
+    let has_local_config = !std::fs::symlink_metadata(LOCAL_CONFIG)
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+    let named_config = std::env::var_os("JACS_CONFIG")
+        .map(|path| path.to_string_lossy().into_owned())
+        .filter(|path| !path.trim().is_empty());
+
+    let config = match (has_local_config, named_config) {
+        (true, Some(named)) if !is_same_file(LOCAL_CONFIG, &named) => {
+            eprintln!(
+                "Warning: signing with the agent in {}, not with JACS_CONFIG={}",
+                LOCAL_CONFIG, named
+            );
+            LOCAL_CONFIG.to_string()
+        }
+        (true, _) => LOCAL_CONFIG.to_string(),
+        (false, Some(named)) => named,
+        (false, None) => {
+            eprintln!(
+                "Warning: there is no {} and JACS_CONFIG is not set. Signing with a temporary key \
+                 that is not kept: nobody can verify this signature later. See 'jacs-compat quickstart --help' \
+                 to create an agent.",
+                LOCAL_CONFIG
+            );
+            return temporary_agent();
+        }
+    };
+    load_configured_agent(&config).unwrap_or_else(|e| {
+        eprintln!("Could not load the agent from {}: {}", config, e);
+        if is_password_error(&e) {
             eprintln!("{}", quickstart_password_bootstrap_help());
         }
-        match SimpleAgent::load(None, None) {
-            Ok(a) => a,
-            Err(e) => {
-                let lower = e.to_string().to_lowercase();
-                if lower.contains("password")
-                    || lower.contains("decrypt")
-                    || lower.contains("private key")
-                {
-                    eprintln!(
-                        "Warning: Could not load local agent from ./jacs.config.json: {}",
-                        wrap_quickstart_error_with_password_help("loading agent", &e)
-                    );
-                }
-                let (a, _) = SimpleAgent::ephemeral(Some("pq2025")).unwrap_or_else(|err| {
-                    eprintln!("Failed to create ephemeral agent: {}", err);
-                    process::exit(1);
-                });
-                a
-            }
-        }
-    } else {
-        let (a, _) = SimpleAgent::ephemeral(Some("pq2025")).unwrap_or_else(|err| {
-            eprintln!("Failed to create ephemeral agent: {}", err);
-            process::exit(1);
-        });
-        a
+        process::exit(1);
+    })
+}
+
+fn load_configured_agent(
+    config: &str,
+) -> Result<jacs::simple::SimpleAgent, jacs::error::JacsError> {
+    if let Err(e) = ensure_cli_private_key_password() {
+        eprintln!("Warning: Password bootstrap failed: {}", e);
+        eprintln!("{}", quickstart_password_bootstrap_help());
     }
+    jacs::simple::SimpleAgent::load(Some(config), None)
+}
+
+fn is_password_error(error: &jacs::error::JacsError) -> bool {
+    let lower = error.to_string().to_lowercase();
+    ["password", "decrypt", "private key"]
+        .iter()
+        .any(|word| lower.contains(word))
+}
+
+fn is_same_file(one: &str, other: &str) -> bool {
+    matches!(
+        (std::fs::canonicalize(one), std::fs::canonicalize(other)),
+        (Ok(one), Ok(other)) if one == other
+    )
 }
 
 fn handle_sign_text(sub: &clap::ArgMatches) {
@@ -2505,7 +2563,7 @@ fn handle_sign_text(sub: &clap::ArgMatches) {
         process::exit(1);
     }
 
-    let agent = load_or_ephemeral_signer();
+    let agent = load_signer();
     let opts = SignTextOptions {
         backup: !no_backup,
         ..Default::default()
@@ -2640,7 +2698,7 @@ fn handle_verify_text(sub: &clap::ArgMatches) {
     let json_output = *sub.get_one::<bool>("json").unwrap_or(&false);
     let strict = *sub.get_one::<bool>("strict").unwrap_or(&false);
 
-    let agent = load_or_ephemeral_signer();
+    let agent = load_or_temporary_verifier();
     let opts = VerifyOptions { strict, key_dir };
 
     match verify_text_file(&agent, file_path, opts) {
@@ -2761,7 +2819,7 @@ fn handle_sign_image(sub: &clap::ArgMatches) {
     let refuse_overwrite = *sub.get_one::<bool>("refuse-overwrite").unwrap_or(&false);
     let json_output = *sub.get_one::<bool>("json").unwrap_or(&false);
 
-    let agent = load_or_ephemeral_signer();
+    let agent = load_signer();
     let opts = SignImageOptions {
         robust,
         format_hint,
@@ -2812,7 +2870,7 @@ fn handle_verify_image(sub: &clap::ArgMatches) {
     let strict = *sub.get_one::<bool>("strict").unwrap_or(&false);
     let scan_robust = *sub.get_one::<bool>("robust").unwrap_or(&false);
 
-    let agent = load_or_ephemeral_signer();
+    let agent = load_or_temporary_verifier();
     let opts = VerifyImageOptions {
         base: VerifyOptions { strict, key_dir },
         scan_robust,

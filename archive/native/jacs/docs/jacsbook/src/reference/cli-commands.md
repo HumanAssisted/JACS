@@ -445,6 +445,8 @@ jacs-compat sign-text <file>
 
 The command refuses (hard error) to sign input that contains a column-zero `-----BEGIN JACS SIGNATURE-----` line outside a valid block — see the inline-text-signing guide for documented workarounds.
 
+The agent in `./jacs.config.json` signs, or else the agent of the configuration that `JACS_CONFIG` names. If that agent cannot be loaded, the command fails with the reason. Without any configuration, the command signs with a temporary key and warns on stderr: the key is not kept, so nobody can verify that signature later.
+
 ### `jacs-compat verify-text`
 
 Verify all signature blocks in a text file. Permissive by default — missing signatures are exit code `2`, not a thrown error. Per-signer status is printed to stdout.
@@ -471,6 +473,8 @@ Options:
 - `--out <path>` — output file (required).
 - `--robust` — opt-in LSB embedding fallback for PNG/JPEG (off by default; WebP deferred).
 - `--refuse-overwrite` — exit non-zero if the input already carries a JACS signature (default is overwrite).
+
+The signing agent is chosen as for `sign-text`.
 
 ### `jacs-compat verify-image`
 

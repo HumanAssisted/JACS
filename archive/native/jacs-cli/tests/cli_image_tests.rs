@@ -157,6 +157,33 @@ fn sign_image_webp_exit_zero() {
 }
 
 #[test]
+fn sign_image_never_replaces_the_configured_agent_with_a_temporary_key() {
+    let dir = fresh_tmpdir();
+    bootstrap_agent(&dir, "ed25519");
+    write_fixture(&dir, "in.png", &make_png(16, 16));
+
+    cmd()
+        .current_dir(dir.path())
+        .env("JACS_PRIVATE_KEY_PASSWORD", "Wrong-Passw0rd!77")
+        .args(["sign-image", "in.png", "--out", "out.png"])
+        .assert()
+        .failure()
+        .stdout(predicate::str::is_empty())
+        .stderr(predicate::str::contains("Could not load the agent"));
+    assert!(!dir.path().join("out.png").exists());
+
+    std::fs::remove_file(dir.path().join("jacs.config.json")).expect("remove config");
+    cmd()
+        .current_dir(dir.path())
+        .env_remove("JACS_CONFIG")
+        .args(["sign-image", "in.png", "--out", "out.png"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("temporary key"));
+    assert!(dir.path().join("out.png").exists());
+}
+
+#[test]
 fn sign_image_robust_flag_round_trip() {
     let dir = fresh_tmpdir();
     bootstrap_agent(&dir, "ed25519");
