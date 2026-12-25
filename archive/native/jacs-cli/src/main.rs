@@ -2686,9 +2686,6 @@ fn handle_verify_text(sub: &clap::ArgMatches) {
 
     match verify_text_file(&agent, file_path, opts) {
         Ok(ref result @ VerifyTextResult::Signed { ref signatures }) => {
-            let any_failed = signatures
-                .iter()
-                .any(|s| s.status != SignatureStatus::Valid);
             if json_output {
                 emit_verify_text_signed_json(result, signatures);
             } else {
@@ -2711,7 +2708,7 @@ fn handle_verify_text(sub: &clap::ArgMatches) {
                     }
                 }
             }
-            if any_failed {
+            if !result.is_valid() {
                 process::exit(1);
             }
         }

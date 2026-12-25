@@ -275,11 +275,11 @@ export interface VerifyTextOpts {
     keyDir?: string;
 }
 /**
- * What `verifyText` answers. Check `valid`, and the `signer_id` of the entry in
- * `signatures` whose own status is `valid`: see `JacsClient.verifyText`.
+ * What `verifyText` answers. Check `valid`, and the `signer_id` of the entries
+ * in `signatures`: see `JacsClient.verifyText`.
  */
 export interface VerifyTextResult {
-    /** True when at least one signature is valid for the text as it is now. */
+    /** True when every signature is valid for the text as it is now. */
     valid: boolean;
     status: 'signed' | 'hash_mismatch' | 'invalid_signature' | 'missing_signature' | 'malformed';
     /** One entry for each signature block. Absent when there is none to report. */

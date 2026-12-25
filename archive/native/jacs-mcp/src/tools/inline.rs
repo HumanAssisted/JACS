@@ -85,7 +85,7 @@ pub struct SignatureEntry {
 }
 
 /// Result of `jacs_verify_text`. The tool also answers a boolean `valid`: true
-/// when at least one signature is valid for the text as it is now.
+/// when every signature is valid for the text as it is now.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct VerifyTextResult {
     /// True when the text is validly signed, or when it has no signature and
@@ -127,8 +127,8 @@ pub fn tools() -> Vec<Tool> {
         Tool::new(
             "jacs_verify_text",
             "Verify inline JACS signatures embedded in a text/markdown file. Check `valid` and \
-             the `signer_id` of the valid entry, not `status`: `valid` is true when at least one \
-             signature is valid for the text as it is now. A file that was changed after signing \
+             the `signer_id` of the entries, not `status`: `valid` is true when every signature \
+             is valid for the text as it is now. A file that was changed after signing \
              returns `success: false` with `status: \"hash_mismatch\"`, `\"invalid_signature\"` or \
              `\"malformed\"`. By default (permissive mode, C1), a file with no signature returns \
              `status: \"missing_signature\"` with `success: true`. With `strict: true`, missing \

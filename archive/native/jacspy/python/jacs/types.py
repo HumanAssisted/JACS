@@ -356,9 +356,10 @@ class SignTextResult:
 class VerifyTextResult:
     """Result of :meth:`jacs.client.JacsClient.verify_text`.
 
-    Check ``valid``, and the ``signer_id`` of the entry whose own status is
-    ``valid``, before relying on a file. ``valid`` is true when at least one
-    signature is valid for the text as it is now.
+    Check ``valid``, and the ``signer_id`` of the entries, before relying on a
+    file. ``valid`` is true when every signature is valid for the text as it is
+    now. If a later signer changed the text, look for the entries whose own
+    status is ``valid``.
 
     ``status`` is one of ``signed`` | ``hash_mismatch`` | ``invalid_signature``
     | ``missing_signature`` | ``malformed``. ``signed`` alone is no proof: the

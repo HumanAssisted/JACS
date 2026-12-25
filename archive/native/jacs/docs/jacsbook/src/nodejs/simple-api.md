@@ -367,7 +367,7 @@ Verify all signature blocks in a text file. Permissive by default — missing si
 - `path` (string)
 - `options` (object, optional): `{ strict?: boolean, keyDir?: string }`. When `strict` is true, the Promise rejects with a `MissingSignature`-bearing error if the file is unsigned. `keyDir` is a directory of `<signer_id>.public.pem` files used in addition to the local trust store.
 
-**Returns:** `Promise<VerifyTextResult>` — `.valid` is `true` when at least one signature is valid for the text as it is now; `.signatures` lists per-signer outcomes; `.status` is `'signed' | 'hash_mismatch' | 'invalid_signature' | 'missing_signature' | 'malformed'`. Check `.valid` and who signed: [`signed` alone is no proof](../guides/inline-text-signing.md#file-status).
+**Returns:** `Promise<VerifyTextResult>` — `.valid` is `true` when every signature is valid for the text as it is now; `.signatures` lists per-signer outcomes; `.status` is `'signed' | 'hash_mismatch' | 'invalid_signature' | 'missing_signature' | 'malformed'`. Check `.valid` and who signed: [`signed` alone is no proof](../guides/inline-text-signing.md#file-status).
 
 ```typescript
 const result = await jacs.verifyText('README.md');

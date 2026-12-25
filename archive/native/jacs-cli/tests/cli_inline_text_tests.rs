@@ -544,6 +544,34 @@ fn verify_text_json_status_and_valid_follow_the_current_text() {
     assert_eq!(std::fs::read_to_string(&path).expect("read"), with_note);
 }
 
+/// `valid` in the JSON and exit code 0 mean the same: every signature is valid.
+#[test]
+fn verify_text_answers_alike_when_only_the_later_signature_is_valid() {
+    let (author, editor) = (fresh_tmpdir(), fresh_tmpdir());
+    bootstrap_agent(&author, "ed25519");
+    bootstrap_agent(&editor, "ed25519");
+    let path = write_text(&author, "policy.md", "Pay up to 100.\n");
+    let run = |dir: &TempDir, arguments: &[&str]| {
+        cmd()
+            .current_dir(dir.path())
+            .args(arguments)
+            .arg(&path)
+            .assert()
+    };
+    run(&author, &["sign-text"]).success();
+    let changed = std::fs::read_to_string(&path).expect("read signed text");
+    std::fs::write(&path, changed.replace("100", "500")).expect("change text");
+    run(&editor, &["sign-text"]).success();
+
+    let assert = run(&editor, &["verify-text", "--json"]).code(1);
+    let value: serde_json::Value =
+        serde_json::from_slice(&assert.get_output().stdout).expect("parse JSON");
+    assert_eq!(value["valid"], false, "{value}");
+    assert_eq!(value["status"], "signed", "{value}");
+    assert_eq!(value["signatures"][0]["status"], "hash_mismatch", "{value}");
+    assert_eq!(value["signatures"][1]["status"], "valid", "{value}");
+}
+
 #[test]
 fn verify_text_strict_json_error_shape() {
     // Strict + missing-signature + JSON: error envelope on stderr, exit 1.

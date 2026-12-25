@@ -524,8 +524,8 @@ def _make_verify_text(mcp, cl, *, strict=False):
         name="jacs_verify_text",
         description=(
             "Verify inline JACS signatures in a text/markdown file. "
-            "Check `valid` and who signed: `valid` is true when a signature is valid "
-            "for the current text. "
+            "Check `valid` and who signed: `valid` is true when every signature is "
+            "valid for the current text. "
             "Permissive by default; strict=True turns missing-signature into an error."
         ),
     )

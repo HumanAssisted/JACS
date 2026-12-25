@@ -308,8 +308,7 @@ type SignatureEntry struct {
 // VerifyTextResult is returned by VerifyText / VerifyTextFile in permissive
 // mode. In strict mode missing-signature returns an error instead.
 //
-// Check Valid, and the SignerID of the entry whose own Status is "valid",
-// before relying on a file.
+// Check Valid, and the SignerID of the entries, before relying on a file.
 type VerifyTextResult struct {
 	// Status is one of "signed" | "hash_mismatch" | "invalid_signature" |
 	// "missing_signature" | "malformed" (a block cannot be read). "signed" alone
@@ -317,8 +316,9 @@ type VerifyTextResult struct {
 	// signature covers is returned as an error.
 	Status     string           `json:"status"`
 	Signatures []SignatureEntry `json:"signatures"`
-	// Valid is true when at least one signature is valid for the text as it is
-	// now.
+	// Valid is true when every signature is valid for the text as it is now. If a
+	// later signer changed the text, look for the entries whose own Status is
+	// "valid".
 	Valid bool `json:"valid"`
 }
 

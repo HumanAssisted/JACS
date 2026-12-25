@@ -930,7 +930,7 @@ impl SimpleAgentWrapper {
     /// - `{"strict": true, "keyDir": "..."}` — both.
     ///
     /// Permissive returns JSON with a `status` discriminator and `valid`, which is
-    /// true when at least one signature is valid for the text as it is now.
+    /// true when every signature is valid for the text as it is now.
     /// Callers must check `valid` and the signer, not `status`. Strict mode on
     /// an unsigned file returns `Err(BindingCoreError::missing_signature(path))`.
     pub fn verify_text_file_json(&self, path: &str, opts_json: &str) -> BindingResult<String> {

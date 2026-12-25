@@ -288,7 +288,7 @@ Verify all signature blocks in a text file. Permissive by default — missing si
 - `strict` (bool, keyword-only): when `True`, raises `MissingSignatureError` if the file is unsigned. Default `False`.
 - `key_dir` (str, keyword-only): directory of `<signer_id>.public.pem` files used in addition to the local trust store.
 
-**Returns:** `VerifyTextResult` — `.valid` is `True` when at least one signature is valid for the text as it is now; `.signatures` lists per-signer outcomes; `.status` is `'signed' | 'hash_mismatch' | 'invalid_signature' | 'missing_signature' | 'malformed'`. Check `.valid` and who signed: [`signed` alone is no proof](../guides/inline-text-signing.md#file-status).
+**Returns:** `VerifyTextResult` — `.valid` is `True` when every signature is valid for the text as it is now; `.signatures` lists per-signer outcomes; `.status` is `'signed' | 'hash_mismatch' | 'invalid_signature' | 'missing_signature' | 'malformed'`. Check `.valid` and who signed: [`signed` alone is no proof](../guides/inline-text-signing.md#file-status).
 
 ```python
 result = jacs.verify_text("README.md")

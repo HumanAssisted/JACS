@@ -839,7 +839,7 @@ function getJacsMcpToolDefinitions() {
         },
         {
             name: 'jacs_verify_text',
-            description: 'Verify inline JACS signatures in a text/markdown file. Check `valid` and who signed: `valid` is true when a signature is valid for the current text.',
+            description: 'Verify inline JACS signatures in a text/markdown file. Check `valid` and who signed: `valid` is true when every signature is valid for the current text.',
             inputSchema: {
                 type: 'object',
                 properties: {
@@ -1192,7 +1192,7 @@ async function handleJacsMcpToolCall(client, toolName, args) {
                     opts.keyDir = args.key_dir;
                 const result = await client.verifyText(filePath, opts);
                 const signatures = result?.signatures ?? [];
-                const valid = result?.valid ?? signatures.some((entry) => entry?.status === 'valid');
+                const valid = result?.valid ?? false;
                 return text(JSON.stringify({
                     success: verifySucceeded(valid, result?.status),
                     valid,

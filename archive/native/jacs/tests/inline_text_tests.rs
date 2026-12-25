@@ -277,33 +277,43 @@ fn file_status_and_generic_verify_follow_the_current_text() {
     let file = path.to_str().unwrap();
     let sign = |agent: &SimpleAgent| sign_text_file(agent, file, SignTextOptions::default());
     // The file API and the generic JSON result must report the same.
-    let check = |agent: &SimpleAgent, status: &str, valid: bool, every_signature_valid: bool| {
+    let check = |agent: &SimpleAgent, status: &str, valid: bool| {
         let result = verify_text_file(agent, file, VerifyOptions::default()).expect("verify file");
         assert_eq!((result.status(), result.is_valid()), (status, valid));
         let text = fs::read_to_string(file).unwrap();
         let generic = agent.verify(&text).expect("generic verify");
         assert_eq!(generic.data["status"], status, "{:?}", generic.data);
         assert_eq!(generic.data["valid"], valid, "{:?}", generic.data);
-        assert_eq!(generic.valid, every_signature_valid, "{:?}", generic.data);
+        assert_eq!(generic.valid, valid, "{:?}", generic.data);
     };
 
     sign(&author).expect("author signs");
-    check(&author, "signed", true, true);
+    check(&author, "signed", true);
     // The editor does not know the author's key: nothing shows a change.
-    check(&editor, "signed", false, false);
+    check(&editor, "signed", false);
 
     let changed = fs::read_to_string(file).unwrap().replace("100", "5000");
     fs::write(file, changed).unwrap();
-    check(&author, "hash_mismatch", false, false);
+    check(&author, "hash_mismatch", false);
 
     // The editor signs the text as it is now; the author's signature is stale.
     sign(&editor).expect("editor signs");
-    check(&editor, "signed", true, false);
-    check(&author, "hash_mismatch", false, false);
+    check(&editor, "signed", false);
+    check(&author, "hash_mismatch", false);
+    // The entries still show whose signature holds for the current text.
+    let result = verify_text_file(&editor, file, VerifyOptions::default()).expect("verify file");
+    let VerifyTextResult::Signed { signatures } = result else {
+        panic!("expected signatures, got {result:?}");
+    };
+    let statuses: Vec<_> = signatures.into_iter().map(|entry| entry.status).collect();
+    assert_eq!(
+        statuses,
+        [SignatureStatus::HashMismatch, SignatureStatus::Valid]
+    );
 
     let signed = fs::read_to_string(file).unwrap();
     fs::write(file, format!("{signed}Pay up to 9000.\n")).unwrap();
-    check(&editor, "malformed", false, false);
+    check(&editor, "malformed", false);
     let strict = VerifyOptions {
         strict: true,
         key_dir: None,

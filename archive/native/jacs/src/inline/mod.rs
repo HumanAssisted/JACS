@@ -109,12 +109,17 @@ pub enum VerifyTextResult {
 }
 
 impl VerifyTextResult {
-    /// True when at least one signature is valid for the text as it is now, and
-    /// no block is malformed: text in a block that JACS cannot read is as
-    /// unsigned as text outside the blocks. Check this and the `signer_id` of
-    /// the valid entries, not `status`.
+    /// True when the file has a signature and every signature is valid for the
+    /// text as it is now. Check this and the `signer_id` of the entries, not
+    /// `status`.
+    ///
+    /// One signature that is out of date, fails or cannot be checked makes this
+    /// false, as it has always done for `SimpleAgent::verify` and the exit code
+    /// of `verify-text`. If a later signer may change the text, look for the
+    /// signers that you need among the entries with [`SignatureStatus::Valid`].
     pub fn is_valid(&self) -> bool {
-        self.status() == "signed" && self.has(|status| matches!(status, SignatureStatus::Valid))
+        matches!(self, Self::Signed { signatures } if !signatures.is_empty())
+            && !self.has(|status| *status != SignatureStatus::Valid)
     }
 
     /// File-level status that every JACS surface reports.
@@ -1787,8 +1792,11 @@ signature: BBBB
         let cases = [
             (vec![Valid], "signed", true),
             // One person signs, another edits and signs.
-            (vec![HashMismatch, Valid], "signed", true),
-            (vec![InvalidSignature, KeyNotFound, Valid], "signed", true),
+            (vec![HashMismatch, Valid], "signed", false),
+            (vec![InvalidSignature, KeyNotFound, Valid], "signed", false),
+            (vec![Valid, KeyNotFound], "signed", false),
+            (vec![Valid, Valid], "signed", true),
+            (vec![], "signed", false),
             // Nothing could be checked, so nothing shows a change.
             (vec![KeyNotFound], "signed", false),
             (vec![KeyNotFound, UnsupportedAlgorithm], "signed", false),

@@ -2717,7 +2717,7 @@ impl JacsMcpServer {
     /// Verify inline JACS signatures in a text/markdown file (PRD §4.1, C1).
     #[tool(
         name = "jacs_verify_text",
-        description = "Verify inline JACS signatures in a text/markdown file. Check `valid` and who signed, not `status`: `valid` is true when a signature is valid for the current text. Permissive by default; pass strict:true for hard-fail on missing signature."
+        description = "Verify inline JACS signatures in a text/markdown file. Check `valid` and who signed, not `status`: `valid` is true when every signature is valid for the current text. Permissive by default; pass strict:true for hard-fail on missing signature."
     )]
     pub async fn jacs_verify_text(
         &self,
@@ -3150,8 +3150,8 @@ fn inline_text_error_envelope(file_path: &str, message: &str, error: String) -> 
     serde_json::to_string_pretty(&result).unwrap_or_else(|e| format!("Error: {}", e))
 }
 
-/// Answer of a completed text verification. As for images, `success` needs a
-/// valid signature, or no signature at all (which `strict` turns into an error).
+/// Answer of a completed text verification. As for images, `success` needs valid
+/// signatures, or no signature at all (which `strict` turns into an error).
 fn verify_text_envelope(result: &jacs::inline::VerifyTextResult) -> String {
     use jacs::inline::{SignatureStatus, VerifyTextResult as Outcome};
     let valid = result.is_valid();
@@ -3172,7 +3172,7 @@ fn verify_text_envelope(result: &jacs::inline::VerifyTextResult) -> String {
         _ if valid_count == signatures.len() => {
             format!("Verified {valid_count} signature block(s)")
         }
-        _ if valid => format!(
+        _ if valid_count > 0 => format!(
             "{valid_count} of {} signature blocks valid for the current text",
             signatures.len()
         ),
