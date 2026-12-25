@@ -146,9 +146,9 @@ pub fn extract_signature_with_format(
 /// input can hold bytes that embedding drops.
 pub fn unsigned_image(fmt: MediaFormat, bytes: &[u8]) -> Result<Vec<u8>, MediaError> {
     match fmt {
-        MediaFormat::Png => png::bytes_without_jacs_chunk(bytes),
+        MediaFormat::Png => png::unsigned_image(bytes),
         MediaFormat::Jpeg => jpeg::unsigned_image(bytes),
-        MediaFormat::WebP => webp::bytes_without_jacs_chunk(bytes),
+        MediaFormat::WebP => webp::unsigned_image(bytes),
     }
 }
 

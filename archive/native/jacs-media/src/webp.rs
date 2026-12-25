@@ -177,7 +177,9 @@ pub fn extract(bytes: &[u8]) -> Result<Option<String>, MediaError> {
     Ok(found.into_iter().next())
 }
 
-pub fn bytes_without_jacs_chunk(bytes: &[u8]) -> Result<Vec<u8>, MediaError> {
+/// The image as [`embed`] writes it around the signature: every chunk of the
+/// RIFF container byte-for-byte, without any JACS XMP chunk.
+pub fn unsigned_image(bytes: &[u8]) -> Result<Vec<u8>, MediaError> {
     let (chunks, _) = parse_chunks(bytes)?;
     let mut body_out = Vec::with_capacity(bytes.len());
     body_out.extend_from_slice(WEBP);
@@ -193,6 +195,29 @@ pub fn bytes_without_jacs_chunk(bytes: &[u8]) -> Result<Vec<u8>, MediaError> {
     out.extend_from_slice(&new_riff_size.to_le_bytes());
     out.extend_from_slice(&body_out);
     Ok(out)
+}
+
+/// The bytes the content hash covers. In a signed file that is every byte
+/// except the signature chunk exactly as [`embed`] writes it, as the last
+/// chunk; the RIFF size is counted without it. A JACS XMP chunk in any other
+/// form or place is covered like the rest of the file. For an unsigned file it
+/// is [`unsigned_image`].
+pub fn bytes_without_jacs_chunk(bytes: &[u8]) -> Result<Vec<u8>, MediaError> {
+    let Some(payload) = extract(bytes)? else {
+        return unsigned_image(bytes);
+    };
+    let signature = build_chunk(XMP_FOURCC, build_xmp_packet(&payload).as_bytes());
+    let (chunks, riff_size) = parse_chunks(bytes)?;
+    let mut covered = bytes.to_vec();
+    if let [head @ .., (_, _, last)] = chunks.as_slice()
+        && *last == signature
+    {
+        let start = 12 + head.iter().map(|chunk| chunk.2.len()).sum::<usize>();
+        covered.drain(start..start + last.len());
+        let image_size = riff_size - last.len() as u32;
+        covered[4..8].copy_from_slice(&image_size.to_le_bytes());
+    }
+    Ok(covered)
 }
 
 #[cfg(test)]
@@ -380,6 +405,47 @@ mod tests {
             "unsigned webp with prose-only JACS mention must extract to None; got {:?}",
             res
         );
+    }
+
+    fn riff(chunks: &[&[u8]]) -> Vec<u8> {
+        let body = chunks.concat();
+        let size = (WEBP.len() + body.len()) as u32;
+        [&RIFF[..], &size.to_le_bytes(), WEBP, &body].concat()
+    }
+
+    /// Only the chunk that `embed` writes is outside the content hash. It holds
+    /// the payload and nothing else, and it is the last chunk.
+    #[test]
+    fn webp_hash_leaves_out_only_the_chunk_as_written() {
+        let image = build_chunk(b"VP8L", &[0u8; 4]);
+        let packet = build_xmp_packet("payload");
+        let signature = build_chunk(XMP_FOURCC, packet.as_bytes());
+        let signed = riff(&[&image, &signature]);
+        assert_eq!(embed(&riff(&[&image]), "payload", false).unwrap(), signed);
+        let hash = crate::canonical_hash(&signed).unwrap();
+        assert_eq!(crate::canonical_hash(&riff(&[&image])).unwrap(), hash);
+
+        let more = packet.replace(
+            " JACS:Signature=",
+            " tiff:Orientation=\"3\" JACS:Signature=",
+        );
+        let more = build_chunk(XMP_FOURCC, more.as_bytes());
+        let unclosed = build_chunk(XMP_FOURCC, b"JACS:Signature=\"text");
+        for altered in [
+            riff(&[&image, &more]),
+            riff(&[&signature, &image]),
+            riff(&[&unclosed, &image, &signature]),
+            riff(&[&image, &build_chunk(b"xmp ", packet.as_bytes()), &signature]),
+            riff(&[&image, &image, &signature]),
+        ] {
+            assert_eq!(extract(&altered).unwrap().as_deref(), Some("payload"));
+            assert_ne!(crate::canonical_hash(&altered).unwrap(), hash);
+        }
+        // Signing the image again replaces a signature chunk in any form.
+        for old in [&more, &unclosed, &signature] {
+            let old = riff(&[old, &image]);
+            assert_eq!(embed(&old, "payload", false).unwrap(), signed);
+        }
     }
 
     /// Issue 006: duplicate JACS XMP chunks must surface as `MediaError::Parse`.

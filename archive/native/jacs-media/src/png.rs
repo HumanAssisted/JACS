@@ -211,9 +211,9 @@ pub fn extract(bytes: &[u8], scan_robust: bool) -> Result<Option<String>, MediaE
     Ok(None)
 }
 
-/// Return PNG bytes with any `JACS-Signature` iTXt chunk removed. Used by
-/// `canonical_hash`. Preserves every other chunk byte-for-byte.
-pub fn bytes_without_jacs_chunk(bytes: &[u8]) -> Result<Vec<u8>, MediaError> {
+/// The image as [`embed`] writes it around the signature: every chunk up to
+/// IEND byte-for-byte, without any `JACS-Signature` iTXt chunk.
+pub fn unsigned_image(bytes: &[u8]) -> Result<Vec<u8>, MediaError> {
     let chunks = parse_chunks(bytes)?;
     let mut out = Vec::with_capacity(bytes.len());
     out.extend_from_slice(PNG_SIGNATURE);
@@ -224,6 +224,27 @@ pub fn bytes_without_jacs_chunk(bytes: &[u8]) -> Result<Vec<u8>, MediaError> {
         out.extend_from_slice(full);
     }
     Ok(out)
+}
+
+/// The bytes the content hash covers. In a signed file that is every byte
+/// except the signature chunk exactly as [`embed`] writes it, directly before
+/// IEND: there it cannot split the image data. A `JACS-Signature` chunk in any
+/// other form or place is covered like the rest of the file. For an unsigned
+/// file it is [`unsigned_image`].
+pub fn bytes_without_jacs_chunk(bytes: &[u8]) -> Result<Vec<u8>, MediaError> {
+    let Some(payload) = extract(bytes, false)? else {
+        return unsigned_image(bytes);
+    };
+    let signature = build_chunk(ITXT_TYPE, &build_itxt_body(&payload));
+    let chunks = parse_chunks(bytes)?;
+    let mut covered = bytes.to_vec();
+    if let [head @ .., (_, _, last), _iend] = chunks.as_slice()
+        && *last == signature
+    {
+        let start = PNG_SIGNATURE.len() + head.iter().map(|chunk| chunk.2.len()).sum::<usize>();
+        covered.drain(start..start + last.len());
+    }
+    Ok(covered)
 }
 
 #[cfg(test)]
@@ -331,6 +352,72 @@ mod tests {
             .expect("extract ok")
             .expect("payload present");
         assert_eq!(extracted, payload);
+    }
+
+    /// `png` with its last `n` chunks replaced by `chunks`.
+    fn with_tail(png: &[u8], n: usize, tail: &[&[u8]]) -> Vec<u8> {
+        let chunks = parse_chunks(png).unwrap();
+        let end: usize = chunks[chunks.len() - n..].iter().map(|c| c.2.len()).sum();
+        [&png[..png.len() - end], &tail.concat()].concat()
+    }
+
+    /// Only the chunk that `embed` writes is outside the content hash. It holds
+    /// the payload and nothing else.
+    #[test]
+    fn png_hash_leaves_out_only_the_chunk_as_written() {
+        let signed = embed(&minimal_png(), "payload", false, false).expect("embed");
+        let hash = crate::canonical_hash(&signed).unwrap();
+        let iend = build_chunk(IEND_TYPE, b"");
+        let genuine = build_chunk(ITXT_TYPE, &build_itxt_body("payload"));
+        assert_eq!(with_tail(&signed, 2, &[&genuine, &iend]), signed);
+
+        let mut wrong_crc = genuine.clone();
+        *wrong_crc.last_mut().unwrap() ^= 1;
+        for chunk in [
+            wrong_crc,
+            build_chunk(ITXT_TYPE, b"JACS-Signature\0\0\0de\0\0payload"),
+            build_chunk(ITXT_TYPE, b"JACS-Signature\0\0\0en\0text\0payload"),
+            build_chunk(ITXT_TYPE, b"JACS-Signature\0\0\x01en\0\0payload"),
+        ] {
+            let altered = with_tail(&signed, 2, &[&chunk, &iend]);
+            assert_eq!(
+                extract(&altered, false).unwrap().as_deref(),
+                Some("payload")
+            );
+            assert_ne!(
+                crate::canonical_hash(&altered).unwrap(),
+                hash,
+                "{chunk:02x?}"
+            );
+            // Signing the image again replaces such a chunk.
+            assert_eq!(embed(&altered, "payload", false, false).unwrap(), signed);
+        }
+    }
+
+    /// The signature is the last chunk before IEND. Between two IDAT chunks it
+    /// would end the image data early.
+    #[test]
+    fn png_hash_covers_a_signature_chunk_that_was_moved() {
+        let input = minimal_png();
+        let chunks = parse_chunks(&input).unwrap();
+        let (data, iend) = (chunks[1], chunks[2]);
+        assert_eq!((data.0, iend.0), (&b"IDAT"[..], &IEND_TYPE[..]));
+        let (first, second) = data.1.split_at(data.1.len() / 2);
+        let [first, second] = [first, second].map(|part| build_chunk(b"IDAT", part));
+        let two_parts = with_tail(&input, 2, &[&first, &second, iend.2]);
+
+        let signed = embed(&two_parts, "payload", false, false).expect("embed");
+        let hash = crate::canonical_hash(&two_parts).unwrap();
+        assert_eq!(crate::canonical_hash(&signed).unwrap(), hash);
+        let signature = build_chunk(ITXT_TYPE, &build_itxt_body("payload"));
+        for tail in [
+            [&first, &signature, &second, iend.2],
+            [&signature, &first, &second, iend.2],
+        ] {
+            let moved = with_tail(&input, 2, &tail.map(|chunk| &chunk[..]));
+            assert_eq!(extract(&moved, false).unwrap().as_deref(), Some("payload"));
+            assert_ne!(crate::canonical_hash(&moved).unwrap(), hash);
+        }
     }
 
     /// Issue 006: duplicate-chunk rejection MUST surface as `MediaError::Parse`.

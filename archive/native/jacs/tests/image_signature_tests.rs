@@ -1575,16 +1575,51 @@ fn verify_image_refuses_data_added_to_a_jpeg_header() {
     }
 }
 
-/// Signing drops fill bytes and an older signature, so the new signature has
-/// to cover the file that is written, not the file that was read.
+#[test]
+fn verify_image_covers_bytes_after_the_end_of_the_image() {
+    let agent = ephemeral_ed25519();
+    for (name, image) in [
+        ("in.png", make_fixture_png(32, 32)),
+        ("in.jpg", make_fixture_jpeg(32, 32)),
+        ("in.webp", make_fixture_webp()),
+    ] {
+        let signed = sign_bytes(&agent, name, &image, false);
+        assert_eq!(
+            verify_bytes(&agent, name, &signed),
+            MediaVerifyStatus::Valid
+        );
+        let longer = [&signed[..], b"more"].concat();
+        assert_eq!(
+            verify_bytes(&agent, name, &longer),
+            MediaVerifyStatus::HashMismatch,
+            "{name}"
+        );
+    }
+}
+
+/// Signing drops an older signature and bytes outside the image, so the new
+/// signature has to cover the file that is written, not the one that was read.
 #[test]
 fn sign_image_covers_the_file_it_writes() {
     let agent = ephemeral_ed25519();
-    let signed = sign_bytes(&agent, "in.jpg", &make_fixture_jpeg(32, 32), false);
-    let filled = [&signed[..2], b"\xff\xff", &signed[2..]].concat();
-    let again = sign_bytes(&agent, "in.jpg", &filled, false);
-    assert_eq!(
-        verify_bytes(&agent, "in.jpg", &again),
-        MediaVerifyStatus::Valid
-    );
+    for (name, image) in [
+        ("in.png", make_fixture_png(32, 32)),
+        ("in.jpg", make_fixture_jpeg(32, 32)),
+        ("in.webp", make_fixture_webp()),
+    ] {
+        let signed = sign_bytes(&agent, name, &image, false);
+        for input in [&image, &signed] {
+            let input = if name == "in.jpg" {
+                [&input[..2], b"\xff\xff", &input[2..]].concat() // fill bytes
+            } else {
+                [&input[..], b"after the end"].concat()
+            };
+            let again = sign_bytes(&agent, name, &input, false);
+            assert_eq!(
+                verify_bytes(&agent, name, &again),
+                MediaVerifyStatus::Valid,
+                "{name}"
+            );
+        }
+    }
 }
