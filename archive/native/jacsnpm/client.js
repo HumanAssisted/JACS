@@ -114,6 +114,8 @@ function parseLoadedAgentInfo(resultJson) {
         keyDirectory: info.key_directory || '',
         domain: info.domain || '',
         dnsRecord: info.dns_record || '',
+        dnsRecordName: info.dns_record_name || '',
+        dnsRecordValue: info.dns_record_value || '',
     };
 }
 function requireQuickstartIdentity(options) {
@@ -280,6 +282,8 @@ class JacsClient {
             keyDirectory: '',
             domain: '',
             dnsRecord: '',
+            dnsRecordName: '',
+            dnsRecordValue: '',
         };
         return client;
     }
@@ -305,6 +309,8 @@ class JacsClient {
             keyDirectory: '',
             domain: '',
             dnsRecord: '',
+            dnsRecordName: '',
+            dnsRecordValue: '',
         };
         return client;
     }
@@ -362,6 +368,8 @@ class JacsClient {
         this.info = parseLoadedAgentInfo(infoJson);
         if (this.info && result.dns_record && !this.info.dnsRecord) {
             this.info.dnsRecord = result.dns_record;
+            this.info.dnsRecordName = result.dns_record_name;
+            this.info.dnsRecordValue = result.dns_record_value;
         }
         this.simpleAgent = tryLoadSimpleAgent(path.resolve(cfgPath), this._strict);
         return this.info;
@@ -384,6 +392,8 @@ class JacsClient {
         this.info = parseLoadedAgentInfo(infoJson);
         if (this.info && result.dns_record && !this.info.dnsRecord) {
             this.info.dnsRecord = result.dns_record;
+            this.info.dnsRecordName = result.dns_record_name;
+            this.info.dnsRecordValue = result.dns_record_value;
         }
         this.simpleAgent = tryLoadSimpleAgent(path.resolve(cfgPath), this._strict);
         return this.info;

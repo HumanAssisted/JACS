@@ -132,6 +132,14 @@ def test_get_dns_record_is_the_record_that_verifiers_accept(published_agent):
     assert setup["dns_record_value"] == value
 
 
+def test_creation_gives_the_record_name_and_the_bare_value(published_agent):
+    info, _algorithm, key = published_agent
+    value = build_record(info.agent_id, key)
+    assert info.dns_record == f'{VECTORS["record_name"]}. 3600 IN TXT "{value}"'
+    assert info.dns_record_name == VECTORS["record_name"]
+    assert info.dns_record_value == value
+
+
 def test_get_well_known_json_is_the_document_that_verifiers_accept(published_agent):
     info, algorithm, key = published_agent
     document = simple.get_well_known_json()

@@ -24,8 +24,14 @@ type AgentInfo struct {
 	KeyDirectory string `json:"key_directory"`
 	// Domain is the configured discovery domain, when present.
 	Domain string `json:"domain"`
-	// DNSRecord is the generated DNS discovery record, when present.
+	// DNSRecord is the DNS TXT record to publish, when the agent was created with
+	// a domain, as a whole zone-file line. It does not belong in the value field
+	// of a DNS provider: use the next two fields there.
 	DNSRecord string `json:"dns_record"`
+	// DNSRecordName is the name of that record, e.g. "_v1.agent.jacs.example.com".
+	DNSRecordName string `json:"dns_record_name"`
+	// DNSRecordValue is the bare TXT value of that record, without quotation marks.
+	DNSRecordValue string `json:"dns_record_value"`
 	// EcosystemKID identifies the optional ES256 compatibility key.
 	EcosystemKID string `json:"ecosystem_kid"`
 	// EcosystemAlgorithm is the optional compatibility-key algorithm.

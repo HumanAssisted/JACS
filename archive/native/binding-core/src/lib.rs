@@ -283,10 +283,19 @@ pub fn prepare_signed_event_replay_binding_json(
     })
 }
 
-fn serialize_agent_info(info: &jacs::simple::AgentInfo) -> BindingResult<String> {
-    serde_json::to_string(info).map_err(|e| {
+/// `AgentInfo` as JSON for the bindings. It also holds the name and the bare value of
+/// the DNS record, which Rust callers get from the methods of `AgentInfo`.
+fn agent_info_value(info: &jacs::simple::AgentInfo) -> BindingResult<Value> {
+    let mut value = serde_json::to_value(info).map_err(|e| {
         BindingCoreError::serialization_failed(format!("Failed to serialize AgentInfo: {}", e))
-    })
+    })?;
+    value["dns_record_name"] = json!(info.dns_record_name());
+    value["dns_record_value"] = json!(info.dns_record_value());
+    Ok(value)
+}
+
+fn serialize_agent_info(info: &jacs::simple::AgentInfo) -> BindingResult<String> {
+    Ok(agent_info_value(info)?.to_string())
 }
 
 fn resolve_existing_config_path(config_path: &str) -> BindingResult<String> {
@@ -3552,9 +3561,7 @@ pub fn create_agent_programmatic(
     let (_agent, info) = SimpleAgent::create_with_params(params)
         .map_err(|e| BindingCoreError::agent_load(format!("Failed to create agent: {}", e)))?;
 
-    serde_json::to_string_pretty(&info).map_err(|e| {
-        BindingCoreError::serialization_failed(format!("Failed to serialize agent info: {}", e))
-    })
+    Ok(format!("{:#}", agent_info_value(&info)?))
 }
 
 /// Create agent and config files interactively.

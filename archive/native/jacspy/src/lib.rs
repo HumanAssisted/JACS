@@ -886,6 +886,8 @@ const SIMPLE_AGENT_EXTENDED_INFO_KEYS: &[&str] = &[
     "key_directory",
     "domain",
     "dns_record",
+    "dns_record_name",
+    "dns_record_value",
 ];
 
 fn parse_json_value(json_str: &str, label: &str) -> PyResult<serde_json::Value> {

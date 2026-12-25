@@ -484,6 +484,27 @@ pub fn emit_plain_bind(rr: &DnsRecord) -> String {
     format!("{} {} IN TXT {}", rr.owner, rr.ttl, chunks)
 }
 
+/// Name, without the final dot, and bare value of a line from [`emit_plain_bind`].
+/// Both are empty for other text.
+pub(crate) fn split_plain_bind(line: &str) -> (String, String) {
+    let Some((head, chunks)) = line.split_once(" IN TXT ") else {
+        return Default::default();
+    };
+    let name = head.split(' ').next().unwrap_or_default();
+    let mut value = String::new();
+    let mut in_chunk = false;
+    let mut chars = chunks.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => in_chunk = !in_chunk,
+            '\\' => value.extend(chars.next()),
+            c if in_chunk => value.push(c),
+            _ => {}
+        }
+    }
+    (name.trim_end_matches('.').to_string(), value)
+}
+
 pub fn emit_route53_change_batch(rr: &DnsRecord) -> String {
     // Route53 TXT values represent multiple RFC 1035 character-strings as
     // space-separated quoted strings inside a single JSON string value.
@@ -1813,6 +1834,26 @@ mod tests {
         );
 
         assert!(parse_agent_txt(&txt).is_err());
+    }
+
+    #[test]
+    fn a_zone_line_splits_into_the_name_and_the_bare_value() {
+        for txt in [
+            build_agent_dns_txt("agent-123", "abc123==", DigestEncoding::Base64),
+            // Longer than one 255-octet chunk, with characters that a zone file escapes.
+            format!("v=jacs; note=\"a\\b\"; {}", "long text ".repeat(60)),
+        ] {
+            let record = DnsRecord {
+                owner: record_owner("example.com"),
+                ttl: 3600,
+                txt: txt.clone(),
+            };
+            assert_eq!(
+                split_plain_bind(&emit_plain_bind(&record)),
+                ("_v1.agent.jacs.example.com".to_string(), txt)
+            );
+        }
+        assert_eq!(split_plain_bind(""), Default::default());
     }
 
     #[test]

@@ -698,6 +698,8 @@ function parseCreateResult(resultJson, options) {
         keyDirectory,
         domain: info.domain || options.domain || '',
         dnsRecord: info.dns_record || '',
+        dnsRecordName: info.dns_record_name || '',
+        dnsRecordValue: info.dns_record_value || '',
     };
 }
 function parseSignedResult(result) {

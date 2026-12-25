@@ -1,8 +1,12 @@
 //! What the bindings tell an owner to publish: the DNS record and the key document.
 
+use jacs::dns::bootstrap::{parse_agent_txt, record_matches_public_key};
 use jacs::key_resolution::public_key_document;
 use jacs::simple::advanced::setup_instructions_for_agent;
-use jacs_binding_core::{AgentWrapper, ErrorKind, well_known_key_document_json};
+use jacs_binding_core::{
+    AgentWrapper, ErrorKind, SimpleAgentWrapper, create_agent_programmatic,
+    well_known_key_document_json,
+};
 use serde_json::{Value, json};
 
 fn without_timestamp(document: &str) -> Value {
@@ -54,5 +58,57 @@ fn the_well_known_document_is_the_key_document_with_a_pem_key() {
         let mut expected = without_timestamp(&expected.to_string());
         expected["publicKey"] = json!(wrapper.get_public_key_pem().unwrap());
         assert_eq!(document, expected);
+    }
+}
+
+/// The zone-file line does not belong in the value field of a DNS provider.
+#[test]
+fn creation_gives_the_record_name_and_the_bare_value() {
+    let directory = tempfile::TempDir::new().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    let path = |name: &str| root.join(name).to_str().unwrap().to_string();
+    let (domain, password) = ("agent.example.com", "TestP@ss123!#");
+    let first = create_agent_programmatic(
+        "dns-first",
+        password,
+        Some("ed25519"),
+        Some(&path("first_data")),
+        Some(&path("first_keys")),
+        Some(&path("first.config.json")),
+        None,
+        None,
+        Some(domain),
+        None,
+    )
+    .unwrap();
+    let params = json!({
+        "name": "dns-second",
+        "password": password,
+        "data_directory": path("second_data"),
+        "key_directory": path("second_keys"),
+        "config_path": path("second.config.json"),
+        "domain": domain,
+    });
+    let (_, second) = SimpleAgentWrapper::create_with_params(&params.to_string()).unwrap();
+    for info in [first, second] {
+        let info: Value = serde_json::from_str(&info).unwrap();
+        let text = |field: &str| info[field].as_str().unwrap();
+        let value = text("dns_record_value");
+        assert_eq!(text("dns_record_name"), "_v1.agent.jacs.agent.example.com");
+        assert_eq!(
+            text("dns_record"),
+            format!("_v1.agent.jacs.agent.example.com. 3600 IN TXT \"{value}\"")
+        );
+        let record = parse_agent_txt(value).unwrap();
+        assert_eq!(record.jacs_agent_id, text("agent_id"));
+        let key = std::fs::read(text("public_key_path")).unwrap();
+        assert!(record_matches_public_key(&record, &key));
+    }
+
+    // Without a domain there is no record.
+    let (_, info) = SimpleAgentWrapper::ephemeral(Some("ed25519")).unwrap();
+    let info: Value = serde_json::from_str(&info).unwrap();
+    for field in ["dns_record", "dns_record_name", "dns_record_value"] {
+        assert_eq!(info[field], "", "{field}");
     }
 }

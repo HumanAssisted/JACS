@@ -138,6 +138,13 @@ for (const algorithm of Object.keys(RAW_KEY_LENGTH)) {
       expect(setup.dns_record_value).to.equal(value);
     });
 
+    it('creation gives the record name and the bare value', () => {
+      const value = buildRecord(info.agentId, key);
+      expect(info.dnsRecord).to.equal(`${VECTORS.record_name}. 3600 IN TXT "${value}"`);
+      expect(info.dnsRecordName).to.equal(VECTORS.record_name);
+      expect(info.dnsRecordValue).to.equal(value);
+    });
+
     it('getWellKnownJson is the document that verifiers accept', () => {
       const document = simple.getWellKnownJson();
       const signature = JSON.parse(simple.signMessageSync({ n: 1 }).raw).jacsSignature;

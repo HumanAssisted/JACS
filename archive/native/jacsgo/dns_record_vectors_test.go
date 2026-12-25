@@ -235,6 +235,30 @@ func TestGetDnsRecordIsTheRecordThatVerifiersAccept(t *testing.T) {
 	})
 }
 
+func TestCreateGivesTheRecordNameAndTheBareValue(t *testing.T) {
+	vectors := loadDNSRecordVectors(t)
+	withLoadedAgent(t, func(t *testing.T, _ *AgentInfo) {
+		info, err := Create("go-dns-agent", &CreateAgentOptions{
+			Password:      testPrivateKeyPassword,
+			Algorithm:     "ring-Ed25519",
+			DataDirectory: "dns_data",
+			KeyDirectory:  "dns_keys",
+			ConfigPath:    "dns.config.json",
+			Domain:        vectors.Domain,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		agentID, _, ok := readDNSRecord(info.DNSRecordValue)
+		if !ok || agentID != info.AgentID || info.DNSRecordName != vectors.RecordName {
+			t.Errorf("name %q, value %q", info.DNSRecordName, info.DNSRecordValue)
+		}
+		if want := info.DNSRecordName + `. 3600 IN TXT "` + info.DNSRecordValue + `"`; info.DNSRecord != want {
+			t.Errorf("DNSRecord = %q, want %q", info.DNSRecord, want)
+		}
+	})
+}
+
 func TestGetWellKnownJsonIsTheDocumentThatVerifiersAccept(t *testing.T) {
 	withLoadedAgent(t, func(t *testing.T, info *AgentInfo) {
 		var document map[string]interface{}

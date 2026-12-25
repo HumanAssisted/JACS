@@ -36,7 +36,16 @@ export interface AgentInfo {
     dataDirectory?: string;
     keyDirectory?: string;
     domain?: string;
+    /**
+     * The DNS TXT record to publish, when the agent was created with a domain, as
+     * a whole zone-file line. It does not belong in the value field of a DNS
+     * provider: use the next two there.
+     */
     dnsRecord?: string;
+    /** Name of that record, e.g. `_v1.agent.jacs.example.com`. */
+    dnsRecordName?: string;
+    /** Bare TXT value of that record, without quotation marks. */
+    dnsRecordValue?: string;
 }
 export interface SignedDocument {
     raw: string;

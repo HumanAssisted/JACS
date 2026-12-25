@@ -396,6 +396,8 @@ def create(
             key_directory=info_dict.get("key_directory", key_directory),
             domain=info_dict.get("domain", domain or ""),
             dns_record=info_dict.get("dns_record", ""),
+            dns_record_name=info_dict.get("dns_record_name", ""),
+            dns_record_value=info_dict.get("dns_record_value", ""),
         )
 
         logger.info("Agent created: id=%s, name=%s", _agent_info.agent_id, name)

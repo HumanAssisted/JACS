@@ -44,7 +44,10 @@ pub struct AgentInfo {
     /// Agent domain (if configured).
     #[serde(default)]
     pub domain: String,
-    /// DNS TXT record to publish (if domain was configured).
+    /// The DNS TXT record to publish (if domain was configured), as a whole
+    /// zone-file line. It does not belong in the value field of a DNS provider:
+    /// use [`dns_record_name`](Self::dns_record_name) and
+    /// [`dns_record_value`](Self::dns_record_value) there.
     #[serde(default)]
     pub dns_record: String,
     /// RFC 7638 thumbprint of the ES256 ecosystem compatibility key
@@ -56,6 +59,22 @@ pub struct AgentInfo {
     /// present; empty otherwise).
     #[serde(default)]
     pub ecosystem_algorithm: String,
+}
+
+impl AgentInfo {
+    /// The name of [`dns_record`](Self::dns_record), e.g. `_v1.agent.jacs.example.com`.
+    /// Empty if there is no record.
+    #[must_use]
+    pub fn dns_record_name(&self) -> String {
+        crate::dns::bootstrap::split_plain_bind(&self.dns_record).0
+    }
+
+    /// The bare TXT value of [`dns_record`](Self::dns_record), without quotation marks.
+    /// Empty if there is no record.
+    #[must_use]
+    pub fn dns_record_value(&self) -> String {
+        crate::dns::bootstrap::split_plain_bind(&self.dns_record).1
+    }
 }
 
 /// A signed JACS document.
