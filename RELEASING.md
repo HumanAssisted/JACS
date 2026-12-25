@@ -131,9 +131,9 @@ workflow publishes:
 | Value | Published packages |
 |---|---|
 | unset or `false` (default) | `@hai.ai/jacs` with the native libraries of all platforms, as in 0.17.0 |
-| `true` | `@hai.ai/jacs` without native libraries, and one package with one library each: `@hai.ai/jacs-darwin-arm64`, `-darwin-x64`, `-linux-arm64-gnu`, `-linux-x64-gnu` and `-linux-x64-musl` |
+| `true` | `@hai.ai/jacs` without native libraries, and one package with one library each: `@hai.ai/jacs-darwin-arm64`, `-darwin-x64`, `-linux-arm64-gnu`, `-linux-x64-gnu`, `-linux-x64-musl` and, if its build succeeds, `-linux-arm64-musl` |
 
-As long as the five new names are not ready, leave the variable unset. The next
+As long as the six new names are not ready, leave the variable unset. The next
 release then goes out with the single package. With `true`, the workflow stops
 before it builds if a name is missing, and before it publishes anything if one of
 the packages does not accept this workflow.
@@ -148,14 +148,14 @@ repository's Actions variables.
 
    ```sh
    npm login
-   for platform in darwin-arm64 darwin-x64 linux-arm64-gnu linux-x64-gnu linux-x64-musl; do
+   for platform in darwin-arm64 darwin-x64 linux-arm64-gnu linux-arm64-musl linux-x64-gnu linux-x64-musl; do
      package="$(mktemp -d)"
      printf '{"name":"@hai.ai/jacs-%s","version":"0.0.0","description":"Reserved for the native library of @hai.ai/jacs","license":"Apache-2.0","repository":{"type":"git","url":"https://github.com/HumanAssisted/JACS"}}\n' "$platform" > "$package/package.json"
      npm publish "$package" --access public
    done
    ```
 
-   This check needs no login. It must report all five packages:
+   This check needs no login. It must report all six packages:
 
    ```sh
    python3 scripts/native_bindings_npm_publish.py check-names
@@ -167,7 +167,7 @@ repository's Actions variables.
    minutes on that page:
 
    ```sh
-   for platform in darwin-arm64 darwin-x64 linux-arm64-gnu linux-x64-gnu linux-x64-musl; do
+   for platform in darwin-arm64 darwin-x64 linux-arm64-gnu linux-arm64-musl linux-x64-gnu linux-x64-musl; do
      npm trust github "@hai.ai/jacs-$platform" --repo HumanAssisted/JACS --file release-npm.yml --env npm --allow-publish --yes
      sleep 2
    done
@@ -177,10 +177,16 @@ repository's Actions variables.
    environment and the permission to publish:
 
    ```sh
-   for platform in darwin-arm64 darwin-x64 linux-arm64-gnu linux-x64-gnu linux-x64-musl; do
+   for platform in darwin-arm64 darwin-x64 linux-arm64-gnu linux-arm64-musl linux-x64-gnu linux-x64-musl; do
      npm trust list "@hai.ai/jacs-$platform"
    done
    ```
+
+   The build of the ARM64 musl library may fail without stopping a release. That
+   release then has no such package, and the unused permission of
+   `@hai.ai/jacs-linux-arm64-musl` expires. Repeat this step for it before the next
+   release. Otherwise a release that has the library stops before it publishes
+   anything.
 
 3. Select the layout. This must be a repository variable, not a variable of the
    `npm` environment:

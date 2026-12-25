@@ -99,7 +99,7 @@ class PublishTests(unittest.TestCase):
             write_tarball(self.directory / f"{platform}.tgz", {
                 "package.json": json.dumps(manifest).encode(), f"jacs.{platform}.node": data + build})
         write_tarball(self.directory / "main.tgz",
-                      source_files({}, optionalDependencies=packages.platform_dependencies(VERSION)))
+                      source_files({}, optionalDependencies=dict.fromkeys(PLATFORM_PACKAGES, VERSION)))
 
     def publish(self, *, upload=None, attempts=5) -> str:
         with contextlib.redirect_stdout(io.StringIO()) as log:

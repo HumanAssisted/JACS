@@ -4,7 +4,8 @@
 `npm pack` puts every native library into one tarball. `split` moves each
 library into its own @hai.ai/jacs-<platform> package. The main package keeps the
 JavaScript and lists the others as optional dependencies at exactly its own
-version, so npm downloads only the library for the machine at hand.
+version, so npm downloads only the library for the machine at hand. A platform
+in OPTIONAL has a package only if the release has its library.
 
 `select` checks a release candidate folder, with either layout, and prints the
 tarballs that one platform installs. Nothing here publishes.
@@ -13,6 +14,7 @@ tarballs that one platform installs. Nothing here publishes.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Collection
 import hashlib
 import json
 from pathlib import Path
@@ -35,16 +37,19 @@ class Platform(NamedTuple):
     libc: str | None = None
 
 
-# Every platform with a released library, in npm's own terms. The key names the
+# Every platform with an npm package, in npm's own terms. The key names the
 # library (jacs.<key>.node), the package (@hai.ai/jacs-<key>) and the fallback in
 # archive/native/jacsnpm/index.js.
 PLATFORMS = {
     "darwin-arm64": Platform("darwin", "arm64"),
     "darwin-x64": Platform("darwin", "x64"),
     "linux-arm64-gnu": Platform("linux", "arm64", "glibc"),
+    "linux-arm64-musl": Platform("linux", "arm64", "musl"),
     "linux-x64-gnu": Platform("linux", "x64", "glibc"),
     "linux-x64-musl": Platform("linux", "x64", "musl"),
 }
+# Its build may fail without stopping a release (allow_failure in release-npm.yml).
+OPTIONAL = frozenset({"linux-arm64-musl"})
 
 
 class NoLibrary(ValueError):
@@ -59,8 +64,10 @@ def library_name(platform: str) -> str:
     return LIBRARIES.replace("*", platform)
 
 
-def platform_dependencies(version: str) -> dict[str, str]:
-    return {package_name(platform): version for platform in PLATFORMS}
+def platform_dependencies(version: str, available: Collection[str]) -> dict[str, str]:
+    """What the main package lists: every platform, but an optional one only if available."""
+    return {package_name(platform): version for platform in PLATFORMS
+            if platform in available or platform not in OPTIONAL}
 
 
 def released_platform_packages(manifest: dict) -> dict[str, str]:
@@ -100,8 +107,10 @@ def elf_dependencies(data: bytes) -> list[str]:
     strings = next((value for tag, value in entries if tag == 5), None)  # DT_STRTAB
     if strings is None:
         return []
-    start = next(offset + strings - address for kind, _flags, offset, address, _physical, length in segments
-                 if kind == 1 and address <= strings < address + length)  # PT_LOAD
+    start = next((offset + strings - address for kind, _flags, offset, address, _physical, length in segments
+                  if kind == 1 and address <= strings < address + length), None)  # PT_LOAD
+    if start is None:
+        raise ValueError("the names of its dependencies are outside the file")
     return [data[start + value:data.index(b"\0", start + value)].decode("ascii")
             for tag, value in entries if tag == 1]  # DT_NEEDED
 
@@ -140,8 +149,9 @@ def write_package(folder: Path, files: dict[str, bytes], manifest: dict) -> None
             raise ValueError(f"npm tarball entry leaves its package: {name}")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
-    for command in manifest.get("bin", {}).values():
-        (folder / command).chmod(0o755)
+    # Some hardened systems load a library only if it is executable.
+    for name in (*manifest.get("bin", {}).values(), *(name for name in files if name.endswith(".node"))):
+        (folder / name).chmod(0o755)
 
 
 def platform_manifest(main: dict, platform: str) -> dict:
@@ -154,6 +164,8 @@ def platform_manifest(main: dict, platform: str) -> dict:
         "files": [*LEGAL_FILES, library_name(platform)],
         "os": [target.os],
         "cpu": [target.cpu],
+        # Yarn Plug'n'Play must unpack the library; the system cannot load it from an archive.
+        "preferUnplugged": True,
     }
     if target.libc:
         manifest["libc"] = [target.libc]
@@ -183,18 +195,20 @@ def split(tarball: Path, version: str, output: Path, *, partial: bool = False) -
     for platform in PLATFORMS:
         data = files.get(library_name(platform))
         if data is None:
-            if partial:
-                continue
-            raise ValueError(f"missing native library for {platform}")
+            if not partial and platform not in OPTIONAL:
+                raise ValueError(f"missing native library for {platform}")
+            if not partial:
+                print(f"::warning::no native library for {platform}; this release has no package for it")
+            continue
         actual = library_platform(data)
         if actual != PLATFORMS[platform]:
             raise ValueError(f"{library_name(platform)} is built for {actual}, not {PLATFORMS[platform]}")
         libraries[platform] = data
     if not libraries:
         raise ValueError("the package has no native library for a released platform")
-    for name in sorted(files):
-        if name.endswith(".node") and name not in map(library_name, libraries):
-            print(f"::notice::{name} has no npm package of its own and is left out")
+    unknown = [name for name in files if name.endswith(".node") and name not in map(library_name, libraries)]
+    if unknown:
+        raise ValueError(f"no npm package is defined for {', '.join(sorted(unknown))}")
     output.mkdir(parents=True, exist_ok=True)
     if any(output.iterdir()):
         raise ValueError(f"output folder is not empty: {output}")
@@ -207,7 +221,7 @@ def split(tarball: Path, version: str, output: Path, *, partial: bool = False) -
         for platform, data in libraries.items()
     }
     main["files"].remove(LIBRARIES)
-    main["optionalDependencies"] = platform_dependencies(version)
+    main["optionalDependencies"] = platform_dependencies(version, libraries)
     packages[MAIN_PACKAGE] = (
         {name: data for name, data in files.items() if not name.endswith(".node")}, main)
 
@@ -230,7 +244,8 @@ def candidate_packages(directory: Path, version: str) -> dict[str, Path]:
     """Return a complete release candidate by package name, the main package last.
 
     A candidate is either the single package with every library, or the main
-    package with every platform package. Anything in between is an error.
+    package with every platform package. Anything in between is an error. Only
+    the library of an optional platform may be missing, together with its package.
     """
     packages, manifests = {}, {}
     for tarball in sorted(directory.rglob("*.tgz")):
@@ -249,12 +264,15 @@ def candidate_packages(directory: Path, version: str) -> dict[str, Path]:
     if MAIN_PACKAGE not in packages:
         raise ValueError(f"no {MAIN_PACKAGE} tarball in {directory}")
     dependencies = manifests[MAIN_PACKAGE].get("optionalDependencies") or {}
-    if dependencies not in ({}, platform_dependencies(version)):
+    available = [platform for platform in PLATFORMS if package_name(platform) in packages]
+    if dependencies and dependencies != platform_dependencies(version, available):
         raise ValueError(f"{MAIN_PACKAGE} must depend on every platform package at {version} or on none")
     if set(packages) != {MAIN_PACKAGE, *dependencies}:
         raise ValueError(f"expected {sorted({MAIN_PACKAGE, *dependencies})}, found {sorted(packages)}")
     for platform in PLATFORMS:
         owner = package_name(platform) if dependencies else MAIN_PACKAGE
+        if platform in OPTIONAL and (not dependencies or owner not in packages):
+            continue
         if f"package/{library_name(platform)}" not in manifests[owner]["contents"]:
             raise ValueError(f"{owner} has no {library_name(platform)}")
     packages[MAIN_PACKAGE] = packages.pop(MAIN_PACKAGE)
@@ -266,7 +284,7 @@ def select(directory: Path, version: str, platform: str) -> list[Path]:
     packages = candidate_packages(directory, version)
     main = packages[MAIN_PACKAGE].resolve()
     if len(packages) > 1:
-        if platform not in PLATFORMS:
+        if package_name(platform) not in packages:
             raise NoLibrary(f"no package for {platform}")
         return [main, packages[package_name(platform)].resolve()]
     with tarfile.open(main, "r:gz") as archive:
