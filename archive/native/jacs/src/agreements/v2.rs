@@ -503,7 +503,7 @@ pub fn apply_with_agent(
     document: &str,
     mutation: AgreementV2Mutation,
 ) -> Result<JACSDocument, JacsError> {
-    let current = agent.read_document(document)?;
+    let current = agent.take_in_document(document)?;
     assert_agreement_v2(&current.value)?;
     assert_controller(agent, &current.value)?;
 
@@ -532,7 +532,6 @@ pub fn apply_with_agent(
     validate_agreement_v2(&next)?;
     assert_status_consistent(&next)?;
     let updated = emit_successor(agent, &current.value, next)?;
-    agent.keep_document(&current)?;
     let updated_status = updated
         .value
         .get("status")
@@ -553,7 +552,7 @@ pub fn sign_with_agent(
     document: &str,
     role: AgreementV2Role,
 ) -> Result<JACSDocument, JacsError> {
-    let current = agent.read_document(document)?;
+    let current = agent.take_in_document(document)?;
     assert_agreement_v2(&current.value)?;
     assert_accepts_signature(&current.value)?;
 
@@ -615,7 +614,6 @@ pub fn sign_with_agent(
     next["status"] = json!(expected_status);
 
     let signed = emit_successor(agent, &current.value, next)?;
-    agent.keep_document(&current)?;
     let signed_status = signed
         .value
         .get("status")

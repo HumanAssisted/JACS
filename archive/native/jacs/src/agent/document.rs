@@ -560,6 +560,16 @@ impl Agent {
         JACSDocument::from_value(value)
     }
 
+    /// Reads a document that was given from outside and keeps it, see [`Agent::keep_document`].
+    ///
+    /// This comes before the work on the document, as that can fail for a genuine one: an agreement
+    /// that not all have signed yet fails its check, and is still needed under its key.
+    pub fn take_in_document(&mut self, document_string: &str) -> Result<JACSDocument, JacsError> {
+        let document = self.read_document(document_string)?;
+        self.keep_document(&document)?;
+        Ok(document)
+    }
+
     /// Like [`DocumentTraits::load_document`], for a caller that goes on with the returned document
     /// and not with its key: what the key means to other calls stays the same.
     pub fn load_given_document(
@@ -1527,10 +1537,7 @@ impl DocumentTraits for Agent {
         }
 
         for doc_string in doc_strings {
-            let document = self
-                .read_document(&doc_string)
-                .and_then(|document| self.keep_document(&document).map(|_| document));
-            match document {
+            match self.take_in_document(&doc_string) {
                 Ok(document) if store => documents.push(document),
                 Ok(_) => {}
                 Err(e) => errors.push(e),

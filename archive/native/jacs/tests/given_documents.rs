@@ -610,6 +610,28 @@ fn a_given_agreement_is_used_although_an_edited_copy_is_stored() {
     assert_eq!(stored(&receiver, &signed), signed);
 }
 
+/// A call that fails can still be the reason why an agent has a document: an agreement that is not
+/// signed by all fails its check, and is needed until the others have signed.
+#[test]
+#[serial(jacs_env)]
+fn a_document_is_kept_although_the_call_that_it_was_given_to_fails() {
+    let _environment = Environment::local();
+    for is_known in [true, false] {
+        let (mut signer, mut receiver) = (new_agent(), new_agent());
+        if is_known {
+            learn_key(&receiver, &signer);
+        }
+        let agents = vec![signer.get_id().expect("agent id"), "someone".to_string()];
+        let given = new_agreement(&mut signer, agents);
+        document_check_agreement(&mut receiver, &given.to_string(), None, None)
+            .expect_err("not all have signed");
+        let kept = receiver.get_document(&key_of(&given)).expect("kept");
+        assert_eq!(kept.value, given);
+        // Only a verified one is stored with the others.
+        assert_eq!(is_listed(&mut receiver, &given), is_known);
+    }
+}
+
 /// Two agents that keep their documents in the same place.
 fn agents_with_shared_documents() -> (Agent, Agent) {
     let (first, mut second) = (new_agent(), new_agent());
@@ -853,6 +875,28 @@ mod agreement_v2 {
         assert_eq!(stored.value, genuine);
         let report = verify_with_agent(&mut receiver, &signed.to_string()).expect("verify");
         assert!(report.mathematical_checks_valid, "{:?}", report.errors);
+    }
+
+    #[test]
+    #[serial(jacs_env)]
+    fn an_agreement_is_kept_although_the_call_that_it_was_given_to_fails() {
+        let _environment = Environment::local();
+        let (mut owner, other, mut outsider) = (new_agent(), new_agent(), new_agent());
+        learn_key(&outsider, &owner);
+
+        let given = agreement(&mut owner, &other);
+        sign_with_agent(&mut outsider, &given.to_string(), AgreementV2Role::Signer)
+            .expect_err("only a party can sign");
+        assert!(is_listed(&mut outsider, &given));
+        assert_eq!(stored(&outsider, &given), given);
+
+        let given = agreement(&mut owner, &other);
+        let mutation = AgreementV2Mutation::SetStatus {
+            status: "disputed".to_string(),
+        };
+        apply_with_agent(&mut outsider, &given.to_string(), mutation)
+            .expect_err("only a controller can change it");
+        assert_eq!(stored(&outsider, &given), given);
     }
 
     #[test]

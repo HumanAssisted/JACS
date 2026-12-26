@@ -336,7 +336,7 @@ pub fn update(
         message: format!("Failed to acquire agent lock: {}", e),
     })?;
 
-    let current = inner.read_document(document)?;
+    let current = inner.take_in_document(document)?;
     assert_conflict(&current.value)?;
 
     let mut next = current.value.clone();
@@ -345,7 +345,6 @@ pub fn update(
     validate_conflict_document(&next)?;
 
     let doc = emit_successor(&mut inner, &current.value, next)?;
-    inner.keep_document(&current)?;
     info!(
         action = "update",
         jacs_type = "conflict",
