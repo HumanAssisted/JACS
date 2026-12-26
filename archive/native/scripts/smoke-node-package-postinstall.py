@@ -19,7 +19,7 @@ import sys
 import tarfile
 import tempfile
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Protocol
 from urllib.parse import urlsplit
@@ -399,14 +399,19 @@ def smoke_package(
     package_spec: str | os.PathLike[str],
     version: str,
     *,
+    platform_packages: Sequence[str | os.PathLike[str]] = (),
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
     run: CommandRunner = run_process,
     platform_guard: Callable[[], None] = require_linux_x64,
 ) -> None:
-    """Install a package normally and prove its packaged postinstall and bin shim."""
+    """Install a package normally and prove its packaged postinstall and bin shim.
+
+    Before publication, npm cannot find the package's platform packages itself.
+    """
 
     version = validate_version(version)
     package = normalize_package_spec(package_spec)
+    companions = [normalize_package_spec(spec) for spec in platform_packages]
     if (
         not math.isfinite(timeout_seconds)
         or timeout_seconds <= 0
@@ -436,6 +441,7 @@ def smoke_package(
                     "--omit=dev",
                     "--",
                     package,
+                    *companions,
                 ],
                 cwd=project,
                 env=env,
@@ -506,7 +512,13 @@ def main() -> int:
             "prove its postinstall and jacs-cli bin against a loopback release."
         )
     )
-    parser.add_argument("--package", required=True, dest="package_spec")
+    parser.add_argument(
+        "--package",
+        required=True,
+        action="append",
+        dest="package_specs",
+        help="@hai.ai/jacs; repeat it for the tarball of a separate platform package",
+    )
     parser.add_argument("--version", required=True)
     parser.add_argument(
         "--timeout-seconds",
@@ -516,8 +528,9 @@ def main() -> int:
     args = parser.parse_args()
     try:
         smoke_package(
-            args.package_spec,
+            args.package_specs[0],
             args.version,
+            platform_packages=args.package_specs[1:],
             timeout_seconds=args.timeout_seconds,
         )
     except (OSError, RuntimeError, ValueError) as error:

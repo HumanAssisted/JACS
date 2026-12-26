@@ -20,6 +20,7 @@ const { Transform } = require('stream');
 const { pipeline } = require('stream/promises');
 const { TextDecoder } = require('util');
 const zlib = require('zlib');
+const { linuxLibc } = require('./linux-libc.js');
 
 const VERSION = require('../package.json').version;
 const REPO = 'HumanAssisted/JACS';
@@ -62,31 +63,12 @@ function isSafeVersion(value) {
 
 function detectLinuxLibc() {
   if (process.platform !== 'linux') return null;
+  // The CLI is a separate program. On Alpine it finds no glibc, even when this
+  // Node brings its own.
   try {
     if (fs.existsSync('/etc/alpine-release')) return 'musl';
-  } catch (_) {
-    // Continue with process-report and loader inspection.
-  }
-  try {
-    const report = process.report && typeof process.report.getReport === 'function'
-      ? process.report.getReport()
-      : null;
-    if (report && report.header && report.header.glibcVersionRuntime) return 'glibc';
-    const sharedObjects = report && Array.isArray(report.sharedObjects) ? report.sharedObjects : [];
-    if (sharedObjects.some((entry) => /(?:^|[/\\])(?:ld-)?musl[^/\\]*\.so/i.test(entry))) {
-      return 'musl';
-    }
-  } catch (_) {
-    // Process reports can be disabled by an embedding runtime.
-  }
-  try {
-    const ldd = fs.readFileSync('/usr/bin/ldd', { encoding: 'utf8', flag: 'r' }).slice(0, 64 * 1024);
-    if (/musl/i.test(ldd)) return 'musl';
-    if (/glibc|gnu libc/i.test(ldd)) return 'glibc';
-  } catch (_) {
-    // Unknown fails closed on the real Linux host below.
-  }
-  return 'unknown';
+  } catch (_) {}
+  return linuxLibc();
 }
 
 function getPlatformKey(platform = os.platform(), arch = os.arch(), libcFamily = null) {
