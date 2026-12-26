@@ -556,7 +556,7 @@ export class JacsClient {
         }
       } else if (effectiveDomain) {
         try {
-          const setup = JSON.parse(await this.agent.getSetupInstructionsAsync(effectiveDomain, 3600));
+          const setup = JSON.parse(await this.agent.getSetupInstructions(effectiveDomain, 3600));
           this.info.dnsRecord = setup.dns_record_bind || '';
           this.info.dnsRecordName = setup.dns_owner || '';
           this.info.dnsRecordValue = setup.dns_record_value || '';
