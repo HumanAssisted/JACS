@@ -12,6 +12,7 @@ use crate::attestation::types::*;
 use crate::crypt::hash::hash_string;
 use crate::error::JacsError;
 use crate::observability::convenience::safe_security_identifier;
+use crate::storage::StorageDocumentTraits;
 use serde_json::Value;
 use tracing::info;
 
@@ -523,7 +524,7 @@ impl Agent {
             for input in inputs {
                 if let Some(input_id) = input["id"].as_str() {
                     // Try to retrieve the input document
-                    match self.get_document(input_id) {
+                    match self.storage_ref().get_document(input_id) {
                         Ok(input_doc) => {
                             let input_value = input_doc.getvalue();
                             let hash_ok = verify_document_hash(input_value).unwrap_or(false);
