@@ -12,7 +12,7 @@ use crate::agent::loaders::{FileLoader, encode_document_content};
 use crate::agent::security::SecurityTraits;
 use crate::agent::{
     build_signature_content, build_signature_content_v2, canonicalize_json,
-    extract_signature_fields,
+    extract_signature_fields, uncovered_field,
 };
 use crate::crypt::KeyManager;
 use crate::error::JacsError;
@@ -677,7 +677,10 @@ impl Agent {
         given: &Value,
         verified: &Result<(), JacsError>,
     ) -> Option<Kept> {
-        let is_copy = has_same_signed_content(stored, given);
+        // A field that should be signed and is not makes the given one another document.
+        let is_copy = has_same_signed_content(stored, given)
+            && extract_signature_fields(given, DOCUMENT_AGENT_SIGNATURE_FIELDNAME)
+                .is_some_and(|fields| uncovered_field(given, &fields).is_none());
         let signature =
             |document: &Value| document[DOCUMENT_AGENT_SIGNATURE_FIELDNAME]["signature"].clone();
         // With the same signature, both are genuine or none is.
@@ -955,7 +958,11 @@ impl Agent {
         }
         let fields = extract_signature_fields(value, name);
         let content = if version.is_some() {
-            build_signature_content_v2(value, fields.unwrap_or_default(), name, signature)
+            let fields = fields.unwrap_or_default();
+            if uncovered_field(value, &fields).is_some() {
+                return Ok(false);
+            }
+            build_signature_content_v2(value, fields, name, signature)
         } else {
             build_signature_content(value, fields, name, SignatureContentMode::CanonicalV2)
                 .map(|(content, _)| content)

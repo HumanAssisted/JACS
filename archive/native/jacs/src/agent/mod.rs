@@ -190,6 +190,16 @@ pub(crate) fn extract_signature_fields(
     Some(out)
 }
 
+/// The first top-level field of a document that its `jacsSignature` with these `fields` does not
+/// cover, and that is not one of the reserved ones that never are.
+pub(crate) fn uncovered_field<'a>(document: &'a Value, fields: &[String]) -> Option<&'a str> {
+    document
+        .as_object()?
+        .keys()
+        .find(|key| !JACS_IGNORE_FIELDS.contains(&key.as_str()) && !fields.contains(key))
+        .map(String::as_str)
+}
+
 pub(crate) fn canonicalize_json(value: &Value) -> Result<String, JacsError> {
     // Delegate to jacs_core so the bytes signed here are identical to the
     // bytes verified anywhere else in the workspace (PRD §4.4).
@@ -3025,23 +3035,15 @@ impl Agent {
                 // exempt. Reject any top-level key under a document signature that is
                 // not a signed field, a reserved JACS field, or the placement itself.
                 if signature_key_from == DOCUMENT_AGENT_SIGNATURE_FIELDNAME
-                    && let Some(obj) = json_value.as_object()
+                    && let Some(key) = uncovered_field(json_value, &metadata_fields)
                 {
-                    for key in obj.keys() {
-                        if key == signature_key_from
-                            || JACS_IGNORE_FIELDS.contains(&key.as_str())
-                            || metadata_fields.iter().any(|field| field == key)
-                        {
-                            continue;
-                        }
-                        return Err(JacsError::SignatureVerificationFailed {
-                            reason: format!(
-                                "Unsigned top-level field '{}' is present but not covered by \
-                                 '{}.fields'; the v2 signature does not authenticate it.",
-                                key, signature_key_from
-                            ),
-                        });
-                    }
+                    return Err(JacsError::SignatureVerificationFailed {
+                        reason: format!(
+                            "Unsigned top-level field '{}' is present but not covered by \
+                             '{}.fields'; the v2 signature does not authenticate it.",
+                            key, signature_key_from
+                        ),
+                    });
                 }
                 build_signature_content_v2(
                     json_value,

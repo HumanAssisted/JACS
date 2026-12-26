@@ -630,6 +630,7 @@ fn extraction_writes_other_files_as_before() {
 
 #[cfg(unix)]
 #[test]
+#[serial_test::serial(jacs_env)]
 fn extraction_through_a_link_stays_in_the_data_directory() {
     use std::os::unix::fs::symlink;
 
@@ -707,6 +708,7 @@ fn second_names(path: &Path) -> Vec<PathBuf> {
 
 #[cfg(target_os = "macos")]
 #[test]
+#[serial_test::serial(jacs_env)]
 fn extraction_knows_the_files_of_the_agent_by_every_name() {
     let workspace = Workspace::with_folders("agent/jacs_data", "agent/jacs_data/keys");
     let folder = workspace.root.join("agent");

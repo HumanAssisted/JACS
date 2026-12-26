@@ -235,18 +235,30 @@ pub(crate) fn kept_chunks(bytes: &[u8]) -> Result<Vec<u8>, MediaError> {
         let mut header = chunks.iter().take_while(|chunk| !end.contains(&chunk.0));
         header.find(|chunk| chunk.0 == wanted).filter(intact)
     };
-    let mut kept = Vec::new();
+    let mut colors = Vec::new();
     for wanted in [
         b"cICP", b"iCCP", b"sRGB", b"gAMA", b"cHRM", b"mDCV", b"cLLI",
     ] {
-        if let Some((_, _, chunk)) = find(wanted, &[b"PLTE", b"IDAT"])
+        if let Some(found) = find(wanted, &[b"PLTE", b"IDAT"])
             && !(wanted == b"iCCP" && is_grey)
             // Alone they have no effect.
-            && !(wanted == b"cHRM" && kept.is_empty())
+            && !(wanted == b"cHRM" && colors.is_empty())
         {
-            kept.extend_from_slice(chunk);
+            colors.push(found);
         }
     }
+    // Viewers assume sRGB without these chunks. With them, some programs write
+    // another gamma when they save the picture again, and it counts as changed.
+    let is_default = |&&(kind, body, _): &&(&[u8], &[u8], &[u8])| match kind {
+        b"sRGB" => true,
+        b"gAMA" => body == SRGB_GAMMA,
+        b"cHRM" => body == SRGB_PRIMARIES.map(u32::to_be_bytes).as_flattened(),
+        _ => false,
+    };
+    if colors.iter().all(is_default) {
+        colors.clear();
+    }
+    let mut kept: Vec<u8> = colors.iter().flat_map(|found| found.2).copied().collect();
     if let Some((_, _, chunk)) = find(b"pHYs", &[b"IDAT"]) {
         kept.extend_from_slice(chunk);
     }
@@ -1411,6 +1423,33 @@ mod tests {
         };
         assert_eq!(late(&[0, 1], &[5, 7, 9]), b"");
         assert_eq!(late(&[1, 0], &[]), written[1]);
+    }
+
+    /// Other programs change them when they save a picture again. AppKit writes a
+    /// gamma of 2.2, and ffmpeg names another gamma, so the signed file must not
+    /// have them. Together with other colours they are kept.
+    #[test]
+    fn robust_signing_leaves_out_chunks_that_only_say_srgb() {
+        let [narrow, wide] = [SRGB_PRIMARIES, P3_PRIMARIES].map(|xy| xy.map(u32::to_be_bytes));
+        let name: Chunk<'_> = (b"sRGB", &[0]);
+        let gamma: Chunk<'_> = (b"gAMA", &SRGB_GAMMA);
+        let narrow: Chunk<'_> = (b"cHRM", narrow.as_flattened());
+        let wide: Chunk<'_> = (b"cHRM", wide.as_flattened());
+        for (chunks, count) in [
+            (&[name, DATA][..], 0),
+            (&[gamma, DATA], 0),
+            (&[name, gamma, narrow, DATA], 0),
+            (&[gamma, wide, DATA], 2),
+            (&[(b"gAMA", &[0, 1, 0x86, 0xa0]), narrow, DATA], 2),
+            (&[(b"cICP", &[12, 13, 0, 1]), name, DATA], 2),
+        ] {
+            let kept = kept_chunks(&small_png(6, chunks)).unwrap();
+            let expected: Vec<u8> = chunks[..count]
+                .iter()
+                .flat_map(|(kind, body)| build_chunk(kind, body))
+                .collect();
+            assert_eq!(kept, expected, "{chunks:02x?}");
+        }
     }
 
     /// The signed picture is stored in colour. A profile for grey is wrong there.
