@@ -74,7 +74,7 @@ The robust hash covers the decoded pixels, so that it survives a metadata strip.
 | `orientation` | Rotation or mirroring, from EXIF or XMP |
 | `pixel_shape` | Pixels that are not square |
 
-All other metadata of the given file, such as the camera, the place and comments, is left out of a robust-signed file.
+All other metadata of the given file, such as the camera, the place and comments, is left out of a robust-signed file. So are chunks that only say that the picture is in sRGB: viewers assume that without them.
 
 This needs about 600 pixels more than the signature alone, and more for display data. A picture that has room for the signature but not for this is signed without it, as version 0.17.0 did. Signing then names in `unsigned_display_data` what others can change: `size` (width and height), and `color`, `orientation` and `pixel_shape` if the file has them. The CLI also writes a note to stderr. To protect everything, sign a larger picture, or sign without `--robust`.
 
