@@ -217,11 +217,18 @@ func TestPasswordIsNeededForEverySignature(t *testing.T) {
 			}
 		}
 	}
-	if err := agent.ReencryptKey(password, "An0ther!TestP@ss"); err != nil {
+	newPassword := "An0ther!TestP@ss"
+	if err := agent.ReencryptKey(password, newPassword); err != nil {
 		t.Fatalf("ReencryptKey failed: %v", err)
 	}
-	// As before: a loaded agent goes on with what it loaded.
+	// Re-encryption updates the in-memory encrypted key and clears the cached unlocked key:
+	// signing with the old password must fail immediately, and the new password must work.
+	if err := signString(); err == nil {
+		t.Fatalf("SignString after ReencryptKey should reject the old password")
+	}
+	os.Setenv("JACS_PRIVATE_KEY_PASSWORD", newPassword)
+	defer os.Setenv("JACS_PRIVATE_KEY_PASSWORD", password)
 	if err := signString(); err != nil {
-		t.Fatalf("SignString after ReencryptKey: %v", err)
+		t.Fatalf("SignString after ReencryptKey with new password: %v", err)
 	}
 }
