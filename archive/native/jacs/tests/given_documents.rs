@@ -423,6 +423,50 @@ fn sections_outside_of_the_signature_do_not_stand_in_the_way_of_the_genuine_docu
 
 #[test]
 #[serial(jacs_env)]
+fn a_document_with_an_unsigned_field_is_no_copy_of_the_genuine_one() {
+    let _environment = Environment::local();
+    let mut agent = new_agent();
+    let genuine = new_document(&mut agent);
+    let edited = with_section(&agent, &genuine, "note", Some(json!("added")));
+
+    // Only the reserved sections may be there without a signature.
+    let error = agent
+        .load_document(&edited.to_string())
+        .expect_err("its signature is not valid")
+        .to_string();
+    assert!(error.contains("differs from"), "{error}");
+    assert!(error.contains("'note'"), "{error}");
+    let agents = vec!["someone".to_string()];
+    let signed = document_add_agreement(
+        &mut agent,
+        &edited.to_string(),
+        agents,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        true,
+        None,
+    );
+    assert!(signed.is_err(), "signed an added field: {signed:?}");
+    assert_eq!(stored(&agent, &genuine), genuine);
+
+    // A stored one like that makes room for the genuine one, whatever else it says.
+    let other = signed_again(&mut agent, &genuine);
+    let other = with_section(&agent, &other, "note", Some(json!("added")));
+    for wrong in [&edited, &other] {
+        agent.remove_document(&key_of(&genuine)).expect("remove");
+        agent.store_jacs_document(wrong).expect("store");
+        assert_eq!(&stored(&agent, &genuine), wrong);
+        agent.load_document(&genuine.to_string()).expect("load");
+        assert_eq!(stored(&agent, &genuine), genuine);
+    }
+}
+
+#[test]
+#[serial(jacs_env)]
 fn another_spelling_of_the_same_signature_does_not_stand_in_the_way() {
     let _environment = Environment::local();
     let (mut signer, mut receiver) = (new_agent(), new_agent());

@@ -86,8 +86,9 @@ Two copies of such an agreement can differ in what the signature does not cover,
 has signed so far. Nothing in them tells which one is right, so the first one stays stored, and each
 call works with the copy that it was given.
 
-If the signed content differs, loading the second document fails: "The given document differs from the
-stored document with the same id and version". The message says why the stored one stays:
+If the signed content differs, or if the second document has any other field that its signature does
+not cover, loading it fails: "The given document differs from the stored document with the same id and
+version". The message says why the stored one stays:
 
 - Its signature is valid, or the signature of the given one is not verified.
 - Its signature cannot be checked, for example because the key of its signer is not known. Add that
