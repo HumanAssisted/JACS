@@ -15,7 +15,7 @@ const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
 
-const { jacsMcpResolveInputPath } = require('../index.js');
+const { JacsSimpleAgent, jacsMcpResolveInputPath } = require('../index.js');
 
 function fixturePath() {
   // jacsnpm/test/ -> jacsnpm/ -> JACS/ -> jacs-mcp/tests/fixtures/...
@@ -146,7 +146,8 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
   this.timeout(60000);
 
   const { JacsClient } = require('../client.js');
-  const { handleJacsMcpToolCall } = require('../mcp.js');
+  const { getJacsMcpToolDefinitions, handleJacsMcpToolCall } = require('../mcp.js');
+  const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
   const saved = {};
   let root;
   let outside;
@@ -156,6 +157,14 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
     if (!(name in saved)) saved[name] = process.env[name];
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;
+  }
+
+  /** What a server without any other setting has. A test may change them. */
+  function resetSettings() {
+    setEnv('JACS_MCP_BASE_DIR', root);
+    for (const name of ['FOLLOW_SYMLINKS', 'OVERWRITE_OK', 'SIGN_FILE_DIR', 'ALLOW_DATA_DIR', 'ALLOW_KEY_DIR']) {
+      setEnv(`JACS_MCP_${name}`, undefined);
+    }
   }
 
   async function call(tool, args) {
@@ -183,9 +192,7 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
     setEnv('JACS_KEYCHAIN_BACKEND', 'disabled');
     setEnv('JACS_PRIVATE_KEY_PASSWORD', 'TestP@ss123!#');
     setEnv('JACS_TRUST_STORE_DIR', path.join(root, 'trusted'));
-    setEnv('JACS_MCP_BASE_DIR', root);
-    setEnv('JACS_MCP_FOLLOW_SYMLINKS', undefined);
-    setEnv('JACS_MCP_OVERWRITE_OK', undefined);
+    resetSettings();
     client = await JacsClient.quickstart({
       name: 'mcp-files-agent',
       domain: 'mcp-files.example.com',
@@ -195,9 +202,7 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
     await client.signMessage({ stored: true });
   });
 
-  afterEach(function () {
-    setEnv('JACS_MCP_BASE_DIR', root);
-  });
+  afterEach(resetSettings);
 
   after(function () {
     for (const [name, value] of Object.entries(saved)) {
@@ -207,48 +212,120 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
     for (const folder of [root, outside]) fs.rmSync(folder, { recursive: true, force: true });
   });
 
-  it('jacs_sign_file signs the file that the caller names, wherever it lies', async function () {
-    fs.symlinkSync(path.join(outside, 'private.txt'), path.join(root, 'link.txt'));
-    const files = [
-      ['docs/report.txt', 'docs/report.txt', 'docs/report.txt'],
-      ['./docs/report.txt', './docs/report.txt', 'docs/report.txt'],
-      ['documents/contract.txt', 'documents/contract.txt', 'documents/contract.txt'],
-      ['link.txt', 'link.txt', 'private'],
-      ['docs/../docs/report.txt', 'report.txt', 'docs/report.txt'],
-      [path.join(root, 'docs/report.txt'), 'report.txt', 'docs/report.txt'],
-      [path.join(outside, 'private.txt'), 'private.txt', 'private'],
-      [path.join(root, 'jacs_data/user.txt'), 'user.txt', 'jacs_data/user.txt'],
-    ];
-    // Relative paths start at the folder of the configuration, not at the base directory.
-    for (const base of [root, path.join(root, 'docs'), outside, '/']) {
-      setEnv('JACS_MCP_BASE_DIR', base);
-      for (const [name, recorded, content] of files) {
-        expect(await signedFile(name), name).to.deep.equal({ path: recorded, content });
-      }
+  async function refusedFile(filePath, ...reasons) {
+    const result = await call('jacs_sign_file', { file_path: filePath, embed: true });
+    expect(result, filePath).to.have.property('success', false);
+    expect(result, filePath).to.not.have.property('raw');
+    for (const reason of reasons) expect(result.error, filePath).to.include(reason);
+  }
+
+  it('jacs_sign_file signs files inside the base directory', async function () {
+    fs.symlinkSync('docs/report.txt', path.join(root, 'link.txt'));
+    fs.symlinkSync('docs', path.join(root, 'linked'));
+    fs.symlinkSync(root, path.join(root, 'base_link'));
+    for (const [name, recorded] of [
+      // Recorded as version 0.17.0 did.
+      ['docs/report.txt', 'docs/report.txt'],
+      ['./docs/report.txt', './docs/report.txt'],
+      ['documents/contract.txt', 'documents/contract.txt'],
+      [path.join(root, 'docs/report.txt'), 'report.txt'],
+      [path.join(root, 'linked/report.txt'), 'report.txt'],
+      // Links and `..` are resolved first, so the document names the real file.
+      ['link.txt', 'docs/report.txt'],
+      [path.join(root, 'link.txt'), 'report.txt'],
+      ['linked/report.txt', 'docs/report.txt'],
+      ['base_link/docs/report.txt', 'docs/report.txt'],
+      [`docs/../../${path.basename(root)}/docs/report.txt`, 'docs/report.txt'],
+    ]) {
+      const file = await signedFile(name);
+      expect(file.path, name).to.equal(recorded);
+      expect(file.content, name).to.equal(name.includes('contract') ? 'documents/contract.txt' : 'docs/report.txt');
     }
+    fs.unlinkSync(path.join(root, 'base_link'));
+  });
+
+  it('jacs_sign_file embeds the file unless the caller says otherwise', async function () {
+    const { inputSchema } = getJacsMcpToolDefinitions().find((tool) => tool.name === 'jacs_sign_file');
+    expect(inputSchema.properties.embed.description).to.include('default true').and.include('data directory');
+    for (const file_path of ['docs/report.txt', path.join(outside, 'private.txt')]) {
+      setEnv('JACS_MCP_BASE_DIR', file_path.startsWith(outside) ? outside : root);
+      const signed = await call('jacs_sign_file', { file_path });
+      expect(signed, signed.error).to.have.property('success', true);
+      expect(JSON.parse(signed.raw).jacsFiles[0]).to.have.property('embed', true);
+      expect(await client.verify(signed.raw)).to.have.property('valid', true);
+    }
+    // Programs decide for themselves.
+    const byProgram = await client.signFile(path.join(root, 'docs/report.txt'));
+    expect(JSON.parse(byProgram.raw).jacsFiles[0]).to.have.property('embed', false);
   });
 
   it('jacs_sign_file refers to a file in the data directory without embedding it', async function () {
-    const signed = await call('jacs_sign_file', { file_path: path.join(root, 'jacs_data/user.txt') });
-    expect(signed).to.have.property('success', true);
-    expect(JSON.parse(signed.raw).jacsFiles[0]).to.include({ path: 'user.txt', embed: false });
-    expect(await client.verify(signed.raw)).to.have.property('valid', true);
-  });
-
-  it('jacs_sign_file refuses a path that names no regular file', async function () {
-    for (const name of ['missing.txt', path.join(outside, 'missing.txt'), '/dev/null', '']) {
-      const result = await call('jacs_sign_file', { file_path: name, embed: true });
-      expect(result, name).to.have.property('success', false);
-      expect(result.error, name).to.match(/not an existing regular file/);
+    for (const [base, name] of [
+      [root, path.join(root, 'jacs_data/user.txt')],
+      [path.join(root, 'jacs_data'), path.join(root, 'jacs_data/user.txt')],
+      [path.join(root, 'jacs_data'), 'user.txt'],
+    ]) {
+      setEnv('JACS_MCP_BASE_DIR', base);
+      const signed = await call('jacs_sign_file', { file_path: name, embed: false });
+      expect(signed, signed.error).to.have.property('success', true);
+      expect(JSON.parse(signed.raw).jacsFiles[0]).to.include({ path: 'user.txt', embed: false });
+      expect(await client.verify(signed.raw)).to.have.property('valid', true);
     }
   });
 
+  it('jacs_sign_file finds relative paths below the base directory', async function () {
+    setEnv('JACS_MCP_BASE_DIR', path.join(root, 'docs'));
+    expect(await signedFile('report.txt')).to.deep.equal({
+      path: 'report.txt',
+      content: 'docs/report.txt',
+    });
+    await refusedFile(path.join(root, 'report.txt'), 'JACS_MCP_BASE_DIR');
+  });
+
+  it('jacs_sign_file refuses what lies outside the base directory', async function () {
+    fs.symlinkSync(path.join(outside, 'private.txt'), path.join(root, 'out.txt'));
+    fs.symlinkSync(outside, path.join(root, 'out'));
+    for (const name of [
+      outside,
+      path.join(outside, 'private.txt'),
+      path.relative(root, path.join(outside, 'private.txt')),
+      'out.txt',
+      'out',
+      'out/private.txt',
+      path.join(root, 'out/private.txt'),
+      'missing.txt',
+      path.join(outside, 'missing.txt'),
+      '/dev/null',
+      '',
+    ]) {
+      await refusedFile(name, 'not an existing regular file', 'JACS_MCP_BASE_DIR');
+    }
+    setEnv('JACS_MCP_BASE_DIR', path.join(root, 'no-such-folder'));
+    await refusedFile('docs/report.txt', 'MCP path policy', 'JACS_MCP_BASE_DIR');
+  });
+
+  it('JACS_MCP_BASE_DIR=/ gives back any file of the user', async function () {
+    setEnv('JACS_MCP_BASE_DIR', '/');
+    const outLink = path.join(root, 'out.txt');
+    if (!fs.existsSync(outLink)) {
+      fs.symlinkSync(path.join(outside, 'private.txt'), outLink);
+    }
+    const expected = { path: 'private.txt', content: 'private' };
+    for (const name of [path.join(outside, 'private.txt'), 'out.txt', '../' + path.basename(outside) + '/private.txt']) {
+      expect(await signedFile(name), name).to.deep.equal(expected);
+    }
+    expect(await signedFile('docs/report.txt')).to.deep.equal({ path: 'docs/report.txt', content: 'docs/report.txt' });
+    await refusedFile('jacs.config.json', 'protected');
+    await refusedFile(path.join(root, 'jacs_keys/jacs.private.pem.enc'), 'protected');
+  });
+
   it('jacs_sign_file signs every file in a folder, but none of the agent\'s own', async function () {
-    const folder = path.join(outside, 'folder-to-sign');
+    const folder = path.join(root, 'folder-to-sign');
     fs.mkdirSync(path.join(folder, 'more'), { recursive: true });
     fs.writeFileSync(path.join(folder, 'a.txt'), 'a');
     fs.writeFileSync(path.join(folder, 'more/b.txt'), 'b');
-    fs.symlinkSync(path.join(outside, 'private.txt'), path.join(folder, 'more/c.txt'));
+    fs.symlinkSync(path.join(root, 'report.txt'), path.join(folder, 'more/c.txt'));
+    fs.symlinkSync(folder, path.join(root, 'folder-link'));
     fs.mkdirSync(path.join(root, 'empty'));
     // The working directory has a folder of this name, the project has not.
     fs.mkdirSync(path.join(root, 'test'));
@@ -259,11 +336,13 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
       ['./docs/', ['docs/report.txt']],
       ['docs/../docs', ['docs/report.txt']],
       [path.join(root, 'docs'), ['docs/report.txt']],
+      ['folder-to-sign', inFolder],
       [folder, inFolder],
+      ['folder-link', inFolder],
       ['empty', []],
       ['test', []],
     ]) {
-      const result = await call('jacs_sign_file', { file_path: name, embed: true });
+      const result = await call('jacs_sign_file', { file_path: name });
       expect(result, `${name}: ${result.error}`).to.have.property('success', true);
       const files = JSON.parse(result.raw).jacsFiles ?? [];
       expect(files.map((file) => file.path).sort(), name).to.deep.equal(expected);
@@ -272,32 +351,236 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
 
     const key = path.join(root, 'jacs_keys/jacs.private.pem.enc');
     const link = path.join(folder, 'more/d.txt');
-    const refused = async (name, reason) => {
-      const result = await call('jacs_sign_file', { file_path: name, embed: true });
-      expect(result, name).to.have.property('success', false);
-      expect(result, name).to.not.have.property('raw');
-      expect(result.error, name).to.match(/protected config\/key\/trust\/document storage/);
-      if (reason) expect(result.error, name).to.include(reason);
-    };
-    for (const [make, target, reason] of [
-      ['symlinkSync', key, "'more/d.txt'"],
-      ['linkSync', key, "'more/d.txt'"],
-      // It does not tell what lies behind a link.
-      ['symlinkSync', path.dirname(key), "'more/d.txt'"],
+    const own = 'protected config/key/trust/document storage';
+    for (const [make, target, ...reasons] of [
+      ['symlinkSync', key, own, "'more/d.txt'"],
+      ['linkSync', key, own, "'more/d.txt'"],
+      ['symlinkSync', path.dirname(key), own, "'more/d.txt'"],
+      ['symlinkSync', path.join(outside, 'private.txt'), 'JACS_MCP_BASE_DIR', "'more/d.txt'"],
+      ['symlinkSync', outside, 'JACS_MCP_SIGN_FILE_DIR', "'more/d.txt'"],
     ]) {
       fs[make](target, link);
-      await refused(folder, reason);
+      await refusedFile(folder, ...reasons);
+      await refusedFile('folder-to-sign', ...reasons);
       fs.unlinkSync(link);
     }
-    for (const name of ['.', root, 'docs/..', 'jacs_keys', 'jacs_data']) await refused(name);
+    for (const name of ['.', root, 'docs/..', 'jacs_keys', 'jacs_data']) await refusedFile(name, own);
+  });
+
+  it('writes into the data directory only with JACS_MCP_ALLOW_DATA_DIR', async function () {
+    const text = path.join(root, 'jacs_data/notes.md');
+    fs.writeFileSync(text, 'text\n');
+    fs.writeFileSync(path.join(root, 'picture.png'), PNG);
+    fs.writeFileSync(path.join(root, 'jacs_data/picture.png'), PNG);
+    const writing = [
+      ['jacs_sign_text', { file_path: 'jacs_data/notes.md' }],
+      ['jacs_sign_text', { file_path: 'jacs_data/notes.md', no_backup: true }],
+      ['jacs_sign_image', { input_path: 'picture.png', output_path: 'jacs_data/new.png' }],
+    ];
+    for (const value of [undefined, 'false']) {
+      setEnv('JACS_MCP_ALLOW_DATA_DIR', value);
+      for (const [tool, args] of writing) {
+        const result = await call(tool, args);
+        expect(result, tool).to.have.property('success', false);
+        expect(result.error, tool).to.include('protected').and.include('JACS_MCP_ALLOW_DATA_DIR=true');
+      }
+    }
+    expect(fs.readFileSync(text, 'utf8')).to.equal('text\n');
+    expect(fs.existsSync(path.join(root, 'jacs_data/new.png'))).to.equal(false);
+    // Reading stays possible.
+    const image = await call('jacs_sign_image', { input_path: 'jacs_data/picture.png', output_path: 'signed.png' });
+    expect(image, image.error).to.have.property('success', true);
+    expect(await call('jacs_verify_text', { file_path: 'jacs_data/notes.md' })).to.not.have.property('error');
+
+    setEnv('JACS_MCP_ALLOW_DATA_DIR', 'true');
+    for (const [tool, args] of writing) {
+      const result = await call(tool, args);
+      expect(result, result.error).to.have.property('success', true);
+    }
+    expect(await call('jacs_verify_text', { file_path: 'jacs_data/notes.md' })).to.have.property('valid', true);
+    // The files of JACS in there stay closed.
+    for (const folder of ['agent', 'public_keys', 'quarantine']) {
+      const refused = await call('jacs_sign_image', { input_path: 'picture.png', output_path: `jacs_data/${folder}/new.png` });
+      expect(refused.error, folder).to.include('protected');
+    }
+    fs.writeFileSync(path.join(root, 'jacs_data/agent/own.md'), 'text\n');
+    for (const no_backup of [true, false]) {
+      const refused = await call('jacs_sign_text', { file_path: 'jacs_data/agent/own.md', no_backup });
+      expect(refused.error).to.include('protected');
+    }
+    for (const name of ['agent/own.md', 'new.png']) fs.rmSync(path.join(root, 'jacs_data', name));
+  });
+
+  it('a server that runs in / needs a base directory', async function () {
+    const before = process.cwd();
+    setEnv('JACS_MCP_BASE_DIR', undefined);
+    const report = path.join(root, 'docs/report.txt');
+    try {
+      process.chdir('/');
+      for (const [tool, args] of [
+        ['jacs_sign_file', { file_path: report }],
+        ['jacs_sign_text', { file_path: report.slice(1) }],
+        ['jacs_verify_text', { file_path: report.slice(1) }],
+      ]) {
+        const result = await call(tool, args);
+        expect(result, tool).to.have.property('success', false);
+        expect(result.error, tool).to.include('JACS_MCP_BASE_DIR');
+      }
+      // The operator can still choose the whole disk.
+      setEnv('JACS_MCP_BASE_DIR', '/');
+      expect(await call('jacs_verify_text', { file_path: report.slice(1) })).to.have.property('success', true);
+      expect(await signedFile(report)).to.deep.equal({ path: 'report.txt', content: 'docs/report.txt' });
+      // Or a folder for this tool alone.
+      setEnv('JACS_MCP_BASE_DIR', undefined);
+      setEnv('JACS_MCP_SIGN_FILE_DIR', root);
+      expect(await signedFile(report)).to.deep.equal({ path: 'report.txt', content: 'docs/report.txt' });
+    } finally {
+      process.chdir(before);
+    }
+  });
+
+  // The settings that the changelog names for the earlier use.
+  it('one server can do everything that version 0.17.0 could', async function () {
+    const project = path.join(root, 'server');
+    const far = path.join(outside, 'far');
+    for (const [name, content] of [
+      ['notes.md', 'text\n'], ['docs/a.txt', 'a'], ['jacs_data/d.md', 'text\n'], ['jacs_data/user.txt', 'user'],
+      ['photos/a.png', PNG], ['peers/x.txt', 'x'], ['jacs_data/peers/x.txt', 'x'],
+    ]) {
+      fs.mkdirSync(path.dirname(path.join(project, name)), { recursive: true });
+      fs.writeFileSync(path.join(project, name), content);
+    }
+    fs.mkdirSync(path.join(far, 'keys'), { recursive: true });
+    fs.writeFileSync(path.join(far, 'o.txt'), 'o');
+    fs.symlinkSync(path.join(far, 'keys'), path.join(project, 'far_keys'));
+    fs.symlinkSync(path.join(far, 'o.txt'), path.join(project, 'link.txt'));
+    const before = process.cwd();
+    const first = client;
+    try {
+      process.chdir(project);
+      setEnv('JACS_MCP_BASE_DIR', undefined);
+      client = await JacsClient.quickstart({
+        name: 'mcp-server-agent', domain: 'mcp-files.example.com', algorithm: 'ring-Ed25519',
+        configPath: path.join(project, 'jacs.config.json'),
+      });
+      // A signer whose key only the caller has. Also place a copy in `jacs_keys`
+      // so rejecting `key_dir: 'jacs_keys'` proves policy enforcement, not a missing key.
+      const signer = await JacsSimpleAgent.ephemeral('ed25519');
+      await signer.signText(path.join(project, 'peers/x.txt'), true);
+      const { signatures: [{ signer_id: id }] } = await signer.verifyText(path.join(project, 'peers/x.txt'), {});
+      for (const folder of ['.', 'peers', 'jacs_data/peers', 'jacs_keys', path.join(far, 'keys')]) {
+        fs.writeFileSync(path.resolve(project, folder, `${id.replace(/:/g, '%3A')}.public.pem`), signer.getPublicKeyPem());
+      }
+
+      const signFile = ['notes.md', './docs/../docs/a.txt', 'docs', 'docs/', path.join(project, 'docs/a.txt'),
+        path.join(far, 'o.txt'), path.relative(project, path.join(far, 'o.txt')), 'link.txt', far]
+        .map((file_path) => ['jacs_sign_file', { file_path }]);
+      const keyDirs = [path.join(far, 'keys'), path.join(project, 'peers'), 'peers', 'peers/', './peers', '.',
+        'docs/../peers', path.relative(project, path.join(far, 'keys')), 'far_keys', 'jacs_data/peers']
+        .map((key_dir) => ['jacs_verify_text', { file_path: 'peers/x.txt', key_dir }]);
+      const working = [
+        ['jacs_sign_text', { file_path: 'notes.md' }],
+        ['jacs_verify_text', { file_path: 'notes.md' }],
+        ['jacs_sign_image', { input_path: 'photos/a.png', output_path: 'signed.png' }],
+        ['jacs_verify_image', { file_path: 'signed.png' }],
+        ['jacs_extract_media_signature', { file_path: 'signed.png' }],
+        ['jacs_sign_file', { file_path: path.join(project, 'jacs_data/user.txt'), embed: false }],
+      ];
+      // Writing into jacs_data requires JACS_MCP_ALLOW_DATA_DIR=true; verifying an
+      // already-signed user file in jacs_data is tested after signing succeeds.
+      const inDataWrites = [
+        ['jacs_sign_text', { file_path: 'jacs_data/d.md' }],
+        ['jacs_sign_image', { input_path: 'photos/a.png', output_path: 'jacs_data/signed.png' }],
+      ];
+      const POLICY_ERROR = /MCP path policy|protected|key_dir override|JACS_MCP_/i;
+      const expectAll = async (calls, expected) => {
+        for (const [tool, args] of calls) {
+          const result = await call(tool, args);
+          if (expected) {
+            expect(result.success, `${tool} ${JSON.stringify(args)}: ${result.error}`).to.equal(true);
+            if (tool === 'jacs_verify_text') {
+              expect(result.valid, `${tool} ${JSON.stringify(args)}`).to.equal(true);
+            }
+            if (tool === 'jacs_verify_image') {
+              expect(result.status, `${tool} ${JSON.stringify(args)}`).to.equal('valid');
+            }
+            if (result.raw) expect(await client.verify(result.raw), args.file_path).to.have.property('valid', true);
+          } else {
+            expect(result.success, `${tool} ${JSON.stringify(args)} should fail`).to.equal(false);
+            expect(result.error, `${tool} ${JSON.stringify(args)}`).to.match(POLICY_ERROR);
+          }
+        }
+      };
+      // What no setting opens: the agent's own files, and the other tools elsewhere.
+      const closed = [
+        ['jacs_sign_file', { file_path: 'jacs.config.json' }],
+        ['jacs_sign_file', { file_path: '.' }],
+        ['jacs_sign_text', { file_path: 'jacs.config.json' }],
+        ['jacs_sign_image', { input_path: 'photos/a.png', output_path: 'jacs_data/public_keys/a.png' }],
+        ['jacs_sign_text', { file_path: path.join(far, 'o.txt') }],
+        ['jacs_sign_text', { file_path: path.relative(project, path.join(far, 'o.txt')) }],
+        ['jacs_sign_text', { file_path: 'link.txt' }],
+        ['jacs_verify_text', { file_path: 'peers/x.txt', key_dir: 'jacs_keys' }],
+      ];
+
+      const settings = {
+        JACS_MCP_SIGN_FILE_DIR: ['/', signFile.slice(-4)],
+        JACS_MCP_ALLOW_DATA_DIR: ['true', inDataWrites],
+        JACS_MCP_ALLOW_KEY_DIR: ['/', keyDirs.slice(0, -1)],
+      };
+      // Without them, and with each one alone, only the calls behind it work.
+      await expectAll(working, true);
+      for (const chosen of [undefined, ...Object.keys(settings)]) {
+        for (const [name, [value]] of Object.entries(settings)) setEnv(name, name === chosen ? value : undefined);
+        fs.rmSync(path.join(project, 'jacs_data/signed.png'), { force: true });
+        await expectAll(closed, false);
+        for (const [name, [, calls]] of Object.entries(settings)) await expectAll(calls, name === chosen);
+        if (chosen === 'JACS_MCP_ALLOW_DATA_DIR') {
+          await expectAll([['jacs_verify_image', { file_path: 'jacs_data/signed.png' }]], true);
+        }
+      }
+      // One server with all of them.
+      for (const [name, [value]] of Object.entries(settings)) setEnv(name, value);
+      for (const name of ['signed.png', 'jacs_data/signed.png']) fs.rmSync(path.join(project, name), { force: true });
+      await expectAll([
+        ...working,
+        ...signFile,
+        ...inDataWrites,
+        ['jacs_verify_image', { file_path: 'jacs_data/signed.png' }],
+        ...keyDirs,
+      ], true);
+      await expectAll(closed, false);
+    } finally {
+      process.chdir(before);
+      client = first;
+    }
+  });
+
+  it('a key_dir is none of the folders where the agent keeps its own files', async function () {
+    fs.writeFileSync(path.join(root, 'plain.md'), 'text\n');
+    fs.mkdirSync(path.join(root, 'peers'));
+    setEnv('JACS_MCP_ALLOW_KEY_DIR', 'true');
+    const verify = (key_dir) => call('jacs_verify_text', { file_path: 'plain.md', key_dir });
+    expect(await verify('peers')).to.have.property('success', true);
+    const own = ['jacs_keys', 'jacs_data/agent', 'jacs_data/public_keys', 'trusted'];
+    for (const folder of [...own, 'jacs_data']) {
+      const refused = await verify(folder);
+      expect(refused, folder).to.have.property('success', false);
+      expect(refused.error, folder).to.include('protected');
+    }
+    // The user may keep keys beside them, in the data directory itself.
+    setEnv('JACS_MCP_ALLOW_DATA_DIR', 'true');
+    expect(await verify('jacs_data')).to.have.property('success', true);
+    for (const folder of own) {
+      expect((await verify(folder)).error, folder).to.include('protected');
+    }
   });
 
   it('signing in place checks the name of the backup, too', async function () {
     setEnv('JACS_MCP_OVERWRITE_OK', '1');
-    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
     fs.writeFileSync(path.join(root, 'secret'), 'text\n');
     fs.writeFileSync(path.join(root, 'secret.bak'), 'TestP@ss123!#');
-    fs.writeFileSync(path.join(root, 'in.png'), png);
+    fs.writeFileSync(path.join(root, 'in.png'), PNG);
     setEnv('JACS_PASSWORD_FILE', path.join(root, 'secret.bak'));
     const signText = { file_path: 'secret' };
     const signImage = { input_path: 'in.png', output_path: 'secret' };
@@ -317,7 +600,6 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
       expect(written, written.error).to.have.property('success', true);
       expect(fs.readFileSync(path.join(root, 'secret.bak'), 'utf8')).to.equal('TestP@ss123!#');
     } finally {
-      setEnv('JACS_MCP_OVERWRITE_OK', undefined);
       setEnv('JACS_PASSWORD_FILE', undefined);
     }
   });
@@ -367,7 +649,7 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
       ['jacs_sign_image', { input_path: name, output_path: 'out.png' }],
       ['jacs_verify_image', { file_path: name }],
       ['jacs_extract_media_signature', { file_path: name }],
-    ]).concat(['jacs_keys/new.png', 'jacs_data/public_keys/new.png', 'trusted/new.png', 'jacs.config.json.bak'].map(
+    ]).concat(['jacs_keys/new.png', 'jacs_data/new.png', 'trusted/new.png', 'jacs.config.json.bak'].map(
       (name) => ['jacs_sign_image', { input_path: 'report.txt', output_path: name }],
     ));
     for (const [tool, args] of calls) {

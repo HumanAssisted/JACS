@@ -13,7 +13,9 @@
 import { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { JSONRPCMessage, JSONRPCMessageSchema } from "@modelcontextprotocol/sdk/types.js";
 import { randomUUID } from 'node:crypto';
-import { JacsAgent, JacsSimpleAgent, fetchRemoteKeyLookup, jacsMcpResolveAnywhere, jacsMcpResolveInputPath } from './index.js';
+import {
+  JacsAgent, JacsSimpleAgent, fetchRemoteKeyLookup, jacsMcpResolveFileToSign, jacsMcpResolveInputPath, jacsMcpResolveKeyDir,
+} from './index.js';
 import { JacsClient } from './client.js';
 import { allowUnsignedOutput, requireSignedEnvelope } from './output-policy.js';
 
@@ -25,9 +27,17 @@ import { allowUnsignedOutput, requireSignedEnvelope } from './output-policy.js';
 function resolveMcpPath(
   client: JacsClient,
   raw: string,
-  kind: 'input' | 'output' | 'in_place' = 'input',
+  kind: 'input' | 'output' | 'in_place' | 'in_place_no_backup' = 'input',
 ): string {
   return jacsMcpResolveInputPath(raw, kind, (client as any).info ?? {});
+}
+
+// Keys in a caller's directory count before the trust store, so a caller may
+// only choose one when the operator allows it (`JACS_MCP_ALLOW_KEY_DIR`: `true`
+// for the base directory, or another folder), and never one where the agent
+// keeps its own files.
+function resolveMcpKeyDir(client: JacsClient, raw?: string | null): string | null {
+  return jacsMcpResolveKeyDir(raw, (client as any).info ?? {});
 }
 
 /**
@@ -853,12 +863,15 @@ export function getJacsMcpToolDefinitions(): JacsMcpToolDef[] {
     },
     {
       name: 'jacs_sign_file',
-      description: 'Sign a file, or every file in a folder, with JACS. Optionally embed the file content.',
+      description: 'Sign a file, or every file in a folder, with JACS. The signed document contains the files unless `embed` is false.',
       inputSchema: {
         type: 'object',
         properties: {
-          file_path: { type: 'string', description: 'Path to the file or folder to sign' },
-          embed: { type: 'boolean', description: 'Embed file content in the document (default false)' },
+          file_path: { type: 'string', description: 'Path to the file or folder to sign, inside the directory that the operator of the server allows' },
+          embed: {
+            type: 'boolean',
+            description: 'Embed the file content in the document (default true). With false, the document only names the file and its hash, and can be verified only while the file lies in the data directory of the agent.',
+          },
         },
         required: ['file_path'],
       },
@@ -1067,7 +1080,7 @@ export function getJacsMcpToolDefinitions(): JacsMcpToolDef[] {
         properties: {
           file_path: { type: 'string', description: 'Path to the file to verify' },
           strict: { type: 'boolean', description: 'Treat missing-signature as a hard failure' },
-          key_dir: { type: 'string', description: 'Directory of <signer>.public.pem files' },
+          key_dir: { type: 'string', description: 'Directory of <signer>.public.pem files, if the operator allows it' },
         },
         required: ['file_path'],
       },
@@ -1095,7 +1108,7 @@ export function getJacsMcpToolDefinitions(): JacsMcpToolDef[] {
         properties: {
           file_path: { type: 'string', description: 'Path to the image to verify' },
           strict: { type: 'boolean', description: 'Treat missing-signature as a hard failure' },
-          key_dir: { type: 'string', description: 'Directory of <signer>.public.pem files' },
+          key_dir: { type: 'string', description: 'Directory of <signer>.public.pem files, if the operator allows it' },
           robust: { type: 'boolean', description: 'Scan LSB channel for robust-mode payload when metadata is absent' },
         },
         required: ['file_path'],
@@ -1271,10 +1284,11 @@ export async function handleJacsMcpToolCall(
       }
 
       case 'jacs_sign_file': {
-        // Unlike the other tools, this one also signs files and folders outside
-        // the base directory, but none of the agent's own.
-        const filePath = jacsMcpResolveAnywhere(args.file_path, (client as any).info ?? {});
-        const signed = await client.signFile(filePath, args.embed || false);
+        // Unlike the other tools, this one also takes absolute paths, `..` and
+        // links. What they lead to must lie inside `JACS_MCP_SIGN_FILE_DIR`, or
+        // else inside the base directory.
+        const filePath = jacsMcpResolveFileToSign(args.file_path, (client as any).info ?? {});
+        const signed = await client.signFile(filePath, args.embed ?? true);
         return text(JSON.stringify({
           success: true, documentId: signed.documentId,
           agentId: signed.agentId, raw: signed.raw,
@@ -1445,7 +1459,7 @@ export async function handleJacsMcpToolCall(
       // `JacsAgent` class; routing through the client is the supported path.
       case 'jacs_sign_text': {
         // The Output kind would block existing files.
-        const filePath = resolveMcpPath(client, args.file_path, args.no_backup ? 'input' : 'in_place');
+        const filePath = resolveMcpPath(client, args.file_path, args.no_backup ? 'in_place_no_backup' : 'in_place');
         const outcome = await client.signText(filePath, {
           noBackup: Boolean(args.no_backup),
         });
@@ -1461,7 +1475,8 @@ export async function handleJacsMcpToolCall(
         const filePath = resolveMcpPath(client, args.file_path, 'input');
         const opts: any = {};
         if (typeof args.strict === 'boolean') opts.strict = args.strict;
-        if (typeof args.key_dir === 'string') opts.keyDir = args.key_dir;
+        const keyDir = resolveMcpKeyDir(client, args.key_dir);
+        if (keyDir) opts.keyDir = keyDir;
         const result = await client.verifyText(filePath, opts);
         const signatures: any[] = result?.signatures ?? [];
         const valid = result?.valid
@@ -1497,7 +1512,8 @@ export async function handleJacsMcpToolCall(
         const filePath = resolveMcpPath(client, args.file_path, 'input');
         const opts: any = {};
         if (typeof args.strict === 'boolean') opts.strict = args.strict;
-        if (typeof args.key_dir === 'string') opts.keyDir = args.key_dir;
+        const keyDir = resolveMcpKeyDir(client, args.key_dir);
+        if (keyDir) opts.keyDir = keyDir;
         if (typeof args.robust === 'boolean') opts.robust = args.robust;
         const result = await client.verifyImage(filePath, opts);
         return text(JSON.stringify({

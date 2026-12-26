@@ -30,10 +30,10 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.jacsKoaMiddleware = jacsKoaMiddleware;
 const auth_replay_js_1 = require("./auth-replay.js");
 const output_policy_js_1 = require("./output-policy.js");
+const unsigned_paths_js_1 = require("./unsigned-paths.js");
 // =============================================================================
 // Internal helpers
 // =============================================================================
-const BODY_METHODS = new Set(['POST', 'PUT', 'PATCH']);
 async function resolveClient(options) {
     if (options.client) {
         return options.client;
@@ -58,7 +58,8 @@ async function resolveClient(options) {
  *
  * Attaches `ctx.state.jacsClient` on every request.
  * When `verify` is true (default), POST/PUT/PATCH bodies are verified and
- * extracted payload is set on `ctx.state.jacsPayload`.
+ * extracted payload is set on `ctx.state.jacsPayload`. `unsignedPaths` names the
+ * paths where other requests are accepted, too.
  * When `sign` is true, `ctx.body` is auto-signed after downstream middleware runs.
  */
 function jacsKoaMiddleware(options = {}) {
@@ -66,6 +67,7 @@ function jacsKoaMiddleware(options = {}) {
     const shouldSign = options.sign === true;
     const unsignedOutputAllowed = (0, output_policy_js_1.allowUnsignedOutput)(options.allowUnsignedOutput, options.strict);
     const isOptional = options.optional === true;
+    const needsNoSignature = (0, unsigned_paths_js_1.unsignedPathMatcher)(options.unsignedPaths, (ctx) => ctx.path);
     const enableA2A = options.a2a === true;
     const authReplay = (0, auth_replay_js_1.normalizeAuthReplayOptions)(options.authReplay);
     const replayCache = new auth_replay_js_1.InMemoryReplayCache();
@@ -145,7 +147,7 @@ function jacsKoaMiddleware(options = {}) {
             }
         }
         // ----- Verify incoming body -----
-        if (shouldVerify && BODY_METHODS.has(ctx.method)) {
+        if (shouldVerify && (0, unsigned_paths_js_1.carriesBody)(ctx.method) && !(await needsNoSignature(ctx))) {
             // koa-bodyparser puts parsed body on ctx.request.body
             const verificationInput = ctx.request.body !== undefined
                 ? ctx.request.body
@@ -156,7 +158,7 @@ function jacsKoaMiddleware(options = {}) {
                 ? verificationInput
                 : Buffer.isBuffer(verificationInput)
                     ? verificationInput.toString('utf8')
-                    : verificationInput && typeof verificationInput === 'object'
+                    : typeof verificationInput === 'object' && !(0, unsigned_paths_js_1.isMissingBody)(verificationInput)
                         ? (() => {
                             try {
                                 return JSON.stringify(verificationInput);
@@ -197,11 +199,11 @@ function jacsKoaMiddleware(options = {}) {
                     }
                 }
             }
-            else if (!isOptional && verificationInput !== undefined && verificationInput !== null) {
+            else if (!isOptional) {
                 ctx.status = 401;
                 ctx.body = {
                     error: 'JACS verification failed',
-                    details: ['Request body could not be serialized for verification'],
+                    details: (0, unsigned_paths_js_1.unverifiableBodyDetails)(verificationInput),
                 };
                 return;
             }

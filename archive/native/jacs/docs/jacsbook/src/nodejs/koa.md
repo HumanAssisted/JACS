@@ -40,6 +40,7 @@ interface JacsKoaMiddlewareOptions {
   sign?: boolean;            // Auto-sign ctx.body after next() (default: false)
   verify?: boolean;          // Verify incoming POST/PUT/PATCH bodies (default: true)
   optional?: boolean;        // Allow unsigned/invalid bodies through (default: false)
+  unsignedPaths?: string[] | ((ctx) => boolean); // Paths that need no signature (default: none)
   authReplay?: boolean | {   // Signed-body freshness/deduplication (default: false)
     enabled?: boolean;
     maxAgeSeconds?: number;    // default: 30
@@ -53,9 +54,19 @@ interface JacsKoaMiddlewareOptions {
 
 **Every request** gets `ctx.state.jacsClient` for manual use.
 
-**POST/PUT/PATCH with `verify: true`**: A supplied body is verified. On success, `ctx.state.jacsPayload` is set. On failure, 401 is returned (unless `optional: true`).
+**POST/PUT/PATCH with `verify: true`**: A supplied body is verified. On success, `ctx.state.jacsPayload` is set. On failure, 401 is returned (unless `optional: true`). A request without a parsed body also gets a 401, even if it is empty, so a body parser that accepts its content type must run first, or `unsignedPaths` must name the path.
 
 **With `sign: true`**: After downstream middleware runs, if `ctx.body` is defined and not a Buffer, it is signed (including JSON scalars) before the response is sent.
+
+## Unsigned Requests in the Same App
+
+Name the paths of uploads, webhooks, forms or a logout in `unsignedPaths`. The rules are those of the [Express middleware](express.md#unsigned-requests-in-the-same-app), for `ctx.path`:
+
+```typescript
+app.use(jacsKoaMiddleware({ client, unsignedPaths: ['/webhooks', '/logout'] }));
+```
+
+`ctx.state.jacsPayload` stays unset for these requests.
 
 ## Signed-body replay checks
 
@@ -88,8 +99,10 @@ also reject a missing payload, since body verification is not route authorizatio
 
 ## Auto-Sign Responses
 
+`verify: false` accepts unsigned requests:
+
 ```typescript
-app.use(jacsKoaMiddleware({ client, sign: true }));
+app.use(jacsKoaMiddleware({ client, sign: true, verify: false }));
 
 app.use(async (ctx) => {
   // This will be JACS-signed automatically after next()
@@ -117,6 +130,7 @@ app.use(async (ctx) => {
 | Import | `jacsMiddleware` from `@hai.ai/jacs/express` | `jacsKoaMiddleware` from `@hai.ai/jacs/koa` |
 | Client access | `req.jacsClient` | `ctx.state.jacsClient` |
 | Payload | `req.jacsPayload` | `ctx.state.jacsPayload` |
+| Unsigned paths | `unsignedPaths`, with `req.path` | `unsignedPaths`, with `ctx.path` |
 | Auto-sign target | `res.json()` interception | `ctx.body` after `next()` |
 
 ## Next Steps

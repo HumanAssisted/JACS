@@ -147,9 +147,23 @@ register an audit tool. A2A and trust helpers are separate opt-in registrations.
 Expose signing and trust mutations only to callers authorized by your host
 policy. Agreement inspection does not establish application consent.
 
-File tools accept relative paths inside `JACS_MCP_BASE_DIR` (by default the
-working directory of the process) and refuse the agent's own configuration and
-keys, the agents and documents that JACS has stored, and the trust store.
+The file tools work inside the base directory: the folder that
+`JACS_MCP_BASE_DIR` names in the environment of the server, or the working
+directory of the process. If the process runs in `/`, set `JACS_MCP_BASE_DIR`. The
+tools refuse the agent's own files. The text and image tools write into the data
+directory of the agent only with `JACS_MCP_ALLOW_DATA_DIR=true`.
+
+`jacs_sign_file` signs a file, or every file in a folder. It takes relative and
+absolute paths, also with links or `..`, if what they lead to lies inside the base
+directory, or inside `JACS_MCP_SIGN_FILE_DIR` if that is set. A relative path starts at the base directory, or else at the folder of
+the agent's configuration file. The signed document contains the files. With
+`embed=False` it only names them and their hashes, and can be verified only while
+the files lie in the data directory of the agent.
+
+The verify tools accept a `key_dir` inside the base directory only with
+`JACS_MCP_ALLOW_KEY_DIR=true`, and inside another folder if the variable names that
+folder. The rules and settings are those of the
+[Node tools](../nodejs/mcp.md#which-files-the-tools-may-use).
 
 ## Useful Helper APIs
 

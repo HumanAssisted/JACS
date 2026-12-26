@@ -26,9 +26,11 @@
  */
 import type { JacsClient } from './client.js';
 import { type AuthReplayOptions } from './auth-replay.js';
+import { type UnsignedPaths } from './unsigned-paths.js';
 /** Minimal Express-like request shape. */
 export interface ExpressRequest {
     method: string;
+    path?: string;
     body?: any;
     headers: Record<string, any>;
     [key: string]: any;
@@ -58,10 +60,24 @@ export interface JacsMiddlewareOptions {
     allowUnsignedOutput?: boolean;
     /** Force fail-closed output even if allowUnsignedOutput is true. */
     strict?: boolean;
-    /** Verify incoming POST/PUT/PATCH bodies as JACS documents. Default: true. */
+    /**
+     * Verify incoming POST/PUT/PATCH bodies as JACS documents. Default: true.
+     * A body parser must run before this middleware. A request without a body
+     * is refused, too: use `unsignedPaths` for uploads, webhooks, forms or a logout.
+     */
     verify?: boolean;
     /** Allow unsigned/invalid requests to pass through instead of returning 401. Default: false. */
     optional?: boolean;
+    /**
+     * Paths whose requests need no signature, for uploads, webhooks, forms or a
+     * logout beside signed routes. Their body is not verified, and `req.jacsPayload`
+     * stays unset. Every other request is checked as usual.
+     *
+     * A prefix such as `'/webhooks'` stands for that path and all paths below it.
+     * It is compared with `req.path`, which starts where the middleware is mounted;
+     * upper and lower case count. A function gets the request and returns `true`.
+     */
+    unsignedPaths?: UnsignedPaths<JacsRequest>;
     /** Enable A2A discovery endpoints at /.well-known/*. Default: false. */
     a2a?: boolean;
     /** Must match the skills in the signed agent card; other skills make discovery unavailable. */
@@ -91,6 +107,7 @@ export interface JacsRequest extends ExpressRequest {
  * The returned middleware attaches `req.jacsClient` on every request.
  * When `verify` is true (default), POST/PUT/PATCH bodies are verified as
  * JACS-signed documents and the extracted payload is set on `req.jacsPayload`.
+ * `unsignedPaths` names the paths where other requests are accepted, too.
  * When `sign` is true, `res.json()` is intercepted to auto-sign the response.
  */
 export declare function jacsMiddleware(options?: JacsMiddlewareOptions): (req: JacsRequest, res: ExpressResponse, next: ExpressNextFunction) => Promise<void>;

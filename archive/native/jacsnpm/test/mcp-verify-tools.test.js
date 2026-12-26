@@ -1,6 +1,6 @@
 /**
  * MCP jacs_verify_text and jacs_verify_image (Node): a changed file is no
- * success.
+ * success, and a key directory from the caller needs the operator's permission.
  */
 
 const { expect } = require('chai');
@@ -8,6 +8,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
+const { JacsSimpleAgent } = require('../index.js');
 const { JacsClient } = require('../client.js');
 const { handleJacsMcpToolCall } = require('../mcp.js');
 
@@ -16,7 +17,7 @@ const PNG = path.resolve(__dirname, 'fixtures/images/unsigned_16x16.png');
 describe('MCP verify tools (Node)', function () {
   this.timeout(60000);
 
-  const ENV = ['JACS_MCP_BASE_DIR', 'JACS_TRUST_STORE_DIR'];
+  const ENV = ['JACS_MCP_BASE_DIR', 'JACS_MCP_ALLOW_KEY_DIR', 'JACS_TRUST_STORE_DIR'];
   const saved = Object.fromEntries(ENV.map((name) => [name, process.env[name]]));
   let root;
   let verifier;
@@ -31,6 +32,24 @@ describe('MCP verify tools (Node)', function () {
     process.env.JACS_MCP_BASE_DIR = root;
     process.env.JACS_TRUST_STORE_DIR = path.join(root, 'trusted');
     verifier = await JacsClient.ephemeral('ed25519');
+
+    // The verifier does not know the key of this signer.
+    const signer = await JacsSimpleAgent.ephemeral('ed25519');
+    const signed = path.join(root, 'signed.md');
+    fs.writeFileSync(signed, 'Pay 10 to Bob.\n');
+    await signer.signText(signed, true);
+    await signer.signImage(PNG, path.join(root, 'signed.png'), {});
+    const { signatures: [{ signer_id: signerId }] } = await signer.verifyText(signed, {});
+    fs.mkdirSync(path.join(root, 'keys'));
+    fs.symlinkSync('keys', path.join(root, 'linked'));
+    fs.writeFileSync(
+      path.join(root, 'keys', `${signerId.replace(/:/g, '%3A')}.public.pem`),
+      signer.getPublicKeyPem(),
+    );
+  });
+
+  beforeEach(function () {
+    delete process.env.JACS_MCP_ALLOW_KEY_DIR;
   });
 
   after(function () {
@@ -40,6 +59,39 @@ describe('MCP verify tools (Node)', function () {
     }
     fs.rmSync(root, { recursive: true, force: true });
   });
+
+  const verified = {
+    jacs_verify_text: ['signed.md', (result) => result.signatures[0].status],
+    jacs_verify_image: ['signed.png', (result) => result.status],
+  };
+  for (const [tool, [file, status]] of Object.entries(verified)) {
+    it(`${tool} uses a key_dir only with JACS_MCP_ALLOW_KEY_DIR`, async function () {
+      expect(status(await call(tool, { file_path: file }))).to.equal('key_not_found');
+
+      for (const value of [undefined, 'false', '']) {
+        if (value !== undefined) process.env.JACS_MCP_ALLOW_KEY_DIR = value;
+        for (const keyDir of ['keys', path.join(root, 'keys')]) {
+          const refused = await call(tool, { file_path: file, key_dir: keyDir });
+          expect(refused).to.have.property('success', false);
+          expect(refused.error).to.include('JACS_MCP_ALLOW_KEY_DIR=true');
+        }
+      }
+
+      process.env.JACS_MCP_ALLOW_KEY_DIR = 'true';
+      for (const keyDir of ['keys', 'keys/', './keys', 'keys/../keys', path.join(root, 'keys'), 'linked']) {
+        expect(status(await call(tool, { file_path: file, key_dir: keyDir })), keyDir).to.equal('valid');
+      }
+      // Without a key in there, the other sources count, as without a key_dir.
+      for (const keyDir of ['.', 'missing']) {
+        expect(status(await call(tool, { file_path: file, key_dir: keyDir })), keyDir).to.equal('key_not_found');
+      }
+      for (const keyDir of ['../keys', 'keys/../../keys', '..', '/']) {
+        const refused = await call(tool, { file_path: file, key_dir: keyDir });
+        expect(refused, keyDir).to.have.property('success', false);
+        expect(refused.error, keyDir).to.include('JACS_MCP_ALLOW_KEY_DIR');
+      }
+    });
+  }
 
   it('jacs_verify_text reports a changed file as invalid', async function () {
     const file = path.join(root, 'order.md');
@@ -100,9 +152,9 @@ describe('MCP verify tools (Node)', function () {
     const { signatures: [{ signer_id: signer }] } = await call('jacs_verify_text', { file_path: 'note.md' });
 
     fs.copyFileSync(PNG, path.join(root, 'photo.png'));
-    const signed = await call('jacs_sign_image', { input_path: 'photo.png', output_path: 'signed.png' });
-    expect(signed).to.include({ signer_id: signer, out_path: path.join(root, 'signed.png') });
-    expect(await call('jacs_verify_image', { file_path: 'signed.png' })).to.include({
+    const signed = await call('jacs_sign_image', { input_path: 'photo.png', output_path: 'photo-signed.png' });
+    expect(signed).to.include({ signer_id: signer, out_path: path.join(root, 'photo-signed.png') });
+    expect(await call('jacs_verify_image', { file_path: 'photo-signed.png' })).to.include({
       success: true, status: 'valid', signer_id: signer,
     });
   });

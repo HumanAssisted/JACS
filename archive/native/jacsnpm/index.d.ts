@@ -212,16 +212,24 @@ export interface JacsMcpAgentStorage {
   publicKeyPath?: string
 }
 /**
+ * Resolve the `key_dir` of an MCP verify tool. Throws unless the operator
+ * allows callers to choose one (`JACS_MCP_ALLOW_KEY_DIR`: `true`, or a folder),
+ * and for a folder where `agent` keeps its own files.
+ */
+export declare function jacsMcpResolveKeyDir(raw?: string | undefined | null, agent?: JacsMcpAgentStorage | undefined | null): string | null
+/**
  * Resolve a path for an MCP file tool. With `agent`, also refuse that agent's
- * configuration and keys, its stored agents and documents and the trust store.
+ * configuration and keys, its stored agents and documents and the trust store,
+ * and writing into its data directory.
  */
 export declare function jacsMcpResolveInputPath(raw: string, kind?: string | undefined | null, agent?: JacsMcpAgentStorage | undefined | null): string
 /**
- * Check a file or folder that `agent` may sign outside the base directory too:
- * it must exist and hold none of the agent's own files. Returns the name to
- * give to the agent, which is `raw` unless it would not find it by that name.
+ * Check a file or folder that `agent` is asked to sign. It must really lie
+ * inside `JACS_MCP_SIGN_FILE_DIR`, or else inside the base directory, and hold
+ * none of the agent's own files. Returns the name to give to the agent, without
+ * links and `..`.
  */
-export declare function jacsMcpResolveAnywhere(raw: string, agent: JacsMcpAgentStorage): string
+export declare function jacsMcpResolveFileToSign(raw: string, agent: JacsMcpAgentStorage): string
 /**
  * JacsAgent is a handle to a JACS agent instance.
  * Each instance maintains its own loaded state and can be used independently.

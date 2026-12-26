@@ -3303,12 +3303,13 @@ pub fn quickstart_private_key_password_js(
 // rejection, traversal rejection, NUL byte rejection, symlink rejection,
 // output-overwrite gate).
 //
-// Throws if `kind` is not `"input"`, `"output"` or `"in_place"`, or if the policy
-// rejects.
+// Throws if `kind` is not `"input"`, `"output"`, `"in_place"` or
+// `"in_place_no_backup"`, or if the policy rejects.
 // On accept, returns the resolved canonical path string.
 
 /// Resolve a path for an MCP file tool. With `agent`, also refuse that agent's
-/// configuration and keys, its stored agents and documents and the trust store.
+/// configuration and keys, its stored agents and documents and the trust store,
+/// and writing into its data directory.
 #[napi(js_name = "jacsMcpResolveInputPath")]
 pub fn jacs_mcp_resolve_input_path(
     raw: String,
@@ -3320,9 +3321,10 @@ pub fn jacs_mcp_resolve_input_path(
         "input" => jacs_mcp::path_policy::PathKind::Input,
         "output" => jacs_mcp::path_policy::PathKind::Output,
         "in_place" => jacs_mcp::path_policy::PathKind::InPlace,
+        "in_place_no_backup" => jacs_mcp::path_policy::PathKind::InPlaceNoBackup,
         other => {
             return Err(napi::Error::from_reason(format!(
-                "invalid kind: {}, expected 'input', 'output' or 'in_place'",
+                "invalid kind: {}, expected 'input', 'output', 'in_place' or 'in_place_no_backup'",
                 other
             )));
         }
@@ -3335,12 +3337,27 @@ pub fn jacs_mcp_resolve_input_path(
     .map_err(|e| napi::Error::from_reason(format!("{}", e)))
 }
 
-/// Check a file or folder that `agent` may sign outside the base directory too:
-/// it must exist and hold none of the agent's own files. Returns the name to
-/// give to the agent, which is `raw` unless it would not find it by that name.
-#[napi(js_name = "jacsMcpResolveAnywhere")]
-pub fn jacs_mcp_resolve_anywhere(raw: String, agent: JacsMcpAgentStorage) -> Result<String> {
-    jacs_mcp::path_policy::resolve_anywhere(&raw, &agent.into())
+/// Resolve the `key_dir` of an MCP verify tool. Throws unless the operator
+/// allows callers to choose one (`JACS_MCP_ALLOW_KEY_DIR`: `true`, or a folder),
+/// and for a folder where `agent` keeps its own files.
+#[napi(js_name = "jacsMcpResolveKeyDir")]
+pub fn jacs_mcp_resolve_key_dir(
+    raw: Option<String>,
+    agent: Option<JacsMcpAgentStorage>,
+) -> Result<Option<String>> {
+    let agent = agent.map(Into::into).unwrap_or_default();
+    jacs_mcp::path_policy::resolve_key_dir_for_agent(raw.as_deref(), &agent, false)
+        .map(|dir| dir.map(|p| p.display().to_string()))
+        .map_err(|e| napi::Error::from_reason(format!("{}", e)))
+}
+
+/// Check a file or folder that `agent` is asked to sign. It must really lie
+/// inside `JACS_MCP_SIGN_FILE_DIR`, or else inside the base directory, and hold
+/// none of the agent's own files. Returns the name to give to the agent, without
+/// links and `..`.
+#[napi(js_name = "jacsMcpResolveFileToSign")]
+pub fn jacs_mcp_resolve_file_to_sign(raw: String, agent: JacsMcpAgentStorage) -> Result<String> {
+    jacs_mcp::path_policy::resolve_file_to_sign(&raw, &agent.into(), false)
         .map(|p| p.display().to_string())
         .map_err(|e| napi::Error::from_reason(format!("{}", e)))
 }

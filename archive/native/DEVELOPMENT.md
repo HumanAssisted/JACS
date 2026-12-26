@@ -286,6 +286,7 @@ const model = withProvenance(openai('gpt-4o'), { client });
 **Express:**
 ```typescript
 import { jacsMiddleware } from '@hai.ai/jacs/express';
+app.use(express.text({ type: 'application/json' })); // the body parser must run first
 app.use(jacsMiddleware({ client, verify: true }));
 ```
 
