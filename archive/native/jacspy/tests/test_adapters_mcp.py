@@ -1089,7 +1089,11 @@ class TestFileToolsAndTheAgentsOwnFiles:
         for tool, arguments in calls:
             result = json.loads(tools[tool](**arguments))
             assert result.get("success") is False, (tool, arguments)
-            assert "protected config/key/trust" in result["error"], (tool, arguments)
+            reason = "protected config/key/trust"
+            if tool == "jacs_sign_file" and not (folder / arguments["file_path"]).exists():
+                # On a disk where JACS_KEYS and jacs_keys are two names.
+                reason = "not an existing regular file"
+            assert reason in result["error"], (tool, arguments)
         if sys.platform == "darwin":
             # Names that the system does not resolve to the usual ones.
             monkeypatch.setenv("JACS_MCP_BASE_DIR", "/")

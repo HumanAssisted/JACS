@@ -159,6 +159,14 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
     else process.env[name] = value;
   }
 
+  /** What a server without any other setting has. A test may change them. */
+  function resetSettings() {
+    setEnv('JACS_MCP_BASE_DIR', root);
+    for (const name of ['FOLLOW_SYMLINKS', 'OVERWRITE_OK', 'SIGN_FILE_DIR', 'ALLOW_DATA_DIR', 'ALLOW_KEY_DIR']) {
+      setEnv(`JACS_MCP_${name}`, undefined);
+    }
+  }
+
   async function call(tool, args) {
     const result = await handleJacsMcpToolCall(client, tool, args);
     return JSON.parse(result.content[0].text);
@@ -184,10 +192,7 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
     setEnv('JACS_KEYCHAIN_BACKEND', 'disabled');
     setEnv('JACS_PRIVATE_KEY_PASSWORD', 'TestP@ss123!#');
     setEnv('JACS_TRUST_STORE_DIR', path.join(root, 'trusted'));
-    setEnv('JACS_MCP_BASE_DIR', root);
-    for (const name of ['FOLLOW_SYMLINKS', 'OVERWRITE_OK', 'SIGN_FILE_DIR', 'ALLOW_DATA_DIR', 'ALLOW_KEY_DIR']) {
-      setEnv(`JACS_MCP_${name}`, undefined);
-    }
+    resetSettings();
     client = await JacsClient.quickstart({
       name: 'mcp-files-agent',
       domain: 'mcp-files.example.com',
@@ -197,9 +202,7 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
     await client.signMessage({ stored: true });
   });
 
-  afterEach(function () {
-    setEnv('JACS_MCP_BASE_DIR', root);
-  });
+  afterEach(resetSettings);
 
   after(function () {
     for (const [name, value] of Object.entries(saved)) {
@@ -429,7 +432,6 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
       expect(await signedFile(report)).to.deep.equal({ path: 'report.txt', content: 'docs/report.txt' });
     } finally {
       process.chdir(before);
-      setEnv('JACS_MCP_SIGN_FILE_DIR', undefined);
     }
   });
 
@@ -437,16 +439,13 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
     fs.writeFileSync(path.join(root, 'plain.md'), 'text\n');
     fs.mkdirSync(path.join(root, 'peers'));
     setEnv('JACS_MCP_ALLOW_KEY_DIR', 'true');
-    try {
-      const verify = (key_dir) => call('jacs_verify_text', { file_path: 'plain.md', key_dir });
-      expect(await verify('peers')).to.have.property('success', true);
-      for (const folder of ['jacs_keys', 'jacs_data', 'jacs_data/public_keys', 'trusted']) {
-        const refused = await verify(folder);
-        expect(refused, folder).to.have.property('success', false);
-        expect(refused.error, folder).to.include('protected');
-      }
-    } finally {
-      setEnv('JACS_MCP_ALLOW_KEY_DIR', undefined);
+    const verify = (key_dir) => call('jacs_verify_text', { file_path: 'plain.md', key_dir });
+    expect(await verify('peers')).to.have.property('success', true);
+    const own = ['jacs_keys', 'jacs_data/agent', 'jacs_data/public_keys', 'trusted'];
+    for (const folder of [...own, 'jacs_data']) {
+      const refused = await verify(folder);
+      expect(refused, folder).to.have.property('success', false);
+      expect(refused.error, folder).to.include('protected');
     }
   });
 
@@ -474,7 +473,6 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
       expect(written, written.error).to.have.property('success', true);
       expect(fs.readFileSync(path.join(root, 'secret.bak'), 'utf8')).to.equal('TestP@ss123!#');
     } finally {
-      setEnv('JACS_MCP_OVERWRITE_OK', undefined);
       setEnv('JACS_PASSWORD_FILE', undefined);
     }
   });
