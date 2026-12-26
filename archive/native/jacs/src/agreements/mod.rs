@@ -6,7 +6,7 @@
 //! underlying `Agent` agreement trait methods. They were previously methods
 //! on `SimpleAgent` and were moved here as part of Phase 5 (narrow contract).
 
-use crate::agent::agreement::{Agreement, AgreementOptions};
+use crate::agent::agreement::AgreementOptions;
 use crate::error::JacsError;
 use crate::schema::utils::ValueExt;
 use crate::simple::SimpleAgent;
@@ -115,7 +115,7 @@ pub fn create_with_options(
 
     // Then create the agreement on it
     let agreement_doc = inner
-        .create_agreement_with_options(&jacs_doc.getkey(), agent_ids, question, context, None, opts)
+        .create_agreement_on_document(&jacs_doc, agent_ids, question, context, None, opts)
         .map_err(|e| JacsError::Internal {
             message: format!("Failed to create agreement: {}", e),
         })?;

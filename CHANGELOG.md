@@ -65,9 +65,10 @@ the entry names the way to allow it.
   `verify-image` included. If both exist, the local file is used, with a warning.
 - The MCP file tools in Rust, Node and Python refuse the agent's own keys,
   passwords, configuration and stored data, also as the `.bak` file that signing
-  in place writes. `jacs_sign_file` in Node still signs every file in a folder. It
-  refuses a folder that holds one of the agent's own files, and fails if the path
-  is missing.
+  in place writes. On macOS and Linux they compare the files themselves, so a file
+  counts as the agent's own under every path that leads to it.
+- `jacs_sign_file` in Node still signs every file in a folder. It refuses a folder
+  that holds one of the agent's own files, and fails if the path is missing.
 - Every signature of `jacs-core` over a document or message states that it signs
   no image (`jacsMediaSignature: false`).
 
@@ -88,12 +89,18 @@ the entry names the way to allow it.
   `unsigned_sections`, or `unsignedSections` in Node. The CLIs print one more line
   on stderr.
 - The FastAPI middleware verifies a signed body in every character encoding that
-  the handler can read, also when it is compressed with gzip or deflate. It
-  refuses what it cannot read: other compressions (415), more than
-  `JACS_MAX_DOCUMENT_SIZE` after decompression (413), and damaged or too deeply
-  nested bodies (400). To accept other compressions, add a middleware that decodes
-  them after `JacsMiddleware`, so that it runs first. Or set
-  `allow_unverified_passthrough=True`, which passes such bodies on unchecked.
+  the handler can read, also when it is compressed with gzip or deflate. Decoders
+  differ in what they read of the same bytes, so it verifies each document that one
+  of them can get.
+- The FastAPI middleware refuses what it cannot check: other compressions (415),
+  more than `JACS_MAX_DOCUMENT_SIZE` after decompression (413), and damaged, too
+  deeply nested or endlessly divided bodies (400). To accept another compression,
+  add a middleware that decodes it after `JacsMiddleware`, so that it runs first.
+  `allow_unverified_passthrough=True` passes such bodies on unchecked.
+- `verify_by_id` (Python) and `verifyById` (Node) read the document once, from the
+  storage of the agent, and report the signer of exactly the document they verified.
+- A merged agreement stays valid if a stored branch has an added `jacsAgreement` or
+  `jacsRegistration`, which no signature covers.
 
 **Images**
 
@@ -105,10 +112,17 @@ the entry names the way to allow it.
   the shape of the pixels. Robust signing keeps this data in the signed file.
   Version 0.17.0 removed it, so a photo could lose its colours or its rotation. A
   file where such data was added or changed after signing does not verify.
+- Such data counts only where the PNG specification has it and viewers read it. A
+  file with a colour chunk after the palette or the image data, or with a pixel
+  density after the image data, is `malformed`.
 - `verify_image` results have two new lists. `unsigned_display_data` names data of
   the file that a robust signature does not cover. `missing_display_data` names
   signed data that is gone, for example after a metadata strip. The CLI writes a
   note to stderr. With strict, a file with unsigned display data is refused.
+- A robust signature needs about 600 pixels more than in 0.17.0 to cover this. A PNG
+  that has room for the signature only is signed as 0.17.0 did. The result of
+  `sign_image` then names what others can change in `unsigned_display_data`, and the
+  CLI writes a note to stderr.
 - Robust signatures made by 0.17.0 keep verifying, and their display data is named
   as unsigned. New ones verify in 0.17.0.
 - Signing a JPEG with `robust` now gives a standard signature that covers the whole
@@ -117,21 +131,25 @@ the entry names the way to allow it.
 
 **Storing and running**
 
+- Every call works on the document that it is given, not on what is stored under its
+  ID and version. If the stored one has other signed content, loading, updating or
+  extracting the given one fails, and the message says what to do. Two copies that
+  differ only in `jacsAgreement` or `jacsRegistration`, which no signature covers, do
+  not stand in each other's way.
 - A document from someone else is stored only if its signature is valid. Until
   then it is kept in `documents/unverified/`, where it can be used by its ID but is
   not listed. `JACS_STORE_UNVERIFIED_DOCUMENTS=true` stores every document, like
-  0.17.0. A genuine document replaces a stored one whose signature is invalid.
-- Loading, updating or extracting a document fails when a stored document with the
-  same ID and version differs from the given one. Before, the stored one was used
-  without a word. Agreements are checked and signed as given.
+  0.17.0. A genuine document replaces a stored one if the key of that one's signer is
+  known and its signature is wrong. The replaced one goes to `documents/archive/`.
 - Extracting attachments never writes over agents, keys, passwords, the
-  configuration, the trust store, stored documents or the document database, and
-  does not follow a link out of the data directory. `JACS_EXTRACT_DIRECTORIES`
-  names folders outside that links may lead to.
+  configuration, the trust store, stored documents or the document database, under
+  whatever path it reaches them, and does not follow a link out of the data directory.
+  `JACS_EXTRACT_DIRECTORIES` names folders outside that links may lead to.
 - The replay store remembers a nonce for as long as its message is valid, also
   when it is full or the system clock changes. A full store (6,000,000 messages by
-  default, up to about 1 GB) refuses new messages. One signer can use at most half
-  of it. `JACS_REPLAY_STORE_MAX_ENTRIES` changes the size.
+  default, up to about 1 GB) refuses new messages. One public key can use at most half
+  of it, however a message names that key. `JACS_REPLAY_STORE_MAX_ENTRIES` changes the
+  size.
 - Go refuses text with a zero byte, and `Close` is safe during other calls.
 - Express and Koa keep running when an A2A document cannot be built.
 - Messages that shorten long text no longer panic on non-ASCII characters.

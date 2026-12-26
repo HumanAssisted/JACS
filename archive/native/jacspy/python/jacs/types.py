@@ -380,12 +380,18 @@ class SignImageResult:
     ``robust`` says whether the signature is robust. It is ``False`` for a JPEG,
     also with ``robust=True``: compression would destroy a signature in the
     pixels, so a JPEG gets a standard one in its metadata.
+
+    ``unsigned_display_data`` is empty, except for a robust signature of a very
+    small picture. Then it names what the signature has no room to cover, so
+    that others can change it: ``size`` (width and height), and ``color``,
+    ``orientation`` and ``pixel_shape`` if the file has them.
     """
 
     out_path: str
     signer_id: str
     format: str
     robust: bool = False
+    unsigned_display_data: List[str] = field(default_factory=list)
 
 
 @dataclass

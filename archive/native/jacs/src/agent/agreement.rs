@@ -224,121 +224,15 @@ impl Agreement for Agent {
         agreement_fieldname: Option<String>,
         options: &AgreementOptions,
     ) -> Result<JACSDocument, JacsError> {
-        let agreement_fieldname_key = match agreement_fieldname {
-            Some(key) => key,
-            _ => AGENT_AGREEMENT_FIELDNAME.to_string(),
-        };
-
-        // Validate quorum
-        if let Some(q) = options.quorum {
-            if q == 0 {
-                return Err(JacsError::DocumentError(
-                    "Quorum must be at least 1".to_string(),
-                ));
-            }
-            if q as usize > agentids.len() {
-                return Err(JacsError::DocumentError(format!(
-                    "Quorum ({}) cannot exceed the number of agents ({})",
-                    q,
-                    agentids.len()
-                )));
-            }
-        }
-
-        // Validate timeout is in the future
-        if let Some(ref timeout_str) = options.timeout {
-            let deadline = chrono::DateTime::parse_from_rfc3339(timeout_str).map_err(|e| {
-                JacsError::DocumentError(format!(
-                    "Invalid timeout '{}': must be ISO 8601 date-time (e.g., '2025-12-31T23:59:59Z'). Error: {}",
-                    timeout_str, e
-                ))
-            })?;
-            if deadline <= Utc::now() {
-                return Err(JacsError::DocumentError(format!(
-                    "Timeout '{}' is in the past",
-                    timeout_str
-                )));
-            }
-        }
-
-        // Validate minimum_strength
-        if let Some(ref strength) = options.minimum_strength
-            && strength != "classical"
-            && strength != "post-quantum"
-        {
-            return Err(JacsError::DocumentError(format!(
-                "Invalid minimumStrength '{}': must be 'classical' or 'post-quantum'",
-                strength
-            )));
-        }
-
         let document = self.get_document(document_key)?;
-        let mut value = document.value;
-
-        let context_string = context.unwrap_or_default();
-        let question_string = question.unwrap_or_default();
-
-        let agreement_hash_value =
-            json!(self.agreement_hash(value.clone(), &agreement_fieldname_key)?);
-        value[DOCUMENT_AGREEMENT_HASH_FIELDNAME] = agreement_hash_value.clone();
-
-        let mut agreement_obj = json!({
-            "signatures": [],
-            "agentIDs": agentids,
-            "question": question_string,
-            "context": context_string
-        });
-
-        // Add optional fields from AgreementOptions
-        if let Some(ref timeout) = options.timeout {
-            agreement_obj["timeout"] = json!(timeout);
-        }
-        if let Some(quorum) = options.quorum {
-            agreement_obj["quorum"] = json!(quorum);
-        }
-        if let Some(ref algos) = options.required_algorithms {
-            agreement_obj["requiredAlgorithms"] = json!(algos);
-        }
-        if let Some(ref strength) = options.minimum_strength {
-            agreement_obj["minimumStrength"] = json!(strength);
-        }
-
-        value[agreement_fieldname_key.clone()] = agreement_obj;
-
-        let updated_document =
-            self.update_document(document_key, &serde_json::to_string(&value)?, None, None)?;
-
-        let agreement_hash_value_after =
-            json!(self.agreement_hash(updated_document.value.clone(), &agreement_fieldname_key)?);
-        // could be unit test, but want this in for safety
-        if agreement_hash_value != agreement_hash_value_after {
-            return Err(JacsError::DocumentError(format!(
-                "Agreement field hashes don't match for document_key {}",
-                document_key
-            )));
-        }
-
-        if value[SHA256_FIELDNAME] == updated_document.value[SHA256_FIELDNAME] {
-            return Err(JacsError::DocumentError(format!(
-                "document hashes should have changed {}",
-                document_key
-            )));
-        };
-
-        let quorum_display = options
-            .quorum
-            .map(|q| q.to_string())
-            .unwrap_or_else(|| "all".to_string());
-        info!(
-            event = "agreement_created",
-            document_id = %document_key,
-            agent_count = agentids.len(),
-            quorum = %quorum_display,
-            has_timeout = options.timeout.is_some(),
-            "Agreement created"
-        );
-
-        Ok(updated_document)
+        self.create_agreement_on_document(
+            &document,
+            agentids,
+            question,
+            context,
+            agreement_fieldname,
+            options,
+        )
     }
 
     /// TODO also remove their signature
@@ -353,7 +247,7 @@ impl Agreement for Agent {
             _ => AGENT_AGREEMENT_FIELDNAME.to_string(),
         };
         let document = self.get_document(document_key)?;
-        let mut value = document.value;
+        let mut value = document.value.clone();
         let _ = value[DOCUMENT_AGREEMENT_HASH_FIELDNAME].clone();
 
         if let Some(jacs_agreement) = value.get_mut(agreement_fieldname_key) {
@@ -378,7 +272,7 @@ impl Agreement for Agent {
         }
 
         let updated_document =
-            self.update_document(document_key, &serde_json::to_string(&value)?, None, None)?;
+            self.update_given_document(&document, &serde_json::to_string(&value)?, None, None)?;
 
         Ok(updated_document)
     }
@@ -394,7 +288,7 @@ impl Agreement for Agent {
             _ => AGENT_AGREEMENT_FIELDNAME.to_string(),
         };
         let document = self.get_document(document_key)?;
-        let mut value = document.value;
+        let mut value = document.value.clone();
         let _ = value[DOCUMENT_AGREEMENT_HASH_FIELDNAME].clone();
 
         // Normalize agent IDs - ensure we're only using the base ID without version
@@ -443,7 +337,7 @@ impl Agreement for Agent {
         }
 
         let updated_document =
-            self.update_document(document_key, &serde_json::to_string(&value)?, None, None)?;
+            self.update_given_document(&document, &serde_json::to_string(&value)?, None, None)?;
 
         Ok(updated_document)
     }
@@ -503,6 +397,134 @@ impl Agreement for Agent {
 }
 
 impl Agent {
+    /// Creates an agreement on the given document. A stored one with the same id and version is not
+    /// used.
+    pub fn create_agreement_on_document(
+        &mut self,
+        document: &JACSDocument,
+        agentids: &[String],
+        question: Option<&str>,
+        context: Option<&str>,
+        agreement_fieldname: Option<String>,
+        options: &AgreementOptions,
+    ) -> Result<JACSDocument, JacsError> {
+        let document_key = document.getkey();
+        let agreement_fieldname_key = match agreement_fieldname {
+            Some(key) => key,
+            _ => AGENT_AGREEMENT_FIELDNAME.to_string(),
+        };
+
+        // Validate quorum
+        if let Some(q) = options.quorum {
+            if q == 0 {
+                return Err(JacsError::DocumentError(
+                    "Quorum must be at least 1".to_string(),
+                ));
+            }
+            if q as usize > agentids.len() {
+                return Err(JacsError::DocumentError(format!(
+                    "Quorum ({}) cannot exceed the number of agents ({})",
+                    q,
+                    agentids.len()
+                )));
+            }
+        }
+
+        // Validate timeout is in the future
+        if let Some(ref timeout_str) = options.timeout {
+            let deadline = chrono::DateTime::parse_from_rfc3339(timeout_str).map_err(|e| {
+                JacsError::DocumentError(format!(
+                    "Invalid timeout '{}': must be ISO 8601 date-time (e.g., '2025-12-31T23:59:59Z'). Error: {}",
+                    timeout_str, e
+                ))
+            })?;
+            if deadline <= Utc::now() {
+                return Err(JacsError::DocumentError(format!(
+                    "Timeout '{}' is in the past",
+                    timeout_str
+                )));
+            }
+        }
+
+        // Validate minimum_strength
+        if let Some(ref strength) = options.minimum_strength
+            && strength != "classical"
+            && strength != "post-quantum"
+        {
+            return Err(JacsError::DocumentError(format!(
+                "Invalid minimumStrength '{}': must be 'classical' or 'post-quantum'",
+                strength
+            )));
+        }
+
+        let mut value = document.value.clone();
+
+        let context_string = context.unwrap_or_default();
+        let question_string = question.unwrap_or_default();
+
+        let agreement_hash_value =
+            json!(self.agreement_hash(value.clone(), &agreement_fieldname_key)?);
+        value[DOCUMENT_AGREEMENT_HASH_FIELDNAME] = agreement_hash_value.clone();
+
+        let mut agreement_obj = json!({
+            "signatures": [],
+            "agentIDs": agentids,
+            "question": question_string,
+            "context": context_string
+        });
+
+        // Add optional fields from AgreementOptions
+        if let Some(ref timeout) = options.timeout {
+            agreement_obj["timeout"] = json!(timeout);
+        }
+        if let Some(quorum) = options.quorum {
+            agreement_obj["quorum"] = json!(quorum);
+        }
+        if let Some(ref algos) = options.required_algorithms {
+            agreement_obj["requiredAlgorithms"] = json!(algos);
+        }
+        if let Some(ref strength) = options.minimum_strength {
+            agreement_obj["minimumStrength"] = json!(strength);
+        }
+
+        value[agreement_fieldname_key.clone()] = agreement_obj;
+
+        let updated_document =
+            self.update_given_document(document, &serde_json::to_string(&value)?, None, None)?;
+
+        let agreement_hash_value_after =
+            json!(self.agreement_hash(updated_document.value.clone(), &agreement_fieldname_key)?);
+        // could be unit test, but want this in for safety
+        if agreement_hash_value != agreement_hash_value_after {
+            return Err(JacsError::DocumentError(format!(
+                "Agreement field hashes don't match for document_key {}",
+                document_key
+            )));
+        }
+
+        if value[SHA256_FIELDNAME] == updated_document.value[SHA256_FIELDNAME] {
+            return Err(JacsError::DocumentError(format!(
+                "document hashes should have changed {}",
+                document_key
+            )));
+        };
+
+        let quorum_display = options
+            .quorum
+            .map(|q| q.to_string())
+            .unwrap_or_else(|| "all".to_string());
+        info!(
+            event = "agreement_created",
+            document_id = %document_key,
+            agent_count = agentids.len(),
+            quorum = %quorum_display,
+            has_timeout = options.timeout.is_some(),
+            "Agreement created"
+        );
+
+        Ok(updated_document)
+    }
+
     /// Signs the given agreement document. A stored one with the same id and version is not used.
     // TODO Check if signing agent is already in agent_ids
     // if not ???

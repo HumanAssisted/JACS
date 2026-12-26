@@ -405,6 +405,8 @@ pub struct Agent {
     pub config: Option<Config>,
     //  todo make read commands public but not write commands
     storage: MultiStorage,
+    /// The document that `load_document` took in last. Its key means this one, whatever is stored.
+    last_loaded: Option<document::JACSDocument>,
     /// custom schemas that can be loaded to check documents
     /// the resolver might ahve trouble TEST
     document_schemas: Arc<Mutex<HashMap<String, Validator>>>,
@@ -503,6 +505,7 @@ impl Agent {
             key_paths,
             password: None,
             legacy_ed25519_keygen_for_fixtures: false,
+            last_loaded: None,
             #[cfg(feature = "attestation")]
             adapters: crate::attestation::adapters::default_adapters(),
         })
@@ -580,10 +583,10 @@ impl Agent {
             Self::calculate_storage_root_and_normalize(config, "explicit agent-file load")?;
         self.config = Some(config);
         self.refresh_key_paths_from_config()?;
-        self.storage = MultiStorage::_new(
+        self.set_storage(MultiStorage::_new(
             Self::local_agent_storage_type(&storage_type, "explicit agent-file load"),
             storage_root,
-        )?;
+        )?);
         Ok(())
     }
 
@@ -688,6 +691,7 @@ impl Agent {
             key_paths: None,
             password: password.map(|p| zeroize::Zeroizing::new(String::from(p))),
             legacy_ed25519_keygen_for_fixtures: false,
+            last_loaded: None,
             #[cfg(feature = "attestation")]
             adapters: crate::attestation::adapters::default_adapters(),
         };
@@ -809,6 +813,7 @@ impl Agent {
             key_paths: None,
             password: None,
             legacy_ed25519_keygen_for_fixtures: false,
+            last_loaded: None,
             #[cfg(feature = "attestation")]
             adapters: crate::attestation::adapters::default_adapters(),
         };
@@ -1032,6 +1037,7 @@ impl Agent {
             key_paths: None,
             password: None,
             legacy_ed25519_keygen_for_fixtures,
+            last_loaded: None,
             #[cfg(feature = "attestation")]
             adapters: crate::attestation::adapters::default_adapters(),
         })
@@ -1407,12 +1413,13 @@ impl Agent {
         // correct key directory, not stale paths from construction time (Issue 012).
         self.refresh_key_paths_from_config()?;
         let file_storage_type = Self::local_agent_storage_type(&storage_type, caller);
-        self.storage = MultiStorage::_new(file_storage_type, storage_root).map_err(|e| {
+        let storage = MultiStorage::_new(file_storage_type, storage_root).map_err(|e| {
             format!(
                 "{} failed: Could not initialize storage type '{}' (from config '{}'): {}",
                 caller, storage_type, path, e
             )
         })?;
+        self.set_storage(storage);
 
         // Only an authenticated historical config plus its bound journal may
         // select crash-recovery behavior. An arbitrary journal beside a current
@@ -1458,7 +1465,7 @@ impl Agent {
     fn commit_loaded_state(&mut self, mut staged: Self) {
         self.value = staged.value.take();
         self.config = staged.config.take();
-        self.storage = staged.storage;
+        self.set_storage(staged.storage);
         self.id = staged.id.take();
         self.version = staged.version.take();
         self.key_algorithm = staged.key_algorithm.take();
@@ -2490,6 +2497,7 @@ impl Agent {
     /// ```
     pub fn set_storage(&mut self, storage: MultiStorage) {
         self.storage = storage;
+        self.last_loaded = None;
     }
 
     /// Returns a reference to the agent's internal storage backend.
@@ -2515,7 +2523,7 @@ impl Agent {
             .and_then(|c| c.jacs_default_storage().clone())
             .unwrap_or_else(|| "fs".to_string());
         let file_storage_type = Self::local_agent_storage_type(&storage_type, "set_storage_root");
-        self.storage = MultiStorage::_new(file_storage_type, root)?;
+        self.set_storage(MultiStorage::_new(file_storage_type, root)?);
         Ok(())
     }
 
@@ -4317,6 +4325,7 @@ impl AgentBuilder {
             key_paths,
             password: None,
             legacy_ed25519_keygen_for_fixtures: false,
+            last_loaded: None,
             #[cfg(feature = "attestation")]
             adapters: crate::attestation::adapters::default_adapters(),
         };

@@ -1504,6 +1504,7 @@ export async function handleJacsMcpToolCall(
           signer_id: outcome?.signer_id ?? '',
           format: outcome?.format ?? '',
           robust: outcome?.robust ?? Boolean(args.robust),
+          unsigned_display_data: outcome?.unsigned_display_data,
         }));
       }
 

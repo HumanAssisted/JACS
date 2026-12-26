@@ -87,14 +87,20 @@ does not authenticate every request or bind the signature to HTTP method, URL
 and audience. Enforce required authentication separately.
 
 A body with `Content-Encoding: gzip` or `deflate` is checked, too, because an
-inner middleware or the handler may decompress it. These requests are refused,
-because the middleware cannot see whether they claim a signature:
+inner middleware or the handler may decompress it. Decoders differ, so the
+middleware reads such a body in every way: with and without a zlib header, the
+first member or all of them, and up to the place where it is damaged. Each signed
+document found in this way must be valid. These requests are refused, because the
+middleware cannot see whether they claim a signature:
 
 - another `Content-Encoding`, such as `br` or `zstd` (status 415): add the
-  middleware that decodes it after `JacsMiddleware`, so that it runs first
+  middleware that decodes it after `JacsMiddleware`, so that it runs first. A body
+  that is already a plain JSON object is accepted
 - a JSON object that is larger than `JACS_MAX_DOCUMENT_SIZE` (default 10 MiB)
   after decompression (413)
-- JSON that is nested too deeply for Python, or a damaged gzip body (400)
+- JSON that is nested too deeply for Python, a damaged gzip body, one with more
+  than 4096 gzip members, or binary data that is not compressed although the
+  header says so (400)
 
 Legacy compatibility options are explicit and dangerous:
 

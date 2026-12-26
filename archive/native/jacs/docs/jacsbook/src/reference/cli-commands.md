@@ -333,8 +333,10 @@ jacs-compat document extract -d ./documents/
 
 The command does not check the signature; use `jacs-compat document verify` for that. It refuses a
 document with a file for a reserved path: a stored agent, a key, a password file, the configuration, the
-trust store or the document database.
-It also refuses a document that differs from the stored document with the same id and version.
+trust store or the document database. A folder counts as the same one under each of its paths, for example
+through a link, a second mount, or `/System/Volumes/Data` on macOS.
+It also refuses a document if another one with different signed content is stored under the same id and
+version. See [Documents from others](../advanced/storage.md#documents-from-others).
 
 Files stay in the data directory. This can be a link itself, for example to another disk. If a link in it
 leads to a folder outside, name that folder in `JACS_EXTRACT_DIRECTORIES` to extract files to it. Write

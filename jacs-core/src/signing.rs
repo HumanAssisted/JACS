@@ -953,13 +953,14 @@ pub enum MediaEmbeddingChannelV1 {
 /// sign a media claim writes `false`. Image signing writes `true` for a standard
 /// signature, which covers the whole file. The hashes of a robust claim cover
 /// the pixel values alone, so there it writes an object with what else a viewer
-/// shows: `width`, `height`, and a list of values for each of `color`,
-/// `orientation` and `pixel_shape` that the file has.
+/// shows: `width`, which gives the height too, and a list of values for each of
+/// `color`, `orientation` and `pixel_shape` that the file has.
 ///
 /// The facts are here and not in [`MediaClaimV1`], because that type is closed:
 /// a program with version 0.17.0 could not read a claim with more fields.
 ///
-/// Signatures made by version 0.17.0 and older do not have the field. Prepared
+/// Signatures made by version 0.17.0 and older do not have the field, and neither
+/// do robust signatures of pictures that have no room for it. Prepared
 /// standard claims leave it out too, because a stage that is rebuilt from stored
 /// values must keep its signature input.
 pub const MEDIA_SIGNATURE_FIELDNAME: &str = "jacsMediaSignature";
@@ -2331,7 +2332,7 @@ mod tests {
              mediaSignatureVersion pixelHash publicKeyHash robust"
         );
 
-        let display = json!({"width": 300, "height": 200, "orientation": ["6"]});
+        let display = json!({"width": 300, "orientation": ["6"]});
         let prepare = |claim| {
             prepare_robust_media_claim_v2(
                 &scope,

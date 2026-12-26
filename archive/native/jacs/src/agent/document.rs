@@ -1,18 +1,27 @@
 use crate::agent::AGENT_AGREEMENT_FIELDNAME;
 use crate::agent::Agent;
 use crate::agent::DOCUMENT_AGENT_SIGNATURE_FIELDNAME;
+use crate::agent::DOCUMENT_AGREEMENT_HASH_FIELDNAME;
 use crate::agent::SHA256_FIELDNAME;
-use crate::agent::agreement::subtract_vecs;
+use crate::agent::SIGNATURE_CONTENT_VERSION_FIELDNAME;
+use crate::agent::SIGNATURE_CONTENT_VERSION_V2;
+use crate::agent::SignatureContentMode;
+use crate::agent::agreement::{Agreement, subtract_vecs};
 use crate::agent::boilerplate::BoilerPlate;
-use crate::agent::canonicalize_json;
 use crate::agent::loaders::{FileLoader, encode_document_content};
 use crate::agent::security::SecurityTraits;
+use crate::agent::{
+    build_signature_content, build_signature_content_v2, canonicalize_json,
+    extract_signature_fields,
+};
+use crate::crypt::KeyManager;
 use crate::error::JacsError;
 use crate::keystore::KeyPaths;
 use crate::storage::jenv::get_env_var;
 use crate::storage::{MultiStorage, StorageDocumentTraits};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use jacs_core::signing::state_media_signature;
+use jacs_core::verify::unsigned_sections;
 
 use crate::crypt::hash::{hash_bytes, hash_string};
 use crate::schema::utils::ValueExt;
@@ -308,7 +317,12 @@ pub trait DocumentTraits {
     ///
     /// Checks its schema and its hash. The result does not say whether its signature is valid, but
     /// only a document with a valid one is stored for good, see [`Agent::keep_document`]. Fails if
-    /// another document is stored under its id and version, because other calls would use that one.
+    /// a document with other signed content is stored under its id and version.
+    ///
+    /// Until the next call of this function, calls that name this document by its key use exactly
+    /// what was given here, also if a copy with other unsigned sections is stored. To work on the
+    /// returned document itself, use [`Agent::load_given_document`] and functions that take a
+    /// document, such as [`Agent::sign_agreement_document`].
     fn load_document(&mut self, document_string: &str) -> Result<JACSDocument, JacsError>;
     fn remove_document(&mut self, document_key: &str) -> Result<JACSDocument, JacsError>;
     fn copy_document(&mut self, document_key: &str) -> Result<JACSDocument, JacsError>;
@@ -316,8 +330,10 @@ pub trait DocumentTraits {
     /// [`DocumentTraits::load_document`]: the first document under a key stays there.
     fn store_jacs_document(&mut self, value: &Value) -> Result<JACSDocument, JacsError>;
     fn hash_doc(&self, doc: &Value) -> Result<String, JacsError>;
-    /// The document that is stored under this key or, if there is none, an unverified one that
-    /// [`DocumentTraits::load_document`] kept.
+    /// The document with this key that [`DocumentTraits::load_document`] took in last or, if that
+    /// was another one, the stored document or else the unverified one that was kept.
+    ///
+    /// Fails if another document was stored under this key after the agent loaded one.
     fn get_document(&self, document_key: &str) -> Result<JACSDocument, JacsError>;
     fn get_document_keys(&mut self) -> Vec<String>;
     fn get_document_signature_date(&mut self, document_key: &str) -> Result<String, JacsError>;
@@ -544,6 +560,29 @@ impl Agent {
         JACSDocument::from_value(value)
     }
 
+    /// Like [`DocumentTraits::load_document`], for a caller that goes on with the returned document
+    /// and not with its key: what the key means to other calls stays the same.
+    pub fn load_given_document(
+        &mut self,
+        document_string: &str,
+    ) -> Result<JACSDocument, JacsError> {
+        let document = self.read_document(document_string).map_err(|e| {
+            error!("ERROR document ERROR {}", e);
+            JacsError::from(e.to_string())
+        })?;
+        let verified = self.verify_given_signature(&document.value);
+        if let Kept::Other(reason) = self.keep_checked_document(&document, verified)? {
+            let key = document.getkey();
+            return Err(JacsError::DocumentError(format!(
+                "The given document differs from the stored document with the same id and \
+                 version, {key}. {reason}. If the given one is the right one, move the stored \
+                 one away: it is documents/{key}.json in the storage of the agent, and \
+                 Agent::remove_document moves it to the archive"
+            )));
+        }
+        Ok(document)
+    }
+
     /// Stores a document that was given from outside if its signature is valid.
     ///
     /// A stored version never changes, so a document that only looks like the genuine one must not
@@ -552,11 +591,20 @@ impl Agent {
     /// finds it while no other one is stored under its key, and no list names it.
     /// `JACS_STORE_UNVERIFIED_DOCUMENTS=true` stores it like all others.
     ///
-    /// Returns false if another document is stored under this key. That one stays, unless only the
-    /// given one has a valid signature.
+    /// The document that is stored first stays. A given one with a valid signature takes its place
+    /// in two cases:
+    ///
+    /// - The key of the stored one's signer was found, and its signature is wrong. If that cannot
+    ///   be decided, for example because the key is not known, the stored one stays.
+    /// - Both have the same signed content, and only the stored one has sections that the signature
+    ///   does not account for, or lacks its agreement. An Agreement v1 keeps the agreement beside
+    ///   the signature, so nothing tells which of two different ones is genuine.
+    ///
+    /// Returns false if a document with other signed content stays under this key.
     pub fn keep_document(&mut self, document: &JACSDocument) -> Result<bool, JacsError> {
         let verified = self.verify_given_signature(&document.value);
-        self.keep_checked_document(document, verified)
+        let kept = self.keep_checked_document(document, verified)?;
+        Ok(!matches!(kept, Kept::Other(_)))
     }
 
     /// Like [`Agent::keep_document`], for a document whose signature has just been verified or not.
@@ -564,21 +612,38 @@ impl Agent {
         &mut self,
         document: &JACSDocument,
         verified: Result<(), JacsError>,
-    ) -> Result<bool, JacsError> {
+    ) -> Result<Kept, JacsError> {
         let key = document.getkey();
         if self.storage.document_exists(&key)? {
-            let stored = self.storage.get_document(&key)?;
+            let stored = match self.storage.get_document(&key) {
+                Ok(stored) => stored.value,
+                Err(error) => {
+                    return Ok(Kept::Other(format!(
+                        "The stored one is not readable: {error}"
+                    )));
+                }
+            };
             // Compare what is signed: 1 and 1.0 are the same number there.
-            if canonicalize_json(&stored.value)? == canonicalize_json(&document.value)? {
-                return Ok(true);
+            if canonicalize_json(&stored)? == canonicalize_json(&document.value)? {
+                return Ok(Kept::Stored);
             }
-            if verified.is_err() || self.verify_given_signature(&stored.value).is_ok() {
-                return Ok(false);
+            if let Some(kept) = self.stays_stored(&stored, &document.value, &verified) {
+                if matches!(kept, Kept::OtherCopy) {
+                    warn!(
+                        event = "document_copy_not_stored",
+                        document_id = %key,
+                        "The stored document has the same signed content as the given one, but not \
+                         the same sections beside it. This call uses the given one, and the \
+                         stored one stays"
+                    );
+                }
+                return Ok(kept);
             }
             warn!(
                 event = "stored_document_replaced",
                 document_id = %key,
-                "The stored document has no valid signature and makes room for the genuine one"
+                "The stored document has no valid signature, or sections that its signature does \
+                 not account for. It makes room for the genuine one and moves to the archive"
             );
             self.storage.remove_document(&key)?;
         }
@@ -593,13 +658,269 @@ impl Agent {
                      JACS_STORE_UNVERIFIED_DOCUMENTS=true"
                 );
                 self.storage.keep_unverified_document(document)?;
+                Ok(Kept::Unverified)
             }
             _ => {
                 self.storage.store_document(document)?;
-                self.storage.drop_unverified_document(&key)?;
+                self.storage
+                    .drop_unverified_document(&key, &document.value)?;
+                Ok(Kept::Stored)
             }
         }
-        Ok(true)
+    }
+
+    /// Decides between two different documents with the same key. `None` means that the given one
+    /// takes the place of the stored one, see [`Agent::keep_document`].
+    fn stays_stored(
+        &self,
+        stored: &Value,
+        given: &Value,
+        verified: &Result<(), JacsError>,
+    ) -> Option<Kept> {
+        let is_copy = has_same_signed_content(stored, given);
+        let signature =
+            |document: &Value| document[DOCUMENT_AGENT_SIGNATURE_FIELDNAME]["signature"].clone();
+        // With the same signature, both are genuine or none is.
+        if !(is_copy && signature(stored) == signature(given)) {
+            if let Err(error) = verified {
+                return Some(Kept::Other(format!(
+                    "The signature of the given one is not verified: {error}"
+                )));
+            }
+            match self.has_valid_signature(stored) {
+                Ok(false) => return None,
+                Ok(true) if is_copy => {}
+                Ok(true) => {
+                    return Some(Kept::Other(
+                        "The signature of the stored one is valid".to_string(),
+                    ));
+                }
+                Err(error) => {
+                    return Some(Kept::Other(format!(
+                        "The signature of the stored one cannot be checked, so it may be the \
+                         genuine one. Add the key of its signer and try again: {error}"
+                    )));
+                }
+            }
+        }
+        let is_better = verified.is_ok()
+            && self
+                .sections_beside_signature(given)
+                .is_some_and(|expected| {
+                    let has_these = |document| unsigned_sections(document) == expected;
+                    has_these(given) && !has_these(stored)
+                });
+        (!is_better).then_some(Kept::OtherCopy)
+    }
+
+    /// The sections that belong in this document although its signature does not cover them, or
+    /// `None` if that is not known.
+    fn sections_beside_signature(&self, document: &Value) -> Option<&'static [&'static str]> {
+        let fields = extract_signature_fields(document, DOCUMENT_AGENT_SIGNATURE_FIELDNAME)?;
+        let is_signed = |name: &str| fields.iter().any(|field| field == name);
+        // An Agreement v2 has its signatures in the signed content.
+        if !is_signed(DOCUMENT_AGREEMENT_HASH_FIELDNAME) || is_signed("agreementSignatures") {
+            return Some(&[]);
+        }
+        // For an Agreement v1, the signed hash covers all but the field with the agreement.
+        let has_agreement_in = |name: &str| {
+            self.agreement_hash(document.clone(), name)
+                .is_ok_and(|hash| document[DOCUMENT_AGREEMENT_HASH_FIELDNAME] == hash.as_str())
+        };
+        if has_agreement_in(AGENT_AGREEMENT_FIELDNAME) {
+            return Some(&[AGENT_AGREEMENT_FIELDNAME]);
+        }
+        fields
+            .iter()
+            .any(|name| document[name]["agentIDs"].is_array() && has_agreement_in(name))
+            .then_some(&[])
+    }
+
+    /// Signs a new version of the given document. A stored one with the same id and version is not
+    /// used.
+    pub fn update_given_document(
+        &mut self,
+        original_document: &JACSDocument,
+        new_document_string: &str,
+        attachments: Option<Vec<String>>,
+        embed: Option<bool>,
+    ) -> Result<JACSDocument, JacsError> {
+        let document_key = original_document.getkey();
+        let mut new_document: Value = self.schema.validate_header(new_document_string)?;
+        let value = original_document.value.clone();
+        let original_signer_id = value
+            .get(DOCUMENT_AGENT_SIGNATURE_FIELDNAME)
+            .and_then(|sig| sig.get("agentID"))
+            .and_then(|id| id.as_str())
+            .ok_or_else(|| JacsError::DocumentMalformed {
+                field: "jacsSignature.agentID".to_string(),
+                reason: format!(
+                    "Cannot update '{}': original document is missing signer identity",
+                    document_key
+                ),
+            })?;
+        let editor_id = self.id.as_deref().ok_or(JacsError::AgentNotLoaded)?;
+
+        // Agreement documents are collaborative: any listed agreement participant
+        // may apply updates (e.g., adding signatures, chaos/tamper simulation tests).
+        // Non-agreement documents remain owner-only.
+        let editor_id_normalized = editor_id.split(':').next().unwrap_or(editor_id);
+        let is_agreement_participant = value
+            .get(AGENT_AGREEMENT_FIELDNAME)
+            .and_then(|agreement| agreement.get("agentIDs"))
+            .and_then(|ids| ids.as_array())
+            .map(|ids| {
+                ids.iter().any(|id| {
+                    id.as_str()
+                        .map(|raw| raw.split(':').next().unwrap_or(raw) == editor_id_normalized)
+                        .unwrap_or(false)
+                })
+            })
+            .unwrap_or(false);
+
+        if editor_id != original_signer_id && !is_agreement_participant {
+            return Err(JacsError::DocumentError(format!(
+                "Document '{}' is owned by '{}' and cannot be updated by '{}'",
+                document_key, original_signer_id, editor_id
+            )));
+        }
+        let jacs_level = new_document
+            .get_str("jacsLevel")
+            .unwrap_or(DEFAULT_JACS_DOC_LEVEL.to_string());
+        if !EDITABLE_JACS_DOCS.contains(&jacs_level.as_str()) {
+            return Err(JacsError::DocumentError(format!(
+                "JACS docs of type {} are not editable",
+                jacs_level
+            )));
+        };
+
+        let mut files_array: Vec<Value> = new_document
+            .get("jacsFiles")
+            .and_then(|files| files.as_array())
+            .cloned()
+            .unwrap_or_else(Vec::new);
+
+        // now re-verify these files
+
+        self.verify_document_files(&new_document)?;
+        if let Some(attachment_list) = attachments {
+            for attachment_path in attachment_list {
+                let attached = self.attach(&attachment_path, embed.unwrap_or(false))?;
+                if attached.is_empty() {
+                    return Err(JacsError::FileReadFailed {
+                        path: attachment_path,
+                        reason: "there is nothing to attach".to_string(),
+                    });
+                }
+                files_array.extend(attached);
+            }
+        }
+
+        // Create a new "files" field in the document
+        if let Some(instance_map) = new_document.as_object_mut() {
+            instance_map.insert("jacsFiles".to_string(), Value::Array(files_array));
+        }
+
+        // check that new document has same id, value, hash as old
+        let orginal_id = &value.get_str("jacsId");
+        let orginal_version = &value.get_str("jacsVersion");
+        // check which fields are different
+        let new_doc_orginal_id = &new_document.get_str("jacsId");
+        let new_doc_orginal_version = &new_document.get_str("jacsVersion");
+        if (orginal_id != new_doc_orginal_id) || (orginal_version != new_doc_orginal_version) {
+            return Err(JacsError::DocumentMalformed {
+                field: "jacsId/jacsVersion".to_string(),
+                reason: format!(
+                    "The id/versions do not match found for key: {}. {:?}{:?}",
+                    document_key, new_doc_orginal_id, new_doc_orginal_version
+                ),
+            });
+        }
+
+        //TODO  show diff
+
+        // validate schema
+        let new_version = Uuid::new_v4().to_string();
+        let last_version = &value["jacsVersion"];
+        let versioncreated = time_utils::now_rfc3339();
+
+        new_document["jacsPreviousVersion"] = last_version.clone();
+        new_document["jacsVersion"] = json!(new_version.to_string());
+        new_document["jacsVersionDate"] = json!(versioncreated.to_string());
+        // get all fields but reserved
+        new_document[DOCUMENT_AGENT_SIGNATURE_FIELDNAME] =
+            self.signing_procedure(&new_document, None, DOCUMENT_AGENT_SIGNATURE_FIELDNAME)?;
+
+        // hash new version
+        let document_hash = self.hash_doc(&new_document)?;
+        new_document[SHA256_FIELDNAME] = json!(document_hash.to_string());
+
+        self.store_jacs_document(&new_document)
+    }
+
+    /// Writes the given document, the files in it, or both below the data directory. A stored one
+    /// with the same id and version is not used.
+    pub fn save_given_document(
+        &mut self,
+        document: &JACSDocument,
+        output_filename: Option<String>,
+        export_embedded: Option<bool>,
+        extract_only: Option<bool>,
+    ) -> Result<(), JacsError> {
+        let document_string: String = serde_json::to_string_pretty(&document.value)?;
+
+        let is_extract_only = extract_only.unwrap_or_default();
+
+        // Check every place before anything is written.
+        let mut exports: Vec<(&str, String)> = Vec::new();
+        if export_embedded.unwrap_or_default()
+            && let Some(jacs_files) = document.value["jacsFiles"].as_array()
+        {
+            for item in jacs_files {
+                if item["embed"].as_bool().unwrap_or(false) {
+                    let contents = item["contents"].as_str().ok_or("Contents not found")?;
+                    let path = item["path"].as_str().ok_or("Path not found")?;
+                    let export_path = self.attachment_export_path(path)?;
+                    self.check_document_export(path, &export_path, contents)?;
+                    exports.push((contents, export_path));
+                }
+            }
+        }
+
+        if !is_extract_only {
+            let _ = self.fs_document_save(&document.getkey(), &document_string, output_filename)?;
+        }
+
+        if !exports.is_empty()
+            && let Err(e) = self.check_data_directory()
+        {
+            error!("Failed to check data directory: {}", e);
+        }
+        for (contents, export_path) in exports {
+            let inflated_contents = decode_embedded_gzip_base64(contents)?;
+
+            let storage = self.storage.clone();
+
+            // Backup the existing file if it exists
+            if storage.file_exists(&export_path, None)? {
+                let backup_path = format!(
+                    "{}.{}.bkp",
+                    export_path,
+                    Local::now().format("%Y%m%d_%H%M%S")
+                );
+                storage.rename_file(&export_path, &backup_path)?;
+            }
+
+            // Save the inflated contents to the file
+            storage.save_file(&export_path, &inflated_contents)?;
+
+            // Mark the file as not executable
+            #[cfg(not(target_arch = "wasm32"))]
+            if !self.use_filesystem() {
+                self.mark_file_not_executable(Path::new(&export_path))?;
+            }
+        }
+        Ok(())
     }
 
     /// Checks the hash and the signature of this exact value, with the key of its signer. Files
@@ -616,6 +937,40 @@ impl Agent {
             None,
             None,
         )
+    }
+
+    /// Whether the signature fits its content and the key of its signer, and nothing else: no
+    /// policy counts. Fails if that cannot be decided, for example because the key is not found.
+    fn has_valid_signature(&self, value: &Value) -> Result<bool, JacsError> {
+        let key = crate::key_resolution::resolve_document_key(self, value)?;
+        let name = DOCUMENT_AGENT_SIGNATURE_FIELDNAME;
+        let signature = &value[name];
+        let version = signature.get(SIGNATURE_CONTENT_VERSION_FIELDNAME);
+        if version.is_some_and(|version| version != SIGNATURE_CONTENT_VERSION_V2)
+            || !crate::crypt::can_verify_algorithm(&key.algorithm)
+        {
+            return Err(JacsError::CryptoError(
+                "This version of JACS does not know this kind of signature".to_string(),
+            ));
+        }
+        let fields = extract_signature_fields(value, name);
+        let content = if version.is_some() {
+            build_signature_content_v2(value, fields.unwrap_or_default(), name, signature)
+        } else {
+            build_signature_content(value, fields, name, SignatureContentMode::CanonicalV2)
+                .map(|(content, _)| content)
+        };
+        // A signed field that is missing makes the signature wrong.
+        Ok(content.is_ok_and(|content| {
+            let signature = signature["signature"].as_str().unwrap_or_default();
+            self.verify_string(
+                &content,
+                signature.trim_matches('"'),
+                key.public_key,
+                Some(key.algorithm),
+            )
+            .is_ok()
+        }))
     }
 
     /// Returns the path that an embedded file is extracted to, below the data directory.
@@ -695,7 +1050,7 @@ impl Agent {
             let folders = self.locations(Path::new(folder));
             targets
                 .iter()
-                .any(|target| folders.iter().any(|folder| target.starts_with(folder)))
+                .any(|target| folders.iter().any(|folder| target.is_in(folder)))
         };
         // Documents are stored below the root of the storage and saved below the data directory.
         // Both can be the same folder.
@@ -707,11 +1062,11 @@ impl Agent {
             .into_iter()
             .flat_map(|folder| ["archive/unverified", "unverified"].map(|sub| (folder, sub)))
             .flat_map(|(folder, sub)| self.locations(&Path::new(folder).join(sub)))
-            .any(|folder| targets.iter().any(|target| folder.starts_with(target)));
+            .any(|folder| targets.iter().any(|target| folder.is_in(target)));
         let is_stored = is_in(DOCUMENTS);
         let is_document = targets
             .iter()
-            .filter_map(|target| target.last())
+            .filter_map(|target| target.names.last())
             .any(|name| is_document_file_name(name));
         let is_allowed = if is_folder {
             false
@@ -737,7 +1092,7 @@ impl Agent {
     }
 
     /// Where a path of the storage itself is, and where it leads to, see [`comparable_locations`].
-    fn locations(&self, path: &Path) -> [Vec<String>; 2] {
+    fn locations(&self, path: &Path) -> [Location; 2] {
         match self.storage.root() {
             Some(root) => comparable_locations(&root.join(path)),
             None => comparable_locations(path),
@@ -753,12 +1108,10 @@ impl Agent {
         let targets = locations(Path::new(path));
         let [_, data] = locations(Path::new(data_directory));
         // The target is in the reserved folder, or it would take the place of that folder.
-        let hits = |target: &[String], reserved: &[String]| {
+        let hits = |target: &Location, reserved: &Location| {
             // Around the data directory, a reserved folder reaches up to the data directory.
-            let in_data = data.len() > reserved.len()
-                && data.starts_with(reserved)
-                && target.starts_with(&data);
-            !in_data && (target.starts_with(reserved) || reserved.starts_with(target))
+            let in_data = data.is_in(reserved) && !reserved.is_in(&data) && target.is_in(&data);
+            !in_data && (target.is_in(reserved) || reserved.is_in(target))
         };
 
         let mut reserved = vec![
@@ -798,16 +1151,48 @@ impl Agent {
                 .any(|keys| {
                     // Other files can lie beside the keys if the data directory is the key
                     // directory or lies in it. Only the names of key files are reserved then.
-                    let shared = data.starts_with(keys);
+                    let shared = data.is_in(keys);
                     targets.iter().any(|target| {
+                        let is_key_file = |names: &[String]| {
+                            let name = names.first();
+                            name.is_none_or(|name| is_key_file_name(name, paths))
+                        };
                         hits(target, keys)
                             && (!shared
-                                || target
-                                    .get(keys.len())
-                                    .is_none_or(|name| is_key_file_name(name, paths)))
+                                || !target.is_in(keys)
+                                || target.names_below(keys).any(is_key_file))
                     })
                 }))
     }
+}
+
+/// What [`Agent::keep_checked_document`] did with a given document.
+#[derive(Debug)]
+pub(crate) enum Kept {
+    /// It is stored.
+    Stored,
+    /// It is kept apart, because its signature is not verified.
+    Unverified,
+    /// A copy with the same signed content stays stored, with other sections beside it.
+    OtherCopy,
+    /// Another document stays stored. Says why.
+    Other(String),
+}
+
+/// True if two documents differ only in what their signature does not cover.
+fn has_same_signed_content(one: &Value, other: &Value) -> bool {
+    let signed_content = |document: &Value| {
+        let name = DOCUMENT_AGENT_SIGNATURE_FIELDNAME;
+        let fields = extract_signature_fields(document, name)?;
+        // Without a version, a signature does not cover what it says about itself.
+        let no_metadata = json!({});
+        let metadata = match document[name].get(SIGNATURE_CONTENT_VERSION_FIELDNAME) {
+            Some(_) => &document[name],
+            None => &no_metadata,
+        };
+        build_signature_content_v2(document, fields, name, metadata).ok()
+    };
+    signed_content(one).is_some_and(|content| signed_content(other) == Some(content))
 }
 
 /// True for the names that files have in a key directory, archived keys included.
@@ -823,25 +1208,84 @@ fn is_key_file_name(name: &str, paths: &KeyPaths) -> bool {
         || first_part(name) == first_part(&paths.public_key_filename)
 }
 
+/// A place in the file system that can be compared with others.
+#[derive(Debug)]
+struct Location {
+    /// The parts of its absolute path, in a form in which two names are equal if a file system can
+    /// treat them as equal.
+    names: Vec<String>,
+    /// For each part, the folder that the path leads to up to there, if it exists.
+    ///
+    /// One folder can have several paths without a link between them: macOS has `/private` also as
+    /// `/System/Volumes/Data/private` and `/.nofollow/private`, and Linux can mount a folder twice.
+    folders: Vec<Option<FolderId>>,
+}
+
+/// What a folder is known by to the system: its device and its number there.
+type FolderId = (u64, u64);
+
+impl Location {
+    fn new(path: &Path) -> Self {
+        let mut so_far = PathBuf::new();
+        let (names, folders) = path
+            .components()
+            .filter(|part| *part != Component::CurDir)
+            .map(|part| {
+                so_far.push(part);
+                let name: String = part.as_os_str().to_string_lossy().nfkc().collect();
+                // Windows ignores dots and spaces at the end of a name.
+                let name = name.trim_end_matches(['.', ' ']).to_lowercase();
+                (name, folder_id(&so_far))
+            })
+            .unzip();
+        Self { names, folders }
+    }
+
+    fn is_in(&self, folder: &Self) -> bool {
+        self.names_below(folder).next().is_some()
+    }
+
+    /// The names that lead from `folder` to this place, for each way in which it is in that folder.
+    /// They are empty for the folder itself.
+    fn names_below<'a>(&'a self, folder: &'a Self) -> impl Iterator<Item = &'a [String]> {
+        // Names are all there is for the part of a path that does not exist yet.
+        let existing = folder.folders.iter().rposition(Option::is_some);
+        let same_folder = existing.into_iter().flat_map(move |last| {
+            let missing = &folder.names[last + 1..];
+            let folders = self.folders.iter().enumerate();
+            folders
+                .filter(move |(_, id)| **id == folder.folders[last])
+                .filter_map(move |(end, _)| self.names[end + 1..].strip_prefix(missing))
+        });
+        self.names
+            .strip_prefix(folder.names.as_slice())
+            .into_iter()
+            .chain(same_folder)
+    }
+}
+
+#[cfg(unix)]
+fn folder_id(path: &Path) -> Option<FolderId> {
+    use std::os::unix::fs::MetadataExt;
+
+    let folder = path.metadata().ok().filter(std::fs::Metadata::is_dir)?;
+    // Some network file systems do not number their folders.
+    (folder.ino() != 0).then(|| (folder.dev(), folder.ino()))
+}
+
+/// Windows has one full path for a folder, and `canonicalize` finds it.
+#[cfg(not(unix))]
+fn folder_id(_path: &Path) -> Option<FolderId> {
+    None
+}
+
 /// Where `path` itself is, and where it leads to if it is a link.
-///
-/// Both come as the parts of an absolute path, in a form in which two names are equal if a file
-/// system can treat them as equal.
-fn comparable_locations(path: &Path) -> [Vec<String>; 2] {
+fn comparable_locations(path: &Path) -> [Location; 2] {
     let itself = match (path.parent(), path.file_name()) {
         (Some(folder), Some(name)) => resolve_links(folder).join(name),
         _ => path.to_path_buf(),
     };
-    [itself, resolve_links(path)].map(|path| {
-        path.components()
-            .filter(|part| *part != Component::CurDir)
-            .map(|part| {
-                let name: String = part.as_os_str().to_string_lossy().nfkc().collect();
-                // Windows ignores dots and spaces at the end of a name.
-                name.trim_end_matches(['.', ' ']).to_lowercase()
-            })
-            .collect()
-    })
+    [itself, resolve_links(path)].map(|path| Location::new(&path))
 }
 
 /// Where `path` leads to, as an absolute path. A part of it, or of a link in it, need not exist yet.
@@ -1027,16 +1471,10 @@ impl DocumentTraits for Agent {
     }
 
     fn load_document(&mut self, document_string: &str) -> Result<JACSDocument, JacsError> {
-        let document = self.read_document(document_string).map_err(|e| {
-            error!("ERROR document ERROR {}", e);
-            JacsError::from(e.to_string())
-        })?;
-        if !self.keep_document(&document)? {
-            return Err(JacsError::DocumentError(format!(
-                "The given document differs from the stored document with the same id and version, {}",
-                document.getkey()
-            )));
-        }
+        let document = self.load_given_document(document_string)?;
+        // From now on, the key means this document, and not what else has the same key. Another
+        // agent can use the same storage and store one at this moment.
+        self.last_loaded = Some(document.clone());
         Ok(document)
     }
 
@@ -1112,10 +1550,33 @@ impl DocumentTraits for Agent {
 
     fn get_document(&self, document_key: &str) -> Result<JACSDocument, JacsError> {
         // Use storage to retrieve the document
-        self.storage.get_document(document_key)
+        let found = self.storage.get_document(document_key)?;
+        let Some(loaded) = self
+            .last_loaded
+            .as_ref()
+            .filter(|loaded| loaded.getkey() == document_key)
+        else {
+            return Ok(found);
+        };
+        if found.value == loaded.value {
+            return Ok(found);
+        }
+        // Another agent can use the same storage.
+        if self.storage.document_exists(document_key)?
+            && !has_same_signed_content(&found.value, &loaded.value)
+            && canonicalize_json(&found.value)? != canonicalize_json(&loaded.value)?
+        {
+            return Err(JacsError::DocumentError(format!(
+                "Another document was stored as {document_key} after this agent loaded one with \
+                 this id and version. Load the document that is meant again"
+            )));
+        }
+        Ok(loaded.clone())
     }
 
     fn remove_document(&mut self, document_key: &str) -> Result<JACSDocument, JacsError> {
+        self.last_loaded
+            .take_if(|loaded| loaded.getkey() == document_key);
         // Use storage to remove and archive the document
         self.storage.remove_document(document_key)
     }
@@ -1139,123 +1600,12 @@ impl DocumentTraits for Agent {
         embed: Option<bool>,
     ) -> Result<JACSDocument, JacsError> {
         // check that old document is found
-        let mut new_document: Value = self.schema.validate_header(new_document_string)?;
         let original_document = self.get_document(document_key)?;
-        let value = original_document.value.clone();
-        let original_signer_id = value
-            .get(DOCUMENT_AGENT_SIGNATURE_FIELDNAME)
-            .and_then(|sig| sig.get("agentID"))
-            .and_then(|id| id.as_str())
-            .ok_or_else(|| JacsError::DocumentMalformed {
-                field: "jacsSignature.agentID".to_string(),
-                reason: format!(
-                    "Cannot update '{}': original document is missing signer identity",
-                    document_key
-                ),
-            })?;
-        let editor_id = self.id.as_deref().ok_or(JacsError::AgentNotLoaded)?;
-
-        // Agreement documents are collaborative: any listed agreement participant
-        // may apply updates (e.g., adding signatures, chaos/tamper simulation tests).
-        // Non-agreement documents remain owner-only.
-        let editor_id_normalized = editor_id.split(':').next().unwrap_or(editor_id);
-        let is_agreement_participant = value
-            .get(AGENT_AGREEMENT_FIELDNAME)
-            .and_then(|agreement| agreement.get("agentIDs"))
-            .and_then(|ids| ids.as_array())
-            .map(|ids| {
-                ids.iter().any(|id| {
-                    id.as_str()
-                        .map(|raw| raw.split(':').next().unwrap_or(raw) == editor_id_normalized)
-                        .unwrap_or(false)
-                })
-            })
-            .unwrap_or(false);
-
-        if editor_id != original_signer_id && !is_agreement_participant {
-            return Err(JacsError::DocumentError(format!(
-                "Document '{}' is owned by '{}' and cannot be updated by '{}'",
-                document_key, original_signer_id, editor_id
-            )));
-        }
-        let jacs_level = new_document
-            .get_str("jacsLevel")
-            .unwrap_or(DEFAULT_JACS_DOC_LEVEL.to_string());
-        if !EDITABLE_JACS_DOCS.contains(&jacs_level.as_str()) {
-            return Err(JacsError::DocumentError(format!(
-                "JACS docs of type {} are not editable",
-                jacs_level
-            )));
-        };
-
-        let mut files_array: Vec<Value> = new_document
-            .get("jacsFiles")
-            .and_then(|files| files.as_array())
-            .cloned()
-            .unwrap_or_else(Vec::new);
-
-        // now re-verify these files
-
-        self.verify_document_files(&new_document)?;
-        if let Some(attachment_list) = attachments {
-            for attachment_path in attachment_list {
-                let attached = self.attach(&attachment_path, embed.unwrap_or(false))?;
-                if attached.is_empty() {
-                    return Err(JacsError::FileReadFailed {
-                        path: attachment_path,
-                        reason: "there is nothing to attach".to_string(),
-                    });
-                }
-                files_array.extend(attached);
-            }
-        }
-
-        // Create a new "files" field in the document
-        if let Some(instance_map) = new_document.as_object_mut() {
-            instance_map.insert("jacsFiles".to_string(), Value::Array(files_array));
-        }
-
-        // check that new document has same id, value, hash as old
-        let orginal_id = &value.get_str("jacsId");
-        let orginal_version = &value.get_str("jacsVersion");
-        // check which fields are different
-        let new_doc_orginal_id = &new_document.get_str("jacsId");
-        let new_doc_orginal_version = &new_document.get_str("jacsVersion");
-        if (orginal_id != new_doc_orginal_id) || (orginal_version != new_doc_orginal_version) {
-            return Err(JacsError::DocumentMalformed {
-                field: "jacsId/jacsVersion".to_string(),
-                reason: format!(
-                    "The id/versions do not match found for key: {}. {:?}{:?}",
-                    document_key, new_doc_orginal_id, new_doc_orginal_version
-                ),
-            });
-        }
-
-        //TODO  show diff
-
-        // validate schema
-        let new_version = Uuid::new_v4().to_string();
-        let last_version = &value["jacsVersion"];
-        let versioncreated = time_utils::now_rfc3339();
-
-        new_document["jacsPreviousVersion"] = last_version.clone();
-        new_document["jacsVersion"] = json!(new_version.to_string());
-        new_document["jacsVersionDate"] = json!(versioncreated.to_string());
-        // get all fields but reserved
-        new_document[DOCUMENT_AGENT_SIGNATURE_FIELDNAME] =
-            self.signing_procedure(&new_document, None, DOCUMENT_AGENT_SIGNATURE_FIELDNAME)?;
-
-        // hash new version
-        let document_hash = self.hash_doc(&new_document)?;
-        new_document[SHA256_FIELDNAME] = json!(document_hash.to_string());
-
-        self.store_jacs_document(&new_document)
+        self.update_given_document(&original_document, new_document_string, attachments, embed)
     }
 
     fn archive_old_version(&mut self, original_document: &JACSDocument) -> Result<(), JacsError> {
-        let lookup_key = original_document.getkey();
-        // Use storage to remove/archive the document
-        self.storage.remove_document(&lookup_key)?;
+        self.remove_document(&original_document.getkey())?;
         Ok(())
     }
 
@@ -1286,61 +1636,8 @@ impl DocumentTraits for Agent {
         export_embedded: Option<bool>,
         extract_only: Option<bool>,
     ) -> Result<(), JacsError> {
-        let original_document = self.get_document(document_key)?;
-        let document_string: String = serde_json::to_string_pretty(&original_document.value)?;
-
-        let is_extract_only = extract_only.unwrap_or_default();
-
-        // Check every place before anything is written.
-        let mut exports: Vec<(&str, String)> = Vec::new();
-        if export_embedded.unwrap_or_default()
-            && let Some(jacs_files) = original_document.value["jacsFiles"].as_array()
-        {
-            for item in jacs_files {
-                if item["embed"].as_bool().unwrap_or(false) {
-                    let contents = item["contents"].as_str().ok_or("Contents not found")?;
-                    let path = item["path"].as_str().ok_or("Path not found")?;
-                    let export_path = self.attachment_export_path(path)?;
-                    self.check_document_export(path, &export_path, contents)?;
-                    exports.push((contents, export_path));
-                }
-            }
-        }
-
-        if !is_extract_only {
-            let _ = self.fs_document_save(document_key, &document_string, output_filename)?;
-        }
-
-        if !exports.is_empty()
-            && let Err(e) = self.check_data_directory()
-        {
-            error!("Failed to check data directory: {}", e);
-        }
-        for (contents, export_path) in exports {
-            let inflated_contents = decode_embedded_gzip_base64(contents)?;
-
-            let storage = self.storage.clone();
-
-            // Backup the existing file if it exists
-            if storage.file_exists(&export_path, None)? {
-                let backup_path = format!(
-                    "{}.{}.bkp",
-                    export_path,
-                    Local::now().format("%Y%m%d_%H%M%S")
-                );
-                storage.rename_file(&export_path, &backup_path)?;
-            }
-
-            // Save the inflated contents to the file
-            storage.save_file(&export_path, &inflated_contents)?;
-
-            // Mark the file as not executable
-            #[cfg(not(target_arch = "wasm32"))]
-            if !self.use_filesystem() {
-                self.mark_file_not_executable(Path::new(&export_path))?;
-            }
-        }
-        Ok(())
+        let document = self.get_document(document_key)?;
+        self.save_given_document(&document, output_filename, export_embedded, extract_only)
     }
 
     fn verify_external_document_signature(&mut self, document_key: &str) -> Result<(), JacsError> {
@@ -1557,6 +1854,31 @@ mod tests {
         encoder.write_all(input).expect("gzip write");
         let compressed = encoder.finish().expect("gzip finish");
         STANDARD.encode(compressed)
+    }
+
+    #[test]
+    fn a_folder_is_the_same_one_by_each_of_its_paths() {
+        let location = |names: &[&str], folders: &[u64]| Location {
+            names: names.iter().map(|name| name.to_string()).collect(),
+            folders: (0..names.len())
+                .map(|part| folders.get(part).map(|number| (1, *number)))
+                .collect(),
+        };
+        // `/data` is also `/second/data`. The key directory in it does not exist yet.
+        let keys = location(&["/", "data", "keys"], &[1, 2]);
+        let key = location(&["/", "second", "data", "keys", "key.pem"], &[1, 3, 2]);
+        let below: Vec<_> = key.names_below(&keys).collect();
+        assert_eq!(below, [["key.pem"]]);
+        assert!(!keys.is_in(&key));
+        let data = location(&["/", "second", "data"], &[1, 3, 2]);
+        assert!(keys.is_in(&data));
+        assert!(data.is_in(&location(&["/", "data"], &[1, 2])));
+
+        // Another folder with these names, and another name in the same folder.
+        let other = location(&["/", "second", "data", "keys"], &[1, 3, 4]);
+        assert!(!other.is_in(&keys));
+        let other = location(&["/", "second", "data", "keys.txt"], &[1, 3, 2]);
+        assert!(!other.is_in(&keys));
     }
 
     #[test]

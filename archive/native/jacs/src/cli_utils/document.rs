@@ -223,10 +223,9 @@ pub fn update_documents(
         )
     });
 
-    let original_doc = agent.load_document(&original_document_string)?;
-    let original_doc_key = original_doc.getkey();
-    let updated_document = agent.update_document(
-        &original_doc_key,
+    let original_doc = agent.load_given_document(&original_document_string)?;
+    let updated_document = agent.update_given_document(
+        &original_doc,
         &new_document_string,
         attachment_links.clone(),
         embed,
@@ -262,8 +261,8 @@ pub fn update_documents(
         println!("{}", updated_document.getvalue());
     } else {
         agent
-            .save_document(
-                &new_document_key,
+            .save_given_document(
+                &updated_document,
                 intermediate_filename.to_string().into(),
                 None,
                 None,

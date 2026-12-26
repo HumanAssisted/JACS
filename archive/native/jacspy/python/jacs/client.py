@@ -506,6 +506,7 @@ class JacsClient:
             signer_id=outcome.get("signer_id", self.agent_id),
             format=outcome.get("format", ""),
             robust=outcome.get("robust", robust),
+            unsigned_display_data=outcome.get("unsigned_display_data") or [],
         )
 
     def verify_image(
@@ -616,8 +617,9 @@ class JacsClient:
                 f"Document ID must be in 'uuid:version' format, got '{doc_id}'."
             )
         try:
-            is_valid = agent.verify_document_by_id(doc_id)
+            # Read it once, so that the result is about the document that was verified.
             doc_json = agent.get_document_by_id(doc_id)
+            is_valid = agent.verify_document(doc_json)
             doc_data = json.loads(doc_json) if doc_json else None
             if not isinstance(doc_data, dict):
                 doc_data = None

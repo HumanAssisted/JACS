@@ -143,10 +143,10 @@ def _exif_orientation(orientation):
     return _png_chunk(b"eXIf", b"MM\0*\0\0\0\x08\0\x01" + entry + bytes(4))
 
 
-def _photo(*chunks):
+def _photo(*chunks, size=320):
     """A PNG that can hold a robust signature, with chunks after its header."""
-    header = struct.pack(">IIBBBBB", 320, 320, 8, 2, 0, 0, 0)
-    rows = (b"\0" + bytes([200, 100, 50]) * 320) * 320
+    header = struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0)
+    rows = (b"\0" + bytes([200, 100, 50]) * size) * size
     return b"".join(
         [
             b"\x89PNG\r\n\x1a\n",
@@ -182,6 +182,20 @@ def test_robust_signature_covers_the_orientation_of_a_photo(tmp_path, jacs_agent
     status, unsigned, _ = check(signed + b"more", strict=True)
     assert "trailing_data" in status["malformed"]
     assert unsigned == ["trailing_data"]
+
+
+def test_robust_signature_of_a_very_small_picture(tmp_path):
+    """Version 0.17.0 could sign it, but there is no room for what viewers show."""
+    from jacs.client import JacsClient
+
+    agent = JacsClient.ephemeral(algorithm="ed25519")
+    path = tmp_path / "icon.png"
+    for size, expected in ((126, ["orientation", "size"]), (150, [])):
+        path.write_bytes(_photo(_exif_orientation(6), size=size))
+        assert agent.sign_image(str(path), str(path), robust=True).unsigned_display_data == expected
+        result = agent.verify_image(str(path), robust=True)
+        named = [name for name in expected if name != "size"]
+        assert (result.status, result.unsigned_display_data) == ("valid", named)
 
 
 def test_robust_jpeg_gets_a_standard_signature(tmp_path, jacs_agent):

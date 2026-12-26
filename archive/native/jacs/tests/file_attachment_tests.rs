@@ -427,8 +427,8 @@ fn a_link_keeps_its_own_name() {
     );
 }
 
-/// Extracts a document that nobody signed, with one embedded file for each of `paths`.
-fn extract(agent: &mut Agent, paths: &[&str], contents: &str) -> Result<(), JacsError> {
+/// A document that nobody signed, with one embedded file for each of `paths`.
+fn with_files(agent: &mut Agent, paths: &[&str], contents: &str) -> String {
     let mut encoder = flate2::write::GzEncoder::new(Vec::new(), Default::default());
     encoder.write_all(contents.as_bytes()).expect("gzip");
     let contents = STANDARD.encode(encoder.finish().expect("gzip"));
@@ -452,9 +452,13 @@ fn extract(agent: &mut Agent, paths: &[&str], contents: &str) -> Result<(), Jacs
         })
         .collect();
     value["jacsSha256"] = json!(agent.hash_doc(&value).expect("hash document"));
-    let document = agent
-        .load_document(&value.to_string())
-        .expect("load document");
+    value.to_string()
+}
+
+/// Extracts the files of such a document.
+fn extract(agent: &mut Agent, paths: &[&str], contents: &str) -> Result<(), JacsError> {
+    let document = with_files(agent, paths, contents);
+    let document = agent.load_document(&document).expect("load document");
     agent.save_document(&document.getkey(), None, Some(true), Some(true))
 }
 
@@ -689,6 +693,67 @@ fn extraction_through_a_link_stays_in_the_data_directory() {
         [true; 3],
         "{refused:?}"
     );
+}
+
+/// The other names that macOS has for a path. No link leads from one to the other.
+#[cfg(target_os = "macos")]
+fn second_names(path: &Path) -> Vec<PathBuf> {
+    let starts = ["/System/Volumes/Data", "/.nofollow"];
+    let names = starts.map(|start| PathBuf::from(format!("{start}{}", text(path))));
+    let names: Vec<PathBuf> = names.into_iter().filter(|name| name.exists()).collect();
+    assert!(!names.is_empty(), "no second name for {path:?}");
+    names
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn extraction_knows_the_files_of_the_agent_by_every_name() {
+    let workspace = Workspace::with_folders("agent/jacs_data", "agent/jacs_data/keys");
+    let folder = workspace.root.join("agent");
+    let private_key = "keys/jacs.private.pem.enc";
+    let mut agent = workspace.agent();
+    for (number, second) in second_names(&folder).iter().enumerate() {
+        // The data directory has the second name, and the keys in it have the first.
+        let mut config = workspace.config();
+        config
+            .set_runtime_filesystem_directories(
+                &text(&second.join("jacs_data")),
+                &text(&folder.join("jacs_data/keys")),
+            )
+            .expect("set the directories");
+        let mut other = Agent::from_config(config, Some(TEST_PASSWORD)).expect("load agent");
+        let mut extract_with_other = |name: &str| {
+            let document = with_files(&mut agent, &[name], "text");
+            let document = other.read_document(&document).expect("read document");
+            other.save_given_document(&document, None, Some(true), Some(true))
+        };
+        extract_with_other("notes/a.txt").expect("other files are written");
+        let result = extract_with_other(private_key);
+        assert!(result.is_err(), "wrote a key below {second:?}");
+
+        // A link leads to the second name, and the setting allows it.
+        let link = format!("second-{number}");
+        let path = folder.join("jacs_data").join(&link);
+        std::os::unix::fs::symlink(second, &path).expect("create link");
+        jacs::storage::jenv::set_env_var("JACS_EXTRACT_DIRECTORIES", &text(second)).expect("set");
+        let mut extract_by_link =
+            |name: &str| extract(&mut agent, &[&format!("{link}/{name}")], "text");
+        let written = extract_by_link(&format!("other-{number}.txt"));
+        let results = [
+            "jacs.config.json",
+            "jacs_data/agent/new.json",
+            "jacs_data/public_keys/new.pem",
+            "jacs_data/keys/jacs.private.pem.enc",
+            "documents/new:1.json",
+        ]
+        .map(|name| (name, extract_by_link(name)));
+        jacs::storage::jenv::clear_env_var("JACS_EXTRACT_DIRECTORIES").expect("clear");
+        // macOS does not follow a link to each of these names.
+        assert!(written.is_ok() || !path.is_dir(), "{written:?}");
+        for (name, result) in results {
+            assert!(result.is_err(), "wrote {name} by a link to {second:?}");
+        }
+    }
 }
 
 #[cfg(unix)]

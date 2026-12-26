@@ -343,6 +343,11 @@ type SignImageResult struct {
 	Format     string `json:"format"`
 	Robust     bool   `json:"robust"`
 	BackupPath string `json:"backup_path,omitempty"`
+	// UnsignedDisplayData is empty, except for a robust signature of a very
+	// small picture. Then it names what the signature has no room to cover, so
+	// that others can change it: "size" (width and height), and "color",
+	// "orientation" and "pixel_shape" if the file has them.
+	UnsignedDisplayData []string `json:"unsigned_display_data,omitempty"`
 }
 
 // VerifyImageOpts controls the behaviour of [JacsSimpleAgent.VerifyImage].

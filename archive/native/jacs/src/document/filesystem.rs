@@ -274,7 +274,6 @@ impl DocumentService for FilesystemDocumentService {
     ) -> Result<JACSDocument, JacsError> {
         // Get the latest version to link to
         let current = self.get_latest(document_id)?;
-        let current_key = current.getkey();
 
         // Build the updated document payload.
         // Agent::update_document() requires the new document to have the SAME
@@ -343,15 +342,13 @@ impl DocumentService for FilesystemDocumentService {
             serde_json::to_string(&value).map_err(|e| JacsError::DocumentError(e.to_string()))?;
 
         // Use Agent::update_document to create a new version with the same ID
-        // First, load the current document into the Agent's in-memory store
-        // so update_document can find it
-        agent.load_document(
+        let original = agent.load_given_document(
             &serde_json::to_string(&current.value)
                 .map_err(|e| JacsError::DocumentError(e.to_string()))?,
         )?;
 
         let new_doc = agent
-            .update_document(&current_key, &doc_string, None, None)
+            .update_given_document(&original, &doc_string, None, None)
             .map_err(|e| JacsError::DocumentError(format!("Failed to update document: {}", e)))?;
 
         verify_document_with_agent(&mut agent, &new_doc)?;

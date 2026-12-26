@@ -979,7 +979,8 @@ impl SimpleAgentWrapper {
     ///
     /// `opts_json` accepts (all keys optional):
     /// - `{"robust": bool}` — hide the signature in the pixels of a PNG. A JPEG
-    ///   gets a standard signature, and the outcome says `"robust": false`.
+    ///   gets a standard signature, and the outcome says `"robust": false`. For a
+    ///   very small PNG the outcome has the key `unsigned_display_data`.
     /// - `{"refuseOverwrite": bool}` — refuse if input already signed.
     /// - `{"backup": bool}` — auto-backup before in-place writes (default true).
     /// - `{"unsafeBakMode": 0o644}` — override the default 0o600 backup mode.

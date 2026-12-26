@@ -26,9 +26,11 @@ Usage — decorator (single route):
 import json
 import logging
 import os
+import re
+import sys
 import zlib
 from functools import wraps
-from typing import Any, List, Dict, Iterator, Optional
+from typing import Any, List, Dict, NamedTuple, Optional, Tuple
 
 try:
     from starlette.middleware.base import BaseHTTPMiddleware
@@ -55,107 +57,206 @@ logger = logging.getLogger("jacs.adapters.fastapi")
 _NO_CODINGS = frozenset(
     ("", "identity", "none", "utf-8", "utf8", "us-ascii", "iso-8859-1", "latin1")
 )
+# Senders and handlers mix these up, so a body is read in each of the formats below,
+# whatever the name.
+_ZLIB_CODINGS = frozenset(("gzip", "x-gzip", "deflate"))
+# Where the compressed data starts, and the `wbits` to read it: with a gzip or zlib
+# header, without one, and after a zlib header that the reader skips.
+_ZLIB_FORMATS = (
+    (0, 32 + zlib.MAX_WBITS),
+    (0, -zlib.MAX_WBITS),
+    (2, -zlib.MAX_WBITS),
+)
+_GZIP_MAGIC = b"\x1f\x8b"
+
+# Honest bodies stay far below these. They bound the work for the others.
+_MAX_MEMBERS = 4096
+_MAX_READINGS = 8
+
+# Integers as text: Python refuses to read very long ones, other parsers do not.
+_JSON = json.JSONDecoder(parse_int=str)
+_JSON_SPACE = " \t\r\n"
+# The start of a JSON object in any encoding.
+_OBJECT_START = re.compile(rb"[\x00\xef\xbb\xbf\xfe\xff \t\r\n]*\{")
+_ZEROS = re.compile(rb"\x00*")
 
 
 class _UncheckedBody(Exception):
     """A request body may hold a signed document that cannot be read here."""
 
     def __init__(self, status_code: int, reason: str) -> None:
-        super().__init__(reason)
+        super().__init__(
+            f"{reason}. JacsMiddleware passes such a body on unchecked with "
+            "allow_unverified_passthrough=True"
+        )
         self.status_code = status_code
 
 
+class _Reading(NamedTuple):
+    """What a decoder can read from a body."""
+
+    content: bytes
+    # Whether other decoders may read only the start of it: they stop at the end of
+    # the first member, or where the data is damaged.
+    partial: bool
+
+
 def _max_document_size() -> int:
-    """The size limit of a JACS document, as the native library reads it."""
-    try:
-        return int(os.environ["JACS_MAX_DOCUMENT_SIZE"])
-    except (KeyError, ValueError):
+    """The size limit of a JACS document, as the native library reads it: a decimal
+    number that fits into its `usize`, or else the default.
+    """
+    value = os.environ.get("JACS_MAX_DOCUMENT_SIZE", "")
+    number = re.fullmatch(r"\+?0*([0-9]{1,20})", value)
+    if number is None or int(number[1]) > 2 * sys.maxsize + 1:
         return 10 * 1024 * 1024
+    return int(number[1])
 
 
-def _decompress(body: bytes, wbits: int, limit: int) -> List[bytes]:
-    """Decompress a body, but no more than one byte beyond ``limit``.
+def _inflate(
+    body: bytes, start: int, wbits: int, limit: int
+) -> Tuple[bytes, Optional[int], Optional[zlib.error]]:
+    """Decompress one member of a body, but no more than one byte beyond ``limit``.
 
-    Returns the content of the first compressed member and, if there are more,
-    that of all of them, because decoders differ in how many they read. Returns
-    nothing if the body does not have this format.
+    Returns the content, the position after the member or None if its end is
+    missing, and the error if it is damaged. Its content is then what a handler has
+    that reads the body in small pieces.
     """
-    first = None
+    decoder = zlib.decompressobj(wbits)
     content = bytearray()
-    while body and len(content) <= limit:
-        decoder = zlib.decompressobj(wbits)
+    size = 512
+    while start < len(body) and len(content) <= limit:
+        before = decoder.copy() if size > 1 else decoder
+        piece = body[start : start + size]
         try:
-            content += decoder.decompress(body, limit + 1 - len(content))
+            # Python refuses larger numbers than `sys.maxsize`.
+            most = min(limit + 1 - len(content), sys.maxsize)
+            content += decoder.decompress(piece, most)
         except zlib.error as exc:
-            if body.startswith(b"\x1f\x8b"):
-                raise _UncheckedBody(400, f"the gzip body is damaged: {exc}") from exc
-            break
-        if first is None:
-            first = bytes(content)
-        body = decoder.unused_data
-    if first is None:
-        return []
-    return [first] if len(first) == len(content) else [first, bytes(content)]
+            if size == 1:
+                return bytes(content), None, exc
+            decoder, size = before, 1
+            continue
+        start += len(piece)
+        if decoder.eof:
+            return bytes(content), start - len(decoder.unused_data), None
+        if size > 1:
+            size = min(2 * size, 16 * 1024)
+    return bytes(content), None, None
 
 
-def _readings(body: bytes, content_encoding: str) -> Iterator[bytes]:
-    """Yield everything that the application may read from a request body: the
-    body itself, and what an inner middleware or the handler gets when it undoes
-    the codings that the ``Content-Encoding`` header names.
+def _decompress(outer: _Reading, limit: int) -> List[_Reading]:
+    """Read a compressed body in every format, but no more than one byte beyond
+    ``limit``. Returns nothing if it has none of the formats.
     """
-    yield body
-    limit = _max_document_size()
-    codings = [coding.strip() for coding in content_encoding.lower().split(",")]
-    codings = [coding for coding in codings if coding not in _NO_CODINGS]
-    while codings:
-        coding = codings.pop()
-        if coding not in ("gzip", "x-gzip", "deflate"):
-            raise _UncheckedBody(
-                415,
-                f"cannot decode 'Content-Encoding: {coding[:40]}'; add the middleware "
-                "that decodes it after JacsMiddleware, so that it runs first",
-            )
-        # 32 finds a gzip or zlib header. Some clients send deflate without one.
-        contents = _decompress(body, 32 + zlib.MAX_WBITS, limit)
-        if not contents and coding == "deflate":
-            contents = _decompress(body, -zlib.MAX_WBITS, limit)
-        for body in contents:
-            # Other content than a JSON object holds no signature, however long.
-            start = body.lstrip(b"\x00\xef\xbb\xbf\xfe\xff \t\r\n")[:1]
-            if len(body) > limit and (codings or start == b"{"):
+    body = outer.content
+    readings: List[_Reading] = []
+    known_header = False
+    for skipped, wbits in _ZLIB_FORMATS:
+        if skipped and known_header:
+            break  # so skipping it changes nothing
+        has_header = wbits > 0
+        content = bytearray()
+        members = 0
+        end: Optional[int] = skipped
+        while end is not None and end < len(body) and len(content) <= limit:
+            if members == _MAX_MEMBERS:
                 raise _UncheckedBody(
-                    413,
-                    f"the decompressed body is larger than {limit} bytes; "
-                    "JACS_MAX_DOCUMENT_SIZE sets this limit",
+                    400, f"the compressed body has more than {_MAX_MEMBERS} members"
                 )
-            yield body
+            start = end
+            more, end, error = _inflate(body, start, wbits, limit - len(content))
+            if error and has_header and body.startswith(_GZIP_MAGIC, start):
+                raise _UncheckedBody(
+                    400, f"the gzip body is damaged: {error}"
+                ) from error
+            if end is None and not more:
+                break
+            content += more
+            members += 1
+            if end is not None and has_header:
+                # Some decoders skip zeros between the members.
+                zeros = _ZEROS.match(body, end)
+                end = zeros.end() if zeros else end
+        if members:
+            partial = outer.partial or members > 1 or end is None
+            readings.append(_Reading(bytes(content), partial))
+            known_header |= has_header
+    return readings
 
 
 def _signed_documents(body: bytes, content_encoding: str) -> List[str]:
-    """Return every signed document that the application may read from the body.
+    """Return every signed document that the application may read from a request
+    body: from the body itself, and from what an inner middleware or the handler
+    gets when it undoes codings that the ``Content-Encoding`` header names.
 
     Raises `_UncheckedBody` if there may be one that cannot be read here.
     """
-    documents = []
-    is_json = False
-    try:
-        for content in _readings(body, content_encoding):
-            try:
-                # Decode it as `request.json()` does in the handler, so that no
-                # document gets there in an encoding unknown here.
-                text = content.decode(json.detect_encoding(content), "surrogatepass")
-                data = json.loads(text)
-            except ValueError:
-                continue  # no JSON, so there is no signed document
-            except RecursionError as exc:
-                raise _UncheckedBody(400, "the JSON is nested too deeply") from exc
-            is_json = True
-            if isinstance(data, dict) and "jacsSignature" in data:
-                documents.append(text)
-    except _UncheckedBody:
-        # A server that has decoded the body may leave the header as it was.
-        if not is_json:
-            raise
+    documents: List[str] = []
+
+    def read_json(reading: _Reading) -> bool:
+        """Keep the content if it is a signed document. Returns whether it is JSON."""
+        # Decode it as `request.json()` does in the handler, so that no document gets
+        # there in an encoding unknown here.
+        encoding = json.detect_encoding(reading.content)
+        try:
+            if reading.partial:
+                # Whatever a decoder reads of this, only the first value can be JSON
+                # without something after it.
+                text = reading.content.decode(encoding, "replace").lstrip(_JSON_SPACE)
+                data, end = _JSON.raw_decode(text)
+                text = text[:end]
+            else:
+                text = reading.content.decode(encoding, "surrogatepass")
+                text = text.strip(_JSON_SPACE)
+                data = _JSON.decode(text)
+        except ValueError:
+            return False  # so there is no signed document
+        except RecursionError as exc:
+            raise _UncheckedBody(400, "the JSON is nested too deeply") from exc
+        if isinstance(data, dict) and "jacsSignature" in data and text not in documents:
+            documents.append(text)
+        return True
+
+    readings = [_Reading(body, partial=False)]
+    plain = read_json(readings[0])
+    codings = [coding.strip() for coding in content_encoding.lower().split(",")]
+    codings = [coding for coding in codings if coding not in _NO_CODINGS]
+    for coding in codings:
+        # A server that has decoded the body may leave the header as it was. Other
+        # JSON than an object can be compressed data at the same time.
+        if coding not in _ZLIB_CODINGS and not (plain and body.startswith(b"{")):
+            raise _UncheckedBody(
+                415,
+                f"cannot decode 'Content-Encoding: {coding[:40]}'. Add the middleware "
+                "that decodes it after JacsMiddleware, so that it runs first",
+            )
+
+    limit = _max_document_size()
+    total = 0
+    # Their order does not matter, because each time all formats are tried.
+    codings = [coding for coding in codings if coding in _ZLIB_CODINGS]
+    for remaining in reversed(range(len(codings))):
+        readings = [inner for outer in readings for inner in _decompress(outer, limit)]
+        total += len(readings)
+        if total > _MAX_READINGS:
+            raise _UncheckedBody(400, "the body can be decompressed in too many ways")
+        for reading in readings:
+            if len(reading.content) <= limit:
+                read_json(reading)
+            # Other content than a JSON object holds no signature, however long.
+            elif remaining or _OBJECT_START.match(reading.content):
+                raise _UncheckedBody(
+                    413,
+                    f"the decompressed body is larger than {limit} bytes. "
+                    "JACS_MAX_DOCUMENT_SIZE sets this limit",
+                )
+    if codings and not total and not plain:
+        try:
+            body.decode()  # Text that is not compressed. The header is left over.
+        except UnicodeDecodeError as exc:
+            raise _UncheckedBody(
+                400, f"the body is not in the format of 'Content-Encoding: {coding}'"
+            ) from exc
     return documents
 
 
@@ -192,8 +293,9 @@ class JacsMiddleware(BaseHTTPMiddleware):
         sign_responses: If True (default), outgoing JSON responses are signed.
         verify_requests: If True (default), incoming POST bodies with a
             ``jacsSignature`` field are verified, also if they are compressed
-            with gzip or deflate. A body in another ``Content-Encoding`` is
-            refused, unless a middleware added after this one decodes it first.
+            with gzip or deflate. A body in another ``Content-Encoding``, or one
+            that cannot be decompressed, is refused, unless a middleware added
+            after this one decodes it first.
         auth_replay_protection: If True, enforce timestamp freshness and
             single-use signature replay protection for verified requests.
         auth_max_age_seconds: Maximum accepted signature age in seconds
@@ -362,7 +464,9 @@ class JacsMiddleware(BaseHTTPMiddleware):
             body = await request.body()
             content_encoding = ",".join(request.headers.getlist("content-encoding"))
             try:
-                for document in _signed_documents(body, content_encoding) if body else ():
+                for document in (
+                    _signed_documents(body, content_encoding) if body else ()
+                ):
                     refusal = self._check_document(document)
                     if refusal is not None:
                         return refusal

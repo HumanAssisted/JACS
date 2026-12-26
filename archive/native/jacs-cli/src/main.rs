@@ -2827,18 +2827,26 @@ fn handle_sign_image(sub: &clap::ArgMatches) {
                      survive a service that strips metadata. Sign a PNG for that."
                 );
             }
-            if json_output {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&json!({
-                        "out_path": signed.out_path,
-                        "signer_id": signed.signer_id,
-                        "format": signed.format,
-                        "robust": signed.robust,
-                        "backup_path": signed.backup_path,
-                    }))
-                    .unwrap()
+            let unsigned = &signed.unsigned_display_data;
+            if !unsigned.is_empty() {
+                eprintln!(
+                    "Note: this picture is too small for a robust signature that covers all that \
+                     viewers show. Others can change this: {unsigned:?}. Sign a larger picture, or \
+                     sign without --robust to cover the whole file."
                 );
+            }
+            if json_output {
+                let mut answer = json!({
+                    "out_path": signed.out_path,
+                    "signer_id": signed.signer_id,
+                    "format": signed.format,
+                    "robust": signed.robust,
+                    "backup_path": signed.backup_path,
+                });
+                if !unsigned.is_empty() {
+                    answer["unsigned_display_data"] = json!(unsigned);
+                }
+                println!("{}", serde_json::to_string_pretty(&answer).unwrap());
             } else {
                 println!("Signed: {}", signed.out_path);
                 println!("Signer: {}", signed.signer_id);

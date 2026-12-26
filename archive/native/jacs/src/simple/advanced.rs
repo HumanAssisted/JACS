@@ -1259,13 +1259,15 @@ pub fn sign_image(
     // image never binds the old key but carries the new key's signature.
     let robust = jacs_media::robust_applies(fmt, opts.robust);
     let statement = crate::media_signing::image_signature_statement(&bytes, fmt, robust)?;
-    let signed_doc = agent.sign_image_claim_with_current_key(statement, |public_key| {
+    let signed_doc = agent.sign_image_claim_with_current_key(&statement, |public_key| {
         let public_key_hash = crate::media_signing::media_public_key_hash(public_key);
         Ok(
             crate::media_signing::build_media_claim_v1(&bytes, fmt, robust, &public_key_hash)?
                 .to_value()?,
         )
     })?;
+
+    let unsigned_display_data = statement.names_left_out(&signed_doc.raw)?;
 
     // Embed via jacs-media. The wire format is base64url-encoded JSON
     // (PRD §4.2.2 C3) so the WebP XMP attribute does not break on JSON
@@ -1343,6 +1345,7 @@ pub fn sign_image(
         format: format_str.to_string(),
         robust,
         backup_path,
+        unsigned_display_data,
     })
 }
 

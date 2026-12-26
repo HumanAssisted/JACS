@@ -622,8 +622,8 @@ fn update_inline_jacs_document(
     let mut inner = agent.agent.lock().map_err(|e| JacsError::Internal {
         message: format!("Failed to acquire agent lock: {}", e),
     })?;
-    let loaded = inner.load_document(&existing_json)?;
-    let updated = inner.update_document(&loaded.getkey(), &next_json, None, None)?;
+    let loaded = inner.load_given_document(&existing_json)?;
+    let updated = inner.update_given_document(&loaded, &next_json, None, None)?;
     Ok(updated.value)
 }
 

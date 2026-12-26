@@ -12,6 +12,7 @@ use crate::agent::{Agent, DOCUMENT_AGENT_SIGNATURE_FIELDNAME, SHA256_FIELDNAME};
 use crate::crypt::hash::{hash_bytes, hash_bytes_raw};
 use crate::error::JacsError;
 use base64::Engine as _;
+use jacs_core::sign::SigningAlgorithm;
 use jacs_core::signing::{
     MEDIA_SIGNATURE_FIELDNAME, MediaClaimFormatV1, MediaClaimV1, NativeMessageHeaderV1,
     PreparedDocumentV2, SignatureMetadataV2, SigningKeyScope,
@@ -139,12 +140,13 @@ impl PreparedMediaV2 {
                 "prepared media envelope content does not equal its closed claim".into(),
             ));
         }
-        // A stage prepared by version 0.17.0 or older has no display data.
+        // A stage has no display data if version 0.17.0 or older prepared it, or
+        // if the picture is too small.
         if let Some(display) = self
             .prepared_document
             .unsigned_envelope()
             .get(MEDIA_SIGNATURE_FIELDNAME)
-            && *display != image_signature_statement(hardened_bytes, format, self.robust)?
+            && *display != image_signature_statement(hardened_bytes, format, self.robust)?.value
         {
             return Err(JacsError::ValidationError(
                 "prepared media display data no longer matches the media bytes".into(),
@@ -210,6 +212,10 @@ impl PreparedMediaV2 {
 }
 
 /// Prepare a purpose-bound media claim from exact hardened bytes.
+///
+/// A robust claim states next to it what viewers show besides the pixels, in
+/// [`MEDIA_SIGNATURE_FIELDNAME`]. If the picture is too small for that, the
+/// envelope is without this field, as version 0.17.0 prepared it.
 #[allow(
     clippy::too_many_arguments,
     reason = "public frozen-input adapter keeps each existing authority and media input explicit"
@@ -233,15 +239,31 @@ pub fn prepare_media_v2(
         robust,
         &media_public_key_hash(public_key),
     )?;
-    let prepared_document = match image_signature_statement(hardened_bytes, format, robust)? {
-        Value::Object(display) => jacs_core::signing::prepare_robust_media_claim_v2(
+    let statement = image_signature_statement(hardened_bytes, format, robust)?;
+    let mut with_display = None;
+    if let Value::Object(display) = &statement.value {
+        let document = jacs_core::signing::prepare_robust_media_claim_v2(
             scope,
             &claim,
-            display,
-            header,
-            signature_metadata,
-        )?,
-        _ => jacs_core::signing::prepare_media_claim_v2(scope, &claim, header, signature_metadata)?,
+            display.clone(),
+            header.clone(),
+            signature_metadata.clone(),
+        )?;
+        let length = signed_document_length(document.unsigned_envelope(), scope.algorithm());
+        if statement.leaves_room_for(length) {
+            with_display = Some(document);
+        } else {
+            tracing::warn!(
+                "the picture is too small for a robust signature that covers {:?}",
+                statement.names()
+            );
+        }
+    }
+    let prepared_document = match with_display {
+        Some(document) => document,
+        None => {
+            jacs_core::signing::prepare_media_claim_v2(scope, &claim, header, signature_metadata)?
+        }
     };
     let authority_classification = AuthoritySigningClassificationV1::build_for_prepared_document(
         scope,
@@ -336,22 +358,80 @@ pub fn build_media_claim_v1(
     }
 }
 
-/// What the signature of the image `bytes` states in [`MEDIA_SIGNATURE_FIELDNAME`].
+/// What the signature of an image states in [`MEDIA_SIGNATURE_FIELDNAME`].
+pub(crate) struct ImageStatement {
+    value: Value,
+    /// The longest base64url payload that the image has room for.
+    capacity: usize,
+}
+
+impl From<Value> for ImageStatement {
+    fn from(value: Value) -> Self {
+        let capacity = usize::MAX;
+        Self { value, capacity }
+    }
+}
+
+impl ImageStatement {
+    /// Whether the image has room for a signature document with so many bytes.
+    fn leaves_room_for(&self, document_length: usize) -> bool {
+        document_length.saturating_mul(4).div_ceil(3) <= self.capacity
+    }
+
+    /// Names of the stated display data. `size` stands for width and height.
+    fn names(&self) -> Vec<String> {
+        let stated = self.value.as_object().into_iter().flat_map(Map::keys);
+        let name = |name: &String| match name.as_str() {
+            "width" => "size".to_string(),
+            name => name.to_string(),
+        };
+        let mut names: Vec<_> = stated.map(name).collect();
+        names.sort();
+        names
+    }
+
+    /// The [`Self::names`] that a new signature `document` does not state,
+    /// because the image has no room for them.
+    pub(crate) fn names_left_out(&self, document: &str) -> Result<Vec<String>, JacsError> {
+        let document: Value = serde_json::from_str(document)?;
+        let is_stated = document.get(MEDIA_SIGNATURE_FIELDNAME).is_some();
+        Ok(if is_stated { vec![] } else { self.names() })
+    }
+}
+
+/// What the signature of the image `bytes` states.
 pub(crate) fn image_signature_statement(
     bytes: &[u8],
     format: jacs_media::MediaFormat,
     robust: bool,
-) -> Result<Value, JacsError> {
+) -> Result<ImageStatement, JacsError> {
     if !jacs_media::robust_applies(format, robust) {
-        return Ok(Value::Bool(true));
+        return Ok(Value::Bool(true).into());
     }
     let display = jacs_media::robust_display_data(format, bytes).map_err(media_to_jacs_error)?;
     let mut statement = Map::new();
+    // With the number of pixels, which the hash covers, this gives the height.
     statement.insert("width".into(), json!(display.width));
-    statement.insert("height".into(), json!(display.height));
     let shown = display.shown.into_iter();
     statement.extend(shown.map(|(name, values)| (name, json!(values))));
-    Ok(Value::Object(statement))
+    Ok(ImageStatement {
+        value: Value::Object(statement),
+        capacity: jacs_media::robust_capacity(display.width, display.height),
+    })
+}
+
+/// The length of the JSON text after `envelope` gets its signature and hash.
+fn signed_document_length(envelope: &Value, algorithm: SigningAlgorithm) -> usize {
+    let signature = match algorithm {
+        SigningAlgorithm::Ed25519 | SigningAlgorithm::Es256 => 64,
+        SigningAlgorithm::Pq2025 => jacs_core::sign::ML_DSA_87_SIGNATURE_SIZE,
+        // One part has a length that varies.
+        SigningAlgorithm::CompositeMldsa87P384 => {
+            jacs_core::composite::COMPOSITE_MLDSA87_P384_MAX_SIGNATURE_SIZE
+        }
+    };
+    let hash = r#","jacsSha256":"""#.len() + 64;
+    envelope.to_string().len() + signature.div_ceil(3) * 4 + hash
 }
 
 /// How the display data of a file compares with its robust signature.
@@ -391,8 +471,8 @@ pub(crate) fn compare_display(
     }
     result.unsigned.extend(actual.other.iter().cloned());
     if let Some(statement) = statement {
-        result.changed |= statement.get("width") != Some(&json!(actual.width))
-            || statement.get("height") != Some(&json!(actual.height));
+        // Another height would have another number of pixels.
+        result.changed |= statement.get("width") != Some(&json!(actual.width));
         for (name, signed) in statement {
             let shown = actual.shown.get(name);
             let has = |value: &Value| {
@@ -401,7 +481,7 @@ pub(crate) fn compare_display(
             };
             if signed
                 .as_array()
-                .is_some_and(|signed| !signed.iter().all(has))
+                .is_some_and(|signed| actual.uncertain.contains(name) || !signed.iter().all(has))
             {
                 result.missing.push(name.clone());
             }
@@ -413,16 +493,27 @@ pub(crate) fn compare_display(
 /// Create the signature document of an image, with what
 /// [`image_signature_statement`] says about it. Only image signing may call this:
 /// [`DocumentTraits::create_document_and_load`] takes content that others chose.
+///
+/// Version 0.17.0 could hide a signature in pictures that have no room for the
+/// statement. There the document is without it, as in that version.
 pub(crate) fn create_image_signature(
     agent: &mut Agent,
     json: &str,
-    statement: Value,
+    statement: &ImageStatement,
 ) -> Result<JACSDocument, JacsError> {
-    let mut document = agent.schema.create(json)?;
-    document[MEDIA_SIGNATURE_FIELDNAME] = statement;
-    document[DOCUMENT_AGENT_SIGNATURE_FIELDNAME] =
-        agent.signing_procedure(&document, None, DOCUMENT_AGENT_SIGNATURE_FIELDNAME)?;
-    document[SHA256_FIELDNAME] = agent.hash_doc(&document)?.into();
+    let sign = |agent: &mut Agent, mut document: Value| -> Result<Value, JacsError> {
+        document[DOCUMENT_AGENT_SIGNATURE_FIELDNAME] =
+            agent.signing_procedure(&document, None, DOCUMENT_AGENT_SIGNATURE_FIELDNAME)?;
+        document[SHA256_FIELDNAME] = agent.hash_doc(&document)?.into();
+        Ok(document)
+    };
+    let without_statement = agent.schema.create(json)?;
+    let mut document = without_statement.clone();
+    document[MEDIA_SIGNATURE_FIELDNAME] = statement.value.clone();
+    let mut document = sign(agent, document)?;
+    if !statement.leaves_room_for(document.to_string().len()) {
+        document = sign(agent, without_statement)?;
+    }
     agent.store_jacs_document(&document)
 }
 
@@ -533,7 +624,7 @@ fn base64url_no_pad(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
     use jacs_core::identity::digest_bytes;
-    use jacs_core::sign::{DetachedSigner, Ed25519DalekSigner, SigningAlgorithm};
+    use jacs_core::sign::{DetachedSigner, Ed25519DalekSigner};
     use jacs_core::signing::{PurposeIsolationAssurance, SigningOperation, SigningPurpose};
     use jacs_core::signing_context::{
         SigningContextSelectionV1, SigningOperationContextV1, local_document_v2_profile_entry,
@@ -648,9 +739,9 @@ mod tests {
             assert!(!result.valid);
         }
 
-        for statement in [json!(true), json!({"width": 2, "height": 1})] {
+        for statement in [json!(true), json!({"width": 2})] {
             let signed = agent
-                .sign_image_claim_with_current_key(statement.clone(), |_| Ok(claim.clone()))
+                .sign_image_claim_with_current_key(&statement.clone().into(), |_| Ok(claim.clone()))
                 .unwrap();
             let mut signed: Value = serde_json::from_str(&signed.raw).unwrap();
             assert_eq!(signed[MEDIA_SIGNATURE_FIELDNAME], statement);
@@ -676,6 +767,7 @@ mod tests {
                 height: 20,
                 shown: shown.collect(),
                 other: other.iter().map(|name| name.to_string()).collect(),
+                uncertain: Default::default(),
             }
         };
         let compare = |statement: Value, actual: &jacs_media::DisplayData| {
@@ -690,8 +782,8 @@ mod tests {
         let verdict = |changed, unsigned: &str, missing: &str| {
             (changed, unsigned.to_string(), missing.to_string())
         };
-        let turned = json!({"width": 30, "height": 20, "orientation": ["6"], "color": ["a", "b"]});
-        let plain = json!({"width": 30, "height": 20});
+        let turned = json!({"width": 30, "orientation": ["6"], "color": ["a", "b"]});
+        let plain = json!({"width": 30});
 
         let same = shows(&[("orientation", &["6"]), ("color", &["a", "b"])], &[]);
         assert_eq!(compare(turned.clone(), &same), verdict(false, "", ""));
@@ -705,6 +797,13 @@ mod tests {
         assert_eq!(
             compare(turned.clone(), &partly),
             verdict(false, "", "color")
+        );
+        // Still there, but not for every viewer.
+        let mut moved = same.clone();
+        moved.uncertain.insert("orientation".into());
+        assert_eq!(
+            compare(turned.clone(), &moved),
+            verdict(false, "", "orientation")
         );
         // Added or changed.
         assert_eq!(
@@ -722,11 +821,7 @@ mod tests {
         let longer = shows(&[], &["trailing_data"]);
         assert_eq!(compare(plain, &longer), verdict(false, "trailing_data", ""));
         // The same pixels in other rows, or a statement without a size.
-        for size in [
-            json!({"width": 20, "height": 30}),
-            json!({"width": 30}),
-            json!({}),
-        ] {
+        for size in [json!({"width": 20}), json!({})] {
             assert_eq!(compare(size, &stripped), verdict(true, "", ""));
         }
 
@@ -764,7 +859,7 @@ mod tests {
             (MEDIA_SIGNATURE_FIELDNAME, json!("true")),
             // Not in the list of signed fields.
             (MEDIA_SIGNATURE_FIELDNAME, json!(true)),
-            (MEDIA_SIGNATURE_FIELDNAME, json!({"width": 1, "height": 1})),
+            (MEDIA_SIGNATURE_FIELDNAME, json!({"width": 1})),
         ] {
             let mut other = genuine.clone();
             other[field] = value;
@@ -772,12 +867,71 @@ mod tests {
         }
     }
 
+    /// A PNG in one colour.
+    fn picture(width: u32, height: u32) -> Vec<u8> {
+        let picture = image::RgbImage::from_pixel(width, height, image::Rgb([9, 8, 7]));
+        let mut png = std::io::Cursor::new(Vec::new());
+        picture.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        png.into_inner()
+    }
+
+    /// The final document has to fit into the pixels, and nobody can change it
+    /// after it is prepared. So a small picture is prepared without display data,
+    /// as version 0.17.0 did.
+    #[test]
+    fn prepared_robust_media_fits_into_the_picture() {
+        let (signer, scope, authority_selection) = media_signer();
+        let public_key = signer.public_key();
+        // With the length of the final document as the embedded payload.
+        let prepare = |pixels: usize| {
+            let bytes = picture(pixels.try_into().unwrap(), 1);
+            let prepared = prepare_media_v2(
+                &scope,
+                public_key,
+                &bytes,
+                None,
+                true,
+                NativeMessageHeaderV1::now(),
+                SignatureMetadataV2::now(),
+                authority_selection.clone(),
+            )
+            .unwrap();
+            prepared.validate(&scope, public_key, &bytes).unwrap();
+            let document = prepared.prepared_document;
+            let states_display = document
+                .unsigned_envelope()
+                .get(MEDIA_SIGNATURE_FIELDNAME)
+                .is_some();
+            let expected =
+                signed_document_length(document.unsigned_envelope(), SigningAlgorithm::Ed25519);
+            let signature = signer.sign(document.signature_input()).unwrap();
+            let signed = document
+                .complete_with_signature(&scope, public_key, &signature)
+                .unwrap()
+                .to_string();
+            assert_eq!(signed.len(), expected);
+            let payload = base64url_no_pad(signed.as_bytes());
+            let fits = jacs_media::embed_signature(&bytes, &payload, true, false).is_ok();
+            (states_display, fits, payload.len())
+        };
+        let (states_display, fits, length) = prepare(100_000);
+        assert!(states_display && fits);
+        // The number of pixels for a payload. The width has one digit less here.
+        let pixels = |length: usize| 8 * (12 + length);
+        for (smaller, expected) in [(0, true), (40, false)] {
+            let (states_display, fits, _) = prepare(pixels(length - smaller));
+            assert_eq!((states_display, fits), (expected, true), "{smaller}");
+        }
+        // Too small for any signature, which embedding says.
+        assert_eq!((prepare(256).0, prepare(256).1), (false, false));
+    }
+
     /// Stages prepared by version 0.17.0 and older do not state display data.
     #[test]
     fn prepared_robust_media_validates_with_and_without_display_data() {
         let (signer, scope, authority_selection) = media_signer();
         let public_key = signer.public_key();
-        let bytes = include_bytes!("../tests/fixtures/provenance/unsigned.png");
+        let bytes = &picture(300, 200)[..];
         let metadata = SignatureMetadataV2 {
             date: "2026-09-04T12:00:00Z".into(),
             iat: 1_788_523_200,
@@ -795,10 +949,7 @@ mod tests {
         )
         .expect("prepare robust media");
         let envelope = prepared.prepared_document().unsigned_envelope();
-        assert_eq!(
-            envelope[MEDIA_SIGNATURE_FIELDNAME],
-            json!({"width": 16, "height": 16})
-        );
+        assert_eq!(envelope[MEDIA_SIGNATURE_FIELDNAME], json!({"width": 300}));
         prepared.validate(&scope, public_key, bytes).unwrap();
 
         let with_document = |prepared_document: PreparedDocumentV2| PreparedMediaV2 {
@@ -822,7 +973,7 @@ mod tests {
         let older = with_document(older.unwrap());
         older.validate(&scope, public_key, bytes).unwrap();
 
-        let other_size = json!({"width": 32, "height": 8});
+        let other_size = json!({"width": 200});
         let other = jacs_core::signing::prepare_robust_media_claim_v2(
             &scope,
             prepared.claim(),

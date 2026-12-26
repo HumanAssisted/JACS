@@ -183,4 +183,15 @@ describe('MCP verify tools (Node)', function () {
     const reply = await handleJacsMcpToolCall(client, 'jacs_verify_image', { file_path: 'plain.png' });
     expect(JSON.parse(reply.content[0].text)).to.deep.include({ success: true, ...result });
   });
+
+  it('jacs_sign_image names what a small picture has no room for', async function () {
+    fs.copyFileSync(PNG, path.join(root, 'icon.png'));
+    const args = { input_path: 'icon.png', output_path: 'signed.png', robust: true };
+    for (const outcome of [{ robust: true }, { robust: true, unsigned_display_data: ['size'] }]) {
+      const client = { signImage: async () => outcome };
+      const reply = JSON.parse((await handleJacsMcpToolCall(client, 'jacs_sign_image', args)).content[0].text);
+      expect(reply).to.include({ success: true, robust: true });
+      expect(reply.unsigned_display_data).to.deep.equal(outcome.unsigned_display_data);
+    }
+  });
 });

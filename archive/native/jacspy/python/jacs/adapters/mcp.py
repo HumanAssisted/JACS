@@ -616,15 +616,17 @@ def _make_sign_image(mcp, cl, *, strict=False):
                 robust=robust,
                 refuse_overwrite=refuse_overwrite,
             )
-            return json.dumps(
-                {
-                    "success": True,
-                    "out_path": getattr(outcome, "out_path", output_path),
-                    "signer_id": getattr(outcome, "signer_id", ""),
-                    "format": getattr(outcome, "format", ""),
-                    "robust": getattr(outcome, "robust", robust),
-                }
-            )
+            result = {
+                "success": True,
+                "out_path": getattr(outcome, "out_path", output_path),
+                "signer_id": getattr(outcome, "signer_id", ""),
+                "format": getattr(outcome, "format", ""),
+                "robust": getattr(outcome, "robust", robust),
+            }
+            unsigned = getattr(outcome, "unsigned_display_data", None)
+            if unsigned:
+                result["unsigned_display_data"] = unsigned
+            return json.dumps(result)
         except Exception as e:
             logger.warning("jacs_sign_image failed: %s", e)
             return _err(

@@ -1,8 +1,9 @@
 use crate::agent::Agent;
+use crate::crypt::hash::hash_bytes;
 use crate::crypt::{KeyManager, base64_decode};
 use crate::error::JacsError;
 use crate::protocol::canonicalize_json_try;
-use crate::replay::check_and_store_nonce_with_ttl;
+use crate::replay::check_and_store_nonce_of_signer;
 use crate::time_utils::{
     now_rfc3339, validate_timestamp_not_expired, validate_timestamp_not_future,
 };
@@ -230,10 +231,12 @@ pub fn verify_request_proof_value_for_request(
             reason: "Unsupported request proof scheme".to_string(),
         });
     }
+    // A DID document can name one key more than once.
+    let signer = hash_bytes(&public_key);
     verifier.verify_string(&canonical, signature, public_key, Some(algorithm.clone()))?;
     let replay_ttl =
         crate::protocol::replay_ttl_from_rfc3339(created, max_age_seconds, "W3C request proof")?;
-    check_and_store_nonce_with_ttl(verification_method, nonce, replay_ttl)?;
+    check_and_store_nonce_of_signer(&signer, verification_method, nonce, replay_ttl)?;
 
     Ok(json!({
         "valid": true,

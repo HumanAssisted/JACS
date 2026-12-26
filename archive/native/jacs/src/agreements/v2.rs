@@ -2214,7 +2214,7 @@ fn verify_merge_links(agent: &mut Agent, document: &Value) -> (Vec<String>, Vec<
         }
 
         let key = format!("{}:{}", id, version);
-        let Ok(linked_doc) = agent.get_document(&key) else {
+        let Ok(linked_doc) = agent.storage_ref().get_document(&key) else {
             all_targets_loaded = false;
             notes.push(format!(
                 "merge link target {}:{} could not be loaded; merge content not revalidated",
@@ -2225,6 +2225,7 @@ fn verify_merge_links(agent: &mut Agent, document: &Value) -> (Vec<String>, Vec<
 
         match agent.hash_doc(&linked_doc.value) {
             Ok(recomputed_hash) if recomputed_hash == recorded_hash => {}
+            _ if signed_part_hash(agent, &linked_doc.value).as_deref() == Some(recorded_hash) => {}
             _ if is_unverified_copy(agent, &key) => {
                 all_targets_loaded = false;
                 notes.push(format!(
@@ -2244,6 +2245,16 @@ fn verify_merge_links(agent: &mut Agent, document: &Value) -> (Vec<String>, Vec<
     }
 
     (errors, notes, all_targets_loaded)
+}
+
+/// The hash of a document without the sections that its signature does not cover. Others can add
+/// those to a copy, which then still holds what an agreement links to.
+fn signed_part_hash(agent: &Agent, document: &Value) -> Option<String> {
+    let mut signed_part = document.clone();
+    for section in jacs_core::verify::unsigned_sections(document) {
+        signed_part.as_object_mut()?.remove(&section);
+    }
+    agent.hash_doc(&signed_part).ok()
 }
 
 /// True if only an unverified document is kept under this key. Anyone can have made it, so it says
@@ -2268,7 +2279,7 @@ fn check_freshness(agent: &mut Agent, document: &Value) -> Option<String> {
         if !key.starts_with(&prefix) {
             continue;
         }
-        let Ok(stored_doc) = agent.get_document(&key) else {
+        let Ok(stored_doc) = agent.storage_ref().get_document(&key) else {
             continue;
         };
         let Some(version) = stored_doc
@@ -2408,7 +2419,8 @@ fn verify_previous_versions_chain(agent: &mut Agent, document: &Value) -> ChainV
             return verification;
         }
         let key = format!("{}:{}", jacs_id, version);
-        let previous = agent.get_document(&key).ok().map(|document| {
+        let previous = agent.storage_ref().get_document(&key).ok();
+        let previous = previous.map(|document| {
             let checked = verify_header_signature_and_controller(agent, &document.value);
             (document, checked)
         });

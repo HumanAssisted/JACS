@@ -1432,6 +1432,42 @@ fn merge_link_content_mismatch_is_rejected() {
 
 #[test]
 #[serial(jacs_env)]
+fn merge_links_do_not_depend_on_sections_that_no_signature_covers() {
+    let mut ctx = finalized_golden_agreement();
+    let (_left, right, merged) = transcript_merge_fixture(&mut ctx);
+    let key = format!(
+        "{}:{}",
+        required_str(&right, "jacsId"),
+        required_str(&right, JACS_VERSION_FIELDNAME)
+    );
+    let mut verify_with_stored = |edit: &dyn Fn(&mut Value)| {
+        let mut copy = right.clone();
+        edit(&mut copy);
+        copy[SHA256_FIELDNAME] = json!(ctx.hai.hash_doc(&copy).expect("document hash"));
+        ctx.hai.remove_document(&key).expect("remove");
+        ctx.hai.store_jacs_document(&copy).expect("store");
+        verify_with_agent(&mut ctx.hai, &merged.to_string()).expect("verify merged agreement")
+    };
+
+    let report = verify_with_stored(&|copy| {
+        copy["jacsAgreement"] = json!({"agentIDs": ["added"], "signatures": []});
+    });
+    assert!(report.mathematical_checks_valid, "{:?}", report.errors);
+
+    let report = verify_with_stored(&|copy| copy["terms"] = json!("Changed terms."));
+    assert!(!report.mathematical_checks_valid);
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|error| error.contains("content hash mismatch")),
+        "{:?}",
+        report.errors
+    );
+}
+
+#[test]
+#[serial(jacs_env)]
 fn consent_scope_branch_edits_report_conflict_and_do_not_auto_merge() {
     let mut ctx = draft_golden_agreement();
     let base = ctx.current.clone();

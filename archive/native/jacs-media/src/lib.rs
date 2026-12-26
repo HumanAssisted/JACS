@@ -16,6 +16,7 @@
 //!   the target-channel LSB so pre-embed and post-embed hashes match).
 //! - [`display_data`] / [`robust_display_data`] — what viewers show besides the
 //!   pixels that the robust hash covers.
+//! - [`robust_capacity`] — how long a robust payload can be.
 //!
 //! # Asymmetry with markdown (intentional)
 //!
@@ -34,6 +35,7 @@ pub mod webp;
 
 pub use display::DisplayData;
 pub use format::{MediaFormat, detect_format};
+pub use robust::robust_capacity;
 
 use sha2::{Digest, Sha256};
 

@@ -1,6 +1,7 @@
 use crate::agent::Agent;
 use crate::agent::DOCUMENT_AGENT_SIGNATURE_FIELDNAME;
 use crate::agent::document::{DocumentTraits, JACSDocument};
+use crate::crypt::hash::hash_bytes;
 use crate::error::JacsError;
 use crate::replay;
 use serde_json::Value;
@@ -99,7 +100,16 @@ impl PayloadTraits for Agent {
         // any earlier copy with the same ID and version instead of this input.
         let value = self.validate_header(&document_string)?;
         self.verify_hash(&value)?;
-        self.verify_external_document_signature_value(&value)?;
+        let key = crate::key_resolution::resolve_document_key(self, &value)?;
+        // A document can name one key by either of two hashes, so the key itself says who signed.
+        let signer = hash_bytes(&key.public_key);
+        self.verify_document_signature_value(
+            &value,
+            None,
+            None,
+            Some(key.public_key),
+            Some(key.algorithm),
+        )?;
 
         let payload = value
             .get("jacs_payload")
@@ -138,7 +148,6 @@ impl PayloadTraits for Agent {
             let replay_ttl = payload_replay_ttl(&date, max_replay_seconds)?;
             // The verified key limits the room in the replay store: without enrollment, nothing
             // proves that the agent ID in the message belongs to that key.
-            let signer = signed_field("publicKeyHash");
             replay::check_and_store_nonce_of_signer(&signer, &agent_id, jti, replay_ttl)?;
         }
 

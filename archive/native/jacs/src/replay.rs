@@ -515,8 +515,9 @@ pub fn check_and_store_nonce_with_ttl(
 
 /// Like [`check_and_store_nonce_with_ttl`], for a `scope` that the signer can choose.
 ///
-/// `signer` must be something that the signature proves, such as the hash of the public key. The
-/// in-memory store limits how much room one signer gets.
+/// `signer` is the SHA-256 of the raw public key that the signature was verified with. Names and
+/// hashes in the message do not count: a signer can have more than one of them for the same key.
+/// The in-memory store limits how much room one signer gets.
 pub(crate) fn check_and_store_nonce_of_signer(
     signer: &str,
     scope: &str,

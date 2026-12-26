@@ -127,8 +127,8 @@ about 200 bytes while it is valid, so a full store takes up to about 1 GB. The
 store grows only with use and shrinks again when most messages have ended.
 
 - **One signer** gets no more room than is left free for all others, which is
-  half of the store if it is alone. For a payload, the key that signed it decides
-  whose message it is.
+  half of the store if it is alone. The public key that a payload or a request was
+  verified with decides whose message it is, not the names or the key hash in it.
 - **With the default window** of 300 seconds, a message is valid for at most 600
   seconds, because the clock of a signer may be up to 300 seconds fast. Half of
   the store is then room for 5,000 messages a second from one signer. One process

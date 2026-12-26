@@ -664,10 +664,34 @@ impl MultiStorage {
         .map_err(|e| JacsError::StorageError(e.to_string()))
     }
 
-    /// Forget the unverified document with this key, because the genuine one is stored or removed.
-    pub(crate) fn drop_unverified_document(&self, key: &str) -> Result<(), JacsError> {
-        self.delete_file(&unverified_document_path(key))
-            .map_err(|e| JacsError::StorageError(e.to_string()))
+    /// Take away the unverified document with this key, because `stored` is stored or removed.
+    ///
+    /// Another document goes to the archive: it can be genuine, too.
+    pub(crate) fn drop_unverified_document(
+        &self,
+        key: &str,
+        stored: &serde_json::Value,
+    ) -> Result<(), JacsError> {
+        let path = unverified_document_path(key);
+        let is_same = match self.get_file(&path, None) {
+            Ok(kept) => {
+                serde_json::from_slice::<serde_json::Value>(&kept).is_ok_and(|kept| kept == *stored)
+            }
+            Err(ObjectStoreError::NotFound { .. }) => return Ok(()),
+            Err(error) => return Err(JacsError::StorageError(error.to_string())),
+        };
+        let result = if is_same {
+            self.delete_file(&path)
+        } else {
+            self.rename_file(&path, &archived_unverified_document_path(key))
+        };
+        match result {
+            // Another agent can use the same storage and have taken it away.
+            Err(error) if self.file_exists(&path, None).unwrap_or(true) => {
+                Err(JacsError::StorageError(error.to_string()))
+            }
+            _ => Ok(()),
+        }
     }
 
     fn get_read_storage(
@@ -774,6 +798,11 @@ fn validate_document_key_component(label: &str, component: &str) -> Result<(), J
 /// Where [`MultiStorage`] keeps a document whose signature is not verified.
 fn unverified_document_path(key: &str) -> String {
     format!("documents/unverified/{key}.json")
+}
+
+/// Where such a document goes when it is removed.
+fn archived_unverified_document_path(key: &str) -> String {
+    format!("documents/archive/unverified/{key}.json")
 }
 
 /// Base trait for document storage operations (Level 1 in the trait hierarchy).
@@ -915,7 +944,7 @@ impl StorageDocumentTraits for MultiStorage {
         // Archive the document
         let (old_path, archive_path) = if self.document_exists(key)? {
             // An unverified document must not appear in the place of the removed one.
-            self.drop_unverified_document(key)?;
+            self.drop_unverified_document(key, &doc.value)?;
             (
                 format!("documents/{}.json", key),
                 format!("documents/archive/{}.json", key),
@@ -923,7 +952,7 @@ impl StorageDocumentTraits for MultiStorage {
         } else {
             (
                 unverified_document_path(key),
-                format!("documents/archive/unverified/{}.json", key),
+                archived_unverified_document_path(key),
             )
         };
 
