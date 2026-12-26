@@ -179,3 +179,69 @@ fn unsigned_sections_follow_the_shared_cases() {
         assert_eq!(serde_json::json!(sections), case["sections"], "{case}");
     }
 }
+
+/// The same signed document with other values in its agreement, which its signature does not cover.
+fn with_agreement(document: &str, agreement: Value) -> String {
+    let mut document: Value = serde_json::from_str(document).expect("JSON");
+    document["jacsAgreement"] = agreement;
+    document["jacsSha256"] = jacs_core::document_hash_v1(&document).expect("hash").into();
+    document.to_string()
+}
+
+#[test]
+fn calls_use_the_given_document_although_a_copy_with_another_agreement_is_stored() {
+    use jacs::agent::{document::DocumentTraits, loaders::FileLoader};
+
+    let wrapper = create_ephemeral_wrapper();
+    let agent = wrapper.inner_arc();
+    let forget = |document: &str| {
+        let document: Value = serde_json::from_str(document).expect("JSON");
+        let part = |name: &str| document[name].as_str().expect("header field").to_string();
+        let key = format!("{}:{}", part("jacsId"), part("jacsVersion"));
+        let mut agent = agent.lock().expect("agent");
+        agent.remove_document(&key).expect("remove");
+        key
+    };
+    let agreement = |context: &str| json!({"agentIDs": ["someone"], "signatures": [], "question": "", "context": context});
+    let content = json!({"jacsType": "artifact", "jacsLevel": "artifact", "content": "genuine"});
+    let genuine = wrapper
+        .create_document(&content.to_string(), None, None, true, None, None)
+        .expect("document");
+    let key = forget(&genuine);
+    let edited = with_agreement(&genuine, agreement("added"));
+    wrapper
+        .save_signed_document(&edited, None, None, None)
+        .expect("store the edited copy");
+
+    let agents = vec!["someone else".to_string()];
+    let created = wrapper
+        .create_agreement(&genuine, agents, None, None, None)
+        .expect("create an agreement on the genuine document");
+    let stored = wrapper.get_document_by_id(&key).expect("stored document");
+    assert_eq!(
+        serde_json::from_str::<Value>(&stored).expect("JSON"),
+        serde_json::from_str::<Value>(&genuine).expect("JSON"),
+        "the document without the added section is stored"
+    );
+
+    // For an agreement, nothing tells which copy is genuine. The first one stays stored.
+    let key = forget(&created);
+    let edited = with_agreement(&created, agreement("edited"));
+    wrapper
+        .save_signed_document(&edited, None, None, None)
+        .expect("store the edited copy");
+    let saved_key = wrapper
+        .save_signed_document(&created, Some("given.json".to_string()), None, None)
+        .expect("save the genuine agreement");
+    assert_eq!(saved_key, key);
+    let saved = {
+        let agent = agent.lock().expect("agent");
+        let path = agent.make_data_directory_path("given.json").expect("path");
+        agent.storage_ref().get_file(&path, None).expect("file")
+    };
+    let saved: Value = serde_json::from_slice(&saved).expect("JSON");
+    assert_eq!(saved["jacsAgreement"]["agentIDs"], json!(["someone else"]));
+    let signed = wrapper.sign_agreement(&created, None).expect("sign");
+    let signed: Value = serde_json::from_str(&signed).expect("JSON");
+    assert_eq!(signed["jacsAgreement"]["context"], "");
+}
