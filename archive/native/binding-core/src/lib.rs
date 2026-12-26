@@ -853,14 +853,6 @@ fn create_editable_agreement_document(
         })
 }
 
-/// Stores a given document if its signature is valid, see [`Agent::keep_document`].
-fn keep_document(agent: &mut Agent, document: &JACSDocument) -> BindingResult<()> {
-    agent
-        .keep_document(document)
-        .map(|_| ())
-        .map_err(|e| BindingCoreError::document_failed(format!("Failed to store document: {}", e)))
-}
-
 fn ensure_editable_agreement_document(
     agent: &mut Agent,
     document_string: &str,
@@ -1473,7 +1465,7 @@ impl AgentWrapper {
     ) -> BindingResult<String> {
         self.with_private_key_password(|| {
             let mut agent = self.lock()?;
-            let doc = agent.read_document(document_string).map_err(|e| {
+            let doc = agent.take_in_document(document_string).map_err(|e| {
                 BindingCoreError::document_failed(format!("Failed to load document: {}", e))
             })?;
             let signed_doc = agent
@@ -1481,7 +1473,6 @@ impl AgentWrapper {
                 .map_err(|e| {
                     BindingCoreError::agreement_failed(format!("Failed to sign agreement: {}", e))
                 })?;
-            keep_document(&mut agent, &doc)?;
 
             Ok(signed_doc.value.to_string())
         })
@@ -1658,7 +1649,7 @@ impl AgentWrapper {
         agreement_fieldname: Option<String>,
     ) -> BindingResult<String> {
         let mut agent = self.lock()?;
-        let doc = agent.read_document(document_string).map_err(|e| {
+        let doc = agent.take_in_document(document_string).map_err(|e| {
             BindingCoreError::document_failed(format!("Failed to load document: {}", e))
         })?;
         let agreement_fieldname_key = agreement_fieldname
@@ -1670,7 +1661,6 @@ impl AgentWrapper {
             .map_err(|e| {
                 BindingCoreError::agreement_failed(format!("Failed to check agreement: {}", e))
             })?;
-        keep_document(&mut agent, &doc)?;
         Ok(inspection)
     }
 

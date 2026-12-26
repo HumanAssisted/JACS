@@ -245,3 +245,26 @@ fn calls_use_the_given_document_although_a_copy_with_another_agreement_is_stored
     let signed: Value = serde_json::from_str(&signed).expect("JSON");
     assert_eq!(signed["jacsAgreement"]["context"], "");
 }
+
+#[test]
+fn an_agreement_that_not_all_have_signed_is_found_by_its_id_after_its_check() {
+    let content = json!({"jacsType": "artifact", "jacsLevel": "artifact", "content": "genuine"});
+    let owner = create_ephemeral_wrapper();
+    let document = owner
+        .create_document(&content.to_string(), None, None, true, None, None)
+        .expect("document");
+    let agents = vec!["someone else".to_string()];
+    let agreement = owner
+        .create_agreement(&document, agents, None, None, None)
+        .expect("agreement");
+    let value: Value = serde_json::from_str(&agreement).expect("JSON");
+    let part = |name: &str| value[name].as_str().expect("header field").to_string();
+    let key = format!("{}:{}", part("jacsId"), part("jacsVersion"));
+
+    let receiver = create_ephemeral_wrapper();
+    receiver
+        .check_agreement(&agreement, None)
+        .expect_err("not all have signed");
+    let found = receiver.get_document_by_id(&key).expect("found by its ID");
+    assert_eq!(serde_json::from_str::<Value>(&found).expect("JSON"), value);
+}

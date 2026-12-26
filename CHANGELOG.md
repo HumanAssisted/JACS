@@ -92,11 +92,16 @@ the entry names the way to allow it.
   the handler can read, also when it is compressed with gzip or deflate. Decoders
   differ in what they read of the same bytes, so it verifies each document that one
   of them can get.
-- The FastAPI middleware refuses what it cannot check: other compressions (415),
-  more than `JACS_MAX_DOCUMENT_SIZE` after decompression (413), and damaged, too
-  deeply nested or endlessly divided bodies (400). To accept another compression,
-  add a middleware that decodes it after `JacsMiddleware`, so that it runs first.
-  `allow_unverified_passthrough=True` passes such bodies on unchecked.
+- The FastAPI middleware refuses what it cannot check. Each refusal names the way
+  out: `allow_unverified_passthrough=True` passes such bodies on unchecked.
+  - 415: another compression, such as `br` or `zstd`. To accept and check it, add a
+    middleware that decodes it after `JacsMiddleware`, so that it runs first. A
+    plain JSON object with such a header that was left over is still accepted.
+  - 413: more than `JACS_MAX_DOCUMENT_SIZE` after decompression. The middleware now
+    reads this variable as the native library does. A value that is no whole number,
+    such as `-1`, means the default of 10 MiB.
+  - 400: a damaged or too deeply nested body, one that is not compressed as its
+    header says, or one with more than 4096 compressed parts.
 - `verify_by_id` (Python) and `verifyById` (Node) read the document once, from the
   storage of the agent, and report the signer of exactly the document they verified.
 - A merged agreement stays valid if a stored branch has an added `jacsAgreement` or
@@ -110,11 +115,15 @@ the entry names the way to allow it.
 - Robust signatures (PNG) now also cover what a viewer shows besides the pixels:
   the picture size, the colour profile and other colour data, the rotation, and
   the shape of the pixels. Robust signing keeps this data in the signed file.
-  Version 0.17.0 removed it, so a photo could lose its colours or its rotation. A
-  file where such data was added or changed after signing does not verify.
+  Version 0.17.0 removed it, so a photo could lose its colours or its rotation.
+  Chunks that only say sRGB are still left out: viewers assume it. A file where such
+  data was added or changed after signing does not verify. This includes a picture
+  with a linear gamma that another program saved again with other colour data. Sign
+  the file which that program wrote, or convert the picture to sRGB first.
 - Such data counts only where the PNG specification has it and viewers read it. A
   file with a colour chunk after the palette or the image data, or with a pixel
-  density after the image data, is `malformed`.
+  density after the image data, is `malformed`. A rotation in XMP, or in EXIF after
+  the image data, does not stand for the signed one.
 - `verify_image` results have two new lists. `unsigned_display_data` names data of
   the file that a robust signature does not cover. `missing_display_data` names
   signed data that is gone, for example after a metadata strip. The CLI writes a

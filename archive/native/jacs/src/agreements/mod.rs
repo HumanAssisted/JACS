@@ -168,7 +168,7 @@ pub fn sign(agent: &SimpleAgent, document: &str) -> Result<SignedDocument, JacsE
 
     // Read the document
     let jacs_doc = inner
-        .read_document(document)
+        .take_in_document(document)
         .map_err(|e| JacsError::DocumentMalformed {
             field: "document".to_string(),
             reason: e.to_string(),
@@ -180,7 +180,6 @@ pub fn sign(agent: &SimpleAgent, document: &str) -> Result<SignedDocument, JacsE
         .map_err(|e| JacsError::SigningFailed {
             reason: format!("Failed to sign agreement: {}", e),
         })?;
-    inner.keep_document(&jacs_doc)?;
 
     SignedDocument::from_jacs_document(signed_doc, "signed agreement")
 }
@@ -225,7 +224,7 @@ pub fn check(agent: &SimpleAgent, document: &str) -> Result<AgreementStatus, Jac
 
     // Read the document
     let jacs_doc = inner
-        .read_document(document)
+        .take_in_document(document)
         .map_err(|e| JacsError::DocumentMalformed {
             field: "document".to_string(),
             reason: e.to_string(),
@@ -267,8 +266,6 @@ pub fn check(agent: &SimpleAgent, document: &str) -> Result<AgreementStatus, Jac
             },
         });
     }
-
-    inner.keep_document(&jacs_doc)?;
 
     Ok(AgreementStatus {
         // Agreement v1's `agentIDs`/policy sidecar is not authenticated. Even

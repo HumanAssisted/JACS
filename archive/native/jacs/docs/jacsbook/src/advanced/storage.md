@@ -57,7 +57,7 @@ document that it is given, for example to check or sign its agreement, only if i
 
 If the signature cannot be verified, because it is wrong or because the key of the signer is not
 known, the call still works with the document that it was given. JACS then keeps the document in
-`documents/unverified/`. Calls that name it by `id:version` find it there while no other document is
+`documents/unverified/`, also if the call fails. Calls that name it by `id:version` find it there while no other document is
 stored under that key, but it is not listed. A later document with the same key replaces it. Once the
 key of the signer is known, load the document again to store it.
 
@@ -68,8 +68,12 @@ place of a genuine one that you have not received yet.
 #### Which document a call uses
 
 - A call that is given a document uses exactly that one, whatever is stored under its key.
-- A call that is given an `id:version` uses the document that this agent loaded last, if it has that
-  key. Otherwise it uses the stored one, or else the one in `documents/unverified/`.
+- A call that is given an `id:version` uses the stored document, or else the one in
+  `documents/unverified/`.
+- In Rust, the key of a document that an agent took in with `load_document` keeps naming that
+  document until the agent loads another one. There are two exceptions: a document that the agent
+  itself has stored under that key since then, and a stored copy of an agreement to which another
+  program has only added signatures since then.
 
 #### Which document stays stored
 
