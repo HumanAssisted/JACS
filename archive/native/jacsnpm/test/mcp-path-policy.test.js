@@ -401,7 +401,7 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
       const refused = await call('jacs_sign_text', { file_path: 'jacs_data/agent/own.md', no_backup });
       expect(refused.error).to.include('protected');
     }
-    fs.rmSync(path.join(root, 'jacs_data/agent/own.md'));
+    for (const name of ['agent/own.md', 'new.png']) fs.rmSync(path.join(root, 'jacs_data', name));
   });
 
   it('a server that runs in / needs a base directory', async function () {

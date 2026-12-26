@@ -186,7 +186,7 @@ describe('MCP verify tools (Node)', function () {
 
   it('jacs_sign_image names what a small picture has no room for', async function () {
     fs.copyFileSync(PNG, path.join(root, 'icon.png'));
-    const args = { input_path: 'icon.png', output_path: 'signed.png', robust: true };
+    const args = { input_path: 'icon.png', output_path: 'icon-signed.png', robust: true };
     for (const outcome of [{ robust: true }, { robust: true, unsigned_display_data: ['size'] }]) {
       const client = { signImage: async () => outcome };
       const reply = JSON.parse((await handleJacsMcpToolCall(client, 'jacs_sign_image', args)).content[0].text);
