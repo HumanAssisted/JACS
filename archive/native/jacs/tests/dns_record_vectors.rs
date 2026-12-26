@@ -65,11 +65,11 @@ fn valid_records_are_built_and_accepted() {
     );
     for valid in agents(&vectors) {
         let (id, key) = (text(valid, "agent_id"), raw_key(valid));
-        let digest = dns::pubkey_digest_b64(&key).unwrap();
+        let digest = dns::try_pubkey_digest_b64(&key).unwrap();
         let base64 = dns::build_agent_dns_txt(id, &digest, DigestEncoding::Base64);
         let hex = dns::build_agent_dns_txt(
             id,
-            &dns::pubkey_digest_hex(&key).unwrap(),
+            &dns::try_pubkey_digest_hex(&key).unwrap(),
             DigestEncoding::Hex,
         );
         let uri = format!("https://{domain}/.well-known/jacs-pubkey.json");
@@ -212,17 +212,17 @@ fn a_key_in_another_form_gives_the_answers_of_the_raw_key() {
         ];
         for key in forms.iter().chain(&der) {
             assert_eq!(
-                dns::pubkey_digest_b64(key).unwrap(),
-                dns::pubkey_digest_b64(&raw).unwrap()
+                dns::try_pubkey_digest_b64(key).unwrap(),
+                dns::try_pubkey_digest_b64(&raw).unwrap()
             );
             assert_eq!(
-                dns::pubkey_digest_hex(key).unwrap(),
-                dns::pubkey_digest_hex(&raw).unwrap()
+                dns::try_pubkey_digest_hex(key).unwrap(),
+                dns::try_pubkey_digest_hex(&raw).unwrap()
             );
             dns::match_agent_txt_record(&records, "agent.example.com", id, key).unwrap();
             for fingerprint in [
-                dns::pubkey_digest_b64(&raw).unwrap(),
-                dns::pubkey_digest_hex(&raw).unwrap().to_uppercase(),
+                dns::pubkey_digest_b64(&raw),
+                dns::pubkey_digest_hex(&raw).to_uppercase(),
                 hash_public_key(&raw),
                 // Fingerprints of the given form itself, as in earlier versions.
                 hash_public_key(key),
@@ -239,7 +239,7 @@ fn a_key_in_another_form_gives_the_answers_of_the_raw_key() {
                 dns::match_agent_txt_record(&records, "agent.example.com", id, key).is_ok(),
                 same
             );
-            let fingerprint = dns::pubkey_digest_b64(&raw).unwrap();
+            let fingerprint = dns::pubkey_digest_b64(&raw);
             assert_eq!(
                 dns::verify_pubkey_via_dns_or_embedded(key, id, None, Some(&fingerprint), false)
                     .is_ok(),
@@ -266,7 +266,7 @@ fn a_key_in_another_form_gives_the_answers_of_the_raw_key() {
 #[test]
 fn a_key_that_cannot_be_decoded_is_an_error() {
     let vectors = vectors();
-    let mut refused: Vec<(&str, Vec<u8>)> = list(&vectors, "refused_keys")
+    let refused: Vec<(&str, Vec<u8>)> = list(&vectors, "refused_keys")
         .iter()
         .map(|key| {
             (
@@ -275,21 +275,39 @@ fn a_key_that_cannot_be_decoded_is_an_error() {
             )
         })
         .collect();
+    let mut refused_der: Vec<(String, Vec<u8>)> = Vec::new();
+    for (name, key) in &refused {
+        if let Ok(parsed) = pem::parse(key) {
+            refused_der.push((format!("{name} (DER)"), parsed.into_contents()));
+        }
+    }
+    let mut all_refused: Vec<(String, Vec<u8>)> = refused
+        .into_iter()
+        .map(|(n, k)| (n.to_string(), k))
+        .collect();
+    all_refused.extend(refused_der);
     let pq2025 = text(&vectors["valid_spki"][0], "public_key_pem");
     let certificate = pq2025.replace("PUBLIC KEY", "CERTIFICATE");
-    refused.extend([
-        ("another label", certificate.into_bytes()),
-        ("two keys", pq2025.repeat(2).into_bytes()),
-        ("no key", b"-----BEGIN PUBLIC KEY-----".to_vec()),
-        (
-            "SPKI of a kind that cannot sign",
-            pem::parse(&refused[0].1).unwrap().into_contents(),
-        ),
+    all_refused.extend([
+        ("another label".to_string(), certificate.into_bytes()),
+        ("two keys".to_string(), pq2025.repeat(2).into_bytes()),
+        ("no key".to_string(), b"-----BEGIN PUBLIC KEY-----".to_vec()),
     ]);
-    for (name, key) in &refused {
-        assert!(dns::pubkey_digest_sha256_bytes(key).is_err(), "{name}");
-        assert!(dns::pubkey_digest_b64(key).is_err(), "{name}");
-        assert!(dns::pubkey_digest_hex(key).is_err(), "{name}");
+    for (name, key) in &all_refused {
+        assert!(dns::try_pubkey_digest_sha256_bytes(key).is_err(), "{name}");
+        assert!(dns::try_pubkey_digest_b64(key).is_err(), "{name}");
+        assert!(dns::try_pubkey_digest_hex(key).is_err(), "{name}");
+        assert!(
+            dns::build_agent_dns_record(
+                "agent.example.com",
+                3600,
+                "agent",
+                key,
+                DigestEncoding::Base64
+            )
+            .is_err(),
+            "{name}"
+        );
         // Not even a record or a fingerprint of the text itself matches.
         let digest = B64.encode(jacs::crypt::hash::hash_bytes_raw(key));
         let record = dns::build_agent_dns_txt("agent", &digest, DigestEncoding::Base64);
@@ -319,7 +337,8 @@ fn other_bytes_are_hashed_as_they_are() {
         &[0x80; 2592],
         "J3nTS01CycHG0C+hfSWcRlmVxcLUOYaty5b/244uf48=".as_bytes(),
     ] {
-        assert_eq!(dns::pubkey_digest_hex(key).unwrap(), hash_bytes(key));
+        assert_eq!(dns::try_pubkey_digest_hex(key).unwrap(), hash_bytes(key));
+        assert_eq!(dns::pubkey_digest_hex(key), hash_bytes(key));
     }
 }
 
@@ -350,7 +369,7 @@ fn the_portable_builder_takes_the_same_domains_and_gives_the_same_record() {
     let valid = &vectors["valid"][0];
     let (id, key) = (text(valid, "agent_id"), raw_key(valid));
     let algorithm = SigningAlgorithm::from_wire_str(text(valid, "algorithm")).unwrap();
-    let digest = dns::pubkey_digest_b64(&key).unwrap();
+    let digest = dns::pubkey_digest_b64(&key);
     let label = "a".repeat(63);
     // "_v1.agent.jacs." takes 15 of the 253 bytes that a name can have.
     let longest = [label.as_str(), &label, &label, &"a".repeat(46)].join(".");

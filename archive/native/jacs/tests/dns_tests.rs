@@ -3,8 +3,8 @@ use jacs::dns::bootstrap as dns;
 #[test]
 fn test_pubkey_digest_encoding() {
     let pk: Vec<u8> = b"test-public-key-bytes".to_vec();
-    let b64 = dns::pubkey_digest_b64(&pk).unwrap();
-    let hex = dns::pubkey_digest_hex(&pk).unwrap();
+    let b64 = dns::pubkey_digest_b64(&pk);
+    let hex = dns::pubkey_digest_hex(&pk);
     // Precomputed SHA-256 for input (raw bytes)
     assert_eq!(
         hex,
@@ -95,16 +95,16 @@ fn commands_for_an_ordinary_record_do_not_change() {
              gcloud dns record-sets transaction execute --zone YOUR_ZONE_NAME"
         )
     );
-    for (group, zone) in [
-        ("$RESOURCE_GROUP", "example.com"),
-        ("YOUR_RG", "example.com."),
+    for (group, zone, expected_group) in [
+        ("$RESOURCE_GROUP", "example.com", "\"$RESOURCE_GROUP\""),
+        ("YOUR_RG", "example.com.", "YOUR_RG"),
     ] {
         assert_eq!(
             dns::emit_azure_cli(&rr, group, zone, "_v1.agent.jacs"),
             format!(
-                "az network dns record-set txt create -g {group} -z example.com \
+                "az network dns record-set txt create -g {expected_group} -z example.com \
                  -n _v1.agent.jacs --ttl 600\n\
-                 az network dns record-set txt add-record -g {group} -z example.com \
+                 az network dns record-set txt add-record -g {expected_group} -z example.com \
                  -n _v1.agent.jacs \\\n  --value \"{txt}\""
             )
         );
@@ -147,7 +147,7 @@ fn shell_commands(script: &str) -> Vec<Vec<String>> {
     let output = std::process::Command::new("/bin/sh")
         .arg("-c")
         .arg(format!("{recorder}{script}"))
-        .env("ZONE", "my-zone")
+        .env("ZONE", "my zone *")
         .env("API_TOKEN", "token")
         .output()
         .unwrap();
@@ -174,8 +174,12 @@ fn a_shell_reads_nothing_in_the_values_of_the_commands() {
     let text = "it's \"$(echo run)\" `echo run` $HOME ${HOME} \\ \\\\ !x ; echo run # 'y'";
     for (txt, zone, zone_value) in [
         (text.to_string(), text, text),
-        (format!("{text} {}", "long ".repeat(80)), "$ZONE", "my-zone"),
-        ("plain".to_string(), "${ZONE}", "my-zone"),
+        (
+            format!("{text} {}", "long ".repeat(80)),
+            "$ZONE",
+            "my zone *",
+        ),
+        ("plain".to_string(), "${ZONE}", "my zone *"),
         ("plain".to_string(), "${ZONE}${ZONE}", "${ZONE}${ZONE}"),
         ("plain".to_string(), "zone", "zone"),
         ("plain".to_string(), "$(echo run)", "$(echo run)"),
@@ -278,8 +282,10 @@ fn a_configured_domain_gives_its_dns_name() {
         ("agent.example.com", Some("agent.example.com")),
         ("agent.example.com.", Some("agent.example.com.")),
         ("https://agent.example.com", Some("agent.example.com")),
+        ("HTTPS://agent.example.com", Some("agent.example.com")),
         ("https://agent.example.com:8443/", Some("agent.example.com")),
         ("http://agent.example.com", Some("agent.example.com")),
+        ("HTTP://agent.example.com/", Some("agent.example.com")),
         ("localhost", Some("localhost")),
         ("", None),
         ("127.0.0.1", None),
@@ -287,6 +293,10 @@ fn a_configured_domain_gives_its_dns_name() {
         ("https://127.0.0.1:8443", None),
         ("https://[::1]/", None),
         ("https://", None),
+        ("https://user:pass@agent.example.com", None),
+        ("https://agent.example.com/path", None),
+        ("https://agent.example.com?q=1", None),
+        ("https://agent.example.com#frag", None),
         ("ftp://agent.example.com", None),
         ("two words", None),
     ] {
@@ -332,7 +342,7 @@ fn setup_instructions_need_a_dns_name() {
 #[test]
 fn test_verify_pubkey_via_embedded_fallback() {
     let pk: Vec<u8> = b"test-public-key-bytes".to_vec();
-    let hex = dns::pubkey_digest_hex(&pk).unwrap();
+    let hex = dns::pubkey_digest_hex(&pk);
     // No domain -> fallback to embedded hex
     dns::verify_pubkey_via_dns_or_embedded(
         &pk,
@@ -364,7 +374,7 @@ fn test_verify_pubkey_via_embedded_fallback() {
 fn legacy_version_cannot_be_used_for_discovery() {
     let txt = dns::build_agent_dns_txt(
         "agent",
-        &dns::pubkey_digest_b64(b"key").unwrap(),
+        &dns::pubkey_digest_b64(b"key"),
         dns::DigestEncoding::Base64,
     )
     .replace("v=jacs", "v=hai.ai");
@@ -376,14 +386,11 @@ fn legacy_version_cannot_be_used_for_discovery() {
 fn fingerprints_decode_to_exact_raw_key_digest() {
     let key = [0xff, 0xfe, b'\r', b'k'];
     let legacy = jacs::crypt::hash::hash_public_key(&key);
-    assert_ne!(legacy, dns::pubkey_digest_hex(&key).unwrap());
+    assert_ne!(legacy, dns::pubkey_digest_hex(&key));
     for (digest, encoding) in [
+        (dns::pubkey_digest_b64(&key), dns::DigestEncoding::Base64),
         (
-            dns::pubkey_digest_b64(&key).unwrap(),
-            dns::DigestEncoding::Base64,
-        ),
-        (
-            dns::pubkey_digest_hex(&key).unwrap().to_uppercase(),
+            dns::pubkey_digest_hex(&key).to_uppercase(),
             dns::DigestEncoding::Hex,
         ),
     ] {
@@ -405,7 +412,7 @@ fn fingerprints_decode_to_exact_raw_key_digest() {
 fn malformed_or_ambiguous_txt_tags_are_rejected() {
     let valid = dns::build_agent_dns_txt(
         "agent",
-        &dns::pubkey_digest_b64(b"key").unwrap(),
+        &dns::pubkey_digest_b64(b"key"),
         dns::DigestEncoding::Base64,
     );
     for invalid in [
@@ -417,7 +424,7 @@ fn malformed_or_ambiguous_txt_tags_are_rejected() {
         format!("{valid}; v=jacs"),
         format!("{valid}; uri="),
         format!("{valid}; malformed"),
-        valid.replace(&dns::pubkey_digest_b64(b"key").unwrap(), "AAAA"),
+        valid.replace(&dns::pubkey_digest_b64(b"key"), "AAAA"),
         valid.trim_end_matches('=').to_string(),
         valid.replace("enc=base64", "enc=hex"),
         format!("{valid}\n"),
@@ -444,7 +451,7 @@ fn optional_uri_is_validated_and_rotation_keeps_exact_identity_and_key() {
     let record = |id, key: &[u8], uri| {
         dns::build_agent_dns_txt_with_uri(
             id,
-            &dns::pubkey_digest_b64(key).unwrap(),
+            &dns::pubkey_digest_b64(key),
             dns::DigestEncoding::Base64,
             uri,
         )
@@ -483,7 +490,7 @@ fn optional_uri_is_validated_and_rotation_keeps_exact_identity_and_key() {
     let mut conflict = records.clone();
     conflict.push(dns::build_agent_dns_txt(
         "agent",
-        &dns::pubkey_digest_hex(b"old").unwrap(),
+        &dns::pubkey_digest_hex(b"old"),
         dns::DigestEncoding::Hex,
     ));
     assert!(dns::select_agent_txt_records(&conflict, "example.test", "agent").is_err());
@@ -497,7 +504,7 @@ fn optional_uri_is_validated_and_rotation_keeps_exact_identity_and_key() {
         assert!(
             dns::build_agent_dns_txt_with_uri(
                 "agent",
-                &dns::pubkey_digest_b64(b"key").unwrap(),
+                &dns::pubkey_digest_b64(b"key"),
                 dns::DigestEncoding::Base64,
                 Some(uri)
             )

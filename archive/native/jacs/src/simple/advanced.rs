@@ -108,7 +108,7 @@ pub fn setup_instructions_for_agent(
     use crate::dns::bootstrap::{
         DigestEncoding, build_agent_dns_record, dnssec_guidance, emit_azure_cli,
         emit_cloudflare_curl, emit_gcloud_dns, emit_plain_bind, emit_provider_form,
-        emit_route53_change_batch, pubkey_digest_b64, tld_requirement_text,
+        emit_route53_change_batch, tld_requirement_text, try_pubkey_digest_b64,
     };
 
     let agent_value = agent.get_value().cloned().unwrap_or(json!({}));
@@ -153,7 +153,7 @@ pub fn setup_instructions_for_agent(
     // names that callers may read; verifiers ignore them.
     let mut well_known = crate::key_resolution::public_key_document(agent)?;
     well_known["jacs_agent_id"] = json!(agent_id);
-    well_known["jacs_public_key_hash"] = json!(pubkey_digest_b64(&pk)?);
+    well_known["jacs_public_key_hash"] = json!(try_pubkey_digest_b64(&pk)?);
     well_known["jacs_dns_record"] = json!(dns_owner);
     let well_known_json = serde_json::to_string_pretty(&well_known).unwrap_or_default();
 

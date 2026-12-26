@@ -945,9 +945,16 @@ impl SimpleAgent {
             agent.set_storage(custom_storage);
         }
 
-        // The configured domain may also be an address without a DNS name. The agent
-        // exists by now, so it is returned with or without a record.
-        let dns_record = crate::dns::bootstrap::configured_dns_domain(&params.domain)
+        // The configured domain may also be an address without a DNS name. Use the
+        // effective domain retained in config (not the requested param if an existing
+        // config kept an earlier domain).
+        let effective_domain = agent
+            .config
+            .as_ref()
+            .and_then(|c| c.jacs_agent_domain().as_deref())
+            .filter(|d| !d.is_empty())
+            .unwrap_or(&params.domain);
+        let dns_record = crate::dns::bootstrap::configured_dns_domain(effective_domain)
             .and_then(|domain| {
                 crate::dns::bootstrap::build_agent_dns_record(
                     &domain,

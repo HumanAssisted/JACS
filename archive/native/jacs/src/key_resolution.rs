@@ -713,7 +713,7 @@ mod tests {
     fn record(id: &str, raw: &[u8]) -> AgentTxtFields {
         parse_agent_txt(&build_agent_dns_txt(
             id,
-            &pubkey_digest_b64(raw).unwrap(),
+            &pubkey_digest_b64(raw),
             DigestEncoding::Base64,
         ))
         .unwrap()

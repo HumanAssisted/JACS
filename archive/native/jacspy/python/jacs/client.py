@@ -245,9 +245,23 @@ class JacsClient:
 
         instance._private_key_password = password
         instance._load_from_config(cfg_path, password=password)
-        # Only the creation gives the DNS record to publish, not the load.
-        for field in ("dns_record", "dns_record_name", "dns_record_value"):
-            setattr(instance._agent_info, field, created.get(field, ""))
+        # Only copy the creation DNS record when the loaded effective domain still
+        # matches creation; if an environment override (e.g. JACS_AGENT_DOMAIN)
+        # changed the domain, recompute for the effective domain instead.
+        effective_domain = getattr(instance._agent_info, "domain", "") or ""
+        if effective_domain == (domain or ""):
+            for field in ("dns_record", "dns_record_name", "dns_record_value"):
+                setattr(instance._agent_info, field, created.get(field, ""))
+        elif effective_domain:
+            try:
+                record = instance.get_dns_record(effective_domain)
+                instance._agent_info.dns_record = record
+                if "\tIN\tTXT\t" in record:
+                    name_part, _, val_part = record.partition("\t")
+                    instance._agent_info.dns_record_name = name_part.strip()
+                    instance._agent_info.dns_record_value = val_part.split("TXT", 1)[-1].strip().strip('"')
+            except Exception:
+                pass
 
         return instance
 

@@ -730,7 +730,10 @@ pub extern "C" fn jacs_agent_get_setup_instructions(
 
         let domain_str = match unsafe { CStr::from_ptr(domain) }.to_str() {
             Ok(s) => s,
-            Err(_) => return ptr::null_mut(),
+            Err(_) => {
+                set_last_simple_error("domain must be valid UTF-8".to_string());
+                return ptr::null_mut();
+            }
         };
 
         let handle_ref = unsafe { &*handle };

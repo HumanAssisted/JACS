@@ -59,7 +59,7 @@ fn dns_fails_non_strict_with_embedded_b64_ok() {
     let pk = sample_pubkey();
     let agent_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
     let domain = "nonexistent-subdomain.invalid-tld";
-    let b64 = dns::pubkey_digest_b64(&pk).unwrap();
+    let b64 = dns::pubkey_digest_b64(&pk);
     let res =
         dns::verify_pubkey_via_dns_or_embedded(&pk, agent_id, Some(domain), Some(&b64), false);
     assert!(res.is_ok());
@@ -72,7 +72,7 @@ fn dns_fails_non_strict_with_embedded_hex_ok() {
     let pk = sample_pubkey();
     let agent_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
     let domain = "nonexistent-subdomain.invalid-tld";
-    let hex = dns::pubkey_digest_hex(&pk).unwrap();
+    let hex = dns::pubkey_digest_hex(&pk);
     let res =
         dns::verify_pubkey_via_dns_or_embedded(&pk, agent_id, Some(domain), Some(&hex), false);
     assert!(res.is_ok());
@@ -101,7 +101,7 @@ fn dns_fails_non_strict_with_legacy_hex_ok() {
 fn disabled_dns_strict_refuses_even_matching_embedded_fingerprint() {
     let _network = DisabledNetwork::new();
     let pk = sample_pubkey();
-    let fingerprint = dns::pubkey_digest_b64(&pk).unwrap();
+    let fingerprint = dns::pubkey_digest_b64(&pk);
     assert!(
         dns::verify_pubkey_via_dns_or_embedded(
             &pk,

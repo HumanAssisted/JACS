@@ -53,7 +53,7 @@ fn test_unverified_allows_relaxed_dns() {
     let domain = "nonexistent-subdomain.invalid-tld";
 
     // For unverified claims, DNS failures can fall back to embedded fingerprint
-    let b64 = dns::pubkey_digest_b64(&pk).unwrap();
+    let b64 = dns::pubkey_digest_b64(&pk);
     let res = dns::verify_pubkey_via_dns_or_embedded(
         &pk,
         agent_id,
@@ -130,7 +130,7 @@ fn test_backward_compat_no_claim() {
 
     // Without a claim (treated as unverified), should behave like legacy:
     // DNS failure with embedded fingerprint fallback should succeed
-    let hex = dns::pubkey_digest_hex(&pk).unwrap();
+    let hex = dns::pubkey_digest_hex(&pk);
     let res = dns::verify_pubkey_via_dns_or_embedded(
         &pk,
         agent_id,

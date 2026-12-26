@@ -23,7 +23,9 @@ use crate::keystore::{FsEncryptedStore, KeyPaths, KeySpec, KeyStore};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::dns::bootstrap::verify_registry_registration_sync;
-use crate::dns::bootstrap::{pubkey_digest_hex, verify_pubkey_via_dns_or_embedded};
+use crate::dns::bootstrap::{
+    configured_dns_domain, try_pubkey_digest_hex, verify_pubkey_via_dns_or_embedded,
+};
 use crate::observability::convenience::{
     SecurityOutcome, SecurityPolicy, SecuritySource, record_agent_operation,
     record_security_outcome, record_signature_verification, security_outcome_for_error,
@@ -2884,7 +2886,7 @@ impl Agent {
             if let Some(agent_id_for_dns) = maybe_agent_id {
                 let authorized_domains = if self_signed {
                     maybe_domain
-                        .map(|d| vec![d.to_string()])
+                        .map(|d| vec![configured_dns_domain(d).unwrap_or_else(|| d.to_string())])
                         .unwrap_or_default()
                 } else {
                     crate::key_resolution::select_dns_verification_domains(maybe_domain)?
@@ -2942,7 +2944,7 @@ impl Agent {
             Some("verified-registry") | Some("verified-hai.ai")
         ) {
             let agent_id_for_registry = maybe_agent_id.or(self.id.as_deref()).unwrap_or_default();
-            let pk_hash = pubkey_digest_hex(&public_key)?;
+            let pk_hash = try_pubkey_digest_hex(&public_key)?;
 
             match verify_registry_registration_sync(agent_id_for_registry, &pk_hash) {
                 Ok(registration) => {
