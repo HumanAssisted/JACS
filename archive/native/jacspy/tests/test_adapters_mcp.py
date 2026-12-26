@@ -22,7 +22,7 @@ from jacs.adapters.mcp import (  # noqa: E402
     _is_untrust_allowed,
 )
 from jacs.client import JacsClient  # noqa: E402
-from jacs.jacs import jacs_mcp_resolve_file_to_sign  # noqa: E402
+from jacs.jacs import SimpleAgent, jacs_mcp_resolve_file_to_sign  # noqa: E402
 from jacs.types import SignImageResult, VerifyImageResult  # noqa: E402
 from conftest import TEST_ALGORITHM, TEST_ALGORITHM_INTERNAL  # noqa: E402
 
@@ -989,6 +989,59 @@ class TestFileToolsAndTheAgentsOwnFiles:
         monkeypatch.setenv("JACS_MCP_ALLOW_KEY_DIR", outside)
         for name in ("..", outside, "peers"):
             assert "MCP path policy" not in verify("docs/report.txt", key_dir=name), name
+
+    def test_one_server_can_do_everything_that_0_17_0_could(
+        self, folder, tools, monkeypatch
+    ):
+        """The settings that the changelog names for the earlier use."""
+        png = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAC"
+            "hwGA60e6kgAAAABJRU5ErkJggg=="
+        )
+        (folder / "in.png").write_bytes(png)
+        (folder / "docs/peers").mkdir()
+        # The native agent of a client on disk cannot sign text and images, so the
+        # client for these tools gets one that can, from the same configuration.
+        config = str(folder / "jacs.config.json")
+        media = JacsClient(config_path=config)
+        media._agent = SimpleAgent.load(config)
+        mcp = FakeMCP()
+        register_jacs_tools(mcp, client=media)
+        tools = {
+            name: mcp.tools[name]["fn"] if "text" in name or "image" in name else tool
+            for name, tool in tools.items()
+        }
+        monkeypatch.delenv("JACS_MCP_BASE_DIR")
+        monkeypatch.chdir(folder)
+        in_data = (
+            ("jacs_sign_text", {"file_path": "jacs_data/notes.txt"}),
+            (
+                "jacs_sign_image",
+                {"input_path": "in.png", "output_path": "jacs_data/out.png"},
+            ),
+        )
+        for tool, arguments in in_data:
+            assert "JACS_MCP_ALLOW_DATA_DIR=true" in tools[tool](**arguments)
+        monkeypatch.setenv("JACS_MCP_ALLOW_DATA_DIR", "true")
+        # Version 0.17.0 already asked for this one.
+        monkeypatch.setenv("JACS_MCP_ALLOW_KEY_DIR", "true")
+        for tool, arguments in (
+            *in_data,
+            ("jacs_verify_text", {"file_path": "jacs_data/notes.txt"}),
+            (
+                "jacs_verify_text",
+                {"file_path": "jacs_data/notes.txt", "key_dir": "docs/peers"},
+            ),
+            ("jacs_verify_image", {"file_path": "jacs_data/out.png"}),
+            ("jacs_sign_text", {"file_path": "docs/report.txt"}),
+            ("jacs_sign_image", {"input_path": "in.png", "output_path": "out.png"}),
+        ):
+            result = json.loads(tools[tool](**arguments))
+            assert result["success"] is True, (tool, arguments, result)
+        assert self.signed_files(tools, "documents/contract.txt")
+        for name in ("jacs.config.json", "jacs_keys/jacs.private.pem.enc"):
+            refused = json.loads(tools["jacs_sign_file"](name))
+            assert "protected config/key/trust" in refused["error"]
 
     def test_the_example_server_checks_the_same(self, folder):
         """The FastMCP example passes on the information of the loaded agent."""
