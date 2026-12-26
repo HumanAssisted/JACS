@@ -30,6 +30,7 @@ jobs:
     outputs:
       version: ${{ steps.extract.outputs.version }}
       matches: ${{ steps.check.outputs.matches }}
+      platform_packages: ${{ steps.layout.outputs.platform_packages }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,6 +59,30 @@ jobs:
             exit 1
           fi
 
+      - name: Select one npm package or one package per platform
+        id: layout
+        env:
+          # Repository variable; RELEASING.md describes the one-time npm setup
+          # that "true" needs. Every other job uses this output, so a rerun of
+          # failed jobs keeps the layout of its first attempt.
+          PLATFORM_PACKAGES: ${{ vars.JACS_NPM_PLATFORM_PACKAGES }}
+        run: |
+          set -euo pipefail
+          case "$PLATFORM_PACKAGES" in
+            true)
+              echo "::notice::Releasing @hai.ai/jacs with one npm package per platform"
+              echo "platform_packages=true" >> "$GITHUB_OUTPUT"
+              ;;
+            ''|false)
+              echo "::notice::Releasing @hai.ai/jacs as one npm package with every native library"
+              echo "platform_packages=false" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::JACS_NPM_PLATFORM_PACKAGES must be true, false or unset"
+              exit 1
+              ;;
+          esac
+
   preflight-publish:
     needs: verify-version
     runs-on: ubuntu-latest
@@ -79,6 +104,11 @@ jobs:
           npm install --global npm@11.18.0
           test "$(npm --version)" = "11.18.0"
           python3 scripts/check_npm_publish_metadata.py archive/native/jacsnpm/package.json
+      - name: Require every package on npm, without this version
+        if: needs.verify-version.outputs.platform_packages == 'true'
+        env:
+          VERSION: ${{ needs.verify-version.outputs.version }}
+        run: python3 scripts/native_bindings_npm_publish.py check-names --version "$VERSION"
 
   build:
     needs: [verify-version, preflight-publish, functional-gate]
@@ -195,6 +225,12 @@ jobs:
             echo "CARGO_TARGET_${upper}_LINKER=musl-gcc"
           } >> "$GITHUB_ENV"
 
+      - name: Leave names of internal functions out of the platform packages
+        # Cargo reads this in both build steps below. Every other build of the
+        # native workspace, and the single npm package, keeps the names.
+        if: needs.verify-version.outputs.platform_packages == 'true'
+        run: echo "CARGO_PROFILE_RELEASE_STRIP=symbols" >> "$GITHUB_ENV"
+
       - name: Build native module (Alpine container)
         if: ${{ matrix.use_alpine_container }}
         id: build_native_module_alpine
@@ -215,6 +251,7 @@ jobs:
           docker run --rm \
             -v "$GITHUB_WORKSPACE:/build" -w /build/archive/native/jacsnpm \
             -e RUSTUP_TOOLCHAIN=1.100.0 -e CARGO_TARGET_DIR=/tmp/jacs-target \
+            -e CARGO_PROFILE_RELEASE_STRIP \
             ghcr.io/napi-rs/napi-rs/nodejs-rust:lts-alpine@sha256:caac2d1b9194eada0c69e669e72763869701351d8957ab805cc45a43999d8be2 \
             sh -euxc '
               apk add --no-cache openssl-dev perl musl-dev
@@ -295,6 +332,7 @@ jobs:
             "THIRD-PARTY-NOTICES"
             "index.js"
             "index.d.ts"
+            "scripts/linux-libc.js"
             "simple.js"
             "simple.d.ts"
             "a2a.js"
@@ -353,6 +391,7 @@ jobs:
             "THIRD-PARTY-NOTICES"
             "index.js"
             "index.d.ts"
+            "scripts/linux-libc.js"
             "simple.js"
             "simple.d.ts"
             "a2a.js"
@@ -397,10 +436,26 @@ jobs:
             sha256sum "$tarball" > "$tarball.sha256"
           )
 
+      - name: Split the npm candidate into one package per platform
+        if: needs.verify-version.outputs.platform_packages == 'true'
+        env:
+          VERSION: ${{ needs.verify-version.outputs.version }}
+        run: |
+          set -euo pipefail
+          mv release-candidates single-package
+          python3 scripts/native_bindings_npm_packages.py split single-package/*.tgz \
+            --version "$VERSION" --output release-candidates
+          for tarball in release-candidates/*.tgz; do
+            package="release-candidates/extracted/$(basename "$tarball" .tgz)"
+            mkdir -p "$package"
+            tar -xzf "$tarball" -C "$package" --strip-components 1
+            python3 scripts/check_npm_publish_metadata.py "$package/package.json"
+          done
+
       - name: Generate exact npm candidate SPDX SBOM
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
-          path: release-candidates/extracted/package
+          path: release-candidates/extracted${{ needs.verify-version.outputs.platform_packages != 'true' && '/package' || '' }}
           format: spdx-json
           output-file: jacsnpm.spdx.json
           upload-artifact: false
@@ -427,12 +482,16 @@ jobs:
         include:
           - os: ubuntu-latest
             architecture: x64
+            platform: linux-x64-gnu
           - os: ubuntu-24.04-arm
             architecture: arm64
+            platform: linux-arm64-gnu
           - os: macos-latest
             architecture: arm64
+            platform: darwin-arm64
           - os: macos-15-intel
             architecture: x64
+            platform: darwin-x64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     permissions:
@@ -453,31 +512,19 @@ jobs:
           name: jacsnpm-${{ needs.verify-version.outputs.version }}-release-candidate
           path: release
 
-      - name: Verify exact tarball digest and install without lifecycle downloads
+      - name: Verify exact tarball digests and install without lifecycle downloads
         shell: bash
+        env:
+          VERSION: ${{ needs.verify-version.outputs.version }}
         run: |
           set -euo pipefail
-          tarballs=()
-          checksums=()
-          while IFS= read -r file; do tarballs+=("$file"); done < <(find release -type f -name '*.tgz')
-          while IFS= read -r file; do checksums+=("$file"); done < <(find release -type f -name '*.tgz.sha256')
-          if [[ "${#tarballs[@]}" -ne 1 || "${#checksums[@]}" -ne 1 ]]; then
-            echo "::error::expected one npm tarball and one checksum"
-            exit 1
-          fi
-          (
-            cd "$(dirname "${checksums[0]}")"
-            if command -v sha256sum >/dev/null 2>&1; then
-              sha256sum -c "$(basename "${checksums[0]}")"
-            else
-              shasum -a 256 -c "$(basename "${checksums[0]}")"
-            fi
-          )
-          tarball="$(realpath "${tarballs[0]}")"
+          # The main tarball, then the platform's own tarball if there is one.
+          python3 scripts/native_bindings_npm_packages.py select release \
+            --version "$VERSION" --platform "${{ matrix.platform }}" > /tmp/jacs-npm-tarballs
           mkdir /tmp/jacs-node-candidate-smoke
           cd /tmp/jacs-node-candidate-smoke
           npm init -y >/dev/null
-          npm install --ignore-scripts "$tarball"
+          xargs npm install --ignore-scripts < /tmp/jacs-npm-tarballs
 
       - name: Run exact candidate package postinstall and installed CLI shim
         if: matrix.os == 'ubuntu-latest' && matrix.architecture == 'x64'
@@ -485,15 +532,8 @@ jobs:
           VERSION: ${{ needs.verify-version.outputs.version }}
         run: |
           set -euo pipefail
-          tarballs=()
-          while IFS= read -r file; do tarballs+=("$file"); done < <(find release -type f -name '*.tgz')
-          if [[ "${#tarballs[@]}" -ne 1 ]]; then
-            echo "::error::expected one npm tarball"
-            exit 1
-          fi
-          python3 archive/native/scripts/smoke-node-package-postinstall.py \
-            --package "$(realpath "${tarballs[0]}")" \
-            --version "$VERSION"
+          sed 's/^/--package=/' /tmp/jacs-npm-tarballs | xargs \
+            python3 archive/native/scripts/smoke-node-package-postinstall.py --version "$VERSION"
 
       - name: CJS sign and verify exact candidate
         working-directory: /tmp/jacs-node-candidate-smoke
@@ -537,24 +577,28 @@ jobs:
         id: candidate
         env:
           RUNTIME: node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293
+          VERSION: ${{ needs.verify-version.outputs.version }}
         run: |
           set -euo pipefail
-          mapfile -t tarballs < <(find release -type f -name '*.tgz')
-          mapfile -t checksums < <(find release -type f -name '*.tgz.sha256')
-          test "${#tarballs[@]}" -eq 1
-          test "${#checksums[@]}" -eq 1
-          (cd "$(dirname "${checksums[0]}")" && sha256sum -c "$(basename "${checksums[0]}")")
-          npm install --ignore-scripts --no-audit --no-fund --prefix "$PWD/musl-installed" "$(realpath "${tarballs[0]}")"
-          if [ ! -f "musl-installed/node_modules/@hai.ai/jacs/jacs.linux-${{ matrix.architecture }}-musl.node" ]; then
-            if [ '${{ matrix.optional }}' != 'true' ]; then
-              echo "::error::Required musl candidate is missing"; exit 1
-            fi
+          status=0
+          python3 scripts/native_bindings_npm_packages.py select release --version "$VERSION" \
+            --platform "linux-${{ matrix.architecture }}-musl" > tarballs || status=$?
+          # Exit code 3 means a complete candidate without a library for this platform.
+          if [ "$status" = 3 ] && [ '${{ matrix.optional }}' = 'true' ]; then
             echo "::notice::Optional ARM musl build absent; no artifact will be published and no proof verification was performed."
             echo "available=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          if [ "$status" != 0 ]; then
+            echo "::error::Required musl candidate is missing"; exit 1
+          fi
           echo "available=true" >> "$GITHUB_OUTPUT"
           docker pull "$RUNTIME"
+          # npm must accept the package on musl itself: a platform package names its C library.
+          mkdir musl-installed
+          xargs docker run --rm --pull never \
+            -v "$PWD/release:$PWD/release:ro" -v "$PWD/musl-installed:/installed" \
+            "$RUNTIME" npm install --ignore-scripts --no-audit --no-fund --prefix /installed < tarballs
       - name: Verify installed musl candidate without network or writable package files
         if: steps.candidate.outputs.available == 'true'
         env:
@@ -604,19 +648,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mapfile -t tarballs < <(find release -type f -name '*.tgz')
-          mapfile -t checksums < <(find release -type f -name '*.tgz.sha256')
-          test "${#tarballs[@]}" -eq 1
-          test "${#checksums[@]}" -eq 1
-          (cd "$(dirname "${checksums[0]}")" && sha256sum -c "$(basename "${checksums[0]}")")
-          tarball="$(realpath "${tarballs[0]}")"
+          python3 scripts/native_bindings_npm_packages.py select release \
+            --version "$VERSION" --platform linux-x64-gnu > /tmp/jacs-npm-tarballs
+          mapfile -t tarballs < /tmp/jacs-npm-tarballs
           consumer="$(mktemp -d)"
           trap 'rm -rf "$consumer" "$XDG_CACHE_HOME"' EXIT
           export JACS_CLI_RELEASE_BASE_URL="https://github.com/HumanAssisted/JACS/releases/download/cli/v${VERSION}"
           (
             cd "$consumer"
-            node -e 'require("fs").writeFileSync("package.json", JSON.stringify({name:"jacs-portable-cli-consumer",private:true,allowScripts:{[process.argv[1]]:true}}))' "$tarball"
-            npm install --ignore-scripts=false --no-audit --no-fund "$tarball"
+            node -e 'require("fs").writeFileSync("package.json", JSON.stringify({name:"jacs-portable-cli-consumer",private:true,allowScripts:{[process.argv[1]]:true}}))' "${tarballs[0]}"
+            npm install --ignore-scripts=false --no-audit --no-fund "${tarballs[@]}"
           )
           "$consumer/node_modules/.bin/jacs-cli" --diagnose
           test "$("$consumer/node_modules/.bin/jacs-cli" --version)" = "jacs $VERSION"
@@ -625,12 +666,20 @@ jobs:
   publish:
     needs: [security-gate, verify-version, assemble-package, candidate-smoke, candidate-musl-smoke, cli-release-ready]
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # npm can take ten minutes and more to serve a new version, and the main
+    # package waits for all platform packages. The limits in
+    # native_bindings_npm_publish.py must end earlier.
+    timeout-minutes: 60
     environment: npm
     permissions:
       contents: read
       id-token: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.verify-version.outputs.platform_packages == 'true'
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
@@ -646,7 +695,14 @@ jobs:
           name: jacsnpm-${{ needs.verify-version.outputs.version }}-release-candidate
           path: release
 
+      - name: Publish the platform packages, then the main package
+        if: needs.verify-version.outputs.platform_packages == 'true'
+        env:
+          VERSION: ${{ needs.verify-version.outputs.version }}
+        run: python3 scripts/native_bindings_npm_publish.py publish release --version "$VERSION"
+
       - name: Publish to npm with OIDC trusted publishing
+        if: needs.verify-version.outputs.platform_packages != 'true'
         run: |
           set -euo pipefail
           mapfile -t tarballs < <(find release -type f -name '*.tgz')
@@ -664,7 +720,7 @@ jobs:
   post-publish-smoke:
     needs: [verify-version, publish]
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -699,6 +755,26 @@ jobs:
           cd /tmp/jacs-node-release-smoke
           npm init -y >/dev/null
           npm install --ignore-scripts "@hai.ai/jacs@${VERSION}"
+      - name: Require exactly this runner's platform package
+        if: needs.verify-version.outputs.platform_packages == 'true'
+        working-directory: /tmp/jacs-node-release-smoke
+        env:
+          VERSION: ${{ needs.verify-version.outputs.version }}
+        run: |
+          set -euo pipefail
+          for _ in $(seq 1 30); do
+            installed="$(cd node_modules/@hai.ai && echo *)"
+            if [ "$installed" = "jacs jacs-linux-x64-gnu" ]; then
+              exit 0
+            fi
+            # npm skips an optional package that it cannot get yet, without an error.
+            echo "installed: $installed"
+            sleep 10
+            rm -rf node_modules package-lock.json
+            npm install --ignore-scripts --prefer-online "@hai.ai/jacs@${VERSION}"
+          done
+          echo "::error::npm did not install @hai.ai/jacs-linux-x64-gnu@${VERSION}"
+          exit 1
       - name: Run exact registry package postinstall and installed CLI shim
         env:
           VERSION: ${{ needs.verify-version.outputs.version }}
@@ -712,9 +788,11 @@ jobs:
       - name: ESM sign and verify
         working-directory: /tmp/jacs-node-release-smoke
         run: node --input-type=module -e 'import {JacsSimpleAgent} from "@hai.ai/jacs"; const a=JacsSimpleAgent.ephemeral("ed25519"); const signed=a.signMessage(JSON.stringify({release:true})); const result=JSON.parse(a.verify(signed)); if (!result.valid) process.exit(1);'
-      - name: Verify npm registry signatures and provenance
-        working-directory: /tmp/jacs-node-release-smoke
-        run: npm audit signatures
+      - name: Verify npm registry signatures and provenance of every published package
+        env:
+          VERSION: ${{ needs.verify-version.outputs.version }}
+        # npm can serve a version some minutes before its attestation.
+        run: python3 scripts/verify_recorded_registry_provenance.py --npm "$VERSION" --wait 600
 
       - name: Verify public human approval using the installed release
         run: >-

@@ -391,6 +391,18 @@ Re-encrypt the loaded agent's private key with a new password.
 
 ---
 
+### set_keep_key_unlocked(keep) / forget_unlocked_key()
+
+`set_keep_key_unlocked(True)` keeps the unlocked private key in memory between
+signatures, which makes signing much faster. It is off by default. Read
+[Unlocked Key in Memory](../advanced/security.md#unlocked-key-in-memory) first.
+It applies to the loaded agent and to those loaded later, until `reset()`.
+`forget_unlocked_key()` wipes a kept key at once.
+
+**Raises:** `AgentNotLoadedError` if no agent loaded
+
+---
+
 ### audit(config_path=None, recent_n=None)
 
 Run a read-only security audit and health checks. Returns a dict with `risks`, `health_checks`, `summary`, and `overall_status`. Does not require a loaded agent; does not modify state.
@@ -496,7 +508,17 @@ print(f"Agent type: {agent['jacsAgentType']}")
 
 ### get_dns_record(domain, ttl=3600)
 
-Return the DNS TXT record line for the loaded agent (for DNS-based discovery). Format: `_v1.agent.jacs.{domain}. TTL IN TXT "v=jacs; ..."`.
+Return the DNS TXT record for the loaded agent as one zone-file line. Format: `_v1.agent.jacs.{domain}. TTL IN TXT "v=jacs; ..."`.
+
+The form of a DNS provider wants the name and the bare value separately.
+`get_setup_instructions(domain)` returns them as `dns_owner` and `dns_record_value`.
+In the current source, `create(domain=...)` also returns them, as `dns_record_name`
+and `dns_record_value`.
+
+Versions up to 0.17.0 return a line with the wrong digest, which verifiers refuse.
+Use `get_setup_instructions()` there.
+
+`domain` is a DNS name such as `agent.example.com`, without scheme, port or path.
 
 **Returns:** str
 
@@ -504,7 +526,11 @@ Return the DNS TXT record line for the loaded agent (for DNS-based discovery). F
 
 ### get_well_known_json()
 
-Return the well-known JSON object for the loaded agent (e.g. for `/.well-known/jacs-pubkey.json`). Keys: `publicKey`, `publicKeyHash`, `algorithm`, `agentId`.
+Return the public key document to serve at `/.well-known/jacs-pubkey.json`. Keys: `publicKey` (PEM), `publicKeyHash`, `algorithm` (the signing algorithm), `agentId`, `agentVersion`, `timestamp`.
+
+It describes the current version of the agent, so serve a new copy after every change of the agent, for example a key rotation.
+
+Versions up to 0.17.0 return no `agentVersion` and not the signing algorithm, so verifiers refuse the document.
 
 **Returns:** dict
 

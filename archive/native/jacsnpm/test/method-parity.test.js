@@ -46,6 +46,8 @@ const NODE_NAME_MAP = {
   'get_public_key_pem': 'getPublicKeyPem',
   'get_public_key_base64': 'getPublicKeyBase64',
   'diagnostics': 'diagnostics',
+  'forget_unlocked_key': 'forgetUnlockedKey',
+  'set_keep_key_unlocked': 'setKeepKeyUnlocked',
   'verify_self': 'verifySelf',
   'verify_json': 'verify',
   'verify_with_key_json': 'verifyWithKey',

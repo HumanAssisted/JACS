@@ -9,6 +9,7 @@ use jsonschema::{Draft, Validator};
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt;
 use std::str::FromStr;
@@ -165,6 +166,27 @@ impl FromStr for KeyResolutionSource {
     }
 }
 
+thread_local! {
+    /// The order inside [`with_key_resolution`].
+    static KEY_RESOLUTION: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Runs `f` with this key resolution order in place of `JACS_KEY_RESOLUTION`.
+///
+/// It applies to the current thread only: a verification with an order of its
+/// own must not change the order for others that run at the same time. An empty
+/// `order` stands for the default.
+pub fn with_key_resolution<T>(order: &str, f: impl FnOnce() -> T) -> T {
+    struct Restore(Option<String>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            KEY_RESOLUTION.set(self.0.take());
+        }
+    }
+    let _restore = Restore(KEY_RESOLUTION.replace(Some(order.to_string())));
+    f()
+}
+
 /// Returns the configured key resolution order from the `JACS_KEY_RESOLUTION` environment variable.
 ///
 /// The order determines which sources are tried (and in what sequence) when resolving
@@ -208,8 +230,11 @@ impl FromStr for KeyResolutionSource {
 pub fn get_key_resolution_order() -> Vec<KeyResolutionSource> {
     let default_order = vec![KeyResolutionSource::Local, KeyResolutionSource::Registry];
 
-    let order_str = match get_env_var("JACS_KEY_RESOLUTION", false) {
-        Ok(Some(val)) if !val.is_empty() => val,
+    let configured = KEY_RESOLUTION
+        .with_borrow(Clone::clone)
+        .or_else(|| get_env_var("JACS_KEY_RESOLUTION", false).ok().flatten());
+    let order_str = match configured {
+        Some(val) if !val.is_empty() => val,
         _ => return default_order,
     };
 
@@ -2360,6 +2385,27 @@ mod tests {
         assert_eq!(format!("{}", KeyResolutionSource::Local), "local");
         assert_eq!(format!("{}", KeyResolutionSource::Dns), "dns");
         assert_eq!(format!("{}", KeyResolutionSource::Registry), "registry");
+    }
+
+    #[test]
+    #[serial(jacs_env)]
+    fn with_key_resolution_applies_only_inside_and_only_to_its_thread() {
+        use KeyResolutionSource::{Dns, Local, Registry};
+
+        set_env_var("JACS_KEY_RESOLUTION", "registry").unwrap();
+        with_key_resolution("local", || {
+            assert_eq!(get_key_resolution_order(), [Local]);
+            with_key_resolution("dns", || assert_eq!(get_key_resolution_order(), [Dns]));
+            with_key_resolution("", || {
+                assert_eq!(get_key_resolution_order(), [Local, Registry]);
+            });
+            assert_eq!(get_key_resolution_order(), [Local]);
+            let other = std::thread::spawn(get_key_resolution_order).join().unwrap();
+            assert_eq!(other, [Registry]);
+        });
+        assert!(std::panic::catch_unwind(|| with_key_resolution("dns", || panic!())).is_err());
+        assert_eq!(get_key_resolution_order(), [Registry]);
+        clear_env_var("JACS_KEY_RESOLUTION").unwrap();
     }
 
     #[test]

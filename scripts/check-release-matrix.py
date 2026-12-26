@@ -21,10 +21,12 @@ from pathlib import Path
 
 try:
     from http_policy import open_no_redirect
+    from native_bindings_npm_packages import released_platform_packages
     from verify_github_release_attestations import release_spec as _release_spec
     from release_catalog import CRATE_MANIFESTS, HELD_CRATES
 except ModuleNotFoundError:  # Imported as scripts.check_release_matrix in tests.
     from scripts.http_policy import open_no_redirect
+    from scripts.native_bindings_npm_packages import released_platform_packages
     from scripts.verify_github_release_attestations import (
         release_spec as _release_spec,
     )
@@ -322,7 +324,16 @@ def validate_online_asset_evidence(matrix: dict, failures: list[str]) -> None:
         artifact = artifacts[surface]
         version = artifact["version"]
         if version is not None and artifact["status"].startswith("published"):
-            npm_release_with_provenance(package, version, label, failures)
+            metadata = npm_release_with_provenance(package, version, label, failures)
+            try:
+                platform_packages = released_platform_packages(metadata, version)
+            except ValueError as error:
+                fail(str(error), failures)
+                continue
+            for name in platform_packages:
+                npm_release_with_provenance(
+                    urllib.parse.quote(name, safe="@"), version, name, failures
+                )
 
 
 def fail(message: str, failures: list[str]) -> None:

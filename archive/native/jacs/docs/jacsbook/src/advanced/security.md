@@ -425,6 +425,79 @@ chmod 700 ./jacs_keys
 chmod 600 ./jacs_keys/private.pem
 ```
 
+### Unlocked Key in Memory
+
+A stored agent unlocks its private key for one call that signs, and wipes it
+before the call returns. Between calls, the decrypted key is not in the memory of
+the process. This is so for every source of the password. `sign_batch` unlocks the
+key once for its whole list.
+
+Deriving the key from the password is slow by design, so each signature takes
+tens of milliseconds. A program that signs often can keep the key unlocked
+between its signatures. **This is off by default.** Anyone who can read the
+memory of the process can then find the key there at any time, and not only
+during a signature.
+
+Switch it on for all agents of a process:
+
+```bash
+export JACS_KEEP_KEY_UNLOCKED=true
+```
+
+Or in code, for one agent:
+
+| Language | Keep the key, or stop keeping it | Wipe a kept key at once |
+| --- | --- | --- |
+| Rust | `Agent::set_keep_key_unlocked(true)` | `Agent::forget_unlocked_key()` |
+| Rust, `SimpleAgent` | `jacs::simple::advanced::set_keep_key_unlocked(&agent, true)` | `jacs::simple::advanced::forget_unlocked_key(&agent)` |
+| Python | `set_keep_key_unlocked(True)` | `forget_unlocked_key()` |
+| Node.js | `setKeepKeyUnlocked(true)` | `forgetUnlockedKey()` |
+| Go | `SetKeepKeyUnlocked(true)` | `ForgetUnlockedKey()` |
+
+Python has both on `JacsAgent`, `SimpleAgent`, `JacsClient` and in `jacs.simple`;
+Node.js on `JacsAgent`, `JacsSimpleAgent`, `JacsClient` and in
+`@hai.ai/jacs/simple`; Go on `JacsAgent`, `JacsSimpleAgent` and as functions of the
+package. `reset()` of a client or module also wipes the key.
+
+`true` and `1` switch it on. Any other value, such as `false`, forbids it for the
+whole process, also where the code asks for it. JACS reads the variable at every
+signature, so a change applies from the next signature on. The field
+`private_key_in_memory` of `diagnostics()` tells whether the agent has its
+decrypted key in memory now.
+
+While an agent keeps its key:
+
+- **The password is still needed for every signature.** JACS asks its source each
+  time, also the OS keychain. A wrong password, or a keychain that is locked and
+  does not give the password, stops signing and wipes the key.
+- **The key is in locked memory**, which the system does not write to swap. If
+  the system cannot lock it, the agent logs a warning and does not keep the key.
+  This is always so on Windows. In a container, the limit for locked memory can
+  be too low; `ulimit -l` shows it.
+- **A core dump** does not contain this memory on Linux. macOS has no way to
+  leave it out. It writes no core dumps unless you raise the limit
+  (`ulimit -c`), so don't raise it for a process that keeps its key.
+- **A forked child process does not get the key.** The system leaves this memory
+  out of the child on Linux and macOS. The child unlocks the key again when it
+  signs.
+- **The agent wipes the key** when its password or key changes, on rotation,
+  re-encryption and loading, after a failed unlock, and when it is dropped. In
+  Python and Node.js that is when nothing refers to the agent any more and the
+  garbage collector has run, so call `reset()` or `forgetUnlockedKey()` when you
+  no longer need it.
+
+What stays in memory in any case:
+
+- A password that you give to an agent in code stays with that agent, because
+  the agent needs it for its next signature. `JacsClient` and the simple API in
+  Python and Node.js do this for you: they read the password once, when they
+  load, also from the OS keychain. Locking the keychain later does not stop them;
+  `reset()` removes the password. `JacsAgent` and `SimpleAgent` ask the keychain
+  for every signature. An environment variable is in the memory of the process
+  as well.
+- An ephemeral agent has no password and always holds its key in memory. Both
+  switches have no effect on it.
+
 ### Key Rotation
 
 Update agent version to rotate keys:
@@ -686,6 +759,10 @@ jacs-compat keychain set --agent-id <AGENT_UUID>  # stores password securely in 
 # Option C: Disable keychain for headless/CI environments
 export JACS_KEYCHAIN_BACKEND=disabled
 ```
+
+A loaded agent wipes its private key after each signature, unless you tell it to
+[keep the key unlocked](#unlocked-key-in-memory). To forbid that for a process,
+set `JACS_KEEP_KEY_UNLOCKED=false`.
 
 ### 3. Transport Security
 

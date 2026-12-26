@@ -239,10 +239,28 @@ export declare class JacsAgent {
   loadWithInfoSync(configPath: string): string
   /** Configure a per-instance private-key password for later load/sign calls. */
   setPrivateKeyPassword(password?: string | undefined | null): void
+  /**
+   * Wipe the unlocked private key from memory at once. There is one only if the
+   * agent was told to keep it. The next signature unlocks the key from the
+   * password again.
+   */
+  forgetUnlockedKey(): void
+  /**
+   * Switch keeping the unlocked private key in memory between signatures on or
+   * off for this agent. It is off by default: the key is unlocked for each
+   * signature and wiped right after it. On, signing is much faster, but whoever
+   * can read the memory of the process can find the key there at any time. The
+   * password is still needed for every signature. `JACS_KEEP_KEY_UNLOCKED=true`
+   * switches it on for all agents of the process; any other value of that
+   * variable forbids it for all of them.
+   */
+  setKeepKeyUnlocked(keep: boolean): void
   /** Export the agent's identity JSON for P2P exchange (sync). */
   exportAgent(): string
   /** Get the public key as a PEM string (sync). */
   getPublicKeyPem(): string
+  /** Get the public key document to serve at `/.well-known/jacs-pubkey.json` (sync). */
+  getWellKnownJson(): string
   /** Create an ephemeral in-memory agent (sync, blocks event loop). */
   ephemeralSync(algorithm?: string | undefined | null): string
   /** Sign an external agent's document (sync, blocks event loop). */
@@ -512,6 +530,22 @@ export declare class JacsSimpleAgent {
   isStrict(): boolean
   /** Config file path, if loaded from disk. */
   configPath(): string | null
+  /**
+   * Wipe the unlocked private key from memory at once. There is one only if the
+   * agent was told to keep it. The next signature unlocks the key from the
+   * password again.
+   */
+  forgetUnlockedKey(): void
+  /**
+   * Switch keeping the unlocked private key in memory between signatures on or
+   * off for this agent. It is off by default: the key is unlocked for each
+   * signature and wiped right after it. On, signing is much faster, but whoever
+   * can read the memory of the process can find the key there at any time. The
+   * password is still needed for every signature. `JACS_KEEP_KEY_UNLOCKED=true`
+   * switches it on for all agents of the process; any other value of that
+   * variable forbids it for all of them.
+   */
+  setKeepKeyUnlocked(keep: boolean): void
   /** Get the JACS key ID (signing key identifier). */
   keyId(): string
   /** Export the agent's identity JSON for P2P exchange. */

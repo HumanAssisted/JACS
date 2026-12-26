@@ -558,6 +558,21 @@ fn validated_domain_origin(domain: &str) -> Result<url::Url, JacsError> {
     Ok(url)
 }
 
+/// The public key document of the agent's current version. The owner serves it
+/// at `https://<domain>/.well-known/jacs-pubkey.json`; `decode_discovery_document`
+/// reads it. `publicKeyHash` is the native alias, not the DNS fingerprint.
+pub fn public_key_document(agent: &Agent) -> Result<Value, JacsError> {
+    let public_key = agent.get_public_key()?;
+    Ok(serde_json::json!({
+        "publicKey": crate::crypt::base64_encode(&public_key),
+        "publicKeyHash": hash_public_key(&public_key),
+        "algorithm": agent.get_key_algorithm(),
+        "agentId": agent.get_id()?,
+        "agentVersion": agent.get_version()?,
+        "timestamp": crate::time_utils::now_rfc3339(),
+    }))
+}
+
 fn decode_discovery_document(
     value: &Value,
     request: &Request<'_>,
@@ -615,8 +630,6 @@ pub(crate) fn decode_key_representation(
     representation: &str,
     algorithm: &str,
 ) -> Result<Vec<u8>, JacsError> {
-    let algorithm = crate::verification::matching_algorithm(Some(algorithm), None)?
-        .ok_or_else(|| JacsError::ValidationError("Missing key algorithm".into()))?;
     let bytes = if representation.trim_start().starts_with("-----BEGIN") {
         let blocks =
             pem::parse_many(representation).map_err(|e| JacsError::CryptoError(e.to_string()))?;
@@ -631,6 +644,13 @@ pub(crate) fn decode_key_representation(
             .decode(representation.trim())
             .map_err(|e| JacsError::CryptoError(e.to_string()))?
     };
+    raw_key_from_bytes(&bytes, algorithm)
+}
+
+/// The raw key of `algorithm` in `bytes`, which are that key or its SPKI DER.
+pub(crate) fn raw_key_from_bytes(bytes: &[u8], algorithm: &str) -> Result<Vec<u8>, JacsError> {
+    let algorithm = crate::verification::matching_algorithm(Some(algorithm), None)?
+        .ok_or_else(|| JacsError::ValidationError("Missing key algorithm".into()))?;
     let ed_spki = hex::decode("302a300506032b6570032100").expect("constant DER");
     let pq_spki =
         hex::decode("30820a32300b060960864801650304031303820a2100").expect("constant DER");
@@ -645,18 +665,18 @@ pub(crate) fn decode_key_representation(
             if bytes.len() == jacs_core::composite::COMPOSITE_MLDSA87_P384_SPKI_DER_SIZE
                 && bytes.starts_with(&jacs_core::composite::COMPOSITE_MLDSA87_P384_SPKI_PREFIX) =>
         {
-            jacs_core::composite::CompositeMldsa87P384Signer::decode_spki_der(&bytes)?
+            jacs_core::composite::CompositeMldsa87P384Signer::decode_spki_der(bytes)?
         }
         "es256" if bytes.len() != 65 => {
             use p256::elliptic_curve::sec1::ToSec1Point;
             use p256::pkcs8::DecodePublicKey;
-            p256::PublicKey::from_public_key_der(&bytes)
+            p256::PublicKey::from_public_key_der(bytes)
                 .map_err(|error| JacsError::CryptoError(error.to_string()))?
                 .to_sec1_point(false)
                 .as_bytes()
                 .to_vec()
         }
-        _ => bytes,
+        _ => bytes.to_vec(),
     };
     jacs_core::identity::canonical_key_id(&algorithm, &raw)?;
     Ok(raw)
@@ -667,7 +687,9 @@ mod tests {
     use super::*;
     use crate::dns::bootstrap::{
         AgentTxtFields, DigestEncoding, build_agent_dns_txt, parse_agent_txt, pubkey_digest_b64,
+        record_matches_public_key, select_agent_txt_records,
     };
+    use crate::simple::{SimpleAgent, advanced::get_setup_instructions};
     use std::cell::{Cell, RefCell};
 
     const ID: &str = "11111111-1111-4111-8111-111111111111";
@@ -761,6 +783,97 @@ mod tests {
                 *transport.requests.borrow(),
                 ["https://publisher.example/.well-known/jacs-pubkey.json"]
             );
+        }
+    }
+
+    /// One TXT value and one key document, served as a publisher serves them.
+    struct Publisher {
+        txt: String,
+        key_document: Value,
+    }
+    impl DiscoveryTransport for Publisher {
+        fn registry(&self, _: &str, _: &str) -> Result<ResolvedVerificationKey, JacsError> {
+            panic!("DNS must answer first")
+        }
+        fn dns(&self, domain: &str, id: &str, _: bool) -> Result<Vec<AgentTxtFields>, JacsError> {
+            select_agent_txt_records(std::slice::from_ref(&self.txt), domain, id)
+        }
+        fn json(&self, uri: &str) -> Result<Value, JacsError> {
+            assert_eq!(
+                uri,
+                "https://publisher.example/.well-known/jacs-pubkey.json"
+            );
+            Ok(self.key_document.clone())
+        }
+    }
+
+    #[test]
+    fn setup_instructions_publish_what_the_resolver_accepts() {
+        for algorithm in ["pq2025", "mldsa87-ecdsa-p384-sha512", "ring-Ed25519"] {
+            let (agent, info) = SimpleAgent::ephemeral(Some(algorithm)).unwrap();
+            let raw = agent.get_public_key().unwrap();
+            let setup = get_setup_instructions(&agent, "publisher.example", 3600).unwrap();
+            let fields = parse_agent_txt(&setup.dns_record_value).unwrap();
+            assert_eq!(fields.jacs_agent_id, info.agent_id);
+            assert!(record_matches_public_key(&fields, &raw));
+            assert!(
+                setup.summary.contains(" /.well-known/jacs-pubkey.json"),
+                "{}",
+                setup.summary
+            );
+            // The document names one agent version, which every change of the agent replaces.
+            assert!(
+                setup.summary.contains(
+                    "serve it again after every update of the agent and every key rotation"
+                ),
+                "{}",
+                setup.summary
+            );
+            let value_line = format!("Value: {}", setup.dns_record_value);
+            for line in [
+                "Name:  _v1.agent.jacs.publisher.example",
+                value_line.as_str(),
+            ] {
+                assert!(
+                    setup.summary.lines().any(|l| l == line),
+                    "{}",
+                    setup.summary
+                );
+            }
+
+            // Fields that this text held before it was the key document.
+            let document: Value = serde_json::from_str(&setup.well_known_json).unwrap();
+            assert_eq!(document["jacs_agent_id"], info.agent_id);
+            assert_eq!(document["jacs_public_key_hash"], fields.digest);
+            assert_eq!(
+                document["jacs_dns_record"],
+                "_v1.agent.jacs.publisher.example."
+            );
+
+            // The language bindings write the key as PEM text.
+            let mut pem_document = public_key_document(&agent.agent.lock().unwrap()).unwrap();
+            pem_document["publicKey"] = crate::crypt::normalize_public_key_pem(&raw).into();
+
+            let signed = agent.sign_message(&serde_json::json!({"n": 1})).unwrap();
+            let signed: Value = serde_json::from_str(&signed.raw).unwrap();
+            let mut request = Request::new(&signed).unwrap();
+            request.domain = Some("publisher.example");
+            request.explicit_domain_only = true;
+            for key_document in [document, pem_document] {
+                let publisher = Publisher {
+                    txt: setup.dns_record_value.clone(),
+                    key_document,
+                };
+                let resolved = resolve_with_transport(
+                    &verifier(),
+                    &request,
+                    &[KeyResolutionSource::Dns],
+                    &publisher,
+                )
+                .unwrap_or_else(|error| panic!("{algorithm}: {error}"));
+                assert_eq!(resolved.public_key, raw);
+                assert_eq!(resolved.algorithm, algorithm);
+            }
         }
     }
 

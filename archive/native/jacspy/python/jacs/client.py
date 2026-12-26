@@ -16,6 +16,7 @@ Example:
 import json
 import logging
 import os
+import threading
 from typing import TYPE_CHECKING, Any, List, Optional, Union
 
 if TYPE_CHECKING:
@@ -73,6 +74,20 @@ except ImportError:
     _audit = _jacs_module.audit
     _quickstart_private_key_password_native = _jacs_module.quickstart_private_key_password
     _resolve_private_key_password_native = _jacs_module.resolve_private_key_password
+
+
+# Only one quickstart() at a time looks for a config and creates the agent.
+_quickstart_lock = threading.Lock()
+
+
+def _renew_quickstart_lock() -> None:
+    """A forked child does not have the thread that held the lock."""
+    global _quickstart_lock
+    _quickstart_lock = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_renew_quickstart_lock)
 
 
 def _resolve_strict(explicit: Optional[bool]) -> bool:
@@ -220,34 +235,53 @@ class JacsClient:
         instance._agent = _JacsAgent()
         instance._agent_info = None
 
-        try:
-            instance._load_from_config(cfg_path)
+        with _quickstart_lock:
+            try:
+                instance._load_from_config(cfg_path)
+                return instance
+            except Exception as e:
+                if not _is_config_not_found_error(e):
+                    raise
+
+            data_dir, key_dir = _resolve_create_directories(cfg_path)
+
+            password = _quickstart_private_key_password(cfg_path, key_dir)
+
+            algo = algorithm or "pq2025"
+            created = _SimpleAgent.create_agent(
+                name=name,
+                password=password,
+                algorithm=algo,
+                data_directory=data_dir,
+                key_directory=key_dir,
+                config_path=cfg_path,
+                description=description or "",
+                domain=domain,
+                default_storage="fs",
+            )[1]
+
+            instance._private_key_password = password
+            instance._load_from_config(cfg_path, password=password)
+            # Only copy the creation DNS record when the loaded effective domain still
+            # matches creation; if an environment override (e.g. JACS_AGENT_DOMAIN)
+            # changed the domain, recompute structured setup instructions for the
+            # effective domain instead.
+            effective_domain = getattr(instance._agent_info, "domain", "") or ""
+            if effective_domain == (domain or ""):
+                for field in ("dns_record", "dns_record_name", "dns_record_value"):
+                    setattr(instance._agent_info, field, created.get(field, ""))
+            elif effective_domain:
+                try:
+                    setup = json.loads(
+                        instance._agent.get_setup_instructions(effective_domain, 3600)
+                    )
+                    instance._agent_info.dns_record = setup.get("dns_record_bind", "")
+                    instance._agent_info.dns_record_name = setup.get("dns_owner", "")
+                    instance._agent_info.dns_record_value = setup.get("dns_record_value", "")
+                except Exception:
+                    pass
+
             return instance
-        except Exception as e:
-            if not _is_config_not_found_error(e):
-                raise
-
-        data_dir, key_dir = _resolve_create_directories(cfg_path)
-
-        password = _quickstart_private_key_password(cfg_path, key_dir)
-
-        algo = algorithm or "pq2025"
-        _SimpleAgent.create_agent(
-            name=name,
-            password=password,
-            algorithm=algo,
-            data_directory=data_dir,
-            key_directory=key_dir,
-            config_path=cfg_path,
-            description=description or "",
-            domain=domain,
-            default_storage="fs",
-        )
-
-        instance._private_key_password = password
-        instance._load_from_config(cfg_path, password=password)
-
-        return instance
 
     @classmethod
     def ephemeral(
@@ -343,6 +377,8 @@ class JacsClient:
         """Clear internal state. After calling reset() the client is
         no longer usable until re-initialised."""
         if self._agent is not None:
+            # Something else may still refer to the agent.
+            self._agent.set_keep_key_unlocked(False)
             try:
                 self._agent.set_private_key_password(None)
             except Exception:
@@ -350,6 +386,28 @@ class JacsClient:
         self._agent = None  # type: ignore[assignment]
         self._agent_info = None
         self._private_key_password = None
+
+    def forget_unlocked_key(self) -> None:
+        """Wipe the unlocked private key from memory at once.
+
+        There is one only after ``set_keep_key_unlocked(True)`` or with
+        ``JACS_KEEP_KEY_UNLOCKED=true``. The next signature unlocks the key from
+        the password again.
+        """
+        self._require_agent().forget_unlocked_key()
+
+    def set_keep_key_unlocked(self, keep: bool) -> None:
+        """Keep the unlocked private key in memory between signatures, or not.
+
+        It is off by default: the key is unlocked for each signature and wiped
+        right after it. On, signing is much faster, but whoever can read the
+        memory of the process can find the key there at any time. The password
+        is still needed for every signature.
+
+        ``JACS_KEEP_KEY_UNLOCKED=true`` switches it on for all agents of the
+        process; any other value of that variable forbids it for all of them.
+        """
+        self._require_agent().set_keep_key_unlocked(keep)
 
     # ------------------------------------------------------------------
     # Signing

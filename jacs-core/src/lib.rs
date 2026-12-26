@@ -15,6 +15,7 @@ pub mod algorithm_policy;
 pub mod canonical;
 pub mod composite;
 pub mod dns_pubkey;
+pub mod dns_record;
 pub mod envelope;
 pub mod errors;
 pub mod human_approval;

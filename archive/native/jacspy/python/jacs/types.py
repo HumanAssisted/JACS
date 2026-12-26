@@ -26,7 +26,11 @@ class AgentInfo:
         data_directory: Data storage directory
         key_directory: Key directory
         domain: Agent domain when configured
-        dns_record: DNS TXT record for key verification
+        dns_record: The DNS TXT record to publish, when the agent was created with
+            a domain, as a whole zone-file line. It does not belong in the value
+            field of a DNS provider: use the next two attributes there.
+        dns_record_name: Name of that record, e.g. "_v1.agent.jacs.example.com"
+        dns_record_value: Bare TXT value of that record, without quotation marks
     """
     agent_id: str
     version: str
@@ -41,6 +45,8 @@ class AgentInfo:
     key_directory: Optional[str] = None
     domain: str = ""
     dns_record: str = ""
+    dns_record_name: str = ""
+    dns_record_value: str = ""
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "AgentInfo":
@@ -59,6 +65,8 @@ class AgentInfo:
             key_directory=data.get("key_directory"),
             domain=data.get("domain", ""),
             dns_record=data.get("dns_record", ""),
+            dns_record_name=data.get("dns_record_name", ""),
+            dns_record_value=data.get("dns_record_value", ""),
         )
 
 

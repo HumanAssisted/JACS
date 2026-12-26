@@ -80,8 +80,29 @@ func main() {
 | `(*JacsSimpleAgent).CreateAgreementV2(input)` | Create an Agreement v2 document from JSON |
 | `(*JacsSimpleAgent).SignAgreementV2(doc, role)` | Add a claimed `signer`, `witness`, or `notary` signature |
 | `(*JacsSimpleAgent).VerifyAgreementV2(doc)` | Inspect mathematical and structural checks; not consent-policy acceptance |
+| `SetKeepKeyUnlocked(keep)` | Keep the unlocked private key in memory between signatures (off by default) |
+| `ForgetUnlockedKey()` | Wipe a kept key from memory at once |
 | `ExportAgent()` | Export agent JSON for sharing |
 | `Audit(opts)` | Run a security audit |
+
+## The private key between signatures
+
+A signature needs the password: the agent unlocks its private key, signs, and
+wipes the key. Unlocking takes tens of milliseconds on purpose. A program that
+signs often can keep the key unlocked instead:
+
+```go
+if err := agent.SetKeepKeyUnlocked(true); err != nil { // off by default
+    log.Fatal(err)
+}
+defer agent.ForgetUnlockedKey()
+```
+
+Whoever can read the memory of the process can then find the key there at any
+time. The password is still needed for every signature. `JacsAgent`,
+`JacsSimpleAgent` and the package-level functions have both calls.
+`JACS_KEEP_KEY_UNLOCKED=true` switches it on for all agents of the process, and
+any other value of that variable forbids it.
 
 ## Request authentication and signed events
 

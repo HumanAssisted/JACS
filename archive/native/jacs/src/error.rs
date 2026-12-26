@@ -368,7 +368,7 @@ impl fmt::Display for JacsError {
             JacsError::DnsRecordMissing { domain } => {
                 write!(
                     f,
-                    "DNS TXT record not found for '{}'. Add the record shown by `jacs dns-record`.",
+                    "DNS TXT record not found for '{}'. Add the record shown by `jacs-compat agent dns`.",
                     domain
                 )
             }

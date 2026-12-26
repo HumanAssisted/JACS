@@ -120,7 +120,7 @@ pub struct KeySpec {
 pub trait KeyStore: Send + Sync + fmt::Debug {
     fn generate(&self, _spec: &KeySpec) -> Result<(Vec<u8>, Vec<u8>), JacsError>;
     /// Load the private key material. Returns `LockedVec` so that bytes remain
-    /// mlock'd (pinned to RAM, excluded from core dumps) for the caller's
+    /// mlock'd (pinned to RAM, on Linux excluded from core dumps) for the caller's
     /// entire usage lifetime.
     fn load_private(&self) -> Result<LockedVec, JacsError>;
     fn load_public(&self) -> Result<Vec<u8>, JacsError>;
@@ -156,7 +156,10 @@ pub fn require_encryption_password(
     explicit_password: Option<&str>,
     agent_id: Option<&str>,
 ) -> Result<(), JacsError> {
-    crate::crypt::aes_encrypt::resolve_private_key_password(explicit_password, agent_id)?;
+    zeroize::Zeroizing::new(crate::crypt::aes_encrypt::resolve_private_key_password(
+        explicit_password,
+        agent_id,
+    )?);
     Ok(())
 }
 
@@ -517,7 +520,7 @@ impl KeyStore for FsEncryptedStore {
             )
         })?;
         // Return LockedVec directly — key material stays mlock'd (pinned to
-        // RAM, excluded from core dumps) for the caller's entire usage lifetime.
+        // RAM, on Linux excluded from core dumps) for the caller's entire usage lifetime.
         Ok(LockedVec::new(decrypted.as_slice().to_vec()))
     }
 

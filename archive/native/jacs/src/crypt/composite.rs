@@ -4,6 +4,7 @@
 //! This thin wrapper preserves the native `generate_keys` / `sign_string` / `verify_string`
 //! surface and tracing hooks.
 
+use crate::crypt::private_key::{LARGE_STACK, wiping_the_stack};
 use crate::error::JacsError;
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use jacs_core::composite::{
@@ -18,6 +19,10 @@ use zeroize::Zeroizing;
 /// zeroizing private key owner (zero unzeroized heap copies).
 #[must_use = "generated keys must be stored securely"]
 pub fn generate_keys_zeroizing() -> Result<(Zeroizing<Vec<u8>>, Vec<u8>), JacsError> {
+    wiping_the_stack::<LARGE_STACK, _>(generate)
+}
+
+fn generate() -> Result<(Zeroizing<Vec<u8>>, Vec<u8>), JacsError> {
     let signer = CompositeMldsa87P384Signer::generate().map_err(JacsError::from)?;
     let pk_bytes = signer.public_key().to_vec();
     let sk_bytes = signer.export_private_bytes().map_err(JacsError::from)?;
@@ -40,8 +45,13 @@ pub fn generate_keys() -> Result<(Vec<u8>, Vec<u8>), JacsError> {
 
 /// Sign arbitrary bytes directly from a borrowed RFC 10073 composite private key
 /// (96 B raw `sk` or 115 B PKCS#8 `sk_pkcs8`) without making an extra unlocked heap copy.
+/// Zeroizes the copies that signing makes on return.
 #[must_use = "signature must be stored or transmitted"]
 pub fn sign_bytes(secret_key: &[u8], data: &[u8]) -> Result<Vec<u8>, JacsError> {
+    wiping_the_stack::<LARGE_STACK, _>(|| sign(secret_key, data))
+}
+
+fn sign(secret_key: &[u8], data: &[u8]) -> Result<Vec<u8>, JacsError> {
     trace!(
         data_len = data.len(),
         "RFC 10073 composite ML-DSA-87 + P-384 signing starting"

@@ -46,6 +46,137 @@
   They now use embedded images. The Node development lockfile moves to
   `es-toolkit` 1.54.0, `hono` 4.13.28 and `semver` 7.8.6 to clear three
   advisories. Published packages don't include those versions.
+- The npm release can now publish `@hai.ai/jacs` with one package per platform,
+  so that npm downloads only the library for the machine at hand. On macOS arm64
+  that is 9.7 MB to download and 23.5 MB installed, compared with 59.6 MB and
+  165.6 MB for 0.17.0. The names, versions and imports that an application uses
+  stay the same. The layout needs a
+  [one-time npm setup](RELEASING.md#one-package-per-platform); until it is
+  selected, releases keep the single package with all libraries. Once it is
+  selected:
+  - `node_modules` that is copied to another operating system or processor, for
+    example from a Mac into a container or to AWS Lambda, needs the library of
+    that platform. `npm ci --os=linux --cpu=x64 --libc=glibc` installs it.
+  - `npm install --omit=optional` leaves the library out. One more command adds
+    it. The [README](archive/native/jacsnpm/README.md#native-libraries) has the
+    commands for npm, pnpm, Yarn and Bun.
+  - A private registry or an allowlist must offer up to six more packages,
+    `@hai.ai/jacs-<platform>`.
+  - The Node libraries no longer contain the names of internal functions, so
+    native profilers and backtraces show addresses. A build from source keeps the
+    names. The Python and Go libraries and the CLI and MCP programs are unchanged.
+- When the Node package finds no native library for the platform, the error now
+  names what is missing and the exact command that adds it. Its code is still
+  `MODULE_NOT_FOUND`.
+- On Linux, the Node package no longer takes a missing or incomplete process report
+  for musl. Embedded runtimes and small glibc containers can have such a report,
+  and the package then looked for the wrong library.
+- After each npm release, the workflow now requires a verified provenance
+  attestation of every published package. `npm audit signatures` alone accepts a
+  package that has none.
+- JACS now gives the same DNS record and key document everywhere, the ones that
+  its verifiers accept: the TXT record `_v1.agent.jacs.<domain>` with the SHA-256
+  of the raw public key, and `/.well-known/jacs-pubkey.json`.
+  - **Publish again** if you used the record from `get_dns_record()` (Python),
+    `getDnsRecord()` (Node.js), `GetDnsRecord()` (Go) or `jacs-compat agent create`,
+    or the document from `get_well_known_json()`, `getWellKnownJson()` or the setup
+    instructions. The records of the helpers held another hash of the key, and the
+    record of `agent create` had no agent ID. The documents lacked the agent version
+    and the signing algorithm. JACS verifiers refused them. In Go,
+    `GetWellKnownJson()` never returned. Records from the setup instructions, from
+    agent creation through a library and from `jacs-compat agent dns` were right and
+    stay valid.
+  - The setup instructions now contain the complete key document and name its path,
+    `/.well-known/jacs-pubkey.json`. The three fields that were there before remain.
+    The summary says to serve the document again after every update of the agent
+    and every key rotation.
+  - `dns_record` of a new agent is still a whole zone-file line. The name and the
+    bare value, which the form of a DNS provider wants, are now beside it:
+    `dns_record_name` and `dns_record_value` in Python and in the JSON of the
+    bindings, `dnsRecordName` and `dnsRecordValue` in Node.js, `DNSRecordName` and
+    `DNSRecordValue` in Go, and two methods of `AgentInfo` in Rust. `quickstart()` in
+    Python and Node.js also gives them when it creates the agent.
+  - In the document of `get_well_known_json()`, `getWellKnownJson()` and
+    `GetWellKnownJson()`, `algorithm` is now the signing algorithm, because verifiers
+    read it as that. It was always `SHA-256` before. The other fields keep their
+    meaning.
+  - The portable CLI adds `jacs dns --public-identity FILE --domain DOMAIN [--json]`.
+    It shows the name and the value and needs no password. `jacs-core` has the
+    builder in `dns_record`.
+  - `jacs-compat agent dns` and `jacs-compat agent create` also print the name and
+    the value on their own lines. `agent create` prints the record after the agent
+    has its ID; before, the record had no agent ID.
+  - The Rust DNS functions that take a public key accept PEM text and SPKI DER, the
+    form of OpenSSL and other tools, as well as raw bytes. All give the digest of the
+    raw key. A record with the digest of the PEM text itself no longer matches a key
+    given as PEM. JACS never wrote such records.
+  - PEM text or SPKI without a key that JACS supports is now an error in the
+    fallible `try_pubkey_digest_b64`, `try_pubkey_digest_hex`, and
+    `try_pubkey_digest_sha256_bytes` functions (as well as `build_agent_dns_record`
+    and DNS verification). The existing `pubkey_digest_b64`, `pubkey_digest_hex`,
+    and `pubkey_digest_sha256_bytes` functions keep their infallible `0.17.0`
+    signatures for downstream compatibility while still unwrapping valid PEM/SPKI
+    inputs to raw key bytes.
+  - The setup instructions, the record helpers and `jacs-compat agent dns` now refuse
+    a domain that is not a DNS name, such as `https://agent.example.com` or an empty
+    text. Verifiers never accepted the record they gave for it. Use
+    `agent.example.com`. The configured domain of an agent may still be an origin or an
+    address: the record is then that of the DNS name in it, if there is one. In Go,
+    the error of these functions and of `GetWellKnownJson()` now names the reason.
+  - `jacs-compat agent dns` ends with an error message if the domain, the agent or its
+    public key is missing. Before, it panicked, or it used an empty domain from the configuration.
+  - The provider commands of the setup instructions and of `jacs-compat agent dns`
+    quote every name and value for the shell. The commands for ordinary records do
+    not change. The Azure zone never ends with a dot.
+  - JACS and haiai share one [set of test vectors](tests/fixtures/README.md) for
+    the record.
+- A native agent can keep its private key unlocked between signatures, which
+  makes signing much faster. **This is off by default.** As before, an agent
+  derives the key from the password for each signature and wipes it afterwards.
+  Whoever can read the memory of the process can find a kept key there at any
+  time, so switch it on only where that is acceptable:
+  - Set `JACS_KEEP_KEY_UNLOCKED=true` for all agents of a process, or call
+    `set_keep_key_unlocked(true)` in Rust and Python, `setKeepKeyUnlocked(true)`
+    in Node.js or `SetKeepKeyUnlocked(true)` in Go for one agent. Any value other
+    than `true` or `1` forbids it for the whole process.
+  - `forget_unlocked_key`, `forgetUnlockedKey` or `ForgetUnlockedKey` wipes a kept
+    key at once. So does `reset()` of a client, of `jacs.simple` in Python and of
+    `@hai.ai/jacs/simple` in Node.js.
+  - On a busy 16-core Mac, signing a 1 KB message with `pq2025` takes 1 to 2 ms
+    with a kept key. Without it, it takes 15 to 23 ms, about as long as in 0.17.0.
+  - The password is still needed for every signature. An agent that has not been
+    given one in code asks its source each time, also the OS keychain, so a
+    locked keychain stops signing. A kept key is in locked memory that forked
+    child processes do not get. Where the system cannot do both, such as on
+    Windows, the key is not kept.
+
+  See [Unlocked Key in Memory](archive/native/jacs/docs/jacsbook/src/advanced/security.md#unlocked-key-in-memory).
+- A native signing call wipes more of what it leaves in memory: the copies of the
+  decrypted key that the signature works on, on the heap and on the stack, the
+  key that was derived from the password, and the contents of the password file.
+  Loading an agent and the check of a password's strength also leave no copy of
+  the password. Where the system allows it, the decrypted key of a running call is
+  in locked memory that forked child processes do not get.
+- `diagnostics()` of a native agent says in `private_key_in_memory` whether the
+  decrypted key is in memory.
+- `reset()` of `@hai.ai/jacs/simple` also unloads the agent that signs and checks
+  text and image files. They used to go on with the old agent.
+- In Python, signing, verifying, creating, loading and network calls release the
+  interpreter lock, so other threads go on running. Eight threads with an agent
+  each made about 240 `pq2025` signatures a second instead of 55, and about 3,300
+  with kept keys. As before, `os.fork()` waits for the native calls of other
+  threads, also for slow network calls. Calls that rewrite files, such as key
+  rotation, still run one at a time.
+- Several threads can call the Python `quickstart()` for the same new agent. One
+  creates it, and the others load it.
+- In Python and Node.js, a new password for a loaded `JacsAgent` applies to every
+  call at once. Response signing, authorization headers, A2A artifacts and
+  attestations used the old one until another signing call had run. It also
+  applies to an agent that is just being loaded.
+- `verify_document_standalone` with its own `key_resolution` no longer changes
+  the lookup order for other verifications that run at the same time.
+- `sign_batch`, which unlocks the key once for a list of strings, is now
+  documented for Python and Rust.
 
 ### Stricter checks on what is signed and verified
 

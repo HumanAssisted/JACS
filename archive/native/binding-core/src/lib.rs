@@ -282,10 +282,19 @@ pub fn prepare_signed_event_replay_binding_json(
     })
 }
 
-fn serialize_agent_info(info: &jacs::simple::AgentInfo) -> BindingResult<String> {
-    serde_json::to_string(info).map_err(|e| {
+/// `AgentInfo` as JSON for the bindings. It also holds the name and the bare value of
+/// the DNS record, which Rust callers get from the methods of `AgentInfo`.
+fn agent_info_value(info: &jacs::simple::AgentInfo) -> BindingResult<Value> {
+    let mut value = serde_json::to_value(info).map_err(|e| {
         BindingCoreError::serialization_failed(format!("Failed to serialize AgentInfo: {}", e))
-    })
+    })?;
+    value["dns_record_name"] = json!(info.dns_record_name());
+    value["dns_record_value"] = json!(info.dns_record_value());
+    Ok(value)
+}
+
+fn serialize_agent_info(info: &jacs::simple::AgentInfo) -> BindingResult<String> {
+    Ok(agent_info_value(info)?.to_string())
 }
 
 fn resolve_existing_config_path(config_path: &str) -> BindingResult<String> {
@@ -1039,7 +1048,8 @@ impl AgentWrapper {
     ) -> BindingResult<T> {
         // Always sync the wrapper's password state to the Agent's agent-scoped
         // zeroizing password field, including None, without copying secret bytes
-        // into an unzeroized `String`.
+        // into an unzeroized `String`. An unchanged password is not set again:
+        // that would make the agent forget its unlocked key every time.
         {
             let password = self
                 .private_key_password
@@ -1047,7 +1057,7 @@ impl AgentWrapper {
                 .map_err(BindingCoreError::from)?;
             let mut agent = self.lock()?;
             agent
-                .set_password_bytes(password.as_ref().map(|bytes| bytes.as_slice()))
+                .ensure_password_bytes(password.as_ref().map(|bytes| bytes.as_slice()))
                 .map_err(|e| BindingCoreError::generic(e.to_string()))?;
         }
         operation()
@@ -1058,6 +1068,9 @@ impl AgentWrapper {
     /// This lets higher-level bindings keep per-instance passwords out of
     /// process-global environment management while the current core library
     /// still resolves decryption passwords through `JACS_PRIVATE_KEY_PASSWORD`.
+    ///
+    /// It applies to every later call. The agent forgets its unlocked private key
+    /// at once, also for `None`.
     pub fn set_private_key_password(&self, password: Option<String>) -> BindingResult<()> {
         let mut slot = self
             .private_key_password
@@ -1066,7 +1079,34 @@ impl AgentWrapper {
         *slot = password
             .filter(|value| !value.is_empty())
             .map(|value| jacs::crypt::private_key::ZeroizingVec::new(value.into_bytes()));
-        Ok(())
+        // Not all signing calls go through `with_private_key_password`, so the
+        // agent gets the password here as well. Same lock order as there.
+        self.lock_even_if_poisoned()
+            .set_password_bytes(slot.as_ref().map(|bytes| bytes.as_slice()))
+            .map_err(|e| BindingCoreError::generic(e.to_string()))
+    }
+
+    /// Forget the unlocked private key at once.
+    ///
+    /// There is one only if the agent was told to keep it, see
+    /// [`Self::set_keep_key_unlocked`]. The next signature unlocks the key from
+    /// the password again.
+    pub fn forget_unlocked_key(&self) {
+        self.lock_even_if_poisoned().forget_unlocked_key();
+    }
+
+    /// Switch keeping the unlocked private key between signatures on or off.
+    ///
+    /// It is off by default. It stays as it is when this wrapper loads another
+    /// agent. See [`Agent::set_keep_key_unlocked`] for what it means and for
+    /// `JACS_KEEP_KEY_UNLOCKED`, which decides for all agents of the process.
+    pub fn set_keep_key_unlocked(&self, keep: bool) {
+        self.lock_even_if_poisoned().set_keep_key_unlocked(keep);
+    }
+
+    /// To wipe a secret must also work after a panic in another thread.
+    fn lock_even_if_poisoned(&self) -> MutexGuard<'_, Agent> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn configured_private_key_password_bytes(
@@ -1092,7 +1132,7 @@ impl AgentWrapper {
             .as_ref()
             .and_then(|b| std::str::from_utf8(b.as_slice()).ok());
         let new_agent = self.load_agent_from_config(&config_path, true, password)?;
-        *self.lock()? = new_agent;
+        self.replace_agent(new_agent)?;
         Ok("Agent loaded".to_string())
     }
 
@@ -1102,7 +1142,7 @@ impl AgentWrapper {
     /// environment variables to pollute it (Issue 008).
     pub fn load_file_only(&self, config_path: String) -> BindingResult<String> {
         let new_agent = self.load_agent_from_config(&config_path, false, None)?;
-        *self.lock()? = new_agent;
+        self.replace_agent(new_agent)?;
         Ok("Agent loaded (file-only)".to_string())
     }
 
@@ -1116,8 +1156,28 @@ impl AgentWrapper {
         let new_agent = self.load_agent_from_config(&resolved_config_path, true, password)?;
         let info = jacs::simple::build_loaded_agent_info(&new_agent, &resolved_config_path)
             .map_err(|e| BindingCoreError::agent_load(format!("Failed to load agent: {}", e)))?;
-        *self.lock()? = new_agent;
+        self.replace_agent(new_agent)?;
         serialize_agent_info(&info)
+    }
+
+    /// Put a newly loaded agent in the place of the current one. What
+    /// `set_keep_key_unlocked` has set stays set.
+    fn replace_agent(&self, mut new_agent: Agent) -> BindingResult<()> {
+        // Another thread may have set a password while the agent loaded. Same
+        // lock order as in `with_private_key_password`.
+        let password = self
+            .private_key_password
+            .lock()
+            .map_err(BindingCoreError::from)?;
+        new_agent
+            .ensure_password_bytes(password.as_ref().map(|bytes| bytes.as_slice()))
+            .map_err(|e| BindingCoreError::generic(e.to_string()))?;
+        let mut agent = self.lock()?;
+        if let Some(keep) = agent.keep_key_unlocked() {
+            new_agent.set_keep_key_unlocked(keep);
+        }
+        *agent = new_agent;
+        Ok(())
     }
 
     /// Internal helper: load an agent from config using the new pattern.
@@ -1819,23 +1879,24 @@ impl AgentWrapper {
     /// Reads the encrypted private key file, decrypts with old_password,
     /// validates new_password, re-encrypts, and writes the updated file.
     pub fn reencrypt_key(&self, old_password: &str, new_password: &str) -> BindingResult<()> {
-        // Use the agent's resolved key paths. Raw config values may be
-        // relative to the config file rather than the process working directory.
-        let agent = self.lock()?;
+        // Acquire private_key_password BEFORE agent (matching `with_private_key_password` lock
+        // order) and hold both across file re-encryption and in-memory replacement so neither a
+        // stale wrapper password nor an interleaved reload/rotation can corrupt key state.
+        let mut password_slot = self
+            .private_key_password
+            .lock()
+            .map_err(BindingCoreError::from)?;
+        let mut agent = self.lock()?;
+        agent.forget_unlocked_key();
         let key_paths = agent.key_paths().ok_or_else(|| {
             BindingCoreError::agent_load("Agent has no resolved key paths. Call load() first.")
         })?;
         let key_dir = key_paths.key_directory.clone();
         let key_file = key_paths.private_key_filename.clone();
-        drop(agent);
 
         // SECURITY (KM-1): reject path traversal in the config-derived filename,
         // then route the read / re-encrypt / write through the shared secure
-        // primitive. The previous bare `std::fs::write` inherited the process
-        // umask (typically 0644, world/group-readable) and followed symlinks;
-        // `reencrypt_private_key_file` writes atomically with owner-only 0o600
-        // and refuses to follow symlinks. This path is reachable from the
-        // Python, Node, and MCP `reencrypt_key` surfaces.
+        // primitive.
         jacs::validation::require_relative_path_safe(&key_file).map_err(|e| {
             BindingCoreError::generic(format!(
                 "Invalid private key filename '{}': {}",
@@ -1844,8 +1905,16 @@ impl AgentWrapper {
         })?;
         let key_path = format!("{}/{}", key_dir, key_file);
 
-        jacs::crypt::aes_encrypt::reencrypt_private_key_file(&key_path, old_password, new_password)
-            .map_err(|e| BindingCoreError::generic(format!("Re-encryption failed: {}", e)))?;
+        let re_encrypted = jacs::crypt::aes_encrypt::reencrypt_private_key_file_bytes(
+            &key_path,
+            old_password,
+            new_password,
+        )
+        .map_err(|e| BindingCoreError::generic(format!("Re-encryption failed: {}", e)))?;
+
+        // Clear the superseded wrapper password and install the refreshed ciphertext atomically.
+        *password_slot = None;
+        agent.replace_encrypted_private_key(re_encrypted);
 
         Ok(())
     }
@@ -1951,6 +2020,8 @@ impl AgentWrapper {
         if let Ok(agent) = self.inner.lock() {
             if agent.ready() {
                 info["agent_loaded"] = json!(true);
+                info["private_key_in_memory"] =
+                    json!(agent.is_ephemeral() || agent.has_unlocked_key());
                 if let Some(value) = agent.get_value() {
                     info["agent_id"] = json!(value.get("jacsId").and_then(|v| v.as_str()));
                     info["agent_version"] =
@@ -1980,97 +2051,10 @@ impl AgentWrapper {
     ///
     /// Requires a loaded agent (call `load()` first).
     pub fn get_setup_instructions(&self, domain: &str, ttl: u32) -> BindingResult<String> {
-        use jacs::agent::boilerplate::BoilerPlate;
-        use jacs::dns::bootstrap::{
-            DigestEncoding, build_dns_record, dnssec_guidance, emit_azure_cli,
-            emit_cloudflare_curl, emit_gcloud_dns, emit_plain_bind, emit_route53_change_batch,
-            tld_requirement_text,
-        };
-
         let agent = self.lock()?;
-        let agent_value = agent.get_value().cloned().unwrap_or(json!({}));
-        let agent_id = agent_value
-            .get("jacsId")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        if agent_id.is_empty() {
-            return Err(BindingCoreError::agent_load(
-                "Agent not loaded or has no jacsId. Call load() first.",
-            ));
-        }
-
-        let pk = agent
-            .get_public_key()
-            .map_err(|e| BindingCoreError::generic(format!("Failed to get public key: {}", e)))?;
-        let digest = jacs::dns::bootstrap::pubkey_digest_b64(&pk);
-        let rr = build_dns_record(domain, ttl, agent_id, &digest, DigestEncoding::Base64);
-
-        let dns_record_bind = emit_plain_bind(&rr);
-        let dns_owner = rr.owner.clone();
-        let dns_record_value = rr.txt.clone();
-
-        let mut provider_commands = std::collections::HashMap::new();
-        provider_commands.insert("bind".to_string(), dns_record_bind.clone());
-        provider_commands.insert("route53".to_string(), emit_route53_change_batch(&rr));
-        provider_commands.insert("gcloud".to_string(), emit_gcloud_dns(&rr, "YOUR_ZONE_NAME"));
-        provider_commands.insert(
-            "azure".to_string(),
-            emit_azure_cli(&rr, "YOUR_RG", domain, "_v1.agent.jacs"),
-        );
-        provider_commands.insert(
-            "cloudflare".to_string(),
-            emit_cloudflare_curl(&rr, "YOUR_ZONE_ID"),
-        );
-
-        let mut dnssec_instructions = std::collections::HashMap::new();
-        for name in &["aws", "cloudflare", "azure", "gcloud"] {
-            dnssec_instructions.insert(name.to_string(), dnssec_guidance(name).to_string());
-        }
-
-        let tld_requirement = tld_requirement_text().to_string();
-
-        let well_known = json!({
-            "jacs_agent_id": agent_id,
-            "jacs_public_key_hash": digest,
-            "jacs_dns_record": dns_owner,
-        });
-        let well_known_json = serde_json::to_string_pretty(&well_known).unwrap_or_default();
-
-        let summary = format!(
-            "Setup instructions for agent {agent_id} on domain {domain}:\n\
-             \n\
-             1. DNS: Publish the following TXT record:\n\
-             {bind}\n\
-             \n\
-             2. DNSSEC: {dnssec}\n\
-             \n\
-             3. Domain requirement: {tld}\n\
-             \n\
-             4. .well-known: Serve the well-known JSON at /.well-known/jacs-agent.json",
-            agent_id = agent_id,
-            domain = domain,
-            bind = dns_record_bind,
-            dnssec = dnssec_guidance("aws"),
-            tld = tld_requirement,
-        );
-
-        let result = json!({
-            "dns_record_bind": dns_record_bind,
-            "dns_record_value": dns_record_value,
-            "dns_owner": dns_owner,
-            "provider_commands": provider_commands,
-            "dnssec_instructions": dnssec_instructions,
-            "tld_requirement": tld_requirement,
-            "well_known_json": well_known_json,
-            "summary": summary,
-        });
-
-        serde_json::to_string_pretty(&result).map_err(|e| {
-            BindingCoreError::serialization_failed(format!(
-                "Failed to serialize setup instructions: {}",
-                e
-            ))
-        })
+        serialize_setup_instructions(jacs::simple::advanced::setup_instructions_for_agent(
+            &agent, domain, ttl,
+        ))
     }
 
     /// Export the loaded agent's full JSON document.
@@ -2802,7 +2786,6 @@ pub fn verify_document_standalone(
 ) -> BindingResult<VerificationResult> {
     use std::collections::HashSet;
     use std::path::{Path, PathBuf};
-    use std::sync::{Mutex, OnceLock};
 
     // Preserve the long-standing standalone contract for ordinary malformed
     // syntax: verification returns valid=false rather than throwing. A
@@ -3006,15 +2989,6 @@ pub fn verify_document_standalone(
         written.len()
     }
 
-    fn standalone_verify_lock() -> &'static Mutex<()> {
-        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-        LOCK.get_or_init(|| Mutex::new(()))
-    }
-
-    let _lock = standalone_verify_lock()
-        .lock()
-        .map_err(|e| BindingCoreError::generic(format!("Failed to lock standalone verify: {e}")))?;
-
     let legacy_signature = jacs_core::strict_json::parse_strict_json(signed_document)
         .ok()
         .and_then(|value| value.get("jacsSignature").cloned())
@@ -3134,47 +3108,14 @@ pub fn verify_document_standalone(
     // This eliminates the 16-key JenvGuard save/clear/restore pattern.
     // The config file is authoritative — no ambient JACS_* vars can pollute it.
     //
-    // JACS_KEY_RESOLUTION is the only runtime-read jenv key we still need to
-    // manage, since key_resolution_order() reads it at verification time.
-    use jacs::storage::jenv;
+    // JACS_KEY_RESOLUTION is the only setting that is still read at verification
+    // time. The order for this call applies to this thread only.
+    let key_resolution = key_resolution
+        .map(str::to_string)
+        .or_else(|| std::env::var("JACS_KEY_RESOLUTION").ok())
+        .unwrap_or_default();
 
-    // Minimal guard for JACS_KEY_RESOLUTION only (Issue 014-safe).
-    struct KeyResolutionGuard {
-        had_override: bool,
-        prev_value: Option<String>,
-    }
-    impl Drop for KeyResolutionGuard {
-        fn drop(&mut self) {
-            if self.had_override {
-                if let Some(ref val) = self.prev_value {
-                    let _ = jacs::storage::jenv::set_env_var("JACS_KEY_RESOLUTION", val);
-                } else {
-                    let _ = jacs::storage::jenv::clear_env_var("JACS_KEY_RESOLUTION");
-                }
-            } else {
-                let _ = jacs::storage::jenv::clear_env_var("JACS_KEY_RESOLUTION");
-            }
-        }
-    }
-    let kr_had_override = jenv::has_jenv_override("JACS_KEY_RESOLUTION");
-    let kr_prev = if kr_had_override {
-        jenv::get_env_var("JACS_KEY_RESOLUTION", false)
-            .ok()
-            .flatten()
-    } else {
-        None
-    };
-    if let Some(kr) = key_resolution {
-        let _ = jenv::set_env_var("JACS_KEY_RESOLUTION", kr);
-    } else {
-        let _ = jenv::clear_env_var("JACS_KEY_RESOLUTION");
-    }
-    let _kr_guard = KeyResolutionGuard {
-        had_override: kr_had_override,
-        prev_value: kr_prev,
-    };
-
-    let result: BindingResult<VerificationResult> = (|| {
+    let verify = || -> BindingResult<VerificationResult> {
         let identity_binding_status =
             jacs::trust::verify_document_identity_binding(&parsed_document).map_err(|e| {
                 BindingCoreError::verification_failed(format!("Identity binding check failed: {e}"))
@@ -3253,7 +3194,8 @@ pub fn verify_document_standalone(
             timestamp: timestamp.clone(),
             agent_version: agent_version.clone(),
         })
-    })();
+    };
+    let result = jacs::config::with_key_resolution(&key_resolution, verify);
 
     // `private_work_dir` Drop guard cleans up both temp config and staged keycache.
     drop(private_work_dir);
@@ -3653,9 +3595,7 @@ pub fn create_agent_programmatic(
     let (_agent, info) = SimpleAgent::create_with_params(params)
         .map_err(|e| BindingCoreError::agent_load(format!("Failed to create agent: {}", e)))?;
 
-    serde_json::to_string_pretty(&info).map_err(|e| {
-        BindingCoreError::serialization_failed(format!("Failed to serialize agent info: {}", e))
-    })
+    Ok(format!("{:#}", agent_info_value(&info)?))
 }
 
 /// Create agent and config files interactively.
@@ -3679,6 +3619,75 @@ pub fn handle_agent_create_auto(
 pub fn handle_config_create() -> BindingResult<()> {
     jacs::cli_utils::create::handle_config_create()
         .map_err(|e| BindingCoreError::generic(e.to_string()))
+}
+
+// =============================================================================
+// DNS Publication
+// =============================================================================
+
+/// The key document that the owner of `agent` serves at
+/// `/.well-known/jacs-pubkey.json`, as JSON. The key is PEM text, which verifiers
+/// accept like the base64 text of `jacs::key_resolution::public_key_document`.
+pub fn well_known_key_document_json(agent: &AgentWrapper) -> BindingResult<String> {
+    let agent = agent.lock()?;
+    serialize_key_document(jacs::key_resolution::public_key_document(&agent))
+}
+
+/// [`well_known_key_document_json`] for a `SimpleAgentWrapper`, which is what an
+/// ephemeral agent is in Python.
+pub fn simple_well_known_key_document_json(agent: &SimpleAgentWrapper) -> BindingResult<String> {
+    serialize_key_document(jacs::simple::advanced::get_public_key_document(
+        agent.inner_ref(),
+    ))
+}
+
+/// [`AgentWrapper::get_setup_instructions`] for a `SimpleAgentWrapper`.
+pub fn simple_setup_instructions_json(
+    agent: &SimpleAgentWrapper,
+    domain: &str,
+    ttl: u32,
+) -> BindingResult<String> {
+    serialize_setup_instructions(jacs::simple::advanced::get_setup_instructions(
+        agent.inner_ref(),
+        domain,
+        ttl,
+    ))
+}
+
+fn serialize_key_document(
+    document: Result<Value, jacs::error::JacsError>,
+) -> BindingResult<String> {
+    let load_error = |e: jacs::error::JacsError| BindingCoreError::agent_load(e.to_string());
+    let mut document = document.map_err(load_error)?;
+    let public_key = document["publicKey"].as_str().unwrap_or_default();
+    let public_key = jacs::crypt::base64_decode(public_key).map_err(load_error)?;
+    document["publicKey"] = json!(jacs::crypt::normalize_public_key_pem(&public_key));
+    serde_json::to_string_pretty(&document).map_err(|e| {
+        BindingCoreError::serialization_failed(format!(
+            "Failed to serialize the public key document: {}",
+            e
+        ))
+    })
+}
+
+fn serialize_setup_instructions(
+    instructions: Result<jacs::simple::SetupInstructions, jacs::error::JacsError>,
+) -> BindingResult<String> {
+    let instructions = instructions.map_err(|e| match e {
+        jacs::error::JacsError::AgentNotLoaded => {
+            BindingCoreError::agent_load("Agent not loaded or has no jacsId. Call load() first.")
+        }
+        invalid @ jacs::error::JacsError::DnsRecordInvalid { .. } => {
+            BindingCoreError::invalid_argument(invalid.to_string())
+        }
+        other => BindingCoreError::generic(other.to_string()),
+    })?;
+    serde_json::to_string_pretty(&instructions).map_err(|e| {
+        BindingCoreError::serialization_failed(format!(
+            "Failed to serialize setup instructions: {}",
+            e
+        ))
+    })
 }
 
 // =============================================================================

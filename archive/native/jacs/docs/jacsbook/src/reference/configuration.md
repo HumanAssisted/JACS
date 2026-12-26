@@ -430,6 +430,14 @@ These can be overridden by environment variables if needed, but they are primari
 
 The observability configuration is completely optional - JACS will work without any observability configuration.
 
+### Unlocked Private Key
+
+By default, an agent decrypts its private key for each signature and wipes it
+right after that. `JACS_KEEP_KEY_UNLOCKED=true` or `1` lets the agents of a
+process keep it in locked memory between signatures, which makes signing much
+faster. Any other value forbids it, also where the code asks for it. There is no
+configuration file field for it. See [Unlocked Key in Memory](../advanced/security.md#unlocked-key-in-memory).
+
 ## Storage Configuration
 
 The `jacs_default_storage` field determines where JACS stores agent data, documents, and keys. This is a critical configuration that affects how your data is persisted and accessed.

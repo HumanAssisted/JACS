@@ -22,6 +22,8 @@ char* jacs_agent_assess_a2a_agent(JacsAgentHandle handle, const char* agent_card
 
 // Protocol API
 char* jacs_agent_get_public_key_pem(JacsAgentHandle handle);
+char* jacs_agent_get_well_known_json(JacsAgentHandle handle);
+char* jacs_agent_get_setup_instructions(JacsAgentHandle handle, const char* domain, uint32_t ttl);
 char* jacs_agent_build_auth_header(JacsAgentHandle handle);
 char* jacs_agent_build_request_auth_header(JacsAgentHandle handle, const char* method, const char* url, const uint8_t* body, size_t body_len, const char* audience);
 char* jacs_agent_canonicalize_json(JacsAgentHandle handle, const char* json);
@@ -62,6 +64,10 @@ char* jacs_simple_get_public_key_pem(SimpleAgentHandle handle);
 char* jacs_simple_get_public_key_base64(SimpleAgentHandle handle);
 char* jacs_simple_diagnostics(SimpleAgentHandle handle);
 char* jacs_simple_config_path(SimpleAgentHandle handle);
+
+// Unlocked private key
+int   jacs_simple_forget_unlocked_key(SimpleAgentHandle handle);
+int   jacs_simple_set_keep_key_unlocked(SimpleAgentHandle handle, int keep);
 
 // W3C AI Agent Protocol interop
 char* jacs_simple_export_w3c_did(SimpleAgentHandle handle, const char* origin);

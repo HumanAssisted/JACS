@@ -78,7 +78,16 @@ export interface AgentInfo {
   dataDirectory?: string;
   keyDirectory?: string;
   domain?: string;
+  /**
+   * The DNS TXT record to publish, when the agent was created with a domain, as
+   * a whole zone-file line. It does not belong in the value field of a DNS
+   * provider: use the next two there.
+   */
   dnsRecord?: string;
+  /** Name of that record, e.g. `_v1.agent.jacs.example.com`. */
+  dnsRecordName?: string;
+  /** Bare TXT value of that record, without quotation marks. */
+  dnsRecordValue?: string;
 }
 
 export interface SignedDocument {
@@ -255,16 +264,47 @@ let globalAgent: JacsAgent | null = null;
 let globalSimpleAgent: JacsSimpleAgent | null = null;
 let agentInfo: AgentInfo | null = null;
 let strictMode: boolean = false;
+/** What `setKeepKeyUnlocked` was last called with, if it was. */
+let keepKeyUnlocked: boolean | null = null;
+/** Monotonic lifecycle epoch used to reject stale async load/quickstart completions. */
+let lifecycleEpoch: number = 0;
 
-function adoptClientState(client: unknown): AgentInfo {
+/**
+ * The agents are not used any more. They forget their keys now, and not only
+ * when the garbage collector frees them, and calls that still run keep none.
+ */
+function discardKeys(): void {
+  globalAgent?.setKeepKeyUnlocked(false);
+  globalSimpleAgent?.setKeepKeyUnlocked(false);
+}
+
+function adoptClientState(client: unknown, expectedEpoch?: number): AgentInfo {
   const state = client as {
     agent: JacsAgent | null;
     simpleAgent: JacsSimpleAgent | null;
     info: AgentInfo | null;
     _strict: boolean;
   };
+  if (expectedEpoch !== undefined && expectedEpoch !== lifecycleEpoch) {
+    state.agent?.setKeepKeyUnlocked(false);
+    state.simpleAgent?.setKeepKeyUnlocked(false);
+    try {
+      state.agent?.setPrivateKeyPassword(null);
+    } catch {
+      // Best-effort cleanup for a stale async completion.
+    }
+    throw new Error('Operation cancelled: superseded by a newer lifecycle operation');
+  }
+  if (expectedEpoch === undefined) {
+    lifecycleEpoch += 1;
+  }
+  discardKeys();
   globalAgent = state.agent ?? null;
   globalSimpleAgent = state.simpleAgent ?? null;
+  if (keepKeyUnlocked !== null) {
+    globalAgent?.setKeepKeyUnlocked(keepKeyUnlocked);
+    globalSimpleAgent?.setKeepKeyUnlocked(keepKeyUnlocked);
+  }
   agentInfo = state.info ? { ...state.info } : null;
   strictMode = state._strict ?? strictMode;
   if (!agentInfo) {
@@ -860,6 +900,9 @@ function toQuickstartInfo(info: AgentInfo): QuickstartInfo {
     publicKeyPath: info.publicKeyPath || '',
     privateKeyPath: info.privateKeyPath || '',
     domain: info.domain || '',
+    dnsRecord: info.dnsRecord || '',
+    dnsRecordName: info.dnsRecordName || '',
+    dnsRecordValue: info.dnsRecordValue || '',
   };
 }
 
@@ -949,6 +992,8 @@ function parseCreateResult(resultJson: string, options: CreateAgentOptions): Age
     keyDirectory,
     domain: info.domain || options.domain || '',
     dnsRecord: info.dns_record || '',
+    dnsRecordName: info.dns_record_name || '',
+    dnsRecordValue: info.dns_record_value || '',
   };
 }
 
@@ -1078,6 +1123,14 @@ export interface QuickstartInfo {
   publicKeyPath: string;
   privateKeyPath: string;
   domain: string;
+  /**
+   * The DNS record to publish, if this call created the agent: as a whole zone-file
+   * line, and its name and bare value for the form of a DNS provider.
+   * `getSetupInstructions()` gives it at any later time.
+   */
+  dnsRecord?: string;
+  dnsRecordName?: string;
+  dnsRecordValue?: string;
 }
 
 function ensurePassword(configPath?: string | null, keyDirectory?: string | null): string {
@@ -1092,9 +1145,10 @@ function ensurePassword(configPath?: string | null, keyDirectory?: string | null
  * @returns Promise<QuickstartInfo>
  */
 export async function quickstart(options: QuickstartOptions): Promise<QuickstartInfo> {
+  const epoch = ++lifecycleEpoch;
   const { JacsClient } = require('./client');
   const client = await JacsClient.quickstart(options);
-  return toQuickstartInfo(adoptClientState(client));
+  return toQuickstartInfo(adoptClientState(client, epoch));
 }
 
 /**
@@ -1182,10 +1236,11 @@ export function createSync(options: CreateAgentOptions): AgentInfo {
  * Loads an existing agent from a configuration file.
  */
 export async function load(configPath?: string, options?: LoadOptions): Promise<AgentInfo> {
+  const epoch = ++lifecycleEpoch;
   const { JacsClient } = require('./client');
   const client = new JacsClient({ strict: options?.strict });
   await client.load(configPath, options);
-  return adoptClientState(client);
+  return adoptClientState(client, epoch);
 }
 
 /**
@@ -1428,6 +1483,13 @@ export interface ExtractMediaOpts {
 }
 
 function requireSimpleAgent(): JacsSimpleAgent {
+  if (!globalSimpleAgent && agentInfo?.configPath) {
+    const loaded = JacsSimpleAgent.load(agentInfo.configPath, strictMode);
+    if (keepKeyUnlocked !== null) {
+      loaded.setKeepKeyUnlocked(keepKeyUnlocked);
+    }
+    globalSimpleAgent = loaded;
+  }
   if (!globalSimpleAgent) {
     throw new Error(
       'No agent loaded. Call quickstart({ name, domain }), load(), or create() first.',
@@ -1943,6 +2005,9 @@ export function verifyByIdSync(documentId: string): VerificationResult {
 export async function reencryptKey(oldPassword: string, newPassword: string): Promise<void> {
   const agent = requireAgent();
   await agent.reencryptKey(oldPassword, newPassword);
+  // Drop the auxiliary SimpleAgent so it cannot retain the old unlocked/encrypted key.
+  globalSimpleAgent?.setKeepKeyUnlocked(false);
+  globalSimpleAgent = null;
 }
 
 /**
@@ -1951,6 +2016,8 @@ export async function reencryptKey(oldPassword: string, newPassword: string): Pr
 export function reencryptKeySync(oldPassword: string, newPassword: string): void {
   const agent = requireAgent();
   agent.reencryptKeySync(oldPassword, newPassword);
+  globalSimpleAgent?.setKeepKeyUnlocked(false);
+  globalSimpleAgent = null;
 }
 
 // =============================================================================
@@ -2071,6 +2138,7 @@ export function debugInfo(): Record<string, unknown> {
 }
 
 export function reset(): void {
+  lifecycleEpoch += 1;
   if (globalAgent) {
     try {
       globalAgent.setPrivateKeyPassword(null);
@@ -2078,54 +2146,67 @@ export function reset(): void {
       // Best-effort cleanup; the instance is being discarded anyway.
     }
   }
+  discardKeys();
   globalAgent = null;
+  globalSimpleAgent = null;
   agentInfo = null;
   strictMode = false;
+  keepKeyUnlocked = null;
 }
 
+/**
+ * Wipe the unlocked private key of the loaded agent from memory at once.
+ *
+ * There is one only after `setKeepKeyUnlocked(true)` or with
+ * `JACS_KEEP_KEY_UNLOCKED=true`. The next signature unlocks the key from the
+ * password again.
+ */
+export function forgetUnlockedKey(): void {
+  requireAgent().forgetUnlockedKey();
+  globalSimpleAgent?.forgetUnlockedKey();
+}
+
+/**
+ * Keep the unlocked private key in memory between signatures, or not.
+ *
+ * It is off by default: the key is unlocked for each signature and wiped right
+ * after it. On, signing is much faster, but whoever can read the memory of the
+ * process can find the key there at any time. The password is still needed for
+ * every signature.
+ *
+ * It applies to the loaded agent and to those loaded later, until `reset()`.
+ * `JACS_KEEP_KEY_UNLOCKED=true` switches it on for all agents of the process;
+ * any other value of that variable forbids it for all of them.
+ */
+export function setKeepKeyUnlocked(keep: boolean): void {
+  requireAgent().setKeepKeyUnlocked(keep);
+  globalSimpleAgent?.setKeepKeyUnlocked(keep);
+  keepKeyUnlocked = keep;
+}
+
+/**
+ * The DNS TXT record of the loaded agent as one zone-file line. The form of a DNS
+ * provider wants the name and the value separately: `getSetupInstructionsSync()`
+ * returns them as `dns_owner` and `dns_record_value`.
+ */
 export function getDnsRecord(domain: string, ttl: number = 3600): string {
-  if (!agentInfo) {
-    throw new Error('No agent loaded. Call quickstart({ name, domain }) for zero-config setup, or load() for a persistent agent.');
-  }
-  const agentDoc = JSON.parse(exportAgent());
-  const jacsId = agentDoc.jacsId || agentDoc.agentId || '';
-  const publicKeyHash =
-    agentDoc.jacsSignature?.publicKeyHash ||
-    agentDoc.jacsSignature?.['publicKeyHash'] ||
-    '';
-  const d = domain.replace(/\.$/, '');
-  const owner = `_v1.agent.jacs.${d}.`;
-  const txt = `v=jacs; jacs_agent_id=${jacsId}; alg=SHA-256; enc=base64; jac_public_key_hash=${publicKeyHash}`;
-  return `${owner} ${ttl} IN TXT "${txt}"`;
+  return getSetupInstructionsSync(domain, ttl).dns_record_bind as string;
 }
 
+/**
+ * The public key document to serve at `/.well-known/jacs-pubkey.json`. It describes
+ * the current version of the loaded agent: serve a new copy after every change of
+ * the agent, for example a key rotation. `algorithm` is the signing algorithm.
+ */
 export function getWellKnownJson(): {
   publicKey: string;
   publicKeyHash: string;
   algorithm: string;
   agentId: string;
+  agentVersion: string;
+  timestamp: string;
 } {
-  if (!agentInfo) {
-    throw new Error('No agent loaded. Call quickstart({ name, domain }) for zero-config setup, or load() for a persistent agent.');
-  }
-  const agentDoc = JSON.parse(exportAgent());
-  const jacsId = agentDoc.jacsId || agentDoc.agentId || '';
-  const publicKeyHash =
-    agentDoc.jacsSignature?.publicKeyHash ||
-    agentDoc.jacsSignature?.['publicKeyHash'] ||
-    '';
-  let publicKey = '';
-  try {
-    publicKey = getPublicKey();
-  } catch {
-    // optional if key file missing
-  }
-  return {
-    publicKey,
-    publicKeyHash,
-    algorithm: 'SHA-256',
-    agentId: jacsId,
-  };
+  return JSON.parse(requireAgent().getWellKnownJson());
 }
 
 // =============================================================================
