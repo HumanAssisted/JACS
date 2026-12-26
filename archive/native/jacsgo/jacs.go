@@ -599,7 +599,10 @@ func (a *JacsAgent) GetSetupInstructions(domain string, ttl uint32) (string, err
 		return "", fmt.Errorf("failed to get setup instructions: domain must not contain NUL bytes")
 	}
 
-	cDomain, freeDomain := cString(domain)
+	cDomain, freeDomain, err := cString(domain)
+	if err != nil {
+		return "", fmt.Errorf("failed to get setup instructions: %w", err)
+	}
 	defer freeDomain()
 
 	// The native call and its thread-local error must stay on one OS thread.
