@@ -516,31 +516,8 @@ fn handle_agent_create_inner(
                 .map(|paths| paths.key_directory.as_str())
                 .unwrap_or_default()
         );
-        // If a domain is configured, emit DNS fingerprint instructions (non-strict at creation time)
+        // The DNS record cannot be published before the agent exists (non-strict at creation time)
         agent.set_dns_strict(false);
-        if let Some(domain) = agent
-            .config
-            .as_ref()
-            .and_then(|c| c.jacs_agent_domain().clone())
-            .filter(|s| !s.is_empty())
-            && let Ok(pk) = agent.get_public_key()
-        {
-            let agent_id = agent.get_id().unwrap_or_else(|_| "".to_string());
-            let digest = dns_bootstrap::pubkey_digest_b64(&pk);
-            let rr = dns_bootstrap::build_dns_record(
-                &domain,
-                3600,
-                &agent_id,
-                &digest,
-                dns_bootstrap::DigestEncoding::Base64,
-            );
-            println!("\nDNS (BIND):\n{}\n", dns_bootstrap::emit_plain_bind(&rr));
-            println!(
-                "Use 'jacs agent dns --domain {} --provider <plain|aws|azure|cloudflare>' for provider-specific commands.",
-                domain
-            );
-            println!("Reminder: enable DNSSEC for the zone and publish DS at the registrar.");
-        }
     }
 
     // Use the modified agent string here
@@ -550,6 +527,38 @@ fn handle_agent_create_inner(
     println!("Agent {} created successfully!", agent_id_version);
 
     agent.save()?;
+
+    // If a domain is configured, emit DNS fingerprint instructions. The record names
+    // the agent, so it can only be shown now that the agent has its ID.
+    if create_keys
+        && let Some(configured) = agent
+            .config
+            .as_ref()
+            .and_then(|c| c.jacs_agent_domain().clone())
+            .filter(|s| !s.is_empty())
+        && let Ok(pk) = agent.get_public_key()
+    {
+        if let Some(domain) = dns_bootstrap::configured_dns_domain(&configured) {
+            let rr = dns_bootstrap::build_agent_dns_record(
+                &domain,
+                3600,
+                &agent.get_id()?,
+                &pk,
+                dns_bootstrap::DigestEncoding::Base64,
+            )?;
+            println!("\nDNS (BIND):\n{}\n", dns_bootstrap::emit_plain_bind(&rr));
+            println!("{}\n", dns_bootstrap::emit_provider_form(&rr));
+            println!(
+                "Use 'jacs-compat agent dns --domain {} --provider <plain|aws|azure|cloudflare>' for provider-specific commands.",
+                domain
+            );
+            println!("Reminder: enable DNSSEC for the zone and publish DS at the registrar.");
+        } else {
+            println!(
+                "\nThe configured domain {configured:?} has no DNS name, so there is no DNS record for it."
+            );
+        }
+    }
 
     // P2 Task 002: NEW agents get the ES256 ecosystem compatibility key
     // eagerly (role: ecosystem_signing) unless the caller opted out. Same

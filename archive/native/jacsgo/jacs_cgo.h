@@ -22,6 +22,8 @@ char* jacs_agent_assess_a2a_agent(JacsAgentHandle handle, const char* agent_card
 
 // Protocol API
 char* jacs_agent_get_public_key_pem(JacsAgentHandle handle);
+char* jacs_agent_get_well_known_json(JacsAgentHandle handle);
+char* jacs_agent_get_setup_instructions(JacsAgentHandle handle, const char* domain, uint32_t ttl);
 char* jacs_agent_build_auth_header(JacsAgentHandle handle);
 char* jacs_agent_build_request_auth_header(JacsAgentHandle handle, const char* method, const char* url, const uint8_t* body, size_t body_len, const char* audience);
 char* jacs_agent_canonicalize_json(JacsAgentHandle handle, const char* json);

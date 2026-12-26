@@ -104,6 +104,8 @@ function parseLoadedAgentInfo(resultJson) {
         keyDirectory: info.key_directory || '',
         domain: info.domain || '',
         dnsRecord: info.dns_record || '',
+        dnsRecordName: info.dns_record_name || '',
+        dnsRecordValue: info.dns_record_value || '',
     };
 }
 function requireQuickstartIdentity(options) {
@@ -274,6 +276,8 @@ class JacsClient {
             keyDirectory: '',
             domain: '',
             dnsRecord: '',
+            dnsRecordName: '',
+            dnsRecordValue: '',
         };
         return client;
     }
@@ -299,6 +303,8 @@ class JacsClient {
             keyDirectory: '',
             domain: '',
             dnsRecord: '',
+            dnsRecordName: '',
+            dnsRecordValue: '',
         };
         return client;
     }
@@ -378,8 +384,26 @@ class JacsClient {
             throw err;
         }
         const parsedInfo = parseLoadedAgentInfo(infoJson);
-        if (result.dns_record && !parsedInfo.dnsRecord) {
-            parsedInfo.dnsRecord = result.dns_record;
+        if (!parsedInfo.dnsRecord) {
+            const effectiveDomain = parsedInfo.domain || '';
+            if (effectiveDomain === (normalizedOptions.domain || '')) {
+                if (result.dns_record) {
+                    parsedInfo.dnsRecord = result.dns_record;
+                    parsedInfo.dnsRecordName = result.dns_record_name;
+                    parsedInfo.dnsRecordValue = result.dns_record_value;
+                }
+            }
+            else if (effectiveDomain) {
+                try {
+                    const setup = JSON.parse(await candidateAgent.getSetupInstructions(effectiveDomain, 3600));
+                    parsedInfo.dnsRecord = setup.dns_record_bind || '';
+                    parsedInfo.dnsRecordName = setup.dns_owner || '';
+                    parsedInfo.dnsRecordValue = setup.dns_record_value || '';
+                }
+                catch {
+                    // Non-DNS domain override (e.g. IP or invalid hostname) leaves DNS fields empty.
+                }
+            }
         }
         if (this.lifecycleEpoch !== epoch) {
             this.disposeAgent(candidateAgent);
@@ -410,8 +434,26 @@ class JacsClient {
         this.agent = this.newAgent(resolvedPassword);
         const infoJson = this.agent.loadWithInfoSync(path.resolve(cfgPath));
         this.info = parseLoadedAgentInfo(infoJson);
-        if (this.info && result.dns_record && !this.info.dnsRecord) {
-            this.info.dnsRecord = result.dns_record;
+        if (this.info && !this.info.dnsRecord) {
+            const effectiveDomain = this.info.domain || '';
+            if (effectiveDomain === (normalizedOptions.domain || '')) {
+                if (result.dns_record) {
+                    this.info.dnsRecord = result.dns_record;
+                    this.info.dnsRecordName = result.dns_record_name;
+                    this.info.dnsRecordValue = result.dns_record_value;
+                }
+            }
+            else if (effectiveDomain) {
+                try {
+                    const setup = JSON.parse(this.agent.getSetupInstructionsSync(effectiveDomain, 3600));
+                    this.info.dnsRecord = setup.dns_record_bind || '';
+                    this.info.dnsRecordName = setup.dns_owner || '';
+                    this.info.dnsRecordValue = setup.dns_record_value || '';
+                }
+                catch {
+                    // Non-DNS domain override (e.g. IP or invalid hostname) leaves DNS fields empty.
+                }
+            }
         }
         this.simpleAgent = this.newSimpleAgent(path.resolve(cfgPath));
         return this.info;

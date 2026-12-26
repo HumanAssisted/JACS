@@ -305,6 +305,12 @@ impl JacsAgent {
         self.inner.get_public_key_pem().to_napi()
     }
 
+    /// Get the public key document to serve at `/.well-known/jacs-pubkey.json` (sync).
+    #[napi(js_name = "getWellKnownJson")]
+    pub fn get_well_known_json(&self) -> Result<String> {
+        jacs_binding_core::well_known_key_document_json(&self.inner).to_napi()
+    }
+
     /// Create an ephemeral in-memory agent (sync, blocks event loop).
     #[napi(js_name = "ephemeralSync")]
     pub fn ephemeral_sync(&self, algorithm: Option<String>) -> Result<String> {

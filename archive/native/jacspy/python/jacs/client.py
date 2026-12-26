@@ -247,7 +247,7 @@ class JacsClient:
             password = _quickstart_private_key_password(cfg_path, key_dir)
 
             algo = algorithm or "pq2025"
-            _SimpleAgent.create_agent(
+            created = _SimpleAgent.create_agent(
                 name=name,
                 password=password,
                 algorithm=algo,
@@ -257,10 +257,28 @@ class JacsClient:
                 description=description or "",
                 domain=domain,
                 default_storage="fs",
-            )
+            )[1]
 
             instance._private_key_password = password
             instance._load_from_config(cfg_path, password=password)
+            # Only copy the creation DNS record when the loaded effective domain still
+            # matches creation; if an environment override (e.g. JACS_AGENT_DOMAIN)
+            # changed the domain, recompute structured setup instructions for the
+            # effective domain instead.
+            effective_domain = getattr(instance._agent_info, "domain", "") or ""
+            if effective_domain == (domain or ""):
+                for field in ("dns_record", "dns_record_name", "dns_record_value"):
+                    setattr(instance._agent_info, field, created.get(field, ""))
+            elif effective_domain:
+                try:
+                    setup = json.loads(
+                        instance._agent.get_setup_instructions(effective_domain, 3600)
+                    )
+                    instance._agent_info.dns_record = setup.get("dns_record_bind", "")
+                    instance._agent_info.dns_record_name = setup.get("dns_owner", "")
+                    instance._agent_info.dns_record_value = setup.get("dns_record_value", "")
+                except Exception:
+                    pass
 
             return instance
 

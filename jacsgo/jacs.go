@@ -64,6 +64,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"strings"
 	"sync"
 	"unsafe"
 )
@@ -489,6 +490,51 @@ func (a *JacsAgent) GetPublicKeyPEM() (string, error) {
 	}
 
 	return goStringResult(C.jacs_agent_get_public_key_pem(a.handle), errors.New("failed to get public key PEM"))
+}
+
+// GetWellKnownJson returns the public key document to serve at
+// /.well-known/jacs-pubkey.json, as JSON.
+func (a *JacsAgent) GetWellKnownJson() (string, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.handle == nil {
+		return "", errAgentClosed
+	}
+
+	// The native call and its thread-local error must stay on one OS thread.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	result := C.jacs_agent_get_well_known_json(a.handle)
+	if result == nil {
+		return "", fmt.Errorf("failed to get the public key document: %w", simpleLastError("agent may not be loaded"))
+	}
+	return goStringResult(result, nil)
+}
+
+// GetSetupInstructions returns, as JSON, the DNS record, the key document and the
+// DNSSEC steps with which the owner of domain publishes this agent. domain is a DNS name
+// such as example.com, without scheme, port or path.
+func (a *JacsAgent) GetSetupInstructions(domain string, ttl uint32) (string, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.handle == nil {
+		return "", errAgentClosed
+	}
+	if strings.ContainsRune(domain, '\x00') {
+		return "", fmt.Errorf("failed to get setup instructions: domain must not contain NUL bytes")
+	}
+
+	cDomain, freeDomain := cString(domain)
+	defer freeDomain()
+
+	// The native call and its thread-local error must stay on one OS thread.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	result := C.jacs_agent_get_setup_instructions(a.handle, cDomain, C.uint32_t(ttl))
+	if result == nil {
+		return "", fmt.Errorf("failed to get setup instructions: %w", simpleLastError("agent may not be loaded"))
+	}
+	return goStringResult(result, nil)
 }
 
 // CreateAttestation creates a signed attestation document.

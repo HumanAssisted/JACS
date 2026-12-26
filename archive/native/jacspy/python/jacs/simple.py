@@ -511,6 +511,8 @@ def create(
             key_directory=info_dict.get("key_directory", key_directory),
             domain=info_dict.get("domain", domain or ""),
             dns_record=info_dict.get("dns_record", ""),
+            dns_record_name=info_dict.get("dns_record_name", ""),
+            dns_record_value=info_dict.get("dns_record_value", ""),
         )
         with _state_lock:
             if _state_generation != generation:
@@ -607,7 +609,9 @@ def quickstart(
         config_path: Path to config file (default: "./jacs.config.json")
 
     Returns:
-        AgentInfo with agent_id, name, algorithm, version
+        AgentInfo with agent_id, name, algorithm, version. A new agent also has
+        dns_record, dns_record_name and dns_record_value, the DNS record to publish
+        for the domain; get_setup_instructions() gives it at any later time.
     """
     from .client import JacsClient
 
@@ -1562,44 +1566,34 @@ def get_dns_record(domain: str, ttl: int = 3600) -> str:
 
     Format: _v1.agent.jacs.{domain}. TTL IN TXT "v=jacs; jacs_agent_id=...; ..."
 
+    This is a whole zone-file line. The form of a DNS provider wants the name and
+    the value separately: get_setup_instructions() returns them as ``dns_owner``
+    and ``dns_record_value``.
+
     Args:
-        domain: The domain (e.g. "example.com")
+        domain: The DNS name (e.g. "example.com"), without scheme, port or path
         ttl: TTL in seconds (default 3600)
 
     Returns:
         The full DNS record line
     """
-    agent = _get_agent()
-    agent_doc = json.loads(agent.get_agent_json())
-    jacs_id = agent_doc.get("jacsId") or agent_doc.get("agentId") or ""
-    sig = agent_doc.get("jacsSignature") or {}
-    public_key_hash = sig.get("publicKeyHash") or ""
-    d = domain.rstrip(".")
-    owner = f"_v1.agent.jacs.{d}."
-    txt = f"v=jacs; jacs_agent_id={jacs_id}; alg=SHA-256; enc=base64; jac_public_key_hash={public_key_hash}"
-    return f'{owner} {ttl} IN TXT "{txt}"'
+    return get_setup_instructions(domain, ttl)["dns_record_bind"]
 
 
 def get_well_known_json() -> dict:
-    """Return the well-known JSON object for the loaded agent (e.g. for /.well-known/jacs-pubkey.json).
+    """Return the public key document to serve at /.well-known/jacs-pubkey.json.
 
-    Keys: publicKey, publicKeyHash, algorithm, agentId.
+    It describes the current version of the loaded agent. Serve a new copy after
+    every change of the agent, for example a key rotation.
+
+    Keys: publicKey (PEM), publicKeyHash, algorithm (the signing algorithm),
+    agentId, agentVersion, timestamp.
     """
     agent = _get_agent()
-    agent_doc = json.loads(agent.get_agent_json())
-    jacs_id = agent_doc.get("jacsId") or agent_doc.get("agentId") or ""
-    sig = agent_doc.get("jacsSignature") or {}
-    public_key_hash = sig.get("publicKeyHash") or ""
     try:
-        public_key = get_public_key()
-    except Exception:
-        public_key = ""
-    return {
-        "publicKey": public_key,
-        "publicKeyHash": public_key_hash,
-        "algorithm": "SHA-256",
-        "agentId": jacs_id,
-    }
+        return json.loads(agent.get_well_known_json())
+    except Exception as e:
+        raise JacsError(f"Failed to get the public key document: {e}") from e
 
 
 def get_agent_info() -> Optional[AgentInfo]:
@@ -1815,7 +1809,8 @@ def get_setup_instructions(domain: str, ttl: int = 3600) -> dict:
     DNSSEC guidance, well-known JSON payload, and a human-readable summary.
 
     Args:
-        domain: The domain to publish the DNS TXT record under.
+        domain: The DNS name to publish the TXT record under (e.g. "example.com"),
+            without scheme, port or path.
         ttl: TTL in seconds for the DNS record (default: 3600).
 
     Returns:

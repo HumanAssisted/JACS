@@ -36,7 +36,16 @@ export interface AgentInfo {
     dataDirectory?: string;
     keyDirectory?: string;
     domain?: string;
+    /**
+     * The DNS TXT record to publish, when the agent was created with a domain, as
+     * a whole zone-file line. It does not belong in the value field of a DNS
+     * provider: use the next two there.
+     */
     dnsRecord?: string;
+    /** Name of that record, e.g. `_v1.agent.jacs.example.com`. */
+    dnsRecordName?: string;
+    /** Bare TXT value of that record, without quotation marks. */
+    dnsRecordValue?: string;
 }
 export interface SignedDocument {
     raw: string;
@@ -181,6 +190,14 @@ export interface QuickstartInfo {
     publicKeyPath: string;
     privateKeyPath: string;
     domain: string;
+    /**
+     * The DNS record to publish, if this call created the agent: as a whole zone-file
+     * line, and its name and bare value for the form of a DNS provider.
+     * `getSetupInstructions()` gives it at any later time.
+     */
+    dnsRecord?: string;
+    dnsRecordName?: string;
+    dnsRecordValue?: string;
 }
 /**
  * Quickstart: loads or creates a persistent agent.
@@ -477,12 +494,24 @@ export declare function forgetUnlockedKey(): void;
  * any other value of that variable forbids it for all of them.
  */
 export declare function setKeepKeyUnlocked(keep: boolean): void;
+/**
+ * The DNS TXT record of the loaded agent as one zone-file line. The form of a DNS
+ * provider wants the name and the value separately: `getSetupInstructionsSync()`
+ * returns them as `dns_owner` and `dns_record_value`.
+ */
 export declare function getDnsRecord(domain: string, ttl?: number): string;
+/**
+ * The public key document to serve at `/.well-known/jacs-pubkey.json`. It describes
+ * the current version of the loaded agent: serve a new copy after every change of
+ * the agent, for example a key rotation. `algorithm` is the signing algorithm.
+ */
 export declare function getWellKnownJson(): {
     publicKey: string;
     publicKeyHash: string;
     algorithm: string;
     agentId: string;
+    agentVersion: string;
+    timestamp: string;
 };
 export declare function getSetupInstructions(domain: string, ttl?: number): Promise<Record<string, unknown>>;
 export declare function getSetupInstructionsSync(domain: string, ttl?: number): Record<string, unknown>;

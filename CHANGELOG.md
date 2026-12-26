@@ -74,6 +74,62 @@
 - After each npm release, the workflow now requires a verified provenance
   attestation of every published package. `npm audit signatures` alone accepts a
   package that has none.
+- JACS now gives the same DNS record and key document everywhere, the ones that
+  its verifiers accept: the TXT record `_v1.agent.jacs.<domain>` with the SHA-256
+  of the raw public key, and `/.well-known/jacs-pubkey.json`.
+  - **Publish again** if you used the record from `get_dns_record()` (Python),
+    `getDnsRecord()` (Node.js), `GetDnsRecord()` (Go) or `jacs-compat agent create`,
+    or the document from `get_well_known_json()`, `getWellKnownJson()` or the setup
+    instructions. The records of the helpers held another hash of the key, and the
+    record of `agent create` had no agent ID. The documents lacked the agent version
+    and the signing algorithm. JACS verifiers refused them. In Go,
+    `GetWellKnownJson()` never returned. Records from the setup instructions, from
+    agent creation through a library and from `jacs-compat agent dns` were right and
+    stay valid.
+  - The setup instructions now contain the complete key document and name its path,
+    `/.well-known/jacs-pubkey.json`. The three fields that were there before remain.
+    The summary says to serve the document again after every update of the agent
+    and every key rotation.
+  - `dns_record` of a new agent is still a whole zone-file line. The name and the
+    bare value, which the form of a DNS provider wants, are now beside it:
+    `dns_record_name` and `dns_record_value` in Python and in the JSON of the
+    bindings, `dnsRecordName` and `dnsRecordValue` in Node.js, `DNSRecordName` and
+    `DNSRecordValue` in Go, and two methods of `AgentInfo` in Rust. `quickstart()` in
+    Python and Node.js also gives them when it creates the agent.
+  - In the document of `get_well_known_json()`, `getWellKnownJson()` and
+    `GetWellKnownJson()`, `algorithm` is now the signing algorithm, because verifiers
+    read it as that. It was always `SHA-256` before. The other fields keep their
+    meaning.
+  - The portable CLI adds `jacs dns --public-identity FILE --domain DOMAIN [--json]`.
+    It shows the name and the value and needs no password. `jacs-core` has the
+    builder in `dns_record`.
+  - `jacs-compat agent dns` and `jacs-compat agent create` also print the name and
+    the value on their own lines. `agent create` prints the record after the agent
+    has its ID; before, the record had no agent ID.
+  - The Rust DNS functions that take a public key accept PEM text and SPKI DER, the
+    form of OpenSSL and other tools, as well as raw bytes. All give the digest of the
+    raw key. A record with the digest of the PEM text itself no longer matches a key
+    given as PEM. JACS never wrote such records.
+  - PEM text or SPKI without a key that JACS supports is now an error in the
+    fallible `try_pubkey_digest_b64`, `try_pubkey_digest_hex`, and
+    `try_pubkey_digest_sha256_bytes` functions (as well as `build_agent_dns_record`
+    and DNS verification). The existing `pubkey_digest_b64`, `pubkey_digest_hex`,
+    and `pubkey_digest_sha256_bytes` functions keep their infallible `0.17.0`
+    signatures for downstream compatibility while still unwrapping valid PEM/SPKI
+    inputs to raw key bytes.
+  - The setup instructions, the record helpers and `jacs-compat agent dns` now refuse
+    a domain that is not a DNS name, such as `https://agent.example.com` or an empty
+    text. Verifiers never accepted the record they gave for it. Use
+    `agent.example.com`. The configured domain of an agent may still be an origin or an
+    address: the record is then that of the DNS name in it, if there is one. In Go,
+    the error of these functions and of `GetWellKnownJson()` now names the reason.
+  - `jacs-compat agent dns` ends with an error message if the domain, the agent or its
+    public key is missing. Before, it panicked, or it used an empty domain from the configuration.
+  - The provider commands of the setup instructions and of `jacs-compat agent dns`
+    quote every name and value for the shell. The commands for ordinary records do
+    not change. The Azure zone never ends with a dot.
+  - JACS and haiai share one [set of test vectors](tests/fixtures/README.md) for
+    the record.
 - A native agent can keep its private key unlocked between signatures, which
   makes signing much faster. **This is off by default.** As before, an agent
   derives the key from the password for each signature and wipes it afterwards.

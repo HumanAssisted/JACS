@@ -29,6 +29,7 @@ password or passphrase; an encrypted envelope does not make a weak password safe
 | `sign --agent FILE --input FILE\|- [--output FILE]` | Unlock for one operation, sign JSON, then clear the signer. |
 | `verify --public-identity FILE --input FILE\|-` | Verify against a separately trusted public key and agent ID. |
 | `verify --agent FILE --input FILE\|-` | Verify using the bundle's public identity without unlocking. |
+| `dns --public-identity FILE --domain DOMAIN [--json]` | Show the DNS TXT record that connects a domain to the identity, as name and value (current source). |
 | `rotate --agent FILE --output NEWFILE [--algorithm ALG]` | Create a new key and identity version with a proof signed by the old key (preserves composite when omitted; refuses downgrades). |
 | `reencrypt --agent FILE --output NEWFILE` | Change the wrapping password; preserve key and identity. |
 | `export --agent FILE --output TRANSFERFILE` | Rewrap for transfer under a different password. |
@@ -45,6 +46,22 @@ secret, and its public identity must be compared with a trusted registration or
 out-of-band public key before treating the imported identity as someone else's.
 Self-signature validation alone does not establish who owns an identity.
 
+In the current source, `jacs dns` shows the TXT record with which the owner of a
+domain confirms the key of an agent:
+
+```sh
+jacs dns --public-identity public-identity.json --domain agent.example.com
+```
+
+It reads only the public identity, needs no password and sends nothing. That file
+is not signed, so the record vouches for whatever key and agent ID it holds: use the
+public identity that `create` or `rotate` printed for your own agent. A changed or
+foreign file gives a record for another key, without a warning. Enter the
+printed name and value in the form of your DNS provider. If the form adds the domain
+of the zone to the name itself, leave that part out. Add the record of a new key after
+`rotate`. Verifiers that look up keys also fetch a key document from the domain; see
+[key discovery](../docs/key-discovery.md#publish-a-dns-fingerprint-and-key-document).
+
 The native file vault currently requires Unix owner-only permissions. On Windows
 and other platforms where this adapter cannot establish the required file ACL,
 private-file operations fail closed. Public-key verification and the verify-only
@@ -55,7 +72,8 @@ Sign and verify accept JSON up to 4 MiB and reject duplicate member names and
 unsafe integer values. Successful verification reports `{"valid":true,...}`;
 invalid signatures or identity mismatches report `valid:false` and exit nonzero.
 Other failures exit nonzero and report sanitized diagnostics on stderr. Help and
-version output are text; operation results are JSON. `RUST_LOG` (or `LOG_LEVEL`)
+version output are text, and so is `dns` without `--json`; other operation
+results are JSON. `RUST_LOG` (or `LOG_LEVEL`)
 controls structured stderr logging without contaminating signed JSON or MCP frames.
 
 `mcp` defaults to verification only. In `local-sign`, rotation keeps the current

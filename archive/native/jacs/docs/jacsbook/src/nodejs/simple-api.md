@@ -85,7 +85,7 @@ Synchronous helpers (some call the native binding; no suffix is needed):
 | `getPublicKey()` | Get public key |
 | `isLoaded()` | Check if agent is loaded |
 | `getDnsRecord(domain, ttl?)` | Get DNS TXT record |
-| `getWellKnownJson()` | Get well-known JSON |
+| `getWellKnownJson()` | Get the key document for `/.well-known/jacs-pubkey.json` |
 | `trustAgent(json)` | Add agent to trust store |
 | `listTrustedAgents()` | List trusted agent IDs |
 | `untrustAgent(id)` | Remove from trust store |
@@ -515,9 +515,17 @@ console.log(`Agent type: ${agent.jacsAgentType}`);
 
 ### getDnsRecord(domain, ttl?)
 
-Return the DNS TXT record line for the loaded agent. Synchronous, no suffix needed.
+Return the DNS TXT record for the loaded agent as one zone-file line. Synchronous, no suffix needed.
 
-**Parameters:** `domain` (string), `ttl` (number, optional, default 3600)
+The form of a DNS provider wants the name and the bare value separately.
+`getSetupInstructionsSync(domain)` returns them as `dns_owner` and `dns_record_value`.
+In the current source, `create()` with a `domain` also returns them, as
+`dnsRecordName` and `dnsRecordValue`.
+
+Versions up to 0.17.0 return a line with the wrong digest, which verifiers refuse.
+Use `getSetupInstructionsSync()` there.
+
+**Parameters:** `domain` (string, a DNS name such as `agent.example.com`, without scheme, port or path), `ttl` (number, optional, default 3600)
 
 **Returns:** string
 
@@ -525,9 +533,13 @@ Return the DNS TXT record line for the loaded agent. Synchronous, no suffix need
 
 ### getWellKnownJson()
 
-Return the well-known JSON object for the loaded agent. Synchronous, no suffix needed.
+Return the public key document to serve at `/.well-known/jacs-pubkey.json`. Synchronous, no suffix needed.
 
-**Returns:** object
+It describes the current version of the agent, so serve a new copy after every change of the agent, for example a key rotation.
+
+Versions up to 0.17.0 return no `agentVersion` and not the signing algorithm, so verifiers refuse the document.
+
+**Returns:** object with `publicKey` (PEM), `publicKeyHash`, `algorithm` (the signing algorithm), `agentId`, `agentVersion` and `timestamp`
 
 ---
 

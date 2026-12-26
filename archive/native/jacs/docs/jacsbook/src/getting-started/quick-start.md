@@ -33,6 +33,9 @@ printf '%s' '{"message":"hello"}' | jacs sign --agent .jacs/agent.json --input -
 jacs verify --public-identity public-identity.json --input signed.json
 ```
 
+In the current source, `jacs dns --public-identity public-identity.json --domain agent.example.com`
+shows the DNS record that connects a domain to this identity.
+
 The terminal prompts for the password. For an MCP client that can provide the
 host's configured secret source, explicitly enable signing with
 `jacs mcp --profile local-sign --agent /absolute/path/to/.jacs/agent.json`.

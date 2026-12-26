@@ -283,10 +283,19 @@ pub fn prepare_signed_event_replay_binding_json(
     })
 }
 
-fn serialize_agent_info(info: &jacs::simple::AgentInfo) -> BindingResult<String> {
-    serde_json::to_string(info).map_err(|e| {
+/// `AgentInfo` as JSON for the bindings. It also holds the name and the bare value of
+/// the DNS record, which Rust callers get from the methods of `AgentInfo`.
+fn agent_info_value(info: &jacs::simple::AgentInfo) -> BindingResult<Value> {
+    let mut value = serde_json::to_value(info).map_err(|e| {
         BindingCoreError::serialization_failed(format!("Failed to serialize AgentInfo: {}", e))
-    })
+    })?;
+    value["dns_record_name"] = json!(info.dns_record_name());
+    value["dns_record_value"] = json!(info.dns_record_value());
+    Ok(value)
+}
+
+fn serialize_agent_info(info: &jacs::simple::AgentInfo) -> BindingResult<String> {
+    Ok(agent_info_value(info)?.to_string())
 }
 
 fn resolve_existing_config_path(config_path: &str) -> BindingResult<String> {
@@ -2028,97 +2037,10 @@ impl AgentWrapper {
     ///
     /// Requires a loaded agent (call `load()` first).
     pub fn get_setup_instructions(&self, domain: &str, ttl: u32) -> BindingResult<String> {
-        use jacs::agent::boilerplate::BoilerPlate;
-        use jacs::dns::bootstrap::{
-            DigestEncoding, build_dns_record, dnssec_guidance, emit_azure_cli,
-            emit_cloudflare_curl, emit_gcloud_dns, emit_plain_bind, emit_route53_change_batch,
-            tld_requirement_text,
-        };
-
         let agent = self.lock()?;
-        let agent_value = agent.get_value().cloned().unwrap_or(json!({}));
-        let agent_id = agent_value
-            .get("jacsId")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        if agent_id.is_empty() {
-            return Err(BindingCoreError::agent_load(
-                "Agent not loaded or has no jacsId. Call load() first.",
-            ));
-        }
-
-        let pk = agent
-            .get_public_key()
-            .map_err(|e| BindingCoreError::generic(format!("Failed to get public key: {}", e)))?;
-        let digest = jacs::dns::bootstrap::pubkey_digest_b64(&pk);
-        let rr = build_dns_record(domain, ttl, agent_id, &digest, DigestEncoding::Base64);
-
-        let dns_record_bind = emit_plain_bind(&rr);
-        let dns_owner = rr.owner.clone();
-        let dns_record_value = rr.txt.clone();
-
-        let mut provider_commands = std::collections::HashMap::new();
-        provider_commands.insert("bind".to_string(), dns_record_bind.clone());
-        provider_commands.insert("route53".to_string(), emit_route53_change_batch(&rr));
-        provider_commands.insert("gcloud".to_string(), emit_gcloud_dns(&rr, "YOUR_ZONE_NAME"));
-        provider_commands.insert(
-            "azure".to_string(),
-            emit_azure_cli(&rr, "YOUR_RG", domain, "_v1.agent.jacs"),
-        );
-        provider_commands.insert(
-            "cloudflare".to_string(),
-            emit_cloudflare_curl(&rr, "YOUR_ZONE_ID"),
-        );
-
-        let mut dnssec_instructions = std::collections::HashMap::new();
-        for name in &["aws", "cloudflare", "azure", "gcloud"] {
-            dnssec_instructions.insert(name.to_string(), dnssec_guidance(name).to_string());
-        }
-
-        let tld_requirement = tld_requirement_text().to_string();
-
-        let well_known = json!({
-            "jacs_agent_id": agent_id,
-            "jacs_public_key_hash": digest,
-            "jacs_dns_record": dns_owner,
-        });
-        let well_known_json = serde_json::to_string_pretty(&well_known).unwrap_or_default();
-
-        let summary = format!(
-            "Setup instructions for agent {agent_id} on domain {domain}:\n\
-             \n\
-             1. DNS: Publish the following TXT record:\n\
-             {bind}\n\
-             \n\
-             2. DNSSEC: {dnssec}\n\
-             \n\
-             3. Domain requirement: {tld}\n\
-             \n\
-             4. .well-known: Serve the well-known JSON at /.well-known/jacs-agent.json",
-            agent_id = agent_id,
-            domain = domain,
-            bind = dns_record_bind,
-            dnssec = dnssec_guidance("aws"),
-            tld = tld_requirement,
-        );
-
-        let result = json!({
-            "dns_record_bind": dns_record_bind,
-            "dns_record_value": dns_record_value,
-            "dns_owner": dns_owner,
-            "provider_commands": provider_commands,
-            "dnssec_instructions": dnssec_instructions,
-            "tld_requirement": tld_requirement,
-            "well_known_json": well_known_json,
-            "summary": summary,
-        });
-
-        serde_json::to_string_pretty(&result).map_err(|e| {
-            BindingCoreError::serialization_failed(format!(
-                "Failed to serialize setup instructions: {}",
-                e
-            ))
-        })
+        serialize_setup_instructions(jacs::simple::advanced::setup_instructions_for_agent(
+            &agent, domain, ttl,
+        ))
     }
 
     /// Export the loaded agent's full JSON document.
@@ -3647,9 +3569,7 @@ pub fn create_agent_programmatic(
     let (_agent, info) = SimpleAgent::create_with_params(params)
         .map_err(|e| BindingCoreError::agent_load(format!("Failed to create agent: {}", e)))?;
 
-    serde_json::to_string_pretty(&info).map_err(|e| {
-        BindingCoreError::serialization_failed(format!("Failed to serialize agent info: {}", e))
-    })
+    Ok(format!("{:#}", agent_info_value(&info)?))
 }
 
 /// Create agent and config files interactively.
@@ -3673,6 +3593,75 @@ pub fn handle_agent_create_auto(
 pub fn handle_config_create() -> BindingResult<()> {
     jacs::cli_utils::create::handle_config_create()
         .map_err(|e| BindingCoreError::generic(e.to_string()))
+}
+
+// =============================================================================
+// DNS Publication
+// =============================================================================
+
+/// The key document that the owner of `agent` serves at
+/// `/.well-known/jacs-pubkey.json`, as JSON. The key is PEM text, which verifiers
+/// accept like the base64 text of `jacs::key_resolution::public_key_document`.
+pub fn well_known_key_document_json(agent: &AgentWrapper) -> BindingResult<String> {
+    let agent = agent.lock()?;
+    serialize_key_document(jacs::key_resolution::public_key_document(&agent))
+}
+
+/// [`well_known_key_document_json`] for a `SimpleAgentWrapper`, which is what an
+/// ephemeral agent is in Python.
+pub fn simple_well_known_key_document_json(agent: &SimpleAgentWrapper) -> BindingResult<String> {
+    serialize_key_document(jacs::simple::advanced::get_public_key_document(
+        agent.inner_ref(),
+    ))
+}
+
+/// [`AgentWrapper::get_setup_instructions`] for a `SimpleAgentWrapper`.
+pub fn simple_setup_instructions_json(
+    agent: &SimpleAgentWrapper,
+    domain: &str,
+    ttl: u32,
+) -> BindingResult<String> {
+    serialize_setup_instructions(jacs::simple::advanced::get_setup_instructions(
+        agent.inner_ref(),
+        domain,
+        ttl,
+    ))
+}
+
+fn serialize_key_document(
+    document: Result<Value, jacs::error::JacsError>,
+) -> BindingResult<String> {
+    let load_error = |e: jacs::error::JacsError| BindingCoreError::agent_load(e.to_string());
+    let mut document = document.map_err(load_error)?;
+    let public_key = document["publicKey"].as_str().unwrap_or_default();
+    let public_key = jacs::crypt::base64_decode(public_key).map_err(load_error)?;
+    document["publicKey"] = json!(jacs::crypt::normalize_public_key_pem(&public_key));
+    serde_json::to_string_pretty(&document).map_err(|e| {
+        BindingCoreError::serialization_failed(format!(
+            "Failed to serialize the public key document: {}",
+            e
+        ))
+    })
+}
+
+fn serialize_setup_instructions(
+    instructions: Result<jacs::simple::SetupInstructions, jacs::error::JacsError>,
+) -> BindingResult<String> {
+    let instructions = instructions.map_err(|e| match e {
+        jacs::error::JacsError::AgentNotLoaded => {
+            BindingCoreError::agent_load("Agent not loaded or has no jacsId. Call load() first.")
+        }
+        invalid @ jacs::error::JacsError::DnsRecordInvalid { .. } => {
+            BindingCoreError::invalid_argument(invalid.to_string())
+        }
+        other => BindingCoreError::generic(other.to_string()),
+    })?;
+    serde_json::to_string_pretty(&instructions).map_err(|e| {
+        BindingCoreError::serialization_failed(format!(
+            "Failed to serialize setup instructions: {}",
+            e
+        ))
+    })
 }
 
 // =============================================================================

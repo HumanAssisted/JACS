@@ -507,6 +507,15 @@ impl JacsAgent {
         py.native(|| self.inner.get_public_key_pem()).to_py()
     }
 
+    /// Get the public key document to serve at `/.well-known/jacs-pubkey.json`.
+    ///
+    /// Returns:
+    ///     JSON string with publicKey (PEM), publicKeyHash, algorithm, agentId,
+    ///     agentVersion and timestamp
+    fn get_well_known_json(&self) -> PyResult<String> {
+        jacs_binding_core::well_known_key_document_json(&self.inner).to_py()
+    }
+
     /// Get setup instructions for publishing DNS records and DNSSEC.
     ///
     /// Args:
@@ -972,6 +981,8 @@ const SIMPLE_AGENT_EXTENDED_INFO_KEYS: &[&str] = &[
     "key_directory",
     "domain",
     "dns_record",
+    "dns_record_name",
+    "dns_record_value",
 ];
 
 fn parse_json_value(json_str: &str, label: &str) -> PyResult<serde_json::Value> {
@@ -1583,6 +1594,19 @@ impl SimpleAgent {
             py.native(|| self.inner.get_public_key_base64()),
             "Failed to get public key base64",
         )
+    }
+
+    /// Get the public key document to serve at /.well-known/jacs-pubkey.json, as a
+    /// JSON string. Like `JacsAgent.get_well_known_json`.
+    fn get_well_known_json(&self) -> PyResult<String> {
+        jacs_binding_core::simple_well_known_key_document_json(&self.inner).to_py()
+    }
+
+    /// Get setup instructions for publishing DNS records and DNSSEC, as a JSON string.
+    /// Like `JacsAgent.get_setup_instructions`.
+    #[pyo3(signature = (domain, ttl=3600))]
+    fn get_setup_instructions(&self, domain: &str, ttl: u32) -> PyResult<String> {
+        jacs_binding_core::simple_setup_instructions_json(&self.inner, domain, ttl).to_py()
     }
 
     /// Get runtime diagnostic info as a JSON string.

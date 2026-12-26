@@ -77,7 +77,16 @@ export interface AgentInfo {
   dataDirectory?: string;
   keyDirectory?: string;
   domain?: string;
+  /**
+   * The DNS TXT record to publish, when the agent was created with a domain, as
+   * a whole zone-file line. It does not belong in the value field of a DNS
+   * provider: use the next two there.
+   */
   dnsRecord?: string;
+  /** Name of that record, e.g. `_v1.agent.jacs.example.com`. */
+  dnsRecordName?: string;
+  /** Bare TXT value of that record, without quotation marks. */
+  dnsRecordValue?: string;
 }
 
 export interface SignedDocument {
@@ -884,6 +893,9 @@ function toQuickstartInfo(info: AgentInfo): QuickstartInfo {
     publicKeyPath: info.publicKeyPath || '',
     privateKeyPath: info.privateKeyPath || '',
     domain: info.domain || '',
+    dnsRecord: info.dnsRecord || '',
+    dnsRecordName: info.dnsRecordName || '',
+    dnsRecordValue: info.dnsRecordValue || '',
   };
 }
 
@@ -973,6 +985,8 @@ function parseCreateResult(resultJson: string, options: CreateAgentOptions): Age
     keyDirectory,
     domain: info.domain || options.domain || '',
     dnsRecord: info.dns_record || '',
+    dnsRecordName: info.dns_record_name || '',
+    dnsRecordValue: info.dns_record_value || '',
   };
 }
 
@@ -1101,6 +1115,14 @@ export interface QuickstartInfo {
   publicKeyPath: string;
   privateKeyPath: string;
   domain: string;
+  /**
+   * The DNS record to publish, if this call created the agent: as a whole zone-file
+   * line, and its name and bare value for the form of a DNS provider.
+   * `getSetupInstructions()` gives it at any later time.
+   */
+  dnsRecord?: string;
+  dnsRecordName?: string;
+  dnsRecordValue?: string;
 }
 
 function ensurePassword(configPath?: string | null, keyDirectory?: string | null): string {
@@ -2088,49 +2110,29 @@ export function setKeepKeyUnlocked(keep: boolean): void {
   keepKeyUnlocked = keep;
 }
 
+/**
+ * The DNS TXT record of the loaded agent as one zone-file line. The form of a DNS
+ * provider wants the name and the value separately: `getSetupInstructionsSync()`
+ * returns them as `dns_owner` and `dns_record_value`.
+ */
 export function getDnsRecord(domain: string, ttl: number = 3600): string {
-  if (!agentInfo) {
-    throw new Error('No agent loaded. Call quickstart({ name, domain }) for zero-config setup, or load() for a persistent agent.');
-  }
-  const agentDoc = JSON.parse(exportAgent());
-  const jacsId = agentDoc.jacsId || agentDoc.agentId || '';
-  const publicKeyHash =
-    agentDoc.jacsSignature?.publicKeyHash ||
-    agentDoc.jacsSignature?.['publicKeyHash'] ||
-    '';
-  const d = domain.replace(/\.$/, '');
-  const owner = `_v1.agent.jacs.${d}.`;
-  const txt = `v=jacs; jacs_agent_id=${jacsId}; alg=SHA-256; enc=base64; jac_public_key_hash=${publicKeyHash}`;
-  return `${owner} ${ttl} IN TXT "${txt}"`;
+  return getSetupInstructionsSync(domain, ttl).dns_record_bind as string;
 }
 
+/**
+ * The public key document to serve at `/.well-known/jacs-pubkey.json`. It describes
+ * the current version of the loaded agent: serve a new copy after every change of
+ * the agent, for example a key rotation. `algorithm` is the signing algorithm.
+ */
 export function getWellKnownJson(): {
   publicKey: string;
   publicKeyHash: string;
   algorithm: string;
   agentId: string;
+  agentVersion: string;
+  timestamp: string;
 } {
-  if (!agentInfo) {
-    throw new Error('No agent loaded. Call quickstart({ name, domain }) for zero-config setup, or load() for a persistent agent.');
-  }
-  const agentDoc = JSON.parse(exportAgent());
-  const jacsId = agentDoc.jacsId || agentDoc.agentId || '';
-  const publicKeyHash =
-    agentDoc.jacsSignature?.publicKeyHash ||
-    agentDoc.jacsSignature?.['publicKeyHash'] ||
-    '';
-  let publicKey = '';
-  try {
-    publicKey = getPublicKey();
-  } catch {
-    // optional if key file missing
-  }
-  return {
-    publicKey,
-    publicKeyHash,
-    algorithm: 'SHA-256',
-    agentId: jacsId,
-  };
+  return JSON.parse(requireAgent().getWellKnownJson());
 }
 
 // =============================================================================

@@ -1,8 +1,11 @@
 use crate::config::{NetworkCapability, ensure_network_access};
 use crate::crypt::hash::{hash_bytes_raw, hash_public_key};
 use crate::error::JacsError;
+use crate::key_resolution::{decode_key_representation, raw_key_from_bytes};
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
+use p256::pkcs8::{der::Decode as _, spki::SubjectPublicKeyInfoRef};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DnsRecord {
@@ -36,18 +39,120 @@ pub struct AgentTxtFields {
     pub uri: Option<String>,
 }
 
+/// The raw key in `public_key`, which holds that key, its SPKI DER or its PEM text.
+/// PEM text and SPKI without a key that JACS supports are an error, because the digest
+/// of the text or the DER is never the digest of the key. Any other bytes stay as they are.
+/// Skip a DER tag+length header at `pos` when it matches `expected_tag`, returning
+/// the offset of the element's content bytes.
+fn der_content_offset(bytes: &[u8], pos: usize, expected_tag: u8) -> Option<usize> {
+    if *bytes.get(pos)? != expected_tag {
+        return None;
+    }
+    let len_byte = *bytes.get(pos + 1)?;
+    if len_byte < 0x80 {
+        Some(pos + 2)
+    } else {
+        let count = (len_byte & 0x7f) as usize;
+        if !(1..=4).contains(&count) || bytes.len() < pos + 2 + count {
+            return None;
+        }
+        Some(pos + 2 + count)
+    }
+}
+
+/// True when `bytes` begins with the X.509 `SubjectPublicKeyInfo` ASN.1 prefix
+/// (`SEQUENCE { SEQUENCE { OID ... }, ... }`), including truncated SPKI DER that
+/// fails full DER parsing.
+fn looks_like_spki_der(bytes: &[u8]) -> bool {
+    let Some(alg_seq) = der_content_offset(bytes, 0, 0x30) else {
+        return false;
+    };
+    let Some(oid_tag) = der_content_offset(bytes, alg_seq, 0x30) else {
+        return false;
+    };
+    bytes.get(oid_tag) == Some(&0x06)
+}
+
+fn raw_public_key(public_key: &[u8]) -> Result<Cow<'_, [u8]>, JacsError> {
+    // Every algorithm has its own key length, so at most one of them fits.
+    const ALGORITHMS: [&str; 4] = [
+        "pq2025",
+        "mldsa87-ecdsa-p384-sha512",
+        "ring-Ed25519",
+        "es256",
+    ];
+    let unusable = |form: &str| {
+        JacsError::CryptoError(format!(
+            "The {form} holds no public key that JACS supports (pq2025, \
+             mldsa87-ecdsa-p384-sha512, Ed25519 or ES256)"
+        ))
+    };
+    // This also reads files that start with a byte order mark, as some editors write them.
+    let (text, _, _) = encoding_rs::UTF_8.decode(public_key);
+    if let Some(start) = text.find("-----BEGIN") {
+        return ALGORITHMS
+            .into_iter()
+            .find_map(|algorithm| decode_key_representation(&text[start..], algorithm).ok())
+            .map(Cow::Owned)
+            .ok_or_else(|| unusable("PEM text"));
+    }
+    // Reject truncated or malformed SPKI DER BEFORE raw-length decoding so a PQ SPKI
+    // truncated to 2,592 bytes (the raw ML-DSA-87 key length) cannot be misread as raw.
+    if looks_like_spki_der(public_key) && SubjectPublicKeyInfoRef::from_der(public_key).is_err() {
+        return Err(unusable("SPKI"));
+    }
+    let raw = ALGORITHMS
+        .into_iter()
+        .find_map(|algorithm| raw_key_from_bytes(public_key, algorithm).ok());
+    match raw {
+        Some(raw) => Ok(Cow::Owned(raw)),
+        None if SubjectPublicKeyInfoRef::from_der(public_key).is_ok()
+            || looks_like_spki_der(public_key) =>
+        {
+            Err(unusable("SPKI"))
+        }
+        None => Ok(Cow::Borrowed(public_key)),
+    }
+}
+
+/// Fallible SHA-256 digest of a public key for a DNS record (raw key bytes).
+///
+/// `pubkey` is the raw key, its PEM text, or its SPKI DER; all produce the same
+/// digest. PEM text or SPKI (including truncated SPKI DER) without a key that
+/// JACS supports returns an error.
+pub fn try_pubkey_digest_sha256_bytes(pubkey: &[u8]) -> Result<[u8; 32], JacsError> {
+    Ok(hash_bytes_raw(&raw_public_key(pubkey)?))
+}
+
+/// [`try_pubkey_digest_sha256_bytes`] as base64, for a record with `enc=base64`.
+pub fn try_pubkey_digest_b64(pubkey: &[u8]) -> Result<String, JacsError> {
+    try_pubkey_digest_sha256_bytes(pubkey).map(|digest| B64.encode(digest))
+}
+
+/// [`try_pubkey_digest_sha256_bytes`] as hex, for a record with `enc=hex`.
+pub fn try_pubkey_digest_hex(pubkey: &[u8]) -> Result<String, JacsError> {
+    try_pubkey_digest_sha256_bytes(pubkey).map(hex::encode)
+}
+
+/// The SHA-256 that a DNS record holds, preserving the `0.17.0` infallible
+/// signature for downstream crates. Valid PEM and SPKI inputs are unwrapped to
+/// their raw key bytes; prefer [`try_pubkey_digest_sha256_bytes`] or
+/// [`build_agent_dns_record`] for new callers.
 pub fn pubkey_digest_sha256_bytes(pubkey: &[u8]) -> [u8; 32] {
-    hash_bytes_raw(pubkey)
+    match raw_public_key(pubkey) {
+        Ok(raw) => hash_bytes_raw(&raw),
+        Err(_) => hash_bytes_raw(pubkey),
+    }
 }
 
+/// [`pubkey_digest_sha256_bytes`] as base64, preserving `0.17.0` compatibility.
 pub fn pubkey_digest_b64(pubkey: &[u8]) -> String {
-    let bytes = pubkey_digest_sha256_bytes(pubkey);
-    B64.encode(bytes)
+    B64.encode(pubkey_digest_sha256_bytes(pubkey))
 }
 
+/// [`pubkey_digest_sha256_bytes`] as hex, preserving `0.17.0` compatibility.
 pub fn pubkey_digest_hex(pubkey: &[u8]) -> String {
-    let bytes = pubkey_digest_sha256_bytes(pubkey);
-    hex::encode(bytes)
+    hex::encode(pubkey_digest_sha256_bytes(pubkey))
 }
 
 pub fn build_agent_dns_txt(agent_id: &str, digest: &str, enc: DigestEncoding) -> String {
@@ -182,11 +287,18 @@ fn decode_dns_digest(digest: &str, encoding: &DigestEncoding) -> Result<[u8; 32]
     bytes.try_into().map_err(|_| invalid())
 }
 
+/// Whether a record holds the digest of `key`: the raw public key, its PEM text or its
+/// SPKI DER. No record matches PEM text or SPKI without a key that JACS supports.
 pub fn record_matches_public_key(fields: &AgentTxtFields, key: &[u8]) -> bool {
     fields.v == "jacs"
         && fields.alg == "SHA-256"
-        && decode_dns_digest(&fields.digest, &fields.enc)
-            .is_ok_and(|digest| digest == pubkey_digest_sha256_bytes(key))
+        && match (
+            decode_dns_digest(&fields.digest, &fields.enc),
+            try_pubkey_digest_sha256_bytes(key),
+        ) {
+            (Ok(published), Ok(expected)) => published == expected,
+            _ => false,
+        }
 }
 
 fn is_jacs_record(record: &str) -> bool {
@@ -279,6 +391,8 @@ pub fn select_agent_txt_records(
     Ok(selected)
 }
 
+/// The record of `agent_id` for `key`: the raw public key, its PEM text or its SPKI DER.
+/// One broken record of that agent refuses the whole set.
 pub fn match_agent_txt_record(
     records: &[String],
     domain: &str,
@@ -314,7 +428,13 @@ pub(crate) fn signing_agent_domain(configured: &str) -> Result<Option<String>, J
     {
         return Err(invalid());
     }
-    let domain = if configured.starts_with("https://") || configured.starts_with("http://") {
+    let has_http_scheme = configured
+        .get(..8)
+        .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+        || configured
+            .get(..7)
+            .is_some_and(|p| p.eq_ignore_ascii_case("http://"));
+    let domain = if has_http_scheme {
         let origin = url::Url::parse(configured).map_err(|_| invalid())?;
         if !origin.username().is_empty()
             || origin.password().is_some()
@@ -368,7 +488,9 @@ pub fn validate_agent_domain(domain: &str) -> Result<(), JacsError> {
     {
         return Err(JacsError::DnsRecordInvalid {
             domain: domain.into(),
-            reason: "agentDomain must be a bare DNS hostname".into(),
+            reason: "the agent domain must be a bare DNS hostname such as agent.example.com, \
+                     without scheme, port or path, and in its xn-- form if it is international"
+                .into(),
         });
     }
     validate_dns_owner(&record_owner(domain))
@@ -414,6 +536,61 @@ fn validate_dns_owner(owner: &str) -> Result<(), JacsError> {
     Ok(())
 }
 
+/// The DNS name in the configured domain of an agent, which may also be an HTTP(S) origin.
+/// `None` if it holds none, as with an IP address or a URL carrying userinfo, query,
+/// fragment, or a non-root path.
+pub fn configured_dns_domain(configured: &str) -> Option<String> {
+    let trimmed = configured.trim();
+    let has_http_scheme = trimmed
+        .get(..8)
+        .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+        || trimmed
+            .get(..7)
+            .is_some_and(|p| p.eq_ignore_ascii_case("http://"));
+    let host = if has_http_scheme {
+        let parsed = url::Url::parse(trimmed).ok()?;
+        if !parsed.username().is_empty()
+            || parsed.password().is_some()
+            || parsed.query().is_some()
+            || parsed.fragment().is_some()
+            || !matches!(parsed.path(), "" | "/")
+        {
+            return None;
+        }
+        parsed.host_str()?.to_string()
+    } else {
+        trimmed.to_string()
+    };
+    validate_agent_domain(&host).is_ok().then_some(host)
+}
+
+/// The record that the owner of `domain` publishes for an agent. An error if verifiers
+/// would not accept it: `domain` must be a bare DNS hostname, with or without a final
+/// dot, and `public_key` a key as [`try_pubkey_digest_sha256_bytes`] takes it.
+pub fn build_agent_dns_record(
+    domain: &str,
+    ttl: u32,
+    agent_id: &str,
+    public_key: &[u8],
+    enc: DigestEncoding,
+) -> Result<DnsRecord, JacsError> {
+    validate_agent_domain(domain)?;
+    let digest = match enc {
+        DigestEncoding::Base64 => try_pubkey_digest_b64(public_key)?,
+        DigestEncoding::Hex => try_pubkey_digest_hex(public_key)?,
+    };
+    let record = build_dns_record(domain, ttl, agent_id, &digest, enc);
+    let fields = parse_agent_txt(&record.txt)?;
+    if fields.jacs_agent_id != agent_id || fields.uri.is_some() {
+        return Err(JacsError::DnsRecordInvalid {
+            domain: domain.into(),
+            reason: "Invalid agent ID".into(),
+        });
+    }
+    Ok(record)
+}
+
+/// Name and value of a record without checks. [`build_agent_dns_record`] checks them.
 pub fn build_dns_record(
     domain: &str,
     ttl: u32,
@@ -447,89 +624,189 @@ fn split_txt_chunks(txt: &str) -> Vec<String> {
 }
 
 pub fn emit_plain_bind(rr: &DnsRecord) -> String {
-    let chunks = split_txt_chunks(&rr.txt)
+    format!(
+        "{} {} IN TXT {}",
+        rr.owner,
+        rr.ttl,
+        quoted_txt_chunks(&rr.txt)
+    )
+}
+
+/// The name and the bare value on their own lines, for the form of a DNS provider.
+pub fn emit_provider_form(rr: &DnsRecord) -> String {
+    format!(
+        "In the form of a DNS provider, enter:\n\
+         Name:  {name}\n\
+         Type:  TXT\n\
+         Value: {value}\n\
+         If the form adds the domain of the zone to the name itself, leave that part out.",
+        name = rr.owner.trim_end_matches('.'),
+        value = rr.txt
+    )
+}
+
+/// Name, without the final dot, and bare value of a line from [`emit_plain_bind`].
+/// Both are empty for other text.
+pub(crate) fn split_plain_bind(line: &str) -> (String, String) {
+    let Some((head, chunks)) = line.split_once(" IN TXT ") else {
+        return Default::default();
+    };
+    let name = head.split(' ').next().unwrap_or_default();
+    let mut value = String::new();
+    let mut in_chunk = false;
+    let mut chars = chunks.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => in_chunk = !in_chunk,
+            // Only a chunk has escaped characters.
+            '\\' if in_chunk => value.extend(chars.next()),
+            c if in_chunk => value.push(c),
+            _ => {}
+        }
+    }
+    (name.trim_end_matches('.').to_string(), value)
+}
+
+/// The chunks of a TXT value as quoted strings on one line, which is how zone files,
+/// Route 53, Cloud DNS and Cloudflare write them.
+fn quoted_txt_chunks(txt: &str) -> String {
+    split_txt_chunks(txt)
         .into_iter()
         .map(|chunk| format!("\"{chunk}\""))
         .collect::<Vec<_>>()
-        .join(" ");
-    format!("{} {} IN TXT {}", rr.owner, rr.ttl, chunks)
+        .join(" ")
+}
+
+fn json_string(text: &str) -> String {
+    serde_json::Value::from(text).to_string()
+}
+
+/// `text` as one argument of a POSIX shell, which reads nothing in it.
+fn shell_quoted(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
+/// `text` as it is if a shell has nothing to read in it, otherwise quoted.
+fn shell_word(text: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "._-/:".contains(c);
+    if !text.is_empty() && text.chars().all(plain) {
+        text.to_string()
+    } else {
+        shell_quoted(text)
+    }
+}
+
+/// Whether `text` is one shell variable, `$ZONE_ID` or `${ZONE_ID}`, which the reader of
+/// a command sets.
+fn is_shell_variable(text: &str) -> bool {
+    text.strip_prefix('$').is_some_and(|name| {
+        let braced = name
+            .strip_prefix('{')
+            .and_then(|name| name.strip_suffix('}'));
+        let name = braced.unwrap_or(name);
+        name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
+/// [`shell_word`] for an argument that may also be a shell variable, quoted
+/// against POSIX word splitting and globbing.
+fn shell_arg_or_variable(text: &str) -> String {
+    if is_shell_variable(text) {
+        format!("\"{text}\"")
+    } else {
+        shell_word(text)
+    }
+}
+
+/// [`shell_word`] for a fragment placed inside an already double-quoted string.
+fn shell_word_or_variable(text: &str) -> String {
+    if is_shell_variable(text) {
+        text.to_string()
+    } else {
+        shell_word(text)
+    }
 }
 
 pub fn emit_route53_change_batch(rr: &DnsRecord) -> String {
     // Route53 TXT values represent multiple RFC 1035 character-strings as
     // space-separated quoted strings inside a single JSON string value.
-    let quoted = split_txt_chunks(&rr.txt)
-        .into_iter()
-        .map(|chunk| format!("\"{chunk}\""))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let json_val =
-        serde_json::to_string(&quoted).unwrap_or_else(|_| format!("\"\\\"{}\\\"\"", rr.txt));
     format!(
         r#"{{
   "Comment": "UPSERT JACS agent TXT",
   "Changes": [{{
     "Action": "UPSERT",
     "ResourceRecordSet": {{
-      "Name": "{}",
+      "Name": {},
       "Type": "TXT",
       "TTL": {},
       "ResourceRecords": [{{ "Value": {} }}]
     }}
   }}]
 }}"#,
-        rr.owner, rr.ttl, json_val
+        json_string(&rr.owner),
+        rr.ttl,
+        json_string(&quoted_txt_chunks(&rr.txt))
     )
 }
 
+/// Commands for a POSIX shell. `zone` is a name or a shell variable such as `$ZONE`.
 pub fn emit_gcloud_dns(rr: &DnsRecord, zone: &str) -> String {
-    let chunks = split_txt_chunks(&rr.txt)
-        .into_iter()
-        .map(|chunk| format!("\"{chunk}\""))
-        .collect::<Vec<_>>()
-        .join(" ")
-        .replace('\'', "'\\''");
     format!(
         "gcloud dns record-sets transaction start --zone {zone}\n\
-gcloud dns record-sets transaction add --zone {zone} \\\n  --name {owner} --ttl {ttl} --type TXT \\\n  '{txt}'\n\
+gcloud dns record-sets transaction add --zone {zone} \\\n  --name {owner} --ttl {ttl} --type TXT \\\n  {txt}\n\
 gcloud dns record-sets transaction execute --zone {zone}",
-        zone = zone,
-        owner = rr.owner,
+        zone = shell_arg_or_variable(zone),
+        owner = shell_word(&rr.owner),
         ttl = rr.ttl,
-        txt = chunks
+        txt = shell_quoted(&quoted_txt_chunks(&rr.txt))
     )
 }
 
+/// Commands for a POSIX shell. `resource_group`, `dns_zone` and `short_name` are names or
+/// shell variables such as `$RESOURCE_GROUP`. A final dot of the zone is left out,
+/// because Azure has none in the name of a zone.
 pub fn emit_azure_cli(
     rr: &DnsRecord,
     resource_group: &str,
     dns_zone: &str,
     short_name: &str,
 ) -> String {
+    // Double quotes also work in the Windows shells, so keep them while they are enough.
+    let txt = if rr.txt.contains(['"', '$', '`', '\\', '!']) {
+        shell_quoted(&rr.txt)
+    } else {
+        format!("\"{}\"", rr.txt)
+    };
     format!(
         "az network dns record-set txt create -g {rg} -z {zone} -n {short} --ttl {ttl}\n\
-az network dns record-set txt add-record -g {rg} -z {zone} -n {short} \\\n  --value \"{txt}\"",
-        rg = resource_group,
-        zone = dns_zone,
-        short = short_name,
+az network dns record-set txt add-record -g {rg} -z {zone} -n {short} \\\n  --value {txt}",
+        rg = shell_arg_or_variable(resource_group),
+        zone = shell_arg_or_variable(dns_zone.trim_end_matches('.')),
+        short = shell_arg_or_variable(short_name),
         ttl = rr.ttl,
-        txt = rr.txt
     )
 }
 
+/// A command for a POSIX shell. `zone_id_hint` is an ID or a shell variable such as
+/// `$ZONE_ID`.
 pub fn emit_cloudflare_curl(rr: &DnsRecord, zone_id_hint: &str) -> String {
-    let owner_no_dot = rr.owner.trim_end_matches('.');
-    let content = split_txt_chunks(&rr.txt)
-        .into_iter()
-        .map(|chunk| format!("\\\"{chunk}\\\""))
-        .collect::<Vec<_>>()
-        .join(" ");
-    format!(
-        "curl -X POST \"https://api.cloudflare.com/client/v4/zones/{zone_id}/dns_records\" \\\n  -H \"Authorization: Bearer ${{API_TOKEN}}\" -H \"Content-Type: application/json\" \\\n  --data '{{\n    \"type\":\"TXT\",\n    \"name\":\"{name}\",\n    \"content\":\"{content}\",\n    \"ttl\":{ttl},\n    \"proxied\":false\n  }}'",
-        zone_id = zone_id_hint,
-        name = owner_no_dot,
-        content = content,
+    let zone_id = shell_word_or_variable(zone_id_hint);
+    // The URL is in double quotes. A quoted ID ends them and starts them again.
+    let zone_id = if zone_id.starts_with('\'') {
+        format!("\"{zone_id}\"")
+    } else {
+        zone_id
+    };
+    let data = format!(
+        "{{\n    \"type\":\"TXT\",\n    \"name\":{name},\n    \"content\":{content},\n    \"ttl\":{ttl},\n    \"proxied\":false\n  }}",
+        name = json_string(rr.owner.trim_end_matches('.')),
+        content = json_string(&quoted_txt_chunks(&rr.txt)),
         ttl = rr.ttl
+    );
+    format!(
+        "curl -X POST \"https://api.cloudflare.com/client/v4/zones/{zone_id}/dns_records\" \\\n  -H \"Authorization: Bearer ${{API_TOKEN}}\" -H \"Content-Type: application/json\" \\\n  --data {data}",
+        data = shell_quoted(&data)
     )
 }
 
@@ -702,6 +979,14 @@ fn txt_records_from_answers(
     Ok(records)
 }
 
+/// Check a public key against the DNS record of the agent, or against a fingerprint
+/// that came with its document.
+///
+/// `agent_public_key` is the raw key, its PEM text or its SPKI DER. The last two are
+/// decoded first, because the record holds the digest of the raw key; without a key that
+/// JACS supports they are an error. `embedded_fingerprint` is that digest in base64 or
+/// hex, or the older `publicKeyHash`. It counts without a domain, and without
+/// `strict_dns` also when the lookup finds no record.
 pub fn verify_pubkey_via_dns_or_embedded(
     agent_public_key: &[u8],
     agent_id: &str,
@@ -709,30 +994,67 @@ pub fn verify_pubkey_via_dns_or_embedded(
     embedded_fingerprint: Option<&str>,
     strict_dns: bool,
 ) -> Result<(), JacsError> {
-    let local_b64 = pubkey_digest_b64(agent_public_key);
-    let local_hex = pubkey_digest_hex(agent_public_key);
+    verify_pubkey_via_records_or_embedded(
+        agent_public_key,
+        agent_id,
+        jacs_agent_domain,
+        embedded_fingerprint,
+        strict_dns,
+        |owner| resolve_txt_records(owner, strict_dns),
+    )
+}
+
+fn verify_pubkey_via_records_or_embedded(
+    given_key: &[u8],
+    agent_id: &str,
+    jacs_agent_domain: Option<&str>,
+    embedded_fingerprint: Option<&str>,
+    strict_dns: bool,
+    records: impl FnOnce(&str) -> Result<Vec<String>, JacsError>,
+) -> Result<(), JacsError> {
+    let raw_key = raw_public_key(given_key)?;
+    let agent_public_key = raw_key.as_ref();
+    // A fingerprint of the PEM text or the DER itself was accepted before, so it still is.
+    let embedded_matches = |embed: &str| {
+        [agent_public_key, given_key].into_iter().any(|key| {
+            let digest = hash_bytes_raw(key);
+            // Accept either the new byte-based digest or the legacy normalized-string hex
+            embed == B64.encode(digest)
+                || embed.eq_ignore_ascii_case(&hex::encode(digest))
+                || embed.eq_ignore_ascii_case(&hash_public_key(key))
+        })
+    };
 
     if let Some(domain) = jacs_agent_domain {
-        let owner = record_owner(domain);
-        let lookup = resolve_txt_records(&owner, strict_dns).and_then(|records| {
-            if records.iter().any(|record| is_any_jacs_txt_record(record)) {
-                Ok(records)
-            } else {
-                Err(JacsError::DnsRecordMissing {
-                    domain: domain.to_string(),
+        let lookup = match configured_dns_domain(domain) {
+            Some(lookup_domain) => {
+                let owner = record_owner(&lookup_domain);
+                records(&owner).and_then(|records| {
+                    if records.iter().any(|record| is_any_jacs_txt_record(record)) {
+                        Ok((lookup_domain.clone(), records))
+                    } else {
+                        Err(JacsError::DnsRecordMissing {
+                            domain: lookup_domain,
+                        })
+                    }
                 })
             }
-        });
+            None => Err(JacsError::DnsRecordInvalid {
+                domain: domain.to_string(),
+                reason: "Agent domain is not a valid bare DNS hostname or HTTP(S) origin"
+                    .to_string(),
+            }),
+        };
         match lookup {
-            Ok(records) => {
+            Ok((lookup_domain, records)) => {
                 // Version-aware verification preserving the distinction between
                 // `v=jacs` operational-key fingerprint records and `v=jacs2`
                 // inline cold-root public-key records.
-                match match_agent_txt_record(&records, domain, agent_id, agent_public_key) {
+                match match_agent_txt_record(&records, &lookup_domain, agent_id, agent_public_key) {
                     Ok(_) => return Ok(()),
                     Err(JacsError::DnsRecordMissing { .. }) => {
                         let inline_roots =
-                            select_inline_root_txt_records(&records, domain, agent_id)?;
+                            select_inline_root_txt_records(&records, &lookup_domain, agent_id)?;
                         if inline_roots
                             .iter()
                             .any(|rec| rec.public_key.as_slice() == agent_public_key)
@@ -754,12 +1076,7 @@ pub fn verify_pubkey_via_dns_or_embedded(
                 }
                 // Fallback to embedded if provided
                 if let Some(embed) = embedded_fingerprint {
-                    // Accept either the new byte-based digest or the legacy normalized-string hex
-                    let legacy_hex = hash_public_key(agent_public_key);
-                    if embed == local_b64
-                        || embed.eq_ignore_ascii_case(&local_hex)
-                        || embed.eq_ignore_ascii_case(&legacy_hex)
-                    {
+                    if embedded_matches(embed) {
                         return Ok(());
                     }
                     return Err(JacsError::DnsRecordInvalid {
@@ -776,11 +1093,7 @@ pub fn verify_pubkey_via_dns_or_embedded(
     }
 
     if let Some(embed) = embedded_fingerprint {
-        let legacy_hex = hash_public_key(agent_public_key);
-        if embed == local_b64
-            || embed.eq_ignore_ascii_case(&local_hex)
-            || embed.eq_ignore_ascii_case(&legacy_hex)
-        {
+        if embedded_matches(embed) {
             return Ok(());
         }
         return Err(JacsError::SignatureVerificationFailed {
@@ -1085,8 +1398,8 @@ pub fn verify_agent_dns(
     }
 }
 
-/// Check a caller-selected raw public key against a signed v2 document and this
-/// DNS publisher. `require_secure` requires locally validated DNSSEC proofs.
+/// Check a caller-selected public key, raw, as PEM text or as SPKI DER, against a signed
+/// v2 document and this DNS publisher. `require_secure` requires locally validated DNSSEC proofs.
 /// The document's legacy key reference is never used as the DNS fingerprint.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn verify_agent_dns_with_key(
@@ -1112,6 +1425,7 @@ fn verify_agent_dns_with_records(
     let (_, mut result) = dns_verification_input(agent_json, domain)?;
     let attempt = (|| {
         validate_agent_domain(domain)?;
+        let public_key = &*raw_public_key(public_key)?;
         let report = crate::verification::NonSigningVerifier::new()?
             .verify_with_key(agent_json, public_key, algorithm, None)?;
         if !report.integrity_valid {
@@ -1385,6 +1699,7 @@ mod tests {
             "keys.example.test"
         );
         let key = signer.get_public_key().unwrap();
+        let pem = signer.get_public_key_pem().unwrap();
         for source in [
             include_str!("../../schemas/components/signature/v1/signature.schema.json"),
             jacs_core::schema::EmbeddedSchemaResolver::lookup(
@@ -1427,17 +1742,19 @@ mod tests {
             };
             let fields =
                 parse_agent_txt(&build_agent_dns_txt(&info.agent_id, &digest, encoding)).unwrap();
-            let result = verify_agent_dns_with_records(
-                &signed.raw,
-                "keys.example.test",
-                &key,
-                "ed25519",
-                |_| Ok(vec![fields]),
-            )
-            .unwrap();
-            assert!(result.verified, "{}", result.message);
-            assert_eq!(result.dns_hash, digest);
-            assert_eq!(result.document_hash, hash_public_key(&key));
+            for key_text in [key.as_slice(), pem.as_bytes()] {
+                let result = verify_agent_dns_with_records(
+                    &signed.raw,
+                    "keys.example.test",
+                    key_text,
+                    "ed25519",
+                    |_| Ok(vec![fields.clone()]),
+                )
+                .unwrap();
+                assert!(result.verified, "{}", result.message);
+                assert_eq!(result.dns_hash, digest);
+                assert_eq!(result.document_hash, hash_public_key(&key));
+            }
         }
         let wrong_record = parse_agent_txt(&build_agent_dns_txt(
             &info.agent_id,
@@ -1497,6 +1814,48 @@ mod tests {
                     .integrity_valid
             );
         }
+    }
+
+    #[test]
+    fn a_pem_key_is_checked_against_the_records_of_its_raw_key() {
+        let (agent, info) = crate::simple::SimpleAgent::ephemeral(Some("ed25519")).unwrap();
+        let id = info.agent_id.as_str();
+        let raw = agent.get_public_key().unwrap();
+        let pem = agent.get_public_key_pem().unwrap();
+        let check = |key: &[u8], record: &str| {
+            let records = |owner: &str| {
+                assert_eq!(owner, "_v1.agent.jacs.example.test.");
+                Ok(vec![record.to_string()])
+            };
+            verify_pubkey_via_records_or_embedded(
+                key,
+                id,
+                Some("example.test"),
+                None,
+                true,
+                records,
+            )
+        };
+        let digest = pubkey_digest_b64(&raw);
+        let fingerprint = build_agent_dns_txt(id, &digest, DigestEncoding::Base64);
+        let inline_key = jacs_core::dns_pubkey::DnsInlinePublicKeyRecord {
+            agent_id: id.into(),
+            algorithm: "ed25519".into(),
+            public_key: raw.clone(),
+            genesis_digest: None,
+        }
+        .encode_txt()
+        .unwrap();
+        for record in [&fingerprint, &inline_key] {
+            check(&raw, record).unwrap();
+            check(pem.as_bytes(), record).unwrap();
+            check(b"another key", record).unwrap_err();
+        }
+        // The digest of the PEM text is wrong, however the caller holds the key.
+        let digest = B64.encode(hash_bytes_raw(pem.as_bytes()));
+        let of_text = build_agent_dns_txt(id, &digest, DigestEncoding::Base64);
+        check(&raw, &of_text).unwrap_err();
+        check(pem.as_bytes(), &of_text).unwrap_err();
     }
 
     #[test]
@@ -1695,7 +2054,8 @@ mod tests {
 
     #[test]
     fn test_parse_agent_txt_accepts_jacs_version() {
-        let txt = build_agent_dns_txt("a1", &pubkey_digest_b64(b"key"), DigestEncoding::Base64);
+        let digest = pubkey_digest_b64(b"key");
+        let txt = build_agent_dns_txt("a1", &digest, DigestEncoding::Base64);
         let result = parse_agent_txt(&txt).unwrap();
         assert_eq!(result.v, "jacs");
     }
@@ -1713,6 +2073,31 @@ mod tests {
         );
 
         assert!(parse_agent_txt(&txt).is_err());
+    }
+
+    #[test]
+    fn a_zone_line_splits_into_the_name_and_the_bare_value() {
+        for txt in [
+            build_agent_dns_txt("agent-123", "abc123==", DigestEncoding::Base64),
+            // Longer than one 255-octet chunk, with characters that a zone file escapes.
+            format!("v=jacs; note=\"a\\b\"; {}", "long text ".repeat(60)),
+        ] {
+            let record = DnsRecord {
+                owner: record_owner("example.com"),
+                ttl: 3600,
+                txt: txt.clone(),
+            };
+            assert_eq!(
+                split_plain_bind(&emit_plain_bind(&record)),
+                ("_v1.agent.jacs.example.com".to_string(), txt)
+            );
+        }
+        assert_eq!(split_plain_bind(""), Default::default());
+        // Only a quoted chunk has escaped characters.
+        assert_eq!(
+            split_plain_bind(r#"name. 60 IN TXT "a" \"b\"c""#),
+            ("name".to_string(), "ab\"c".to_string())
+        );
     }
 
     #[test]
