@@ -13,7 +13,7 @@
 //! 1. **Base directory** — paths are interpreted relative to the MCP server's
 //!    data dir (current working directory by default; overridable via
 //!    `JACS_MCP_BASE_DIR`). The resolved canonical path MUST stay inside the
-//!    base dir.
+//!    base dir. A server that runs in `/` has no default.
 //! 2. **Reject absolute paths** — both Unix `/foo` and Windows `C:\foo`.
 //! 3. **Reject traversal sequences** — `..` / `.` / empty / NUL.
 //! 4. **Reject symlinks** — refuse if `<base>/<input>` resolves to a path
@@ -936,19 +936,40 @@ pub fn resolve_output_path(raw: &str) -> Result<PathBuf, JacsError> {
     resolve(raw, PathKind::Output)
 }
 
+/// The folder that `name` names in the environment of the server.
+fn operator_folder(name: &str) -> Option<PathBuf> {
+    let value = std::env::var(name).ok()?;
+    Some(value.trim())
+        .filter(|folder| !folder.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Where the file tools work: in `JACS_MCP_BASE_DIR`, or in the working directory.
 fn mcp_base_dir() -> Result<PathBuf, JacsError> {
-    if let Ok(value) = std::env::var("JACS_MCP_BASE_DIR") {
-        let trimmed = value.trim();
-        if !trimmed.is_empty() {
-            return Ok(PathBuf::from(trimmed));
-        }
+    if let Some(chosen) = operator_folder("JACS_MCP_BASE_DIR") {
+        return Ok(chosen);
     }
-    std::env::current_dir().map_err(|e| {
+    let current = std::env::current_dir().map_err(|e| {
         JacsError::ValidationError(format!(
             "MCP path policy could not read current directory: {}",
             e
         ))
-    })
+    })?;
+    default_base_dir(current)
+}
+
+/// Some programs start their servers in `/`. That is no choice of the operator
+/// to let callers use the whole disk.
+fn default_base_dir(current: PathBuf) -> Result<PathBuf, JacsError> {
+    if current.parent().is_some() {
+        return Ok(current);
+    }
+    Err(JacsError::ValidationError(format!(
+        "MCP path policy has no base directory, because the server runs in '{0}'. The operator of \
+         the server must set JACS_MCP_BASE_DIR to the folder that the file tools may use, or to \
+         '{0}' for the whole disk",
+        current.display()
+    )))
 }
 
 fn canonical_base(base_dir: &Path) -> Result<PathBuf, JacsError> {
@@ -1142,6 +1163,15 @@ mod tests {
                 None => std::env::remove_var("JACS_MCP_BASE_DIR"),
             }
         }
+    }
+
+    #[test]
+    fn a_server_that_runs_in_the_root_needs_a_base_directory() {
+        let dir = TempDir::new().unwrap();
+        assert_eq!(default_base_dir(dir.path().into()).unwrap(), dir.path());
+        let root = dir.path().ancestors().last().unwrap();
+        let error = default_base_dir(root.into()).unwrap_err().to_string();
+        assert!(error.contains("JACS_MCP_BASE_DIR"), "{error}");
     }
 
     #[test]

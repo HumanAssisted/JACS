@@ -397,6 +397,30 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
     fs.rmSync(path.join(root, 'jacs_data/agent/own.md'));
   });
 
+  it('a server that runs in / needs a base directory', async function () {
+    const before = process.cwd();
+    setEnv('JACS_MCP_BASE_DIR', undefined);
+    const report = path.join(root, 'docs/report.txt');
+    try {
+      process.chdir('/');
+      for (const [tool, args] of [
+        ['jacs_sign_file', { file_path: report }],
+        ['jacs_sign_text', { file_path: report.slice(1) }],
+        ['jacs_verify_text', { file_path: report.slice(1) }],
+      ]) {
+        const result = await call(tool, args);
+        expect(result, tool).to.have.property('success', false);
+        expect(result.error, tool).to.include('JACS_MCP_BASE_DIR');
+      }
+      // The operator can still choose the whole disk.
+      setEnv('JACS_MCP_BASE_DIR', '/');
+      expect(await call('jacs_verify_text', { file_path: report.slice(1) })).to.have.property('success', true);
+      expect(await signedFile(report)).to.deep.equal({ path: 'report.txt', content: 'docs/report.txt' });
+    } finally {
+      process.chdir(before);
+    }
+  });
+
   it('a key_dir is none of the folders where the agent keeps its own files', async function () {
     fs.writeFileSync(path.join(root, 'plain.md'), 'text\n');
     fs.mkdirSync(path.join(root, 'peers'));

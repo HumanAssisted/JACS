@@ -912,6 +912,24 @@ class TestFileToolsAndTheAgentsOwnFiles:
         assert (entry["path"], entry["embed"]) == ("notes.txt", False)
         assert json.loads(tools["jacs_verify_document"](signed))["valid"] is True
 
+    def test_a_server_that_runs_in_the_root_needs_a_base_directory(
+        self, folder, tools, monkeypatch
+    ):
+        report = str(folder / "docs/report.txt")
+        monkeypatch.delenv("JACS_MCP_BASE_DIR")
+        monkeypatch.chdir("/")
+        for tool, path in (
+            ("jacs_sign_file", report),
+            ("jacs_sign_text", report[1:]),
+            ("jacs_verify_text", report[1:]),
+        ):
+            result = json.loads(tools[tool](path))
+            assert result["success"] is False
+            assert "JACS_MCP_BASE_DIR" in result["error"], tool
+        monkeypatch.setenv("JACS_MCP_BASE_DIR", "/")
+        assert "MCP path policy" not in tools["jacs_verify_text"](report[1:])
+        assert self.signed_files(tools, report)
+
     def test_the_data_directory_is_written_only_from_inside(
         self, folder, tools, monkeypatch
     ):
