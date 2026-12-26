@@ -1092,14 +1092,18 @@ class TestFileToolsAndTheAgentsOwnFiles:
             )
         ]
         calls.append(("jacs_sign_file", {"file_path": "jacs_keys", "embed": True}))
+
+        def reason(tool, name):
+            if tool == "jacs_sign_file" and not (folder / name).exists():
+                # On a disk where JACS_KEYS and jacs_keys are two names.
+                return "not an existing regular file"
+            return "protected config/key/trust"
+
         for tool, arguments in calls:
             result = json.loads(tools[tool](**arguments))
             assert result.get("success") is False, (tool, arguments)
-            reason = "protected config/key/trust"
-            if tool == "jacs_sign_file" and not (folder / arguments["file_path"]).exists():
-                # On a disk where JACS_KEYS and jacs_keys are two names.
-                reason = "not an existing regular file"
-            assert reason in result["error"], (tool, arguments)
+            expected = reason(tool, arguments.get("file_path", ""))
+            assert expected in result["error"], (tool, arguments)
         if sys.platform == "darwin":
             # Names that the system does not resolve to the usual ones.
             monkeypatch.setenv("JACS_MCP_BASE_DIR", "/")
@@ -1109,7 +1113,7 @@ class TestFileToolsAndTheAgentsOwnFiles:
                     for tool in ("jacs_sign_file", "jacs_sign_text", "jacs_verify_text"):
                         result = json.loads(tools[tool](raw))
                         assert result.get("success") is False, (tool, raw)
-                        assert "protected config/key/trust" in result["error"], raw
+                        assert reason(tool, name) in result["error"], (tool, raw)
         for path, content in before.items():
             assert path.read_bytes() == content, path
 
