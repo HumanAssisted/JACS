@@ -471,15 +471,38 @@ fn check_files_to_sign(path: &Path, agent: &AgentStorage) -> Result<usize, JacsE
     let folder = absolute_with_existing_parent(path.to_path_buf()).map_err(policy_failure)?;
     let names = MultiStorage::_new("fs".into(), folder.clone())
         .and_then(|storage| storage.list("", None))
-        .map_err(|e| policy_failure(e.into()))?;
+        .map_err(|error| {
+            // The error of the system names files that may lie anywhere.
+            tracing::warn!(event = "mcp_folder_not_listed", %error, "Cannot list a folder to sign");
+            JacsError::ValidationError(
+                "MCP path policy rejected a folder that cannot be listed: something in it cannot \
+                 be read, or a link in it leads back to a folder above it"
+                    .into(),
+            )
+        })?;
     let files: Vec<PathBuf> = names.iter().map(|name| folder.join(name)).collect();
     match agent.first_protected(&files).map_err(policy_failure)? {
         None => Ok(files.len()),
         Some(position) => Err(JacsError::ValidationError(format!(
             "{PROTECTED_STORAGE}: the folder contains '{}'. Sign the other files and folders in it one by one",
-            names[position]
+            name_up_to_link(&folder, &names[position])
         ))),
     }
+}
+
+/// `name`, a file below `folder`, or the link that it was reached through. What
+/// lies behind a link may not be known to the caller.
+fn name_up_to_link(folder: &Path, name: &str) -> String {
+    let mut path = folder.to_path_buf();
+    let mut shown = PathBuf::new();
+    for part in Path::new(name).components() {
+        path.push(part);
+        shown.push(part);
+        if path.is_symlink() {
+            break;
+        }
+    }
+    shown.display().to_string()
 }
 
 fn refuse_agent_files(paths: &[PathBuf], agent: &AgentStorage) -> Result<(), JacsError> {
@@ -1688,10 +1711,8 @@ mod tests {
                 (&full(&root, ""), Some("jacs.config.json")),
                 (&full(&outside, "linked"), Some("z.txt")),
                 (&full(&outside, "hard"), Some("z.txt")),
-                (
-                    &full(&outside, "nested"),
-                    Some("deep/z/jacs.private.pem.enc"),
-                ),
+                // It does not tell what lies behind a link.
+                (&full(&outside, "nested"), Some("deep/z")),
             ] {
                 let error = resolve_anywhere(raw, &agent).unwrap_err().to_string();
                 assert!(error.contains(PROTECTED_STORAGE), "{raw}: {error}");
@@ -1702,6 +1723,13 @@ mod tests {
                     assert!(error.contains(&format!("'{file}'")), "{raw}: {error}");
                 }
             }
+            // A link back to the folder cannot be followed to its end.
+            fs::create_dir(outside.join("loop")).unwrap();
+            symlink(outside.join("loop"), outside.join("loop/z")).unwrap();
+            let error = resolve_anywhere(&full(&outside, "loop"), &agent).unwrap_err();
+            let error = error.to_string();
+            assert!(error.contains("cannot be listed"), "{error}");
+            assert!(!error.contains(outside.to_str().unwrap()), "{error}");
             // An agent that starts relative paths at `/` gets the full path.
             let agent = AgentStorage {
                 key_directory: outside.join("keys"),
