@@ -980,6 +980,12 @@ class TestFileToolsAndTheAgentsOwnFiles:
         for name in ("..", outside):
             refused = json.loads(verify("docs/report.txt", key_dir=name))
             assert "JACS_MCP_ALLOW_KEY_DIR" in refused["error"], name
+        # The user may keep keys beside them, in the data directory itself.
+        monkeypatch.setenv("JACS_MCP_ALLOW_DATA_DIR", "true")
+        assert "MCP path policy" not in verify("docs/report.txt", key_dir="jacs_data")
+        for name in ("jacs_keys", "jacs_data/agent", "jacs_data/public_keys", "trusted"):
+            refused = json.loads(verify("docs/report.txt", key_dir=name))
+            assert "protected config/key/trust" in refused["error"], name
         monkeypatch.setenv("JACS_MCP_ALLOW_KEY_DIR", outside)
         for name in ("..", outside, "peers"):
             assert "MCP path policy" not in verify("docs/report.txt", key_dir=name), name

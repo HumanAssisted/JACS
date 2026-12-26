@@ -177,7 +177,8 @@ names it.
 
 - The agent's own files stay closed with every setting: keys, passwords, the
   configuration, stored agents and documents, files in quarantine, and the trust
-  store. `key_dir` cannot name a folder that holds them, in Node and Python.
+  store. `key_dir` cannot be one of JACS's own folders in Node and Python, such as
+  `jacs_keys` or `jacs_data/public_keys`.
 - These settings are variables in the environment of the server, and each opens only
   what its row names. With `JACS_MCP_SIGN_FILE_DIR=/`, `JACS_MCP_ALLOW_DATA_DIR=true`
   and `JACS_MCP_ALLOW_KEY_DIR=/`, one server does everything that it did in 0.17.0.

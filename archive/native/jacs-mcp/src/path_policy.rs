@@ -1894,6 +1894,22 @@ mod tests {
                 let error = resolve(name).unwrap_err().to_string();
                 assert!(error.contains("protected"), "{name}: {error}");
             }
+            // The user may keep keys beside them, in the data directory itself.
+            with_env("JACS_MCP_ALLOW_DATA_DIR", Path::new("true"), || {
+                for name in ["jacs_data", "jacs_data/peers"] {
+                    assert_eq!(resolve(name).unwrap(), Some(root.join(name)));
+                }
+                let own = [
+                    "jacs_data/agent",
+                    "jacs_data/public_keys",
+                    "jacs_keys",
+                    "trusted",
+                ];
+                for name in own {
+                    let error = resolve(name).unwrap_err().to_string();
+                    assert!(error.contains("protected"), "{name}: {error}");
+                }
+            });
             unsafe { std::env::remove_var("JACS_MCP_ALLOW_KEY_DIR") };
         });
     }

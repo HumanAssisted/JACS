@@ -148,8 +148,10 @@ Files that you keep in the data directory of the agent can be read, signed with
 `JACS_MCP_ALLOW_DATA_DIR=true`.
 
 The verify tools accept a `key_dir` from the caller only with
-`JACS_MCP_ALLOW_KEY_DIR`. It is never one of the folders where the agent keeps its
-own files.
+`JACS_MCP_ALLOW_KEY_DIR`. They read one file in it, `<signer>.public.pem`. The folder
+is never one of JACS's own, such as `jacs_keys` or `jacs_data/public_keys`. Attachments
+that JACS extracts lie in the data directory, too, so a key that you find there may
+come from someone else.
 
 All of these are variables in the environment of the server:
 

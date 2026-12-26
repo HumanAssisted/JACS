@@ -447,6 +447,12 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
       expect(refused, folder).to.have.property('success', false);
       expect(refused.error, folder).to.include('protected');
     }
+    // The user may keep keys beside them, in the data directory itself.
+    setEnv('JACS_MCP_ALLOW_DATA_DIR', 'true');
+    expect(await verify('jacs_data')).to.have.property('success', true);
+    for (const folder of own) {
+      expect((await verify(folder)).error, folder).to.include('protected');
+    }
   });
 
   it('signing in place checks the name of the backup, too', async function () {
