@@ -1,8 +1,11 @@
 use jacs::agent::Agent;
+use jacs::agent::boilerplate::BoilerPlate;
 use jacs::agent::document::DocumentTraits;
 use jacs::agent::payloads::PayloadTraits;
+use jacs::crypt::KeyManager;
+use jacs::crypt::hash::hash_bytes;
 use jacs::error::JacsError;
-use jacs::replay::{ReplayStore, ReplayStoreScope, install_replay_store};
+use jacs::replay::{InMemoryReplayStore, ReplayStore, ReplayStoreScope, install_replay_store};
 use serde_json::{Value, json};
 use serial_test::serial;
 use std::sync::{Arc, Mutex};
@@ -280,10 +283,70 @@ fn verify_payload_counts_a_message_for_the_key_that_signed_it() {
     let [(signer, key)] = calls.as_slice() else {
         panic!("one message, one nonce: {calls:?}");
     };
-    assert_eq!(signature["publicKeyHash"], signer.as_str());
+    let public_key = agent.get_public_key().expect("public key");
+    assert_eq!(hash_bytes(&public_key), *signer);
     // The key that decides what a replay is has the same form as before.
     let field = |name: &str| signature[name].as_str().expect("signature field");
     let scope = format!("{}:{}", field("agentID"), field("agentVersion"));
     let expected = format!("jacs-replay-v1:{}:{scope}:{}", scope.len(), field("jti"));
     assert_eq!(*key, expected);
+}
+
+/// Signs a message again that names the public key by the hash of its raw bytes.
+fn with_raw_key_hash(agent: &mut Agent, signed: &str) -> String {
+    let mut document: Value = serde_json::from_str(signed).expect("JSON");
+    let public_key = agent.get_public_key().expect("public key");
+    document["jacsSignature"]["publicKeyHash"] = json!(hash_bytes(&public_key));
+    let signature = &document["jacsSignature"];
+    let fields: Vec<String> = serde_json::from_value(signature["fields"].clone()).expect("fields");
+    let content = jacs_core::verify::build_signature_content_v2(
+        &document,
+        &fields,
+        "jacsSignature",
+        signature,
+    )
+    .expect("signed content");
+    let signature = agent.sign_string(&content).expect("signature");
+    document["jacsSignature"]["signature"] = json!(signature);
+    document["jacsSha256"] = json!(agent.hash_doc(&document).expect("document hash"));
+    document.to_string()
+}
+
+#[test]
+#[serial]
+fn verify_payload_counts_both_hashes_of_a_key_for_one_signer() {
+    let _guard = EnvVarGuard::unset("JACS_PAYLOAD_MAX_REPLAY_SECONDS");
+    let mut agent = load_test_agent_one_ed25519();
+    let mut sign = |raw: bool| {
+        let signed = agent.sign_payload(json!({ "test": "signer" }));
+        let signed = signed.expect("payload signing should succeed");
+        if raw {
+            with_raw_key_hash(&mut agent, &signed)
+        } else {
+            signed
+        }
+    };
+    let messages: Vec<String> = [false, false, true].map(&mut sign).to_vec();
+    let hash_of = |message: &String| {
+        let message: Value = serde_json::from_str(message).expect("JSON");
+        message["jacsSignature"]["publicKeyHash"].clone()
+    };
+    assert_ne!(hash_of(&messages[0]), hash_of(&messages[2]));
+
+    // One signer can use half of the store.
+    let store = Arc::new(InMemoryReplayStore::new(Duration::from_secs(300), 4));
+    let previous = install_replay_store(store).expect("install replay store");
+    let results: Vec<_> = messages
+        .into_iter()
+        .map(|message| agent.verify_payload(message, None))
+        .collect();
+    install_replay_store(previous).expect("restore replay store");
+    let errors: Vec<_> = results.into_iter().map(Result::err).collect();
+    let [None, None, Some(error)] = errors.as_slice() else {
+        panic!("two messages of one key fit: {errors:?}");
+    };
+    assert!(
+        error.to_string().contains("full for this signer"),
+        "{error}"
+    );
 }
