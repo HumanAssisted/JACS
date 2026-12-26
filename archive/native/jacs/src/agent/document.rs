@@ -622,7 +622,8 @@ impl Agent {
             }
             _ => {
                 self.storage.store_document(document)?;
-                self.storage.drop_unverified_document(&key)?;
+                self.storage
+                    .drop_unverified_document(&key, &document.value)?;
             }
         }
         Ok(true)

@@ -105,6 +105,11 @@ fn changed(agent: &Agent, document: &Value) -> Value {
     value
 }
 
+fn stored(agent: &Agent, document: &Value) -> Value {
+    let stored = agent.storage_ref().get_document(&key_of(document));
+    stored.expect("stored document").value
+}
+
 fn key_of(document: &Value) -> String {
     let field = |name: &str| document[name].as_str().expect("header field").to_string();
     format!("{}:{}", field("jacsId"), field("jacsVersion"))
@@ -357,6 +362,26 @@ fn an_agent_signs_the_given_document_while_another_agent_loads_a_changed_one() {
         signed_others
     });
     assert_eq!(signed_others, 0, "signed what it was not given");
+}
+
+#[test]
+#[serial(jacs_env)]
+fn an_unverified_document_that_makes_room_for_another_one_goes_to_the_archive() {
+    let _environment = Environment::local();
+    let (mut signer, mut other, mut receiver) = (new_agent(), new_agent(), new_agent());
+    learn_key(&receiver, &other);
+    let first = new_document(&mut signer);
+    let second = signed_again(&mut other, &first);
+    receiver.load_document(&first.to_string()).expect("load");
+    receiver.load_document(&second.to_string()).expect("load");
+    assert_eq!(stored(&receiver, &second), second);
+    let read = |folder: &str| {
+        let path = format!("documents/{folder}/{}.json", key_of(&first));
+        let contents = receiver.storage_ref().get_file(&path, None).ok()?;
+        serde_json::from_slice::<Value>(&contents).ok()
+    };
+    assert_eq!(read("unverified"), None);
+    assert_eq!(read("archive/unverified"), Some(first.clone()));
 }
 
 #[test]
