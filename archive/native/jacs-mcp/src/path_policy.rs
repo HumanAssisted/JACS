@@ -559,7 +559,7 @@ fn check_files_to_sign(
             "MCP path policy rejected a folder: a link in it, '{}', leads outside the directory \
              that the operator allows (JACS_MCP_SIGN_FILE_DIR or JACS_MCP_BASE_DIR). Sign the other \
              files and folders in it one by one",
-            names[position]
+            name_up_to_link(path, &names[position])
         )));
     }
     Ok(files.len())
@@ -2221,7 +2221,7 @@ mod tests {
                 assert_eq!(names_file, file.is_some(), "{raw}: {error}");
                 assert!(error.contains(file.unwrap_or_default()), "{raw}: {error}");
             }
-            for (raw, file) in [("leaves", "'deep/z.png'"), ("leaves_too", "'z/b.png'")] {
+            for (raw, file) in [("leaves", "'deep/z.png'"), ("leaves_too", "'z'")] {
                 let error = error(raw);
                 assert!(error.contains(file), "{raw}: {error}");
                 assert!(error.contains("JACS_MCP_BASE_DIR"), "{raw}: {error}");

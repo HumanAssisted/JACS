@@ -350,7 +350,7 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
       ['linkSync', key, own, "'more/d.txt'"],
       ['symlinkSync', path.dirname(key), own, "'more/d.txt'"],
       ['symlinkSync', path.join(outside, 'private.txt'), 'JACS_MCP_BASE_DIR', "'more/d.txt'"],
-      ['symlinkSync', outside, 'JACS_MCP_SIGN_FILE_DIR', "'more/d.txt/private.txt'"],
+      ['symlinkSync', outside, 'JACS_MCP_SIGN_FILE_DIR', "'more/d.txt'"],
     ]) {
       fs[make](target, link);
       await refusedFile(folder, ...reasons);
