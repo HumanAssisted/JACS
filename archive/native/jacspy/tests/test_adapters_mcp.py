@@ -5,6 +5,7 @@ import gzip
 import hashlib
 import json
 import os
+import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -998,7 +999,7 @@ class TestFileToolsAndTheAgentsOwnFiles:
         assert "protected" not in tools["jacs_sign_image"](**in_place["jacs_sign_image"])
         assert (folder / "secret.bak").read_text() == "TestP@ss123!#"
 
-    def test_no_file_tool_touches_them(self, folder, tools):
+    def test_no_file_tool_touches_them(self, folder, tools, monkeypatch):
         stored = [name for name in os.listdir(folder / "documents") if ":" in name]
         assert stored
         agents = os.listdir(folder / "jacs_data" / "agent")
@@ -1044,6 +1045,16 @@ class TestFileToolsAndTheAgentsOwnFiles:
             result = json.loads(tools[tool](**arguments))
             assert result.get("success") is False, (tool, arguments)
             assert "protected config/key/trust" in result["error"], (tool, arguments)
+        if sys.platform == "darwin":
+            # Names that the system does not resolve to the usual ones.
+            monkeypatch.setenv("JACS_MCP_BASE_DIR", "/")
+            for prefix in ("System/Volumes/Data", ".nofollow"):
+                for name in own:
+                    raw = f"{prefix}{folder / name}"
+                    for tool in ("jacs_sign_file", "jacs_sign_text", "jacs_verify_text"):
+                        result = json.loads(tools[tool](raw))
+                        assert result.get("success") is False, (tool, raw)
+                        assert "protected config/key/trust" in result["error"], raw
         for path, content in before.items():
             assert path.read_bytes() == content, path
 
