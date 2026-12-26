@@ -114,7 +114,7 @@ info = json.loads(agent.load_with_info("/srv/my-project/jacs.config.json"))
 | `verify_standalone()` | Verify without loading an agent |
 | `verify_by_id()` | Verify a document by its storage ID |
 | `get_dns_record()` | Get DNS TXT record for the agent |
-| `get_well_known_json()` | Get well-known JSON for discovery |
+| `get_well_known_json()` | Get the key document for `/.well-known/jacs-pubkey.json` |
 | `export_agent()` | Export agent JSON for sharing |
 | `get_public_key()` | Get the agent's public key |
 | `reencrypt_key()` | Re-encrypt the private key |

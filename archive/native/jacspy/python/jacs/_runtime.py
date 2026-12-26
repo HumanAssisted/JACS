@@ -156,14 +156,26 @@ class EphemeralAgentAdapter:
     def reencrypt_key(self, old_password, new_password):
         return self._native.reencrypt_key(old_password, new_password)
 
+    def forget_unlocked_key(self):
+        """An ephemeral agent has its key only in memory: nothing to forget."""
+        self._native.forget_unlocked_key()
+
+    def set_keep_key_unlocked(self, keep):
+        self._native.set_keep_key_unlocked(keep)
+
     def diagnostics(self):
-        return json.dumps({"agent_loaded": True, "ephemeral": True})
+        return json.dumps(
+            {"agent_loaded": True, "ephemeral": True, "private_key_in_memory": True}
+        )
+
+    def get_public_key_pem(self):
+        return self._native.get_public_key_pem()
 
     def get_setup_instructions(self, domain, ttl=3600):
-        raise JacsError(
-            "get_setup_instructions() is not supported on ephemeral agents. "
-            "Use jacs.create() or jacs.load() for a persistent agent."
-        )
+        return self._native.get_setup_instructions(domain, ttl)
+
+    def get_well_known_json(self):
+        return self._native.get_well_known_json()
 
     def create_attestation(self, params_json):
         return self._native.create_attestation(params_json)

@@ -273,6 +273,26 @@ impl JacsAgent {
         self.inner.set_private_key_password(password).to_napi()
     }
 
+    /// Wipe the unlocked private key from memory at once. There is one only if the
+    /// agent was told to keep it. The next signature unlocks the key from the
+    /// password again.
+    #[napi(js_name = "forgetUnlockedKey")]
+    pub fn forget_unlocked_key(&self) {
+        self.inner.forget_unlocked_key();
+    }
+
+    /// Switch keeping the unlocked private key in memory between signatures on or
+    /// off for this agent. It is off by default: the key is unlocked for each
+    /// signature and wiped right after it. On, signing is much faster, but whoever
+    /// can read the memory of the process can find the key there at any time. The
+    /// password is still needed for every signature. `JACS_KEEP_KEY_UNLOCKED=true`
+    /// switches it on for all agents of the process; any other value of that
+    /// variable forbids it for all of them.
+    #[napi(js_name = "setKeepKeyUnlocked")]
+    pub fn set_keep_key_unlocked(&self, keep: bool) {
+        self.inner.set_keep_key_unlocked(keep);
+    }
+
     /// Export the agent's identity JSON for P2P exchange (sync).
     #[napi(js_name = "exportAgent")]
     pub fn export_agent(&self) -> Result<String> {
@@ -283,6 +303,12 @@ impl JacsAgent {
     #[napi(js_name = "getPublicKeyPem")]
     pub fn get_public_key_pem(&self) -> Result<String> {
         self.inner.get_public_key_pem().to_napi()
+    }
+
+    /// Get the public key document to serve at `/.well-known/jacs-pubkey.json` (sync).
+    #[napi(js_name = "getWellKnownJson")]
+    pub fn get_well_known_json(&self) -> Result<String> {
+        jacs_binding_core::well_known_key_document_json(&self.inner).to_napi()
     }
 
     /// Create an ephemeral in-memory agent (sync, blocks event loop).
@@ -1659,6 +1685,26 @@ impl JacsSimpleAgent {
     #[napi(js_name = "configPath")]
     pub fn config_path(&self) -> Option<String> {
         self.inner.config_path()
+    }
+
+    /// Wipe the unlocked private key from memory at once. There is one only if the
+    /// agent was told to keep it. The next signature unlocks the key from the
+    /// password again.
+    #[napi(js_name = "forgetUnlockedKey")]
+    pub fn forget_unlocked_key(&self) {
+        self.inner.forget_unlocked_key();
+    }
+
+    /// Switch keeping the unlocked private key in memory between signatures on or
+    /// off for this agent. It is off by default: the key is unlocked for each
+    /// signature and wiped right after it. On, signing is much faster, but whoever
+    /// can read the memory of the process can find the key there at any time. The
+    /// password is still needed for every signature. `JACS_KEEP_KEY_UNLOCKED=true`
+    /// switches it on for all agents of the process; any other value of that
+    /// variable forbids it for all of them.
+    #[napi(js_name = "setKeepKeyUnlocked")]
+    pub fn set_keep_key_unlocked(&self, keep: bool) {
+        self.inner.set_keep_key_unlocked(keep);
     }
 
     /// Get the JACS key ID (signing key identifier).

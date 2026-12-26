@@ -761,6 +761,22 @@ def reset():
     simple.reset()
 
 
+async def forget_unlocked_key() -> None:
+    """Wipe the unlocked private key of the loaded agent from memory at once.
+
+    See :func:`jacs.simple.forget_unlocked_key`.
+    """
+    await asyncio.to_thread(simple.forget_unlocked_key)
+
+
+async def set_keep_key_unlocked(keep: bool) -> None:
+    """Keep the unlocked private key in memory between signatures, or not.
+
+    It is off by default. See :func:`jacs.simple.set_keep_key_unlocked`.
+    """
+    await asyncio.to_thread(simple.set_keep_key_unlocked, keep)
+
+
 # ---------------------------------------------------------------------------
 # Async wrappers for inline text + media (Task 10 — PRD §3.1 / §3.2).
 # ---------------------------------------------------------------------------
@@ -873,6 +889,9 @@ __all__ = [
     "untrust_agent",
     "is_trusted",
     "get_trusted_agent",
+    # Unlocked private key
+    "forget_unlocked_key",
+    "set_keep_key_unlocked",
     # Test utilities
     "reset",
     # Setup

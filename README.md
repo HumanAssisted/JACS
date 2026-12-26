@@ -59,7 +59,10 @@ jacs verify --public-identity public-identity.json --input signed.json
 The CLI prompts for a password. Local MCP signing is an explicit opt-in:
 `jacs mcp --profile local-sign --agent .jacs/agent.json`.
 Passwords belong in the terminal or the host's secret manager, never command
-arguments or MCP tool parameters. See the [CLI guide](jacs-cli/README.md).
+arguments or MCP tool parameters. In the current source,
+`jacs dns --public-identity public-identity.json --domain agent.example.com` shows
+the DNS record that connects a domain to this identity.
+See the [CLI guide](jacs-cli/README.md).
 
 ## DID, A2A and direct libraries
 

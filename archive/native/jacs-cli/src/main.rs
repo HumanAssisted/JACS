@@ -190,34 +190,40 @@ pub fn main() -> Result<(), Box<dyn Error>> {
                 .map_err(|e| -> Box<dyn Error> {
                     format!("failed to load agent from config (expected ./jacs.config.json or $JACS_CONFIG). Run 'jacs config create' and 'jacs agent create' first. cause: {e}").into()
                 })?;
-                let agent_id = agent_id_arg.unwrap_or_else(|| agent.get_id().unwrap_or_default());
-                let pk = agent.get_public_key().expect("public key");
-                let digest = match enc {
-                    "hex" => dns_bootstrap::pubkey_digest_hex(&pk),
-                    _ => dns_bootstrap::pubkey_digest_b64(&pk),
+                let agent_id = match agent_id_arg {
+                    Some(id) => id,
+                    None => agent.get_id()?,
+                };
+                let pk = agent.get_public_key().map_err(|e| {
+                    format!("the agent in the configuration has no usable public key: {e}")
+                })?;
+                // The configuration may hold an empty domain or a web origin.
+                let configured = || {
+                    let config = agent.config.as_ref()?;
+                    let domain = config.jacs_agent_domain().clone()?;
+                    Some(dns_bootstrap::configured_dns_domain(&domain).unwrap_or(domain))
                 };
                 let domain_final = domain
-                    .or_else(|| {
-                        agent
-                            .config
-                            .as_ref()
-                            .and_then(|c| c.jacs_agent_domain().clone())
-                    })
-                    .expect("domain required via --domain or jacs_agent_domain in config");
+                    .or_else(configured)
+                    .filter(|domain| !domain.is_empty())
+                    .ok_or(
+                        "a domain is required: use --domain or set jacs_agent_domain in the configuration",
+                    )?;
 
-                let rr = dns_bootstrap::build_dns_record(
+                let rr = dns_bootstrap::build_agent_dns_record(
                     &domain_final,
                     ttl,
                     &agent_id,
-                    &digest,
+                    &pk,
                     if enc == "hex" {
                         dns_bootstrap::DigestEncoding::Hex
                     } else {
                         dns_bootstrap::DigestEncoding::Base64
                     },
-                );
+                )?;
 
                 println!("Plain/BIND:\n{}", dns_bootstrap::emit_plain_bind(&rr));
+                println!("\n{}", dns_bootstrap::emit_provider_form(&rr));
                 match provider {
                     "aws" => println!(
                         "\nRoute53 change-batch JSON:\n{}",

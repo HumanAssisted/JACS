@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import os
 import re
 import json
+import subprocess
+import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -122,6 +126,53 @@ class ReleaseCandidatePreflightTests(unittest.TestCase):
         wasm_build = job_block(workflow_text("release-wasm.yml"), "build-and-test")
         self.assertIn("wasm-pack test --headless --firefox . --locked", wasm_build)
         self.assertIn("wasm-pack build --target web --release . --locked", wasm_build)
+
+    def test_npm_platform_packages_are_an_explicit_choice_that_is_checked_first(self) -> None:
+        workflow = workflow_text("release-npm.yml")
+        verify = job_block(workflow, "verify-version")
+        self.assertIn("PLATFORM_PACKAGES: ${{ vars.JACS_NPM_PLATFORM_PACKAGES }}", verify)
+        select = textwrap.dedent(verify.split("id: layout\n", 1)[1].split("run: |\n", 1)[1])
+        for choice, selected in {"": "false", "false": "false", "true": "true", "yes": None}.items():
+            with self.subTest(choice=choice), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / "output"
+                output.touch()
+                result = subprocess.run(
+                    ["bash", "-c", select], capture_output=True,
+                    env={**os.environ, "PLATFORM_PACKAGES": choice, "GITHUB_OUTPUT": str(output)},
+                )
+                self.assertEqual(result.returncode, 0 if selected else 1)
+                self.assertEqual(output.read_text(), f"platform_packages={selected}\n" if selected else "")
+
+        self.assertIn("native_bindings_npm_publish.py check-names --version",
+                      job_block(workflow, "preflight-publish"))
+        self.assertIn("preflight-publish", job_block(workflow, "build").split("\n    strategy:", 1)[0])
+        publish = job_block(workflow, "publish")
+        single = publish.index("npm publish ")
+        self.assertIn("if: needs.verify-version.outputs.platform_packages != 'true'",
+                      publish[publish.rindex("- name:", 0, single):single])
+        split = publish.index("native_bindings_npm_publish.py publish ")
+        self.assertIn("if: needs.verify-version.outputs.platform_packages == 'true'",
+                      publish[publish.rindex("- name:", 0, split):split])
+        # Both layouts need a verified attestation of every package.
+        post_publish = job_block(workflow, "post-publish-smoke")
+        verify = post_publish.index('verify_recorded_registry_provenance.py --npm "$VERSION" --wait 600')
+        self.assertNotIn("if:", post_publish[post_publish.rindex("- name:", 0, verify):verify])
+
+    def test_only_the_npm_platform_packages_are_built_without_function_names(self) -> None:
+        build = job_block(workflow_text("release-npm.yml"), "build")
+        setting = build.index('echo "CARGO_PROFILE_RELEASE_STRIP=symbols" >> "$GITHUB_ENV"')
+        self.assertIn("if: needs.verify-version.outputs.platform_packages == 'true'",
+                      build[build.rindex("- name:", 0, setting):setting])
+        # Both ways to build the library come later and see the setting.
+        self.assertLess(setting, build.index("npx napi build"))
+        container = build[build.index("docker run"):build.index("cargo build --release")]
+        self.assertLess(setting, build.index(container))
+        self.assertIn("-e CARGO_PROFILE_RELEASE_STRIP ", container)
+
+        for workflow in (ROOT / ".github/workflows").glob("*.yml"):
+            if workflow.name != "release-npm.yml":
+                self.assertNotIn("CARGO_PROFILE_RELEASE_STRIP", workflow.read_text(), workflow.name)
+        self.assertNotRegex((ROOT / "archive/native/Cargo.toml").read_text(), r"(?m)^\s*strip\s*=")
 
     def test_release_workflows_call_portable_product_suites(self) -> None:
         self.assertIn("  workflow_call:", workflow_text("rust.yml"))

@@ -56,6 +56,7 @@ Example:
 import json
 import logging
 import os
+import threading
 from typing import Optional, Union, List, Any
 
 # Configure module logger
@@ -121,6 +122,52 @@ _strict: bool = False
 # methods are not available on ``JacsAgent``; simple.py instantiates a
 # ``SimpleAgent`` once at create/load/ephemeral time and forwards to it.
 _simple_agent = None
+# What set_keep_key_unlocked() was last called with, if it was.
+_keep_key_unlocked: Optional[bool] = None
+# Protects global lifecycle transitions so reset() / load() / create() cannot
+# race with set_keep_key_unlocked() or lazy SimpleAgent initialization.
+_state_lock = threading.RLock()
+_state_generation: int = 0
+
+
+def _reset_locks_in_child() -> None:
+    """Reinitialize module lock after fork() so a forked child never deadlocks."""
+    global _state_lock
+    _state_lock = threading.RLock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_locks_in_child)
+
+
+def _begin_lifecycle_transition() -> int:
+    """Advance and return a new lifecycle generation before an async/blocking load."""
+    global _state_generation
+    with _state_lock:
+        _state_generation += 1
+        return _state_generation
+
+
+def _apply_keep_key_unlocked(agent) -> None:
+    """Pass what set_keep_key_unlocked() was called with on to an agent in use."""
+    if agent is None:
+        return
+    with _state_lock:
+        keep = _keep_key_unlocked
+        if keep is None:
+            return
+        agent.set_keep_key_unlocked(keep)
+
+
+def _discard_keys(*agents) -> None:
+    """Let agents that are not used any more forget their keys.
+
+    Now, and not only when nothing refers to them any more. Calls that still run
+    in other threads keep no key either.
+    """
+    for agent in agents:
+        if agent is not None:
+            agent.set_keep_key_unlocked(False)
 
 
 def _resolve_strict(explicit: Optional[bool]) -> bool:
@@ -141,18 +188,56 @@ def reset():
     After calling reset(), you must call load() or create() again before
     using any signing or verification functions.
     """
-    global _global_agent, _agent_info, _strict, _simple_agent
-    if _global_agent is not None:
-        try:
-            _global_agent.set_private_key_password(None)
-        except Exception:
-            pass
-    _global_agent = None
-    _agent_info = None
-    _strict = False
-    _simple_agent = None
+    global _global_agent, _agent_info, _strict, _simple_agent, _keep_key_unlocked, _state_generation
+    with _state_lock:
+        _state_generation += 1
+        _discard_keys(_global_agent, _simple_agent)
+        if _global_agent is not None:
+            try:
+                _global_agent.set_private_key_password(None)
+            except Exception:
+                pass
+        _global_agent = None
+        _agent_info = None
+        _strict = False
+        _simple_agent = None
+        _keep_key_unlocked = None
 
 
+def forget_unlocked_key() -> None:
+    """Wipe the unlocked private key of the loaded agent from memory at once.
+
+    There is one only after ``set_keep_key_unlocked(True)`` or with
+    ``JACS_KEEP_KEY_UNLOCKED=true``. The next signature unlocks the key from the
+    password again.
+    """
+    with _state_lock:
+        for agent in (_get_agent(), _simple_agent):
+            if agent is not None:
+                agent.forget_unlocked_key()
+
+
+def set_keep_key_unlocked(keep: bool) -> None:
+    """Keep the unlocked private key in memory between signatures, or not.
+
+    It is off by default: the key is unlocked for each signature and wiped right
+    after it. On, signing is much faster, but whoever can read the memory of the
+    process can find the key there at any time. The password is still needed for
+    every signature.
+
+    It applies to the loaded agent and to those loaded later, until ``reset()``.
+    ``JACS_KEEP_KEY_UNLOCKED=true`` switches it on for all agents of the process;
+    any other value of that variable forbids it for all of them.
+    """
+    global _keep_key_unlocked
+    if not isinstance(keep, bool):
+        raise TypeError("keep must be a bool")
+    with _state_lock:
+        agent = _get_agent()
+        _keep_key_unlocked = keep
+        agent.set_keep_key_unlocked(keep)
+        if _simple_agent is not None:
+            _simple_agent.set_keep_key_unlocked(keep)
 
 
 def _get_agent() -> JacsAgent:
@@ -164,25 +249,38 @@ def _get_agent() -> JacsAgent:
     return _global_agent
 
 
-def _adopt_client_state(client) -> AgentInfo:
+def _adopt_client_state(client, expected_generation: Optional[int] = None) -> AgentInfo:
     """Copy the loaded state from JacsClient into simple.py module globals."""
-    global _global_agent, _agent_info, _strict, _simple_agent
-    _global_agent = client._agent
-    _agent_info = client._agent_info
-    _strict = client._strict
-    # Cache the underlying SimpleAgent so sign_text/verify_text/etc can work.
-    # For ephemeral clients, the wrapped agent *is* a native SimpleAgent
-    # (via _EphemeralAgentAdapter._native). For persistent clients, we lazily
-    # load a SimpleAgent from the same config when a text/image method is
-    # called (see _get_simple_agent below).
-    inner_native = getattr(_global_agent, "_native", None)
-    if inner_native is not None and hasattr(inner_native, "sign_text_file"):
-        _simple_agent = inner_native
-    else:
-        _simple_agent = None
-    if _agent_info is None:
-        raise AgentNotLoadedError("No agent loaded on this JACS module instance.")
-    return _agent_info
+    global _global_agent, _agent_info, _strict, _simple_agent, _state_generation
+    with _state_lock:
+        if expected_generation is not None and _state_generation != expected_generation:
+            _discard_keys(client._agent, getattr(client._agent, "_native", None))
+            try:
+                client._agent.set_private_key_password(None)
+            except Exception:
+                pass
+            raise JacsError("Operation cancelled: superseded by a newer lifecycle operation")
+        if expected_generation is None:
+            _state_generation += 1
+        _discard_keys(_global_agent, _simple_agent)
+        _global_agent = client._agent
+        _agent_info = client._agent_info
+        _strict = client._strict
+        # Cache the underlying SimpleAgent so sign_text/verify_text/etc can work.
+        # For ephemeral clients, the wrapped agent *is* a native SimpleAgent
+        # (via _EphemeralAgentAdapter._native). For persistent clients, we lazily
+        # load a SimpleAgent from the same config when a text/image method is
+        # called (see _get_simple_agent below).
+        inner_native = getattr(_global_agent, "_native", None)
+        if inner_native is not None and hasattr(inner_native, "sign_text_file"):
+            _simple_agent = inner_native
+        else:
+            _simple_agent = None
+        if _keep_key_unlocked is not None and _global_agent is not None:
+            _global_agent.set_keep_key_unlocked(_keep_key_unlocked)
+        if _agent_info is None:
+            raise AgentNotLoadedError("No agent loaded on this JACS module instance.")
+        return _agent_info
 
 
 def _get_simple_agent():
@@ -194,21 +292,37 @@ def _get_simple_agent():
     path the first time an inline/media method is called.
     """
     global _simple_agent
-    if _simple_agent is not None:
-        return _simple_agent
-    if _agent_info is None:
+    with _state_lock:
+        if _simple_agent is not None:
+            return _simple_agent
+        info = _agent_info
+        generation = _state_generation
+    if info is None:
         raise AgentNotLoadedError(
             "No agent loaded. Call jacs.create() / jacs.load() / jacs.quickstart() first."
         )
-    cfg = _agent_info.config_path
+    cfg = info.config_path
     if not cfg:
         raise AgentNotLoadedError(
             "Cannot access inline text / media methods: no config_path on loaded agent."
         )
     from . import SimpleAgent as _SimpleAgent  # local import to avoid cycles
 
-    _simple_agent = _SimpleAgent.load(cfg)
-    return _simple_agent
+    agent = _SimpleAgent.load(cfg)
+    # Another thread may have called load(), create(), reencrypt_key(), or reset() meanwhile.
+    with _state_lock:
+        if _state_generation != generation or _agent_info is not info:
+            _discard_keys(agent)
+            raise AgentNotLoadedError(
+                "Agent state changed while loading inline text / media helper."
+            )
+        if _simple_agent is not None:
+            _discard_keys(agent)
+            return _simple_agent
+        _simple_agent = agent
+        if _keep_key_unlocked is not None:
+            agent.set_keep_key_unlocked(_keep_key_unlocked)
+        return agent
 
 
 def _resolve_create_directories(
@@ -341,9 +455,10 @@ def create(
         )
         print(f"Created agent: {agent.agent_id}")
     """
-    global _global_agent, _agent_info, _strict, _simple_agent
+    global _global_agent, _agent_info, _strict, _simple_agent, _state_generation
 
-    _strict = _resolve_strict(strict)
+    next_strict = _resolve_strict(strict)
+    generation = _begin_lifecycle_transition()
 
     data_directory, key_directory = _resolve_create_directories(
         config_path, data_directory, key_directory
@@ -375,14 +490,14 @@ def create(
             default_storage=default_storage,
         )
 
-        _global_agent = JacsAgent()
-        _global_agent.set_private_key_password(resolved_password)
-        _global_agent.load(config_path)
+        # Other threads go on with the agent they have until both are loaded.
+        agent = JacsAgent()
+        agent.set_private_key_password(resolved_password)
+        agent.load(config_path)
         # Also cache a SimpleAgent for sign_text / verify_text / sign_image etc.
         # (Task 10). These methods live only on SimpleAgent, not JacsAgent.
-        _simple_agent = _SimpleAgent.load(config_path)
-
-        _agent_info = AgentInfo(
+        simple_agent = _SimpleAgent.load(config_path)
+        new_info = AgentInfo(
             agent_id=info_dict.get("agent_id", ""),
             version=info_dict.get("version", ""),
             name=info_dict.get("name", name),
@@ -396,10 +511,27 @@ def create(
             key_directory=info_dict.get("key_directory", key_directory),
             domain=info_dict.get("domain", domain or ""),
             dns_record=info_dict.get("dns_record", ""),
+            dns_record_name=info_dict.get("dns_record_name", ""),
+            dns_record_value=info_dict.get("dns_record_value", ""),
         )
+        with _state_lock:
+            if _state_generation != generation:
+                _discard_keys(agent, simple_agent)
+                try:
+                    agent.set_private_key_password(None)
+                except Exception:
+                    pass
+                raise JacsError("Operation cancelled: superseded by a newer lifecycle operation")
+            _discard_keys(_global_agent, _simple_agent)
+            _global_agent, _simple_agent = agent, simple_agent
+            _strict = next_strict
+            _agent_info = new_info
+            if _keep_key_unlocked is not None:
+                agent.set_keep_key_unlocked(_keep_key_unlocked)
+                simple_agent.set_keep_key_unlocked(_keep_key_unlocked)
 
-        logger.info("Agent created: id=%s, name=%s", _agent_info.agent_id, name)
-        return _agent_info
+        logger.info("Agent created: id=%s, name=%s", new_info.agent_id, name)
+        return new_info
 
     except ImportError:
         raise JacsError(
@@ -435,9 +567,10 @@ def load(config_path: Optional[str] = None, strict: Optional[bool] = None) -> Ag
     cfg_path = config_path or "./jacs.config.json"
     logger.debug("load() called with config_path=%s", cfg_path)
 
+    generation = _begin_lifecycle_transition()
     try:
         client = JacsClient(config_path=cfg_path, strict=strict)
-        info = _adopt_client_state(client)
+        info = _adopt_client_state(client, expected_generation=generation)
         logger.info("Agent loaded: id=%s, name=%s", info.agent_id, info.name)
         return info
     except Exception as e:
@@ -476,10 +609,13 @@ def quickstart(
         config_path: Path to config file (default: "./jacs.config.json")
 
     Returns:
-        AgentInfo with agent_id, name, algorithm, version
+        AgentInfo with agent_id, name, algorithm, version. A new agent also has
+        dns_record, dns_record_name and dns_record_value, the DNS record to publish
+        for the domain; get_setup_instructions() gives it at any later time.
     """
     from .client import JacsClient
 
+    generation = _begin_lifecycle_transition()
     try:
         client = JacsClient.quickstart(
             name=name,
@@ -489,7 +625,7 @@ def quickstart(
             config_path=config_path,
             strict=strict,
         )
-        return _adopt_client_state(client)
+        return _adopt_client_state(client, expected_generation=generation)
     except ImportError:
         raise JacsError(
             "Quickstart requires the full JACS native module. "
@@ -1252,11 +1388,16 @@ def reencrypt_key(old_password: str, new_password: str) -> None:
         jacs.reencrypt_key("OldP@ss123!", "NewStr0ng!Pass#2025")
         print("Key re-encrypted successfully")
     """
+    global _simple_agent, _state_generation
     logger.debug("reencrypt_key() called")
 
     try:
         agent = _get_agent()
         agent.reencrypt_key(old_password, new_password)
+        with _state_lock:
+            _state_generation += 1
+            _discard_keys(_simple_agent)
+            _simple_agent = None
         logger.info("Private key re-encrypted successfully")
     except Exception as e:
         raise JacsError(f"Failed to re-encrypt key: {e}")
@@ -1429,44 +1570,34 @@ def get_dns_record(domain: str, ttl: int = 3600) -> str:
 
     Format: _v1.agent.jacs.{domain}. TTL IN TXT "v=jacs; jacs_agent_id=...; ..."
 
+    This is a whole zone-file line. The form of a DNS provider wants the name and
+    the value separately: get_setup_instructions() returns them as ``dns_owner``
+    and ``dns_record_value``.
+
     Args:
-        domain: The domain (e.g. "example.com")
+        domain: The DNS name (e.g. "example.com"), without scheme, port or path
         ttl: TTL in seconds (default 3600)
 
     Returns:
         The full DNS record line
     """
-    agent = _get_agent()
-    agent_doc = json.loads(agent.get_agent_json())
-    jacs_id = agent_doc.get("jacsId") or agent_doc.get("agentId") or ""
-    sig = agent_doc.get("jacsSignature") or {}
-    public_key_hash = sig.get("publicKeyHash") or ""
-    d = domain.rstrip(".")
-    owner = f"_v1.agent.jacs.{d}."
-    txt = f"v=jacs; jacs_agent_id={jacs_id}; alg=SHA-256; enc=base64; jac_public_key_hash={public_key_hash}"
-    return f'{owner} {ttl} IN TXT "{txt}"'
+    return get_setup_instructions(domain, ttl)["dns_record_bind"]
 
 
 def get_well_known_json() -> dict:
-    """Return the well-known JSON object for the loaded agent (e.g. for /.well-known/jacs-pubkey.json).
+    """Return the public key document to serve at /.well-known/jacs-pubkey.json.
 
-    Keys: publicKey, publicKeyHash, algorithm, agentId.
+    It describes the current version of the loaded agent. Serve a new copy after
+    every change of the agent, for example a key rotation.
+
+    Keys: publicKey (PEM), publicKeyHash, algorithm (the signing algorithm),
+    agentId, agentVersion, timestamp.
     """
     agent = _get_agent()
-    agent_doc = json.loads(agent.get_agent_json())
-    jacs_id = agent_doc.get("jacsId") or agent_doc.get("agentId") or ""
-    sig = agent_doc.get("jacsSignature") or {}
-    public_key_hash = sig.get("publicKeyHash") or ""
     try:
-        public_key = get_public_key()
-    except Exception:
-        public_key = ""
-    return {
-        "publicKey": public_key,
-        "publicKeyHash": public_key_hash,
-        "algorithm": "SHA-256",
-        "agentId": jacs_id,
-    }
+        return json.loads(agent.get_well_known_json())
+    except Exception as e:
+        raise JacsError(f"Failed to get the public key document: {e}") from e
 
 
 def get_agent_info() -> Optional[AgentInfo]:
@@ -1682,7 +1813,8 @@ def get_setup_instructions(domain: str, ttl: int = 3600) -> dict:
     DNSSEC guidance, well-known JSON payload, and a human-readable summary.
 
     Args:
-        domain: The domain to publish the DNS TXT record under.
+        domain: The DNS name to publish the TXT record under (e.g. "example.com"),
+            without scheme, port or path.
         ttl: TTL in seconds for the DNS record (default: 3600).
 
     Returns:
@@ -1862,6 +1994,8 @@ __all__ = [
     "debug_info",
     # Strict mode
     "is_strict",
+    "forget_unlocked_key",
+    "set_keep_key_unlocked",
     # Test utilities
     "reset",
     # Setup

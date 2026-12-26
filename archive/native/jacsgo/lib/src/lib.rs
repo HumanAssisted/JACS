@@ -640,6 +640,38 @@ pub extern "C" fn jacs_agent_reencrypt_key(
     })
 }
 
+/// Forget the agent's unlocked private key at once. Returns 0 on success.
+#[unsafe(no_mangle)]
+pub extern "C" fn jacs_agent_forget_unlocked_key(handle: *mut JacsAgentHandle) -> c_int {
+    ffi_guard(FFI_PANIC_CODE, || {
+        if handle.is_null() {
+            return -1;
+        }
+        let handle_ref = unsafe { &*handle };
+        jacs_binding_core::AgentWrapper::from_inner(Arc::clone(&handle_ref.agent))
+            .forget_unlocked_key();
+        0
+    })
+}
+
+/// Switch keeping the agent's unlocked private key between signatures on (not
+/// 0) or off (0). It is off by default. Returns 0 on success.
+#[unsafe(no_mangle)]
+pub extern "C" fn jacs_agent_set_keep_key_unlocked(
+    handle: *mut JacsAgentHandle,
+    keep: c_int,
+) -> c_int {
+    ffi_guard(FFI_PANIC_CODE, || {
+        if handle.is_null() {
+            return -1;
+        }
+        let handle_ref = unsafe { &*handle };
+        jacs_binding_core::AgentWrapper::from_inner(Arc::clone(&handle_ref.agent))
+            .set_keep_key_unlocked(keep != 0);
+        0
+    })
+}
+
 /// Get the agent's JSON representation as a string.
 /// Returns a C string that must be freed with jacs_free_string(), or null on error.
 #[unsafe(no_mangle)]
@@ -683,6 +715,71 @@ pub extern "C" fn jacs_agent_get_public_key_pem(handle: *mut JacsAgentHandle) ->
                 Err(_) => ptr::null_mut(),
             },
             Err(_) => ptr::null_mut(),
+        }
+    })
+}
+
+/// Get the public key document to serve at /.well-known/jacs-pubkey.json as JSON.
+/// Returns a C string that must be freed with jacs_free_string(), or null on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn jacs_agent_get_well_known_json(handle: *mut JacsAgentHandle) -> *mut c_char {
+    ffi_guard(ptr::null_mut(), || {
+        clear_last_simple_error();
+        if handle.is_null() {
+            return ptr::null_mut();
+        }
+
+        let handle_ref = unsafe { &*handle };
+        let wrapper = jacs_binding_core::AgentWrapper::from_inner(Arc::clone(&handle_ref.agent));
+
+        match jacs_binding_core::well_known_key_document_json(&wrapper) {
+            Ok(result) => match CString::new(result) {
+                Ok(c_string) => c_string.into_raw(),
+                Err(_) => ptr::null_mut(),
+            },
+            Err(error) => {
+                set_last_simple_binding_error(&error);
+                ptr::null_mut()
+            }
+        }
+    })
+}
+
+/// Get the setup instructions for publishing the agent's DNS record and key
+/// document as JSON.
+/// Returns a C string that must be freed with jacs_free_string(), or null on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn jacs_agent_get_setup_instructions(
+    handle: *mut JacsAgentHandle,
+    domain: *const c_char,
+    ttl: u32,
+) -> *mut c_char {
+    ffi_guard(ptr::null_mut(), || {
+        clear_last_simple_error();
+        if handle.is_null() || domain.is_null() {
+            return ptr::null_mut();
+        }
+
+        let domain_str = match unsafe { CStr::from_ptr(domain) }.to_str() {
+            Ok(s) => s,
+            Err(_) => {
+                set_last_simple_error("domain must be valid UTF-8".to_string());
+                return ptr::null_mut();
+            }
+        };
+
+        let handle_ref = unsafe { &*handle };
+        let wrapper = jacs_binding_core::AgentWrapper::from_inner(Arc::clone(&handle_ref.agent));
+
+        match wrapper.get_setup_instructions(domain_str, ttl) {
+            Ok(result) => match CString::new(result) {
+                Ok(c_string) => c_string.into_raw(),
+                Err(_) => ptr::null_mut(),
+            },
+            Err(error) => {
+                set_last_simple_binding_error(&error);
+                ptr::null_mut()
+            }
         }
     })
 }
@@ -2517,6 +2614,34 @@ pub extern "C" fn jacs_simple_diagnostics(handle: *const SimpleAgentHandle) -> *
         CString::new(diag)
             .map(|c| c.into_raw())
             .unwrap_or(ptr::null_mut())
+    })
+}
+
+/// Forget the agent's unlocked private key at once. Returns 0 on success.
+#[unsafe(no_mangle)]
+pub extern "C" fn jacs_simple_forget_unlocked_key(handle: *const SimpleAgentHandle) -> c_int {
+    ffi_guard(FFI_PANIC_CODE, || {
+        if handle.is_null() {
+            return -1;
+        }
+        unsafe { &*handle }.wrapper.forget_unlocked_key();
+        0
+    })
+}
+
+/// Switch keeping the agent's unlocked private key between signatures on (not
+/// 0) or off (0). It is off by default. Returns 0 on success.
+#[unsafe(no_mangle)]
+pub extern "C" fn jacs_simple_set_keep_key_unlocked(
+    handle: *const SimpleAgentHandle,
+    keep: c_int,
+) -> c_int {
+    ffi_guard(FFI_PANIC_CODE, || {
+        if handle.is_null() {
+            return -1;
+        }
+        unsafe { &*handle }.wrapper.set_keep_key_unlocked(keep != 0);
+        0
     })
 }
 

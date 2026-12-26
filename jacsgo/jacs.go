@@ -29,6 +29,8 @@ char* jacs_agent_create_document(JacsAgentHandle handle, const char* document_st
 int jacs_agent_verify_document(JacsAgentHandle handle, const char* document_string);
 int jacs_agent_verify_document_by_id(JacsAgentHandle handle, const char* document_id);
 int jacs_agent_reencrypt_key(JacsAgentHandle handle, const char* old_password, const char* new_password);
+int jacs_agent_forget_unlocked_key(JacsAgentHandle handle);
+int jacs_agent_set_keep_key_unlocked(JacsAgentHandle handle, int keep);
 char* jacs_agent_get_json(JacsAgentHandle handle);
 char* jacs_agent_get_public_key_pem(JacsAgentHandle handle);
 
@@ -62,6 +64,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"strings"
 	"sync"
 	"unsafe"
 )
@@ -501,6 +504,47 @@ func (a *JacsAgent) ReencryptKey(oldPassword, newPassword string) error {
 	return nil
 }
 
+// ForgetUnlockedKey wipes the agent's unlocked private key from memory at once.
+//
+// There is one only after SetKeepKeyUnlocked(true) or with
+// JACS_KEEP_KEY_UNLOCKED=true. The next signature unlocks the key from the
+// password again.
+func (a *JacsAgent) ForgetUnlockedKey() error {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.handle == nil {
+		return errAgentClosed
+	}
+
+	result := C.jacs_agent_forget_unlocked_key(a.handle)
+	if result != 0 {
+		return JACSError{Code: int(result), Message: getAgentErrorMessage(int(result), "forget_unlocked_key")}
+	}
+	return nil
+}
+
+// SetKeepKeyUnlocked switches keeping the unlocked private key in memory
+// between signatures on or off for this agent. It is off by default: the key is
+// unlocked for each signature and wiped right after it.
+//
+// On, signing is much faster, but whoever can read the memory of the process can
+// find the key there at any time. The password is still needed for every
+// signature. JACS_KEEP_KEY_UNLOCKED=true switches it on for all agents of the
+// process; any other value of that variable forbids it for all of them.
+func (a *JacsAgent) SetKeepKeyUnlocked(keep bool) error {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.handle == nil {
+		return errAgentClosed
+	}
+
+	result := C.jacs_agent_set_keep_key_unlocked(a.handle, cBool(keep))
+	if result != 0 {
+		return JACSError{Code: int(result), Message: getAgentErrorMessage(int(result), "set_keep_key_unlocked")}
+	}
+	return nil
+}
+
 // GetJSON returns the agent's JSON representation.
 func (a *JacsAgent) GetJSON() (string, error) {
 	a.mu.RLock()
@@ -521,6 +565,51 @@ func (a *JacsAgent) GetPublicKeyPEM() (string, error) {
 	}
 
 	return goStringResult(C.jacs_agent_get_public_key_pem(a.handle), errors.New("failed to get public key PEM"))
+}
+
+// GetWellKnownJson returns the public key document to serve at
+// /.well-known/jacs-pubkey.json, as JSON.
+func (a *JacsAgent) GetWellKnownJson() (string, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.handle == nil {
+		return "", errAgentClosed
+	}
+
+	// The native call and its thread-local error must stay on one OS thread.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	result := C.jacs_agent_get_well_known_json(a.handle)
+	if result == nil {
+		return "", fmt.Errorf("failed to get the public key document: %w", simpleLastError("agent may not be loaded"))
+	}
+	return goStringResult(result, nil)
+}
+
+// GetSetupInstructions returns, as JSON, the DNS record, the key document and the
+// DNSSEC steps with which the owner of domain publishes this agent. domain is a DNS name
+// such as example.com, without scheme, port or path.
+func (a *JacsAgent) GetSetupInstructions(domain string, ttl uint32) (string, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.handle == nil {
+		return "", errAgentClosed
+	}
+	if strings.ContainsRune(domain, '\x00') {
+		return "", fmt.Errorf("failed to get setup instructions: domain must not contain NUL bytes")
+	}
+
+	cDomain, freeDomain := cString(domain)
+	defer freeDomain()
+
+	// The native call and its thread-local error must stay on one OS thread.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	result := C.jacs_agent_get_setup_instructions(a.handle, cDomain, C.uint32_t(ttl))
+	if result == nil {
+		return "", fmt.Errorf("failed to get setup instructions: %w", simpleLastError("agent may not be loaded"))
+	}
+	return goStringResult(result, nil)
 }
 
 // CreateAttestation creates a signed attestation document.

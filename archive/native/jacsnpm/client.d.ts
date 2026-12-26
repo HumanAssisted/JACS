@@ -124,6 +124,10 @@ export declare class JacsClient {
      * coverage in this task — see Task 11 acceptance criteria).
      */
     private simpleAgent;
+    /** What `setKeepKeyUnlocked` was last called with, if it was. */
+    private _keepKeyUnlocked;
+    /** Monotonic lifecycle epoch used to reject stale async load/create/rotate completions. */
+    private lifecycleEpoch;
     private info;
     private _strict;
     constructor(options?: JacsClientOptions);
@@ -150,6 +154,37 @@ export declare class JacsClient {
     reset(): void;
     dispose(): void;
     [Symbol.dispose](): void;
+    /**
+     * Wipe the unlocked private key from memory at once.
+     *
+     * There is one only after `setKeepKeyUnlocked(true)` or with
+     * `JACS_KEEP_KEY_UNLOCKED=true`. The next signature unlocks the key from the
+     * password again.
+     */
+    forgetUnlockedKey(): void;
+    /**
+     * Keep the unlocked private key in memory between signatures, or not.
+     *
+     * It is off by default: the key is unlocked for each signature and wiped right
+     * after it. On, signing is much faster, but whoever can read the memory of the
+     * process can find the key there at any time. The password is still needed for
+     * every signature.
+     *
+     * It applies to this client until `reset()`, also when it loads another agent.
+     * `JACS_KEEP_KEY_UNLOCKED=true` switches it on for all agents of the process;
+     * any other value of that variable forbids it for all of them.
+     */
+    setKeepKeyUnlocked(keep: boolean): void;
+    /**
+     * The agents are not used any more. They forget their keys now, and not only
+     * when the garbage collector frees them, and calls that still run keep none.
+     */
+    private discardKeys;
+    private disposeAgent;
+    private createDetachedAgent;
+    /** The next agent of this client. */
+    private newAgent;
+    private newSimpleAgent;
     get agentId(): string;
     get name(): string;
     get strict(): boolean;
@@ -274,6 +309,11 @@ export declare class JacsClient {
     rotateKeysSync(options?: {
         algorithm?: string;
     }): RotationResult;
+    /**
+     * Wipe and reload the auxiliary `JacsSimpleAgent` after key rotation so
+     * inline text/image signing cannot keep using the retired key.
+     */
+    private refreshSimpleAgentAfterRotation;
     exportAgent(): string;
     /** @deprecated Use getPublicKey() instead. */
     sharePublicKey(): string;

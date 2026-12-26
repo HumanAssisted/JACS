@@ -12,6 +12,9 @@ use pyo3::wrap_pyfunction;
 
 // Declare the module so it's recognized at the crate root
 pub mod conversion_utils;
+mod native_call;
+
+use native_call::NativeCall as _;
 
 // =============================================================================
 // Error Conversion: BindingCoreError -> PyErr
@@ -142,13 +145,14 @@ impl JacsAgent {
     }
 
     /// Load agent configuration from a file path.
-    fn load(&self, config_path: String) -> PyResult<String> {
-        self.inner.load(config_path).to_py()
+    fn load(&self, py: Python, config_path: String) -> PyResult<String> {
+        py.native_load(|| self.inner.load(config_path)).to_py()
     }
 
     /// Load agent configuration and return canonical loaded-agent metadata JSON.
-    fn load_with_info(&self, config_path: String) -> PyResult<String> {
-        self.inner.load_with_info(config_path).to_py()
+    fn load_with_info(&self, py: Python, config_path: String) -> PyResult<String> {
+        py.native_load(|| self.inner.load_with_info(config_path))
+            .to_py()
     }
 
     /// Configure a per-instance private-key password for later load/sign calls.
@@ -156,47 +160,73 @@ impl JacsAgent {
     /// Pass ``None`` to clear the configured password and fall back to the
     /// process environment / keychain behavior in the Rust core.
     #[pyo3(signature = (password=None))]
-    fn set_private_key_password(&self, password: Option<String>) -> PyResult<()> {
-        self.inner.set_private_key_password(password).to_py()
+    fn set_private_key_password(&self, py: Python, password: Option<String>) -> PyResult<()> {
+        py.native(|| self.inner.set_private_key_password(password))
+            .to_py()
+    }
+
+    /// Wipe the unlocked private key from memory at once.
+    ///
+    /// There is one only if the agent was told to keep it. The next signature
+    /// unlocks the key from the password again.
+    fn forget_unlocked_key(&self, py: Python) {
+        py.native(|| self.inner.forget_unlocked_key());
+    }
+
+    /// Switch keeping the unlocked private key in memory between signatures on
+    /// or off for this agent.
+    ///
+    /// It is off by default: the key is unlocked for each signature and wiped
+    /// right after it. On, signing is much faster, but whoever can read the
+    /// memory of the process can find the key there at any time. The password is
+    /// still needed for every signature. ``JACS_KEEP_KEY_UNLOCKED=true`` switches
+    /// it on for all agents of the process; any other value of that variable
+    /// forbids it for all of them.
+    fn set_keep_key_unlocked(&self, py: Python, keep: bool) {
+        py.native(|| self.inner.set_keep_key_unlocked(keep));
     }
 
     /// Sign an external agent's document with this agent's registration signature.
     fn sign_agent(
         &self,
+        py: Python,
         agent_string: &str,
         public_key: &[u8],
         public_key_enc_type: &str,
     ) -> PyResult<String> {
-        self.inner
-            .sign_agent(
+        py.native(|| {
+            self.inner.sign_agent(
                 agent_string,
                 public_key.to_vec(),
                 public_key_enc_type.to_string(),
             )
-            .to_py()
+        })
+        .to_py()
     }
 
     /// Verify a signature on data using a public key.
     fn verify_string(
         &self,
+        py: Python,
         data: &str,
         signature_base64: &str,
         public_key: &[u8],
         public_key_enc_type: &str,
     ) -> PyResult<bool> {
-        self.inner
-            .verify_string(
+        py.native(|| {
+            self.inner.verify_string(
                 data,
                 signature_base64,
                 public_key.to_vec(),
                 public_key_enc_type.to_string(),
             )
-            .to_py()
+        })
+        .to_py()
     }
 
     /// Sign a string and return the base64-encoded signature.
-    fn sign_string(&self, data: &str) -> PyResult<String> {
-        self.inner.sign_string(data).to_py()
+    fn sign_string(&self, py: Python, data: &str) -> PyResult<String> {
+        py.native(|| self.inner.sign_string(data)).to_py()
     }
 
     /// Sign multiple messages in a single batch (one key decryption).
@@ -207,67 +237,77 @@ impl JacsAgent {
     /// Returns:
     ///     List of base64-encoded signatures, one per message
     #[pyo3(signature = (messages,))]
-    fn sign_batch(&self, messages: Vec<String>) -> PyResult<Vec<String>> {
-        self.inner.sign_batch(messages).to_py()
+    fn sign_batch(&self, py: Python, messages: Vec<String>) -> PyResult<Vec<String>> {
+        py.native(|| self.inner.sign_batch(messages)).to_py()
     }
 
     /// Verify this agent's self-signature.
-    fn verify_agent(&self, agentfile: Option<String>) -> PyResult<bool> {
-        self.inner.verify_agent(agentfile).to_py()
+    fn verify_agent(&self, py: Python, agentfile: Option<String>) -> PyResult<bool> {
+        py.native(|| self.inner.verify_agent(agentfile)).to_py()
     }
 
     /// Update this agent with new data.
-    fn update_agent(&self, new_agent_string: String) -> PyResult<String> {
-        self.inner.update_agent(&new_agent_string).to_py()
+    fn update_agent(&self, py: Python, new_agent_string: String) -> PyResult<String> {
+        py.native(|| self.inner.update_agent(&new_agent_string))
+            .to_py()
     }
 
     /// Verify a document's signature and hash.
-    fn verify_document(&self, document_string: String) -> PyResult<bool> {
-        self.inner.verify_document(&document_string).to_py()
+    fn verify_document(&self, py: Python, document_string: String) -> PyResult<bool> {
+        py.native(|| self.inner.verify_document(&document_string))
+            .to_py()
     }
 
     /// Update an existing document.
     fn update_document(
         &self,
+        py: Python,
         document_key: String,
         new_document_string: String,
         attachments: Option<Vec<String>>,
         embed: Option<bool>,
     ) -> PyResult<String> {
-        self.inner
-            .update_document(&document_key, &new_document_string, attachments, embed)
-            .to_py()
+        py.native(|| {
+            self.inner
+                .update_document(&document_key, &new_document_string, attachments, embed)
+        })
+        .to_py()
     }
 
     /// Verify a signature field on a document.
     fn verify_signature(
         &self,
+        py: Python,
         document_string: String,
         signature_field: Option<String>,
     ) -> PyResult<bool> {
-        self.inner
-            .verify_signature(&document_string, signature_field)
-            .to_py()
+        py.native(|| {
+            self.inner
+                .verify_signature(&document_string, signature_field)
+        })
+        .to_py()
     }
 
     /// Create an agreement on a document requiring signatures from specified agents.
     fn create_agreement(
         &self,
+        py: Python,
         document_string: String,
         agentids: Vec<String>,
         question: Option<String>,
         context: Option<String>,
         agreement_fieldname: Option<String>,
     ) -> PyResult<String> {
-        self.inner
-            .create_agreement(
+        py.native(|| {
+            self.inner.create_agreement(
                 &document_string,
                 agentids,
                 question,
                 context,
                 agreement_fieldname,
             )
-            .to_py()
+        })
+        .to_py()
     }
 
     /// Create an agreement with extended options (timeout, quorum, algorithm constraints).
@@ -286,6 +326,7 @@ impl JacsAgent {
     #[pyo3(signature = (document_string, agentids, question=None, context=None, agreement_fieldname=None, timeout=None, quorum=None, required_algorithms=None, minimum_strength=None))]
     fn create_agreement_with_options(
         &self,
+        py: Python,
         document_string: String,
         agentids: Vec<String>,
         question: Option<String>,
@@ -296,8 +337,8 @@ impl JacsAgent {
         required_algorithms: Option<Vec<String>>,
         minimum_strength: Option<String>,
     ) -> PyResult<String> {
-        self.inner
-            .create_agreement_with_options(
+        py.native(|| {
+            self.inner.create_agreement_with_options(
                 &document_string,
                 agentids,
                 question,
@@ -308,23 +349,28 @@ impl JacsAgent {
                 required_algorithms,
                 minimum_strength,
             )
-            .to_py()
+        })
+        .to_py()
     }
 
     /// Sign an agreement on a document.
     fn sign_agreement(
         &self,
+        py: Python,
         document_string: String,
         agreement_fieldname: Option<String>,
     ) -> PyResult<String> {
-        self.inner
-            .sign_agreement(&document_string, agreement_fieldname)
-            .to_py()
+        py.native(|| {
+            self.inner
+                .sign_agreement(&document_string, agreement_fieldname)
+        })
+        .to_py()
     }
 
     /// Create a new signed document.
     fn create_document(
         &self,
+        py: Python,
         document_string: String,
         custom_schema: Option<String>,
         outputfilename: Option<String>,
@@ -332,8 +378,8 @@ impl JacsAgent {
         attachments: Option<String>,
         embed: Option<bool>,
     ) -> PyResult<String> {
-        self.inner
-            .create_document(
+        py.native(|| {
+            self.inner.create_document(
                 &document_string,
                 custom_schema,
                 outputfilename,
@@ -341,30 +387,36 @@ impl JacsAgent {
                 attachments.as_deref(),
                 embed,
             )
-            .to_py()
+        })
+        .to_py()
     }
 
     /// Check agreement status on a document.
     fn check_agreement(
         &self,
+        py: Python,
         document_string: String,
         agreement_fieldname: Option<String>,
     ) -> PyResult<String> {
-        self.inner
-            .check_agreement(&document_string, agreement_fieldname)
-            .to_py()
+        py.native(|| {
+            self.inner
+                .check_agreement(&document_string, agreement_fieldname)
+        })
+        .to_py()
     }
 
     /// Sign a request payload and return a signed JACS document.
     fn sign_request(&self, py: Python, params_obj: Py<PyAny>) -> PyResult<String> {
         let bound_params = params_obj.bind(py);
         let payload_value = conversion_utils::pyany_to_value(py, bound_params)?;
-        self.inner.sign_request(payload_value).to_py()
+        py.native(|| self.inner.sign_request(payload_value)).to_py()
     }
 
     /// Verify a response document and return the payload.
     fn verify_response(&self, py: Python, document_string: String) -> PyResult<Py<PyAny>> {
-        let payload = self.inner.verify_response(document_string).to_py()?;
+        let payload = py
+            .native(|| self.inner.verify_response(document_string))
+            .to_py()?;
         conversion_utils::value_to_pyobject(py, &payload)
     }
 
@@ -374,9 +426,8 @@ impl JacsAgent {
         py: Python,
         document_string: String,
     ) -> PyResult<Py<PyAny>> {
-        let (payload, agent_id) = self
-            .inner
-            .verify_response_with_agent_id(document_string)
+        let (payload, agent_id) = py
+            .native(|| self.inner.verify_response_with_agent_id(document_string))
             .to_py()?;
 
         let py_payload = conversion_utils::value_to_pyobject(py, &payload)?;
@@ -392,8 +443,9 @@ impl JacsAgent {
     ///
     /// Returns:
     ///     True if the document is valid
-    fn verify_document_by_id(&self, document_id: &str) -> PyResult<bool> {
-        self.inner.verify_document_by_id(document_id).to_py()
+    fn verify_document_by_id(&self, py: Python, document_id: &str) -> PyResult<bool> {
+        py.native(|| self.inner.verify_document_by_id(document_id))
+            .to_py()
     }
 
     /// Load a document by its ID from the configured storage backend.
@@ -403,8 +455,9 @@ impl JacsAgent {
     ///
     /// Returns:
     ///     The raw JSON document string
-    fn get_document_by_id(&self, document_id: &str) -> PyResult<String> {
-        self.inner.get_document_by_id(document_id).to_py()
+    fn get_document_by_id(&self, py: Python, document_id: &str) -> PyResult<String> {
+        py.native(|| self.inner.get_document_by_id(document_id))
+            .to_py()
     }
 
     /// Rotate the agent's cryptographic keys.
@@ -421,8 +474,9 @@ impl JacsAgent {
     ///     JSON string containing the RotationResult (old_version, new_version,
     ///     new_public_key_hash, transition_proof, etc.)
     #[pyo3(signature = (algorithm=None))]
-    fn rotate_keys(&self, algorithm: Option<&str>) -> PyResult<String> {
-        self.inner.rotate_keys(algorithm).to_py()
+    fn rotate_keys(&self, py: Python, algorithm: Option<&str>) -> PyResult<String> {
+        py.native_alone(|| self.inner.rotate_keys(algorithm))
+            .to_py()
     }
 
     /// Re-encrypt the agent's private key with a new password.
@@ -430,26 +484,37 @@ impl JacsAgent {
     /// Args:
     ///     old_password: Current password
     ///     new_password: New password (must meet password requirements)
-    fn reencrypt_key(&self, old_password: &str, new_password: &str) -> PyResult<()> {
-        self.inner.reencrypt_key(old_password, new_password).to_py()
+    fn reencrypt_key(&self, py: Python, old_password: &str, new_password: &str) -> PyResult<()> {
+        py.native_alone(|| self.inner.reencrypt_key(old_password, new_password))
+            .to_py()
     }
 
     /// Get the agent's JSON document.
     ///
     /// Returns:
     ///     The agent JSON document as a string
-    fn get_agent_json(&self) -> PyResult<String> {
-        self.inner.get_agent_json().to_py()
+    fn get_agent_json(&self, py: Python) -> PyResult<String> {
+        py.native(|| self.inner.get_agent_json()).to_py()
     }
 
     /// Export the loaded agent's full JSON document.
-    fn export_agent(&self) -> PyResult<String> {
-        self.inner.export_agent().to_py()
+    fn export_agent(&self, py: Python) -> PyResult<String> {
+        py.native(|| self.inner.export_agent()).to_py()
     }
 
     /// Get the current agent's public key in PEM format.
-    fn get_public_key_pem(&self) -> PyResult<String> {
-        self.inner.get_public_key_pem().to_py()
+    fn get_public_key_pem(&self, py: Python) -> PyResult<String> {
+        py.native(|| self.inner.get_public_key_pem()).to_py()
+    }
+
+    /// Get the public key document to serve at `/.well-known/jacs-pubkey.json`.
+    ///
+    /// Returns:
+    ///     JSON string with publicKey (PEM), publicKeyHash, algorithm, agentId,
+    ///     agentVersion and timestamp
+    fn get_well_known_json(&self, py: Python) -> PyResult<String> {
+        py.native(|| jacs_binding_core::well_known_key_document_json(&self.inner))
+            .to_py()
     }
 
     /// Get setup instructions for publishing DNS records and DNSSEC.
@@ -461,15 +526,22 @@ impl JacsAgent {
     /// Returns:
     ///     JSON string with dns_record_bind, provider_commands, dnssec_instructions, etc.
     #[pyo3(signature = (domain, ttl=3600))]
-    fn get_setup_instructions(&self, domain: &str, ttl: Option<u32>) -> PyResult<String> {
-        self.inner
-            .get_setup_instructions(domain, ttl.unwrap_or(3600))
-            .to_py()
+    fn get_setup_instructions(
+        &self,
+        py: Python,
+        domain: &str,
+        ttl: Option<u32>,
+    ) -> PyResult<String> {
+        py.native(|| {
+            self.inner
+                .get_setup_instructions(domain, ttl.unwrap_or(3600))
+        })
+        .to_py()
     }
 
     /// Returns diagnostic information as a JSON string.
-    fn diagnostics(&self) -> PyResult<String> {
-        Ok(self.inner.diagnostics())
+    fn diagnostics(&self, py: Python) -> PyResult<String> {
+        Ok(py.native(|| self.inner.diagnostics()))
     }
 
     /// Hash a string using the JACS hash function.
@@ -486,8 +558,8 @@ impl JacsAgent {
     ///
     /// Returns the Agent Card as a JSON string.
     #[cfg(feature = "a2a")]
-    fn export_agent_card(&self) -> PyResult<String> {
-        self.inner.export_agent_card().to_py()
+    fn export_agent_card(&self, py: Python) -> PyResult<String> {
+        py.native(|| self.inner.export_agent_card()).to_py()
     }
 
     /// Generate native identity-bound discovery. Defaults to ML-DSA-87 and
@@ -496,12 +568,15 @@ impl JacsAgent {
     #[pyo3(signature = (a2a_algorithm=None, discovery_options_json=None))]
     fn generate_well_known_documents(
         &self,
+        py: Python,
         a2a_algorithm: Option<&str>,
         discovery_options_json: Option<&str>,
     ) -> PyResult<String> {
-        self.inner
-            .generate_well_known_documents(a2a_algorithm, discovery_options_json)
-            .to_py()
+        py.native(|| {
+            self.inner
+                .generate_well_known_documents(a2a_algorithm, discovery_options_json)
+        })
+        .to_py()
     }
 
     /// Wrap an A2A artifact with JACS provenance signature.
@@ -518,13 +593,16 @@ impl JacsAgent {
     #[allow(deprecated)]
     fn wrap_a2a_artifact(
         &self,
+        py: Python,
         artifact_json: &str,
         artifact_type: &str,
         parent_signatures_json: Option<&str>,
     ) -> PyResult<String> {
-        self.inner
-            .wrap_a2a_artifact(artifact_json, artifact_type, parent_signatures_json)
-            .to_py()
+        py.native(|| {
+            self.inner
+                .wrap_a2a_artifact(artifact_json, artifact_type, parent_signatures_json)
+        })
+        .to_py()
     }
 
     /// Sign an A2A artifact with JACS provenance.
@@ -534,13 +612,16 @@ impl JacsAgent {
     #[pyo3(signature = (artifact_json, artifact_type, parent_signatures_json=None))]
     fn sign_artifact(
         &self,
+        py: Python,
         artifact_json: &str,
         artifact_type: &str,
         parent_signatures_json: Option<&str>,
     ) -> PyResult<String> {
-        self.inner
-            .sign_artifact(artifact_json, artifact_type, parent_signatures_json)
-            .to_py()
+        py.native(|| {
+            self.inner
+                .sign_artifact(artifact_json, artifact_type, parent_signatures_json)
+        })
+        .to_py()
     }
 
     /// Verify a JACS-wrapped A2A artifact.
@@ -551,8 +632,9 @@ impl JacsAgent {
     /// Returns:
     ///     JSON string containing the verification result
     #[cfg(feature = "a2a")]
-    fn verify_a2a_artifact(&self, wrapped_json: &str) -> PyResult<String> {
-        self.inner.verify_a2a_artifact(wrapped_json).to_py()
+    fn verify_a2a_artifact(&self, py: Python, wrapped_json: &str) -> PyResult<String> {
+        py.native(|| self.inner.verify_a2a_artifact(wrapped_json))
+            .to_py()
     }
 
     /// Verify a JACS-wrapped A2A artifact with policy-aware trust assessment.
@@ -567,13 +649,16 @@ impl JacsAgent {
     #[cfg(feature = "a2a")]
     fn verify_a2a_artifact_with_policy(
         &self,
+        py: Python,
         wrapped_json: &str,
         agent_card_json: &str,
         policy: &str,
     ) -> PyResult<String> {
-        self.inner
-            .verify_a2a_artifact_with_policy(wrapped_json, agent_card_json, policy)
-            .to_py()
+        py.native(|| {
+            self.inner
+                .verify_a2a_artifact_with_policy(wrapped_json, agent_card_json, policy)
+        })
+        .to_py()
     }
 
     /// Assess a remote agent's trust level based on its Agent Card and a policy.
@@ -585,8 +670,14 @@ impl JacsAgent {
     /// Returns:
     ///     JSON string containing the trust assessment result
     #[cfg(feature = "a2a")]
-    fn assess_a2a_agent(&self, agent_card_json: &str, policy: &str) -> PyResult<String> {
-        self.inner.assess_a2a_agent(agent_card_json, policy).to_py()
+    fn assess_a2a_agent(
+        &self,
+        py: Python,
+        agent_card_json: &str,
+        policy: &str,
+    ) -> PyResult<String> {
+        py.native(|| self.inner.assess_a2a_agent(agent_card_json, policy))
+            .to_py()
     }
 
     // =========================================================================
@@ -601,8 +692,9 @@ impl JacsAgent {
     /// Returns:
     ///     JSON string of the signed attestation document
     #[cfg(feature = "attestation")]
-    fn create_attestation(&self, params_json: &str) -> PyResult<String> {
-        self.inner.create_attestation(params_json).to_py()
+    fn create_attestation(&self, py: Python, params_json: &str) -> PyResult<String> {
+        py.native(|| self.inner.create_attestation(params_json))
+            .to_py()
     }
 
     /// Verify an attestation (local tier: crypto + hash only).
@@ -613,8 +705,9 @@ impl JacsAgent {
     /// Returns:
     ///     JSON string containing the verification result
     #[cfg(feature = "attestation")]
-    fn verify_attestation(&self, document_key: &str) -> PyResult<String> {
-        self.inner.verify_attestation(document_key).to_py()
+    fn verify_attestation(&self, py: Python, document_key: &str) -> PyResult<String> {
+        py.native(|| self.inner.verify_attestation(document_key))
+            .to_py()
     }
 
     /// Verify an attestation (full tier: crypto + evidence + chain).
@@ -625,8 +718,9 @@ impl JacsAgent {
     /// Returns:
     ///     JSON string containing the full verification result
     #[cfg(feature = "attestation")]
-    fn verify_attestation_full(&self, document_key: &str) -> PyResult<String> {
-        self.inner.verify_attestation_full(document_key).to_py()
+    fn verify_attestation_full(&self, py: Python, document_key: &str) -> PyResult<String> {
+        py.native(|| self.inner.verify_attestation_full(document_key))
+            .to_py()
     }
 
     /// Lift a signed document into an attestation.
@@ -638,9 +732,13 @@ impl JacsAgent {
     /// Returns:
     ///     JSON string of the lifted attestation document
     #[cfg(feature = "attestation")]
-    fn lift_to_attestation(&self, signed_doc_json: &str, claims_json: &str) -> PyResult<String> {
-        self.inner
-            .lift_to_attestation(signed_doc_json, claims_json)
+    fn lift_to_attestation(
+        &self,
+        py: Python,
+        signed_doc_json: &str,
+        claims_json: &str,
+    ) -> PyResult<String> {
+        py.native(|| self.inner.lift_to_attestation(signed_doc_json, claims_json))
             .to_py()
     }
 
@@ -665,8 +763,8 @@ impl JacsAgent {
     /// Retained for source compatibility. New integrations should call
     /// `build_request_auth_header` with the exact request context.
     #[pyo3(name = "build_auth_header")]
-    fn py_build_auth_header(&self) -> PyResult<String> {
-        self.inner.build_auth_header().to_py()
+    fn py_build_auth_header(&self, py: Python) -> PyResult<String> {
+        py.native(|| self.inner.build_auth_header()).to_py()
     }
 
     /// Build a request-bound JACS v2 Authorization header.
@@ -674,15 +772,18 @@ impl JacsAgent {
     #[pyo3(signature = (method, url, body=None, audience="hai.ai"))]
     fn py_build_request_auth_header(
         &self,
+        py: Python,
         method: &str,
         url: &str,
         body: Option<&Bound<'_, PyAny>>,
         audience: &str,
     ) -> PyResult<String> {
         let body = auth_body_bytes(body)?.unwrap_or_default();
-        self.inner
-            .build_request_auth_header(method, url, &body, audience)
-            .to_py()
+        py.native(|| {
+            self.inner
+                .build_request_auth_header(method, url, &body, audience)
+        })
+        .to_py()
     }
 
     /// Canonicalize a JSON string using RFC 8785 (JCS).
@@ -705,8 +806,8 @@ impl JacsAgent {
     /// Returns:
     ///     JSON string of the signed document
     #[pyo3(name = "sign_response")]
-    fn py_sign_response(&self, payload_json: &str) -> PyResult<String> {
-        self.inner.sign_response(payload_json).to_py()
+    fn py_sign_response(&self, py: Python, payload_json: &str) -> PyResult<String> {
+        py.native(|| self.inner.sign_response(payload_json)).to_py()
     }
 
     /// Generate a verification link for a document.
@@ -761,7 +862,7 @@ impl JacsAgent {
     ) -> PyResult<String> {
         let event_json = event_json.to_string();
         let server_keys_json = server_keys_json.to_string();
-        py.detach(|| {
+        py.native(|| {
             jacs_binding_core::prepare_signed_event_replay_binding_json(
                 &event_json,
                 &server_keys_json,
@@ -780,9 +881,13 @@ impl JacsAgent {
     /// Returns:
     ///     JSON string with "data" and "verified" fields
     #[pyo3(name = "unwrap_signed_event")]
-    fn py_unwrap_signed_event(&self, event_json: &str, server_keys_json: &str) -> PyResult<String> {
-        self.inner
-            .unwrap_signed_event(event_json, server_keys_json)
+    fn py_unwrap_signed_event(
+        &self,
+        py: Python,
+        event_json: &str,
+        server_keys_json: &str,
+    ) -> PyResult<String> {
+        py.native(|| self.inner.unwrap_signed_event(event_json, server_keys_json))
             .to_py()
     }
 
@@ -819,10 +924,10 @@ impl JacsAgent {
     /// Convert a YAML string to JSON and verify the resulting document.
     ///
     /// Returns True if verification succeeds.
-    fn verify_yaml(&self, yaml_str: &str) -> PyResult<bool> {
+    fn verify_yaml(&self, py: Python, yaml_str: &str) -> PyResult<bool> {
         let json_str = jacs_core::convert::yaml_to_jacs(yaml_str)
             .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
-        self.inner.verify_document(&json_str).to_py()
+        py.native(|| self.inner.verify_document(&json_str)).to_py()
     }
 }
 
@@ -877,6 +982,8 @@ const SIMPLE_AGENT_EXTENDED_INFO_KEYS: &[&str] = &[
     "key_directory",
     "domain",
     "dns_record",
+    "dns_record_name",
+    "dns_record_value",
 ];
 
 fn parse_json_value(json_str: &str, label: &str) -> PyResult<serde_json::Value> {
@@ -1063,7 +1170,7 @@ impl SimpleAgent {
         authority_json: &str,
         provenance_json: &str,
     ) -> PyResult<Py<PyAny>> {
-        let result = py.detach(|| {
+        let result = py.native(|| {
             SimpleAgentWrapper::verify_human_approved_document_json(
                 bundle_json,
                 expected_json,
@@ -1092,7 +1199,7 @@ impl SimpleAgent {
     ) -> PyResult<(Self, Py<PyAny>)> {
         simple_agent_with_info(
             py,
-            SimpleAgentWrapper::create(name, purpose, key_algorithm),
+            py.native_alone(|| SimpleAgentWrapper::create(name, purpose, key_algorithm)),
             "Failed to create agent",
             SIMPLE_AGENT_CREATE_INFO_KEYS,
         )
@@ -1107,9 +1214,9 @@ impl SimpleAgent {
     ///     A SimpleAgent instance
     #[staticmethod]
     #[pyo3(signature = (config_path=None, strict=None))]
-    fn load(config_path: Option<&str>, strict: Option<bool>) -> PyResult<Self> {
+    fn load(py: Python, config_path: Option<&str>, strict: Option<bool>) -> PyResult<Self> {
         let wrapper = map_py_runtime_result(
-            SimpleAgentWrapper::load(config_path, strict),
+            py.native_load(|| SimpleAgentWrapper::load(config_path, strict)),
             "Failed to load agent",
         )?;
         Ok(SimpleAgent { inner: wrapper })
@@ -1127,7 +1234,7 @@ impl SimpleAgent {
     fn ephemeral(py: Python, algorithm: Option<&str>) -> PyResult<(Self, Py<PyAny>)> {
         simple_agent_with_info(
             py,
-            SimpleAgentWrapper::ephemeral(algorithm),
+            py.native(|| SimpleAgentWrapper::ephemeral(algorithm)),
             "Failed to create ephemeral agent",
             SIMPLE_AGENT_EPHEMERAL_INFO_KEYS,
         )
@@ -1153,7 +1260,7 @@ impl SimpleAgent {
     fn verify_self(&self, py: Python) -> PyResult<Py<PyAny>> {
         self.verification_result(
             py,
-            self.inner.verify_self(),
+            py.native(|| self.inner.verify_self()),
             "Failed to verify self",
             false,
             false,
@@ -1176,7 +1283,7 @@ impl SimpleAgent {
         )?;
         self.signed_document_result(
             py,
-            self.inner.sign_message_json(&data_json),
+            py.native(|| self.inner.sign_message_json(&data_json)),
             "Failed to sign message",
         )
     }
@@ -1192,7 +1299,7 @@ impl SimpleAgent {
     fn sign_file(&self, py: Python, file_path: &str, embed: bool) -> PyResult<Py<PyAny>> {
         self.signed_document_result(
             py,
-            self.inner.sign_file_json(file_path, embed),
+            py.native(|| self.inner.sign_file_json(file_path, embed)),
             "Failed to sign file",
         )
     }
@@ -1208,7 +1315,7 @@ impl SimpleAgent {
     fn create_agreement_v2(&self, py: Python, input: Py<PyAny>) -> PyResult<String> {
         let input_json = py_json_arg_to_string(py, input, "agreement v2 create input")?;
         let inner = &self.inner;
-        let result = py.detach(|| inner.create_agreement_v2_json(&input_json));
+        let result = py.native(|| inner.create_agreement_v2_json(&input_json));
         result.to_py()
     }
 
@@ -1223,7 +1330,7 @@ impl SimpleAgent {
         let mutation_json = py_json_arg_to_string(py, mutation, "agreement v2 mutation")?;
         let document_json = document_json.to_string();
         let inner = &self.inner;
-        let result = py.detach(|| inner.apply_agreement_v2_json(&document_json, &mutation_json));
+        let result = py.native(|| inner.apply_agreement_v2_json(&document_json, &mutation_json));
         result.to_py()
     }
 
@@ -1234,7 +1341,7 @@ impl SimpleAgent {
         let document_json = document_json.to_string();
         let role = role.to_string();
         let inner = &self.inner;
-        let result = py.detach(|| inner.sign_agreement_v2_json(&document_json, &role));
+        let result = py.native(|| inner.sign_agreement_v2_json(&document_json, &role));
         result.to_py()
     }
 
@@ -1243,7 +1350,7 @@ impl SimpleAgent {
     fn verify_agreement_v2(&self, py: Python, document_json: &str) -> PyResult<Py<PyAny>> {
         let document_json = document_json.to_string();
         let inner = &self.inner;
-        let result = py.detach(|| inner.verify_agreement_v2_json(&document_json));
+        let result = py.native(|| inner.verify_agreement_v2_json(&document_json));
         wrapper_json_to_py_preserve_kind(py, result, "agreement v2 verification report")
     }
 
@@ -1260,7 +1367,7 @@ impl SimpleAgent {
         let left_document_json = left_document_json.to_string();
         let right_document_json = right_document_json.to_string();
         let inner = &self.inner;
-        let result = py.detach(|| {
+        let result = py.native(|| {
             inner.detect_agreement_v2_branch_conflict_json(
                 &base_document_json,
                 &left_document_json,
@@ -1283,7 +1390,7 @@ impl SimpleAgent {
         let left_document_json = left_document_json.to_string();
         let right_document_json = right_document_json.to_string();
         let inner = &self.inner;
-        let result = py.detach(|| {
+        let result = py.native(|| {
             inner.merge_agreement_v2_transcript_branches_json(
                 &base_document_json,
                 &left_document_json,
@@ -1309,7 +1416,7 @@ impl SimpleAgent {
         let previous_document_json = previous_document_json.to_string();
         let side_branch_document_json = side_branch_document_json.to_string();
         let inner = &self.inner;
-        let result = py.detach(|| {
+        let result = py.native(|| {
             inner.resolve_agreement_v2_branch_conflict_json(
                 &base_document_json,
                 &previous_document_json,
@@ -1330,7 +1437,7 @@ impl SimpleAgent {
     fn verify(&self, py: Python, signed_document: &str) -> PyResult<Py<PyAny>> {
         self.verification_result(
             py,
-            self.inner.verify_json(signed_document),
+            py.native(|| self.inner.verify_json(signed_document)),
             "Failed to verify",
             true,
             true,
@@ -1347,17 +1454,17 @@ impl SimpleAgent {
     ///
     /// Returns:
     ///     Base64-encoded signature string
-    fn sign_string(&self, data: &str) -> PyResult<String> {
+    fn sign_string(&self, py: Python, data: &str) -> PyResult<String> {
         map_py_runtime_result(
-            self.inner.sign_raw_bytes_base64(data.as_bytes()),
+            py.native(|| self.inner.sign_raw_bytes_base64(data.as_bytes())),
             "Failed to sign string",
         )
     }
 
     /// Build the legacy unbound JACS Authorization header.
-    fn build_auth_header(&self) -> PyResult<String> {
+    fn build_auth_header(&self, py: Python) -> PyResult<String> {
         map_py_runtime_result(
-            self.inner.build_auth_header(),
+            py.native(|| self.inner.build_auth_header()),
             "Failed to build legacy auth header",
         )
     }
@@ -1366,6 +1473,7 @@ impl SimpleAgent {
     #[pyo3(signature = (method, url, body=None, audience="hai.ai"))]
     fn build_request_auth_header(
         &self,
+        py: Python,
         method: &str,
         url: &str,
         body: Option<&Bound<'_, PyAny>>,
@@ -1373,8 +1481,10 @@ impl SimpleAgent {
     ) -> PyResult<String> {
         let body = auth_body_bytes(body)?.unwrap_or_default();
         map_py_runtime_result(
-            self.inner
-                .build_request_auth_header(method, url, &body, audience),
+            py.native(|| {
+                self.inner
+                    .build_request_auth_header(method, url, &body, audience)
+            }),
             "Failed to build request auth header",
         )
     }
@@ -1388,9 +1498,9 @@ impl SimpleAgent {
     }
 
     /// Sign a fully bound JACS v2 response envelope.
-    fn sign_response(&self, payload_json: &str) -> PyResult<String> {
+    fn sign_response(&self, py: Python, payload_json: &str) -> PyResult<String> {
         map_py_runtime_result(
-            self.inner.sign_response(payload_json),
+            py.native(|| self.inner.sign_response(payload_json)),
             "Failed to sign response",
         )
     }
@@ -1427,7 +1537,7 @@ impl SimpleAgent {
         let server_keys_json = server_keys_json.to_string();
         let inner = &self.inner;
         map_py_runtime_result(
-            py.detach(|| {
+            py.native(|| {
                 inner.prepare_signed_event_replay_json(
                     &event_json,
                     &server_keys_json,
@@ -1438,9 +1548,14 @@ impl SimpleAgent {
         )
     }
 
-    fn unwrap_signed_event(&self, event_json: &str, server_keys_json: &str) -> PyResult<String> {
+    fn unwrap_signed_event(
+        &self,
+        py: Python,
+        event_json: &str,
+        server_keys_json: &str,
+    ) -> PyResult<String> {
         map_py_runtime_result(
-            self.inner.unwrap_signed_event(event_json, server_keys_json),
+            py.native(|| self.inner.unwrap_signed_event(event_json, server_keys_json)),
             "Failed to unwrap signed event",
         )
     }
@@ -1449,46 +1564,91 @@ impl SimpleAgent {
     ///
     /// Returns:
     ///     The agent JSON document as a string
-    fn export_agent(&self) -> PyResult<String> {
-        map_py_runtime_result(self.inner.export_agent(), "Failed to export agent")
+    fn export_agent(&self, py: Python) -> PyResult<String> {
+        map_py_runtime_result(
+            py.native(|| self.inner.export_agent()),
+            "Failed to export agent",
+        )
     }
 
     /// Get the current agent's public key in PEM format.
     ///
     /// Returns:
     ///     The public key as a PEM string
-    fn get_public_key_pem(&self) -> PyResult<String> {
-        map_py_runtime_result(self.inner.get_public_key_pem(), "Failed to get public key")
+    fn get_public_key_pem(&self, py: Python) -> PyResult<String> {
+        map_py_runtime_result(
+            py.native(|| self.inner.get_public_key_pem()),
+            "Failed to get public key",
+        )
     }
 
     /// Get the agent's unique ID.
-    fn get_agent_id(&self) -> PyResult<String> {
-        map_py_runtime_result(self.inner.get_agent_id(), "Failed to get agent ID")
+    fn get_agent_id(&self, py: Python) -> PyResult<String> {
+        map_py_runtime_result(
+            py.native(|| self.inner.get_agent_id()),
+            "Failed to get agent ID",
+        )
     }
 
     /// Get the JACS key ID (signing key identifier).
-    fn key_id(&self) -> PyResult<String> {
-        map_py_runtime_result(self.inner.key_id(), "Failed to get key ID")
+    fn key_id(&self, py: Python) -> PyResult<String> {
+        map_py_runtime_result(py.native(|| self.inner.key_id()), "Failed to get key ID")
     }
 
     /// Get the public key as base64-encoded raw bytes.
-    fn get_public_key_base64(&self) -> PyResult<String> {
+    fn get_public_key_base64(&self, py: Python) -> PyResult<String> {
         map_py_runtime_result(
-            self.inner.get_public_key_base64(),
+            py.native(|| self.inner.get_public_key_base64()),
             "Failed to get public key base64",
         )
     }
 
+    /// Get the public key document to serve at /.well-known/jacs-pubkey.json, as a
+    /// JSON string. Like `JacsAgent.get_well_known_json`.
+    fn get_well_known_json(&self, py: Python) -> PyResult<String> {
+        py.native(|| jacs_binding_core::simple_well_known_key_document_json(&self.inner))
+            .to_py()
+    }
+
+    /// Get setup instructions for publishing DNS records and DNSSEC, as a JSON string.
+    /// Like `JacsAgent.get_setup_instructions`.
+    #[pyo3(signature = (domain, ttl=3600))]
+    fn get_setup_instructions(&self, py: Python, domain: &str, ttl: u32) -> PyResult<String> {
+        py.native(|| jacs_binding_core::simple_setup_instructions_json(&self.inner, domain, ttl))
+            .to_py()
+    }
+
     /// Get runtime diagnostic info as a JSON string.
-    fn diagnostics(&self) -> String {
-        self.inner.diagnostics()
+    fn diagnostics(&self, py: Python) -> String {
+        py.native(|| self.inner.diagnostics())
+    }
+
+    /// Wipe the unlocked private key from memory at once.
+    ///
+    /// There is one only if the agent was told to keep it. The next signature
+    /// unlocks the key from the password again.
+    fn forget_unlocked_key(&self, py: Python) {
+        py.native(|| self.inner.forget_unlocked_key());
+    }
+
+    /// Switch keeping the unlocked private key in memory between signatures on
+    /// or off for this agent.
+    ///
+    /// It is off by default: the key is unlocked for each signature and wiped
+    /// right after it. On, signing is much faster, but whoever can read the
+    /// memory of the process can find the key there at any time. The password is
+    /// still needed for every signature. ``JACS_KEEP_KEY_UNLOCKED=true`` switches
+    /// it on for all agents of the process; any other value of that variable
+    /// forbids it for all of them.
+    fn set_keep_key_unlocked(&self, py: Python, keep: bool) {
+        py.native(|| self.inner.set_keep_key_unlocked(keep));
     }
 
     /// Export this agent's did:wba identifier for W3C interop.
     #[pyo3(signature = (origin=None))]
-    fn export_w3c_did(&self, origin: Option<&str>) -> PyResult<String> {
+    fn export_w3c_did(&self, py: Python, origin: Option<&str>) -> PyResult<String> {
         map_py_runtime_result(
-            self.inner.export_w3c_did(origin),
+            py.native(|| self.inner.export_w3c_did(origin)),
             "Failed to export W3C DID",
         )
     }
@@ -1496,7 +1656,9 @@ impl SimpleAgent {
     /// Export this agent's did:wba DID document.
     #[pyo3(signature = (origin=None))]
     fn export_w3c_did_document(&self, py: Python, origin: Option<&str>) -> PyResult<Py<PyAny>> {
-        let json_str = self.inner.export_w3c_did_document_json(origin).to_py()?;
+        let json_str = py
+            .native(|| self.inner.export_w3c_did_document_json(origin))
+            .to_py()?;
         let value = parse_json_value(&json_str, "W3C DID document")?;
         json_value_to_py(py, &value)
     }
@@ -1508,9 +1670,8 @@ impl SimpleAgent {
         py: Python,
         origin: Option<&str>,
     ) -> PyResult<Py<PyAny>> {
-        let json_str = self
-            .inner
-            .export_w3c_agent_description_json(origin)
+        let json_str = py
+            .native(|| self.inner.export_w3c_agent_description_json(origin))
             .to_py()?;
         let value = parse_json_value(&json_str, "W3C agent description")?;
         json_value_to_py(py, &value)
@@ -1519,7 +1680,9 @@ impl SimpleAgent {
     /// Generate W3C well-known discovery documents keyed by URL path.
     #[pyo3(signature = (origin=None))]
     fn generate_w3c_well_known(&self, py: Python, origin: Option<&str>) -> PyResult<Py<PyAny>> {
-        let json_str = self.inner.generate_w3c_well_known_json(origin).to_py()?;
+        let json_str = py
+            .native(|| self.inner.generate_w3c_well_known_json(origin))
+            .to_py()?;
         let value = parse_json_value(&json_str, "W3C well-known documents")?;
         json_value_to_py(py, &value)
     }
@@ -1545,9 +1708,8 @@ impl SimpleAgent {
             "created": created,
             "origin": origin
         });
-        let json_str = self
-            .inner
-            .sign_w3c_request_json(&params.to_string())
+        let json_str = py
+            .native(|| self.inner.sign_w3c_request_json(&params.to_string()))
             .to_py()?;
         let value = parse_json_value(&json_str, "W3C request proof")?;
         json_value_to_py(py, &value)
@@ -1566,16 +1728,17 @@ impl SimpleAgent {
         method: Option<&str>,
         url: Option<&str>,
     ) -> PyResult<Py<PyAny>> {
-        let json_str = self
-            .inner
-            .verify_w3c_request_json(
-                proof_json,
-                did_document_json,
-                body,
-                max_age_seconds,
-                method,
-                url,
-            )
+        let json_str = py
+            .native(|| {
+                self.inner.verify_w3c_request_json(
+                    proof_json,
+                    did_document_json,
+                    body,
+                    max_age_seconds,
+                    method,
+                    url,
+                )
+            })
             .to_py()?;
         let value = parse_json_value(&json_str, "W3C request proof verification")?;
         json_value_to_py(py, &value)
@@ -1629,7 +1792,7 @@ impl SimpleAgent {
         let params_json = params.to_string();
         simple_agent_with_info(
             py,
-            SimpleAgentWrapper::create_with_params(&params_json),
+            py.native_alone(|| SimpleAgentWrapper::create_with_params(&params_json)),
             "Failed to create agent",
             SIMPLE_AGENT_EXTENDED_INFO_KEYS,
         )
@@ -1650,7 +1813,7 @@ impl SimpleAgent {
     fn create_with_params(py: Python, params_json: &str) -> PyResult<(Self, Py<PyAny>)> {
         simple_agent_with_info(
             py,
-            SimpleAgentWrapper::create_with_params(params_json),
+            py.native_alone(|| SimpleAgentWrapper::create_with_params(params_json)),
             "Failed to create agent with params",
             SIMPLE_AGENT_EXTENDED_INFO_KEYS,
         )
@@ -1666,7 +1829,7 @@ impl SimpleAgent {
     fn verify_by_id(&self, py: Python, document_id: &str) -> PyResult<Py<PyAny>> {
         self.verification_result(
             py,
-            self.inner.verify_by_id_json(document_id),
+            py.native(|| self.inner.verify_by_id_json(document_id)),
             "Failed to verify by ID",
             true,
             false,
@@ -1689,8 +1852,10 @@ impl SimpleAgent {
     ) -> PyResult<Py<PyAny>> {
         self.verification_result(
             py,
-            self.inner
-                .verify_with_key_json(signed_document, public_key_base64),
+            py.native(|| {
+                self.inner
+                    .verify_with_key_json(signed_document, public_key_base64)
+            }),
             "Failed to verify with key",
             true,
             false,
@@ -1710,8 +1875,9 @@ impl SimpleAgent {
     /// Returns:
     ///     JSON string containing the RotationResult
     #[pyo3(signature = (algorithm=None))]
-    fn rotate_keys(&self, algorithm: Option<&str>) -> PyResult<String> {
-        let result = jacs_core::simple::advanced::rotate(self.inner.inner_ref(), algorithm)
+    fn rotate_keys(&self, py: Python, algorithm: Option<&str>) -> PyResult<String> {
+        let result = py
+            .native_alone(|| jacs_core::simple::advanced::rotate(self.inner.inner_ref(), algorithm))
             .map_err(|e| {
                 PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(format!(
                     "Key rotation failed: {}",
@@ -1731,12 +1897,14 @@ impl SimpleAgent {
     /// Args:
     ///     old_password: Current password
     ///     new_password: New password (must meet password requirements)
-    fn reencrypt_key(&self, old_password: &str, new_password: &str) -> PyResult<()> {
-        jacs_core::simple::advanced::reencrypt_key(
-            self.inner.inner_ref(),
-            old_password,
-            new_password,
-        )
+    fn reencrypt_key(&self, py: Python, old_password: &str, new_password: &str) -> PyResult<()> {
+        py.native_alone(|| {
+            jacs_core::simple::advanced::reencrypt_key(
+                self.inner.inner_ref(),
+                old_password,
+                new_password,
+            )
+        })
         .map_err(|e| {
             PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(format!(
                 "Failed to re-encrypt key: {}",
@@ -1755,8 +1923,8 @@ impl SimpleAgent {
     ///
     /// Returns:
     ///     JSON string of CompatKeyInfo (role, algorithm, kid, key paths)
-    fn add_compat_key(&self) -> PyResult<String> {
-        self.inner.add_compat_key_json().to_py()
+    fn add_compat_key(&self, py: Python) -> PyResult<String> {
+        py.native_alone(|| self.inner.add_compat_key_json()).to_py()
     }
 
     /// Issue (or re-issue) the native-root-signed compatibility key binding.
@@ -1777,6 +1945,7 @@ impl SimpleAgent {
     #[pyo3(signature = (scopes=None, expires_at=None))]
     fn issue_compat_binding(
         &self,
+        py: Python,
         scopes: Option<Vec<String>>,
         expires_at: Option<&str>,
     ) -> PyResult<String> {
@@ -1789,9 +1958,11 @@ impl SimpleAgent {
             })?,
             None => String::new(),
         };
-        self.inner
-            .issue_compat_binding_json(&scopes_json, expires_at)
-            .to_py()
+        py.native_alone(|| {
+            self.inner
+                .issue_compat_binding_json(&scopes_json, expires_at)
+        })
+        .to_py()
     }
 
     /// Export the agent's compatibility JWKS (ES256 public key only — native
@@ -1800,8 +1971,9 @@ impl SimpleAgent {
     ///
     /// Returns:
     ///     JSON string of the JWKS document
-    fn export_compatibility_jwks(&self) -> PyResult<String> {
-        self.inner.export_compatibility_jwks_json().to_py()
+    fn export_compatibility_jwks(&self, py: Python) -> PyResult<String> {
+        py.native(|| self.inner.export_compatibility_jwks_json())
+            .to_py()
     }
 
     /// Export the native-root-signed compatibility key binding document, so
@@ -1809,8 +1981,9 @@ impl SimpleAgent {
     ///
     /// Returns:
     ///     JSON string of the verified binding document
-    fn export_compatibility_key_binding(&self) -> PyResult<String> {
-        self.inner.export_compatibility_key_binding_json().to_py()
+    fn export_compatibility_key_binding(&self, py: Python) -> PyResult<String> {
+        py.native(|| self.inner.export_compatibility_key_binding_json())
+            .to_py()
     }
 
     /// Export the AP2 merchant-authorization mandate for a UCP checkout as
@@ -1822,8 +1995,9 @@ impl SimpleAgent {
     ///
     /// Returns:
     ///     JSON string of the AP2 mandate export
-    fn export_ap2_mandate(&self, checkout_json: &str) -> PyResult<String> {
-        self.inner.export_ap2_mandate_json(checkout_json).to_py()
+    fn export_ap2_mandate(&self, py: Python, checkout_json: &str) -> PyResult<String> {
+        py.native(|| self.inner.export_ap2_mandate_json(checkout_json))
+            .to_py()
     }
 
     /// Export the A2A agent card signed with the ES256 compatibility key
@@ -1832,8 +2006,9 @@ impl SimpleAgent {
     /// Returns:
     ///     JSON string of the signed A2A agent card
     #[cfg(feature = "a2a")]
-    fn export_a2a_agent_card(&self) -> PyResult<String> {
-        self.inner.export_a2a_agent_card_json().to_py()
+    fn export_a2a_agent_card(&self, py: Python) -> PyResult<String> {
+        py.native(|| self.inner.export_a2a_agent_card_json())
+            .to_py()
     }
 
     /// Export an Agreement-v2 JSON document as a Verifiable Credential with
@@ -1850,7 +2025,7 @@ impl SimpleAgent {
     fn export_agreement_v2_as_vc(&self, py: Python, agreement_json: &str) -> PyResult<String> {
         let agreement_json = agreement_json.to_string();
         let inner = &self.inner;
-        let result = py.detach(|| inner.export_agreement_v2_as_vc_json(&agreement_json));
+        let result = py.native(|| inner.export_agreement_v2_as_vc_json(&agreement_json));
         result.to_py()
     }
 
@@ -1866,27 +2041,30 @@ impl SimpleAgent {
     /// Returns:
     ///     JSON string of the signed attestation document
     #[cfg(feature = "attestation")]
-    fn create_attestation(&self, params_json: &str) -> PyResult<String> {
-        jacs_core::attestation::simple::create_from_json(self.inner.inner_ref(), params_json)
-            .map(|d| d.raw)
-            .map_err(|e| {
-                PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(format!(
-                    "Failed to create attestation: {}",
-                    e
-                ))
-            })
+    fn create_attestation(&self, py: Python, params_json: &str) -> PyResult<String> {
+        py.native(|| {
+            jacs_core::attestation::simple::create_from_json(self.inner.inner_ref(), params_json)
+        })
+        .map(|d| d.raw)
+        .map_err(|e| {
+            PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(format!(
+                "Failed to create attestation: {}",
+                e
+            ))
+        })
     }
 
     /// Verify an attestation (local tier: crypto + hash only).
     #[cfg(feature = "attestation")]
-    fn verify_attestation(&self, document_key: &str) -> PyResult<String> {
-        let result = jacs_core::attestation::simple::verify(self.inner.inner_ref(), document_key)
+    fn verify_attestation(&self, py: Python, document_key: &str) -> PyResult<String> {
+        let result = py
+            .native(|| jacs_core::attestation::simple::verify(self.inner.inner_ref(), document_key))
             .map_err(|e| {
-            PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(format!(
-                "Failed to verify attestation: {}",
-                e
-            ))
-        })?;
+                PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(format!(
+                    "Failed to verify attestation: {}",
+                    e
+                ))
+            })?;
         serde_json::to_string(&result).map_err(|e| {
             PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(format!(
                 "Failed to serialize result: {}",
@@ -1897,15 +2075,17 @@ impl SimpleAgent {
 
     /// Verify an attestation (full tier: crypto + evidence + chain).
     #[cfg(feature = "attestation")]
-    fn verify_attestation_full(&self, document_key: &str) -> PyResult<String> {
-        let result =
-            jacs_core::attestation::simple::verify_full(self.inner.inner_ref(), document_key)
-                .map_err(|e| {
-                    PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(format!(
-                        "Failed to verify attestation (full): {}",
-                        e
-                    ))
-                })?;
+    fn verify_attestation_full(&self, py: Python, document_key: &str) -> PyResult<String> {
+        let result = py
+            .native(|| {
+                jacs_core::attestation::simple::verify_full(self.inner.inner_ref(), document_key)
+            })
+            .map_err(|e| {
+                PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(format!(
+                    "Failed to verify attestation (full): {}",
+                    e
+                ))
+            })?;
         serde_json::to_string(&result).map_err(|e| {
             PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(format!(
                 "Failed to serialize result: {}",
@@ -1916,12 +2096,19 @@ impl SimpleAgent {
 
     /// Lift a signed document into an attestation.
     #[cfg(feature = "attestation")]
-    fn lift_to_attestation(&self, signed_doc_json: &str, claims_json: &str) -> PyResult<String> {
-        jacs_core::attestation::simple::lift_from_json(
-            self.inner.inner_ref(),
-            signed_doc_json,
-            claims_json,
-        )
+    fn lift_to_attestation(
+        &self,
+        py: Python,
+        signed_doc_json: &str,
+        claims_json: &str,
+    ) -> PyResult<String> {
+        py.native(|| {
+            jacs_core::attestation::simple::lift_from_json(
+                self.inner.inner_ref(),
+                signed_doc_json,
+                claims_json,
+            )
+        })
         .map(|d| d.raw)
         .map_err(|e| {
             PyErr::new::<pyo3::exceptions::PyRuntimeError, _>(format!(
@@ -2006,9 +2193,9 @@ impl SimpleAgent {
     /// Returns:
     ///     Verification result JSON string
     #[pyo3(signature = (yaml_str))]
-    fn verify_yaml(&self, yaml_str: &str) -> PyResult<String> {
+    fn verify_yaml(&self, py: Python, yaml_str: &str) -> PyResult<String> {
         let json_str = self.inner.from_yaml(yaml_str).to_py()?;
-        self.inner.verify_json(&json_str).to_py()
+        py.native(|| self.inner.verify_json(&json_str)).to_py()
     }
 
     // =========================================================================
@@ -2027,7 +2214,9 @@ impl SimpleAgent {
     #[pyo3(signature = (file_path, *, no_backup=false))]
     fn sign_text_file(&self, py: Python, file_path: &str, no_backup: bool) -> PyResult<Py<PyAny>> {
         let opts = serde_json::json!({"backup": !no_backup}).to_string();
-        let json_str = self.inner.sign_text_file_json(file_path, &opts).to_py()?;
+        let json_str = py
+            .native_alone(|| self.inner.sign_text_file_json(file_path, &opts))
+            .to_py()?;
         let value = parse_json_value(&json_str, "sign_text_file outcome")?;
         json_value_to_py(py, &value)
     }
@@ -2062,7 +2251,9 @@ impl SimpleAgent {
         key_dir: Option<&str>,
     ) -> PyResult<Py<PyAny>> {
         let opts = build_verify_text_opts(strict, key_dir);
-        let json_str = self.inner.verify_text_file_json(file_path, &opts).to_py()?;
+        let json_str = py
+            .native(|| self.inner.verify_text_file_json(file_path, &opts))
+            .to_py()?;
         let value = parse_json_value(&json_str, "verify_text_file result")?;
         json_value_to_py(py, &value)
     }
@@ -2118,9 +2309,8 @@ impl SimpleAgent {
             serde_json::Value::Bool(refuse_overwrite),
         );
         let opts = serde_json::Value::Object(obj).to_string();
-        let json_str = self
-            .inner
-            .sign_image_json(input_path, output_path, &opts)
+        let json_str = py
+            .native_alone(|| self.inner.sign_image_json(input_path, output_path, &opts))
             .to_py()?;
         let value = parse_json_value(&json_str, "sign_image outcome")?;
         json_value_to_py(py, &value)
@@ -2151,7 +2341,9 @@ impl SimpleAgent {
         robust: bool,
     ) -> PyResult<Py<PyAny>> {
         let opts = build_verify_image_opts(strict, key_dir, robust);
-        let json_str = self.inner.verify_image_json(file_path, &opts).to_py()?;
+        let json_str = py
+            .native(|| self.inner.verify_image_json(file_path, &opts))
+            .to_py()?;
         let value = parse_json_value(&json_str, "verify_image result")?;
         json_value_to_py(py, &value)
     }
@@ -2170,13 +2362,13 @@ impl SimpleAgent {
     #[pyo3(signature = (file_path, *, raw_payload=false))]
     fn extract_media_signature(
         &self,
+        py: Python,
         file_path: &str,
         raw_payload: bool,
     ) -> PyResult<Option<String>> {
         let opts = serde_json::json!({"rawPayload": raw_payload}).to_string();
-        let envelope_json = self
-            .inner
-            .extract_media_signature_json(file_path, &opts)
+        let envelope_json = py
+            .native(|| self.inner.extract_media_signature_json(file_path, &opts))
             .to_py()?;
         let value = parse_json_value(&envelope_json, "extract_media_signature envelope")?;
         if value.get("present").and_then(|v| v.as_bool()) == Some(true) {
@@ -2256,13 +2448,16 @@ fn verify_document_standalone(
     data_directory: Option<&str>,
     key_directory: Option<&str>,
 ) -> PyResult<Py<PyAny>> {
-    let r = jacs_binding_core::verify_document_standalone(
-        signed_document,
-        key_resolution,
-        data_directory,
-        key_directory,
-    )
-    .to_py()?;
+    let r = py
+        .native(|| {
+            jacs_binding_core::verify_document_standalone(
+                signed_document,
+                key_resolution,
+                data_directory,
+                key_directory,
+            )
+        })
+        .to_py()?;
     let dict = pyo3::types::PyDict::new(py);
     dict.set_item("valid", r.valid)?;
     dict.set_item("identity_bound", r.identity_bound())?;
@@ -2287,7 +2482,9 @@ fn verify_document_standalone(
 #[pyfunction]
 #[pyo3(signature = (agent_json, domain))]
 fn verify_agent_dns(py: Python, agent_json: &str, domain: &str) -> PyResult<Py<PyAny>> {
-    let r = jacs_binding_core::verify_agent_dns(agent_json, domain).to_py()?;
+    let r = py
+        .native(|| jacs_binding_core::verify_agent_dns(agent_json, domain))
+        .to_py()?;
     let dict = pyo3::types::PyDict::new(py);
     dict.set_item("verified", r.verified)?;
     dict.set_item("agent_id", &r.agent_id)?;
@@ -2354,8 +2551,9 @@ fn handle_config_create_py() -> PyResult<()> {
 /// Returns:
 ///     The agent ID if successfully trusted
 #[pyfunction]
-fn trust_agent(agent_json: &str) -> PyResult<String> {
-    jacs_binding_core::trust_agent(agent_json).to_py()
+fn trust_agent(py: Python, agent_json: &str) -> PyResult<String> {
+    py.native(|| jacs_binding_core::trust_agent(agent_json))
+        .to_py()
 }
 
 /// Add an agent to the local trust store using an explicit public key PEM.
@@ -2367,8 +2565,9 @@ fn trust_agent(agent_json: &str) -> PyResult<String> {
 /// Returns:
 ///     The agent ID if successfully trusted
 #[pyfunction]
-fn trust_agent_with_key(agent_json: &str, public_key_pem: &str) -> PyResult<String> {
-    jacs_binding_core::trust_agent_with_key(agent_json, public_key_pem).to_py()
+fn trust_agent_with_key(py: Python, agent_json: &str, public_key_pem: &str) -> PyResult<String> {
+    py.native(|| jacs_binding_core::trust_agent_with_key(agent_json, public_key_pem))
+        .to_py()
 }
 
 /// List all trusted agent IDs.
@@ -2376,8 +2575,9 @@ fn trust_agent_with_key(agent_json: &str, public_key_pem: &str) -> PyResult<Stri
 /// Returns:
 ///     List of agent IDs in the trust store
 #[pyfunction]
-fn list_trusted_agents() -> PyResult<Vec<String>> {
-    jacs_binding_core::list_trusted_agents().to_py()
+fn list_trusted_agents(py: Python) -> PyResult<Vec<String>> {
+    py.native(|| jacs_binding_core::list_trusted_agents())
+        .to_py()
 }
 
 /// Remove an agent from the trust store.
@@ -2385,8 +2585,9 @@ fn list_trusted_agents() -> PyResult<Vec<String>> {
 /// Args:
 ///     agent_id: The ID of the agent to untrust
 #[pyfunction]
-fn untrust_agent(agent_id: &str) -> PyResult<()> {
-    jacs_binding_core::untrust_agent(agent_id).to_py()
+fn untrust_agent(py: Python, agent_id: &str) -> PyResult<()> {
+    py.native(|| jacs_binding_core::untrust_agent(agent_id))
+        .to_py()
 }
 
 /// Check if an agent is in the trust store.
@@ -2397,8 +2598,8 @@ fn untrust_agent(agent_id: &str) -> PyResult<()> {
 /// Returns:
 ///     True if the agent is trusted
 #[pyfunction]
-fn is_trusted(agent_id: &str) -> bool {
-    jacs_binding_core::is_trusted(agent_id)
+fn is_trusted(py: Python, agent_id: &str) -> bool {
+    py.native(|| jacs_binding_core::is_trusted(agent_id))
 }
 
 /// Get a trusted agent's JSON document.
@@ -2409,8 +2610,9 @@ fn is_trusted(agent_id: &str) -> bool {
 /// Returns:
 ///     The agent JSON string
 #[pyfunction]
-fn get_trusted_agent(agent_id: &str) -> PyResult<String> {
-    jacs_binding_core::get_trusted_agent(agent_id).to_py()
+fn get_trusted_agent(py: Python, agent_id: &str) -> PyResult<String> {
+    py.native(|| jacs_binding_core::get_trusted_agent(agent_id))
+        .to_py()
 }
 
 // =============================================================================
@@ -2430,8 +2632,9 @@ fn get_trusted_agent(agent_id: &str) -> PyResult<String> {
 ///     JSON string of the audit result (parse with json.loads() for a dict).
 #[pyfunction]
 #[pyo3(signature = (config_path=None, recent_n=None))]
-fn audit(config_path: Option<&str>, recent_n: Option<u32>) -> PyResult<String> {
-    jacs_binding_core::audit(config_path, recent_n).to_py()
+fn audit(py: Python, config_path: Option<&str>, recent_n: Option<u32>) -> PyResult<String> {
+    py.native_alone(|| jacs_binding_core::audit(config_path, recent_n))
+        .to_py()
 }
 
 // =============================================================================
@@ -2458,9 +2661,9 @@ fn log_to_python(py: Python, message: &str, log_level: &str) -> PyResult<()> {
 /// NOTE: This function creates a temporary agent that is discarded after loading.
 /// For stateful operations, use JacsAgent or SimpleAgent classes.
 #[pyfunction]
-fn load(_py: Python, config_path: &str) -> PyResult<String> {
-    let agent = AgentWrapper::new();
-    agent.load(config_path.to_string()).to_py()
+fn load(py: Python, config_path: &str) -> PyResult<String> {
+    py.native_load(|| AgentWrapper::new().load(config_path.to_string()))
+        .to_py()
 }
 
 /// Sign an external agent with registration signature.
@@ -2484,21 +2687,22 @@ fn sign_agent(
 /// DEPRECATED: Use JacsAgent().verify_string() instead.
 #[pyfunction]
 fn verify_string(
+    py: Python,
     data: &str,
     signature_base64: &str,
     public_key: &[u8],
     public_key_enc_type: &str,
 ) -> PyResult<bool> {
     // This is a stateless operation that can be done with an empty agent
-    let agent = AgentWrapper::new();
-    agent
-        .verify_string(
+    py.native(|| {
+        AgentWrapper::new().verify_string(
             data,
             signature_base64,
             public_key.to_vec(),
             public_key_enc_type.to_string(),
         )
-        .to_py()
+    })
+    .to_py()
 }
 
 /// Sign a string.
@@ -2772,28 +2976,34 @@ fn get_public_key_pem_simple() -> PyResult<String> {
 #[pyfunction]
 #[pyo3(signature = (config_path=None, key_directory=None, explicit_password=None))]
 fn resolve_private_key_password(
+    py: Python,
     config_path: Option<String>,
     key_directory: Option<String>,
     explicit_password: Option<String>,
 ) -> PyResult<String> {
-    jacs_binding_core::resolve_private_key_password(
-        config_path.as_deref(),
-        key_directory.as_deref(),
-        explicit_password.as_deref(),
-    )
+    py.native_load(|| {
+        jacs_binding_core::resolve_private_key_password(
+            config_path.as_deref(),
+            key_directory.as_deref(),
+            explicit_password.as_deref(),
+        )
+    })
     .to_py()
 }
 
 #[pyfunction]
 #[pyo3(signature = (config_path=None, key_directory=None))]
 fn quickstart_private_key_password(
+    py: Python,
     config_path: Option<String>,
     key_directory: Option<String>,
 ) -> PyResult<String> {
-    jacs_binding_core::quickstart_private_key_password(
-        config_path.as_deref(),
-        key_directory.as_deref(),
-    )
+    py.native_alone(|| {
+        jacs_binding_core::quickstart_private_key_password(
+            config_path.as_deref(),
+            key_directory.as_deref(),
+        )
+    })
     .to_py()
 }
 
@@ -2804,26 +3014,30 @@ fn ensure_network_access(capability: &str) -> PyResult<()> {
 
 #[pyfunction]
 #[pyo3(signature = (base_url, timeout_ms=None))]
-fn fetch_agent_card(base_url: &str, timeout_ms: Option<u64>) -> PyResult<String> {
-    jacs_binding_core::fetch_agent_card(base_url, timeout_ms).to_py()
+fn fetch_agent_card(py: Python, base_url: &str, timeout_ms: Option<u64>) -> PyResult<String> {
+    py.native(|| jacs_binding_core::fetch_agent_card(base_url, timeout_ms))
+        .to_py()
 }
 
 #[pyfunction]
 #[pyo3(signature = (base_url=None, jacs_id=None, version=None, public_key_hash=None, timeout_ms=None))]
 fn fetch_remote_key_lookup(
+    py: Python,
     base_url: Option<String>,
     jacs_id: Option<String>,
     version: Option<String>,
     public_key_hash: Option<String>,
     timeout_ms: Option<u64>,
 ) -> PyResult<String> {
-    jacs_binding_core::fetch_remote_key_lookup(
-        base_url.as_deref(),
-        jacs_id.as_deref(),
-        version.as_deref(),
-        public_key_hash.as_deref(),
-        timeout_ms,
-    )
+    py.native(|| {
+        jacs_binding_core::fetch_remote_key_lookup(
+            base_url.as_deref(),
+            jacs_id.as_deref(),
+            version.as_deref(),
+            public_key_hash.as_deref(),
+            timeout_ms,
+        )
+    })
     .to_py()
 }
 
@@ -2844,34 +3058,34 @@ fn build_jwk_set_from_public_key(
 
 // Deprecated trust functions with _simple suffix
 #[pyfunction]
-fn trust_agent_simple(agent_json: &str) -> PyResult<String> {
-    trust_agent(agent_json)
+fn trust_agent_simple(py: Python, agent_json: &str) -> PyResult<String> {
+    trust_agent(py, agent_json)
 }
 
 #[pyfunction]
-fn list_trusted_agents_simple() -> PyResult<Vec<String>> {
-    list_trusted_agents()
+fn list_trusted_agents_simple(py: Python) -> PyResult<Vec<String>> {
+    list_trusted_agents(py)
 }
 
 #[pyfunction]
-fn untrust_agent_simple(agent_id: &str) -> PyResult<()> {
-    untrust_agent(agent_id)
+fn untrust_agent_simple(py: Python, agent_id: &str) -> PyResult<()> {
+    untrust_agent(py, agent_id)
 }
 
 #[pyfunction]
-fn is_trusted_simple(agent_id: &str) -> bool {
-    is_trusted(agent_id)
+fn is_trusted_simple(py: Python, agent_id: &str) -> bool {
+    is_trusted(py, agent_id)
 }
 
 #[pyfunction]
-fn get_trusted_agent_simple(agent_id: &str) -> PyResult<String> {
-    get_trusted_agent(agent_id)
+fn get_trusted_agent_simple(py: Python, agent_id: &str) -> PyResult<String> {
+    get_trusted_agent(py, agent_id)
 }
 
 #[pyfunction]
 #[pyo3(signature = (config_path=None, recent_n=None))]
-fn audit_simple(config_path: Option<&str>, recent_n: Option<u32>) -> PyResult<String> {
-    audit(config_path, recent_n)
+fn audit_simple(py: Python, config_path: Option<&str>, recent_n: Option<u32>) -> PyResult<String> {
+    audit(py, config_path, recent_n)
 }
 
 // =============================================================================
@@ -2986,6 +3200,7 @@ fn py_log_to_python(py: Python, message: String, log_level: String) -> PyResult<
 #[pymodule]
 fn jacs(_py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
     Python::initialize();
+    native_call::watch_forks(m)?;
 
     // =============================================================================
     // Primary API Classes (Recommended)

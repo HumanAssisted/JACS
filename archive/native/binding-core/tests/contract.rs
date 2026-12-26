@@ -167,6 +167,171 @@ fn test_load_with_info_prefers_wrapper_password_and_restores_process_env() {
     }
 }
 
+/// The agent keeps its key unlocked between signatures only if it was told to,
+/// and only for the password that the wrapper has now.
+#[test]
+#[serial]
+fn a_new_wrapper_password_applies_to_every_signing_call_at_once() {
+    const PASSWORD: &str = "CorrectP@ss123!#";
+    let tmp = tempfile::TempDir::new().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let path = |name: &str| root.join(name).to_str().unwrap().to_string();
+    let params = jacs::simple::CreateAgentParams::builder()
+        .name("binding-unlocked-key")
+        .password(PASSWORD)
+        .algorithm("ring-Ed25519")
+        .data_directory(&path("jacs_data"))
+        .key_directory(&path("jacs_keys"))
+        .config_path(&path("jacs.config.json"))
+        .build();
+    jacs::simple::SimpleAgent::create_with_params(params).expect("create should succeed");
+    let keychain = std::env::var("JACS_KEYCHAIN_BACKEND").ok();
+    // SAFETY: tests that change the environment are #[serial].
+    unsafe {
+        std::env::set_var("JACS_KEYCHAIN_BACKEND", "disabled");
+        std::env::remove_var("JACS_PRIVATE_KEY_PASSWORD");
+        std::env::remove_var("JACS_KEEP_KEY_UNLOCKED");
+    }
+
+    let wrapper = AgentWrapper::new();
+    let clone = wrapper.clone();
+    let inner = wrapper.inner_arc();
+    let has_key = || inner.lock().unwrap().has_unlocked_key();
+    let set = |password: Option<&str>| {
+        clone
+            .set_private_key_password(password.map(String::from))
+            .unwrap()
+    };
+    let sign: [&dyn Fn() -> bool; 4] = [
+        &|| wrapper.sign_string("text").is_ok(),
+        &|| wrapper.sign_batch(vec!["text".to_string()]).is_ok(),
+        &|| wrapper.sign_response(r#"{"n": 1}"#).is_ok(),
+        &|| wrapper.build_auth_header().is_ok(),
+    ];
+    let in_diagnostics = || {
+        let diagnostics: Value = serde_json::from_str(&wrapper.diagnostics()).unwrap();
+        diagnostics["private_key_in_memory"].as_bool().unwrap()
+    };
+    set(Some(PASSWORD));
+    wrapper.load(path("jacs.config.json")).unwrap();
+    for (number, sign) in sign.iter().enumerate() {
+        assert!(sign(), "{number}");
+        assert!(!has_key() && !in_diagnostics(), "{number}: off by default");
+    }
+    clone.set_keep_key_unlocked(true);
+    for (number, sign) in sign.iter().enumerate() {
+        assert!(sign(), "{number}");
+        assert!(sign(), "{number}");
+        assert!(has_key() && in_diagnostics(), "{number}");
+        clone.forget_unlocked_key();
+        assert!(!has_key() && !in_diagnostics(), "{number}");
+        assert!(sign(), "{number}");
+        assert!(has_key(), "{number}");
+        for password in [None, Some("WrongP@ss123!#")] {
+            set(password);
+            assert!(!has_key(), "{number}");
+            assert!(!sign(), "{number}: signed with {password:?}");
+            assert!(!has_key(), "{number}");
+        }
+        set(Some(PASSWORD));
+    }
+
+    // It stays as it was set when the wrapper loads the agent again.
+    for keep in [false, true] {
+        wrapper.set_keep_key_unlocked(keep);
+        wrapper.load(path("jacs.config.json")).unwrap();
+        wrapper.load_with_info(path("jacs.config.json")).unwrap();
+        assert!(!has_key());
+        assert!(sign[0]());
+        assert_eq!(has_key(), keep);
+    }
+
+    // Both must also work when another thread has panicked.
+    std::thread::scope(|scope| {
+        let panics = scope.spawn(|| {
+            let _agent = inner.lock().unwrap();
+            panic!("on purpose");
+        });
+        assert!(panics.join().is_err());
+    });
+    wrapper.forget_unlocked_key();
+    wrapper.set_keep_key_unlocked(true);
+    inner.clear_poison();
+    assert!(!has_key());
+    assert!(sign[0]());
+
+    // A password that comes while an agent loads applies to that agent as well.
+    for _ in 0..5 {
+        set(Some(PASSWORD));
+        std::thread::scope(|scope| {
+            // It fails if it only starts after the change.
+            scope.spawn(|| wrapper.load(path("jacs.config.json")).ok());
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            set(None);
+        });
+        assert!(!sign[2](), "signed with the password that was taken away");
+    }
+    set(Some(PASSWORD));
+
+    wrapper.reencrypt_key(PASSWORD, "An0ther!TestP@ss").unwrap();
+    assert!(!has_key());
+    // Wrapper password slot was cleared, so signing with the superseded password fails
+    // and signing with the new password succeeds immediately without reloading.
+    assert!(
+        !sign[2](),
+        "stale wrapper password must be cleared on reencrypt_key"
+    );
+    set(Some(PASSWORD));
+    assert!(
+        !sign[2](),
+        "old password must no longer decrypt re-encrypted key"
+    );
+    set(Some("An0ther!TestP@ss"));
+    assert!(
+        sign[2](),
+        "new password must immediately sign without reloading"
+    );
+
+    // SAFETY: as above.
+    unsafe {
+        match keychain {
+            Some(value) => std::env::set_var("JACS_KEYCHAIN_BACKEND", value),
+            None => std::env::remove_var("JACS_KEYCHAIN_BACKEND"),
+        }
+    }
+}
+
+/// A verification with its own key resolution order must not change the order
+/// for others that run at the same time.
+#[test]
+#[serial]
+fn standalone_verification_changes_the_key_resolution_only_for_itself() {
+    use jacs::config::get_key_resolution_order;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let (agent, _) = jacs::simple::SimpleAgent::ephemeral(Some("ring-Ed25519")).unwrap();
+    let signed = agent.sign_message(&json!({"n": 1})).unwrap().raw;
+    let before = get_key_resolution_order();
+    let done = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for _ in 0..20 {
+                let _ = jacs_binding_core::verify_document_standalone(
+                    &signed,
+                    Some("local"),
+                    None,
+                    None,
+                );
+            }
+            done.store(true, Ordering::Release);
+        });
+        while !done.load(Ordering::Acquire) {
+            assert_eq!(get_key_resolution_order(), before);
+        }
+    });
+    assert_eq!(get_key_resolution_order(), before);
+}
+
 #[cfg(feature = "pq-tests")]
 fn create_ephemeral_wrapper_pq() -> AgentWrapper {
     let wrapper = AgentWrapper::new();

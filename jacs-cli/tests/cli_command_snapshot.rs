@@ -95,7 +95,6 @@ fn a2a_exposes_no_secret_arguments_and_requires_explicit_administration() {
 fn secrets_are_never_cli_arguments_and_removed_surfaces_are_rejected() {
     for command in [
         "email",
-        "dns",
         "trust",
         "storage",
         "search",

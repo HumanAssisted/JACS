@@ -580,6 +580,33 @@ class RetryRegistryProbeTests(unittest.TestCase):
 
         self.assertEqual(missing, ["crate"])
 
+    def test_partly_published_npm_release_is_finished_by_its_original_run(self) -> None:
+        module = load_module()
+        registry = "https://registry.npmjs.org/@hai.ai%2Fjacs"
+
+        def probe(present: set[str]) -> list[str]:
+            def open_url(request: urllib.request.Request, *, timeout: int):
+                del timeout
+                url = request.full_url
+                if url.startswith(registry) and "jacs-wasm" not in url and url not in present:
+                    raise urllib.error.HTTPError(url, 404, "not found", {}, None)
+                return FakeResponse()
+
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                write_manifests(root)
+                return module.probe_retry_surfaces(
+                    root,
+                    open_url=open_url,
+                    run_verifier=lambda command, timeout: subprocess.CompletedProcess(command, 0, "", ""),
+                )
+
+        platform = f"{registry}-linux-x64-musl/0.11.4"
+        self.assertEqual(probe(set()), ["npm"])
+        with self.assertRaisesRegex(module.ReleaseError, r"in part \(@hai.ai/jacs-linux-x64-musl\).*--failed"):
+            probe({platform})
+        self.assertEqual(probe({f"{registry}/0.11.4", platform}), [])
+
     def test_http_errors_and_transport_failures_fail_closed(self) -> None:
         module = load_module()
         failures = (
