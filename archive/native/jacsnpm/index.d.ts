@@ -203,8 +203,8 @@ export interface JacsMcpAgentStorage {
 }
 /**
  * Resolve the `key_dir` of an MCP verify tool. Throws unless the operator
- * allows callers to choose one (`JACS_MCP_ALLOW_KEY_DIR=true`), and for a
- * folder where `agent` keeps its own files.
+ * allows callers to choose one (`JACS_MCP_ALLOW_KEY_DIR`: `true`, or a folder),
+ * and for a folder where `agent` keeps its own files.
  */
 export declare function jacsMcpResolveKeyDir(raw?: string | undefined | null, agent?: JacsMcpAgentStorage | undefined | null): string | null
 /**

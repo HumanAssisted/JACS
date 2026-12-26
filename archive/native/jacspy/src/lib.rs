@@ -2959,8 +2959,9 @@ impl From<McpAgentStorage> for jacs_mcp::path_policy::AgentStorage {
     }
 }
 
-/// Resolve the `key_dir` of an MCP verify tool. With `agent_info`, also refuse a
-/// folder where that agent keeps its own files.
+/// Resolve the `key_dir` of an MCP verify tool. Raises unless the operator allows
+/// callers to choose one (`JACS_MCP_ALLOW_KEY_DIR`: `true`, or a folder). With
+/// `agent_info`, also refuse a folder where that agent keeps its own files.
 #[pyfunction]
 #[pyo3(signature = (raw=None, agent_info=None))]
 fn jacs_mcp_resolve_key_dir(
@@ -2968,7 +2969,7 @@ fn jacs_mcp_resolve_key_dir(
     agent_info: Option<McpAgentStorage>,
 ) -> PyResult<Option<String>> {
     let agent = agent_info.map(Into::into).unwrap_or_default();
-    jacs_mcp::path_policy::resolve_key_dir_for_agent(raw, &agent)
+    jacs_mcp::path_policy::resolve_key_dir_for_agent(raw, &agent, true)
         .map(|opt| opt.map(|p| p.display().to_string()))
         .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(format!("{}", e)))
 }

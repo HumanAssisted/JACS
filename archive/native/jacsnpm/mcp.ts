@@ -33,8 +33,9 @@ function resolveMcpPath(
 }
 
 // Keys in a caller's directory count before the trust store, so a caller may
-// only choose one when the operator allows it (`JACS_MCP_ALLOW_KEY_DIR=true`),
-// and never one where the agent keeps its own files.
+// only choose one when the operator allows it (`JACS_MCP_ALLOW_KEY_DIR`: `true`
+// for the base directory, or another folder), and never one where the agent
+// keeps its own files.
 function resolveMcpKeyDir(client: JacsClient, raw?: string | null): string | null {
   return jacsMcpResolveKeyDir(raw, (client as any).info ?? {});
 }

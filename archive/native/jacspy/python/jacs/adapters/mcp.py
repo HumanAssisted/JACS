@@ -116,10 +116,11 @@ def _validate_mcp_key_dir(
 ) -> Optional[str]:
     """Validate optional key_dir override via the Rust PathPolicy delegate.
 
-    Mirrors Rust `jacs_mcp::path_policy::resolve_key_dir_for_agent`, requiring
-    explicit operator opt-in and base-directory confinement so callers cannot
-    redirect verification key lookups arbitrarily. The client's own keys and data
-    are refused.
+    Mirrors Rust `jacs_mcp::path_policy::resolve_key_dir_for_agent`, so callers
+    cannot redirect verification key lookups arbitrarily. The operator allows a
+    ``key_dir`` inside the base directory with ``JACS_MCP_ALLOW_KEY_DIR=true``, or
+    inside another folder with that folder as the value. The client's own keys and
+    data are refused.
     """
     if key_dir is None:
         return None

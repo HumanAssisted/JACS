@@ -970,10 +970,19 @@ class TestFileToolsAndTheAgentsOwnFiles:
         verify = tools["jacs_verify_text"]
         assert "JACS_MCP_ALLOW_KEY_DIR=true" in verify("docs/report.txt", key_dir="peers")
         monkeypatch.setenv("JACS_MCP_ALLOW_KEY_DIR", "true")
-        assert "MCP path policy" not in verify("docs/report.txt", key_dir="peers")
+        for name in ("peers", "peers/", "./peers", ".", "missing", folder / "peers"):
+            result = verify("docs/report.txt", key_dir=str(name))
+            assert "MCP path policy" not in result, name
         for name in ("jacs_keys", "jacs_data", "trusted"):
             refused = json.loads(verify("docs/report.txt", key_dir=name))
             assert "protected config/key/trust" in refused["error"], name
+        outside = str(folder.parent)
+        for name in ("..", outside):
+            refused = json.loads(verify("docs/report.txt", key_dir=name))
+            assert "JACS_MCP_ALLOW_KEY_DIR" in refused["error"], name
+        monkeypatch.setenv("JACS_MCP_ALLOW_KEY_DIR", outside)
+        for name in ("..", outside, "peers"):
+            assert "MCP path policy" not in verify("docs/report.txt", key_dir=name), name
 
     def test_the_example_server_checks_the_same(self, folder):
         """The FastMCP example passes on the information of the loaded agent."""

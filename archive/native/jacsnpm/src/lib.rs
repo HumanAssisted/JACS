@@ -3292,15 +3292,15 @@ pub fn jacs_mcp_resolve_input_path(
 }
 
 /// Resolve the `key_dir` of an MCP verify tool. Throws unless the operator
-/// allows callers to choose one (`JACS_MCP_ALLOW_KEY_DIR=true`), and for a
-/// folder where `agent` keeps its own files.
+/// allows callers to choose one (`JACS_MCP_ALLOW_KEY_DIR`: `true`, or a folder),
+/// and for a folder where `agent` keeps its own files.
 #[napi(js_name = "jacsMcpResolveKeyDir")]
 pub fn jacs_mcp_resolve_key_dir(
     raw: Option<String>,
     agent: Option<JacsMcpAgentStorage>,
 ) -> Result<Option<String>> {
     let agent = agent.map(Into::into).unwrap_or_default();
-    jacs_mcp::path_policy::resolve_key_dir_for_agent(raw.as_deref(), &agent)
+    jacs_mcp::path_policy::resolve_key_dir_for_agent(raw.as_deref(), &agent, false)
         .map(|dir| dir.map(|p| p.display().to_string()))
         .map_err(|e| napi::Error::from_reason(format!("{}", e)))
 }

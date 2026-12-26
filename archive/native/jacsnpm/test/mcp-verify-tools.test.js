@@ -41,6 +41,7 @@ describe('MCP verify tools (Node)', function () {
     await signer.signImage(PNG, path.join(root, 'signed.png'), {});
     const { signatures: [{ signer_id: signerId }] } = await signer.verifyText(signed, {});
     fs.mkdirSync(path.join(root, 'keys'));
+    fs.symlinkSync('keys', path.join(root, 'linked'));
     fs.writeFileSync(
       path.join(root, 'keys', `${signerId.replace(/:/g, '%3A')}.public.pem`),
       signer.getPublicKeyPem(),
@@ -77,10 +78,17 @@ describe('MCP verify tools (Node)', function () {
       }
 
       process.env.JACS_MCP_ALLOW_KEY_DIR = 'true';
-      expect(status(await call(tool, { file_path: file, key_dir: 'keys' }))).to.equal('valid');
-      for (const keyDir of [path.join(root, 'keys'), '../keys', 'keys/../../keys']) {
+      for (const keyDir of ['keys', 'keys/', './keys', 'keys/../keys', path.join(root, 'keys'), 'linked']) {
+        expect(status(await call(tool, { file_path: file, key_dir: keyDir })), keyDir).to.equal('valid');
+      }
+      // Without a key in there, the other sources count, as without a key_dir.
+      for (const keyDir of ['.', 'missing']) {
+        expect(status(await call(tool, { file_path: file, key_dir: keyDir })), keyDir).to.equal('key_not_found');
+      }
+      for (const keyDir of ['../keys', 'keys/../../keys', '..', '/']) {
         const refused = await call(tool, { file_path: file, key_dir: keyDir });
         expect(refused, keyDir).to.have.property('success', false);
+        expect(refused.error, keyDir).to.include('JACS_MCP_ALLOW_KEY_DIR');
       }
     });
   }

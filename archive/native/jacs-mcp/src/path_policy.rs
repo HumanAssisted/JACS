@@ -615,39 +615,71 @@ fn policy_failure(error: anyhow::Error) -> JacsError {
     JacsError::ValidationError(format!("MCP path policy failed: {error}"))
 }
 
-/// Resolve an optional `key_dir` override for non-Rust MCP adapters (e.g., Python).
-///
-/// Mirrors [`LocalFilePolicy::key_dir`]: requires explicit operator opt-in
-/// via `JACS_MCP_ALLOW_KEY_DIR=true` (or `1`) and confines the directory within
-/// the MCP base directory via [`resolve`]. This function reads the variable on
-/// every call; the Rust server reads it once, when it starts.
-///
-/// Use [`resolve_key_dir_for_agent`] if an agent is loaded.
+/// [`resolve_key_dir_for_agent`] without an agent.
 pub fn resolve_key_dir(raw: Option<&str>) -> Result<Option<PathBuf>, JacsError> {
-    let Some(raw) = raw else {
-        return Ok(None);
-    };
-    if !is_allowed("JACS_MCP_ALLOW_KEY_DIR") {
-        return Err(JacsError::ValidationError(
-            "key_dir override is disabled; the operator must set JACS_MCP_ALLOW_KEY_DIR=true in the environment of the server"
-                .into(),
-        ));
-    }
-    resolve(raw, PathKind::Input).map(Some)
+    resolve_key_dir_for_agent(raw, &AgentStorage::default(), true)
 }
 
-/// [`resolve_key_dir`] for a loaded agent. The directory holds the keys of other
-/// signers, so it is none of the folders where the agent keeps its own files.
+/// Resolve the optional `key_dir` of a verify tool in the Node and Python clients:
+/// a folder with the keys of other signers.
+///
+/// A caller may only choose one if the operator allows it. It lies inside the base
+/// directory with `JACS_MCP_ALLOW_KEY_DIR=true` (or `1`), and inside another folder
+/// if the variable names that folder. As in [`resolve_file_to_sign`], every
+/// spelling counts, and so does what a link leads to. It is none of the folders
+/// where `agent` keeps its own files.
+///
+/// A relative path starts at the working directory, or else at the base directory;
+/// with `base_first` it is the other way round. This function reads the variables
+/// on every call. The Rust server reads them once, when it starts, and only takes
+/// relative paths, see [`LocalFilePolicy::key_dir`].
 pub fn resolve_key_dir_for_agent(
     raw: Option<&str>,
     agent: &AgentStorage,
+    base_first: bool,
 ) -> Result<Option<PathBuf>, JacsError> {
-    let directory = resolve_key_dir(raw)?;
-    if let (Some(raw), Some(path)) = (raw, &directory) {
-        refuse_agent_files(&[path.to_path_buf()], agent)?;
-        refuse_data_directory(raw, path, agent)?;
+    const SETTING: &str = "JACS_MCP_ALLOW_KEY_DIR";
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let base = || canonical_base("JACS_MCP_BASE_DIR", &mcp_base_dir()?);
+    let allowed = match operator_folder(SETTING) {
+        _ if is_allowed(SETTING) => base()?,
+        Some(folder) if folder.is_absolute() => canonical_base(SETTING, &folder)?,
+        _ => {
+            return Err(JacsError::ValidationError(format!(
+                "key_dir override is disabled; the operator must set {SETTING}=true in the \
+                 environment of the server, or to a folder that key_dir may lie in"
+            )));
+        }
+    };
+    let current = std::env::current_dir().ok();
+    let mut starts = vec![current, base().ok()];
+    if base_first {
+        starts.reverse();
     }
-    Ok(directory)
+    let found: Vec<PathBuf> = starts
+        .into_iter()
+        .flatten()
+        .chain([allowed.clone()])
+        .filter_map(|start| absolute_with_existing_parent(start.join(raw)).ok())
+        // A folder that does not exist has no keys, and `..` in it leads nowhere.
+        .filter(|path| {
+            let is_plain = |part| part != Component::ParentDir;
+            path.starts_with(&allowed) && path.components().all(is_plain)
+        })
+        .collect();
+    let path = found.iter().find(|path| path.exists()).or(found.first());
+    let path = path.ok_or_else(|| {
+        JacsError::ValidationError(format!(
+            "MCP path policy rejected key_dir '{raw}': it does not lie inside the folder that the \
+             operator of the server allows. {SETTING}=true allows the base directory \
+             (JACS_MCP_BASE_DIR), and {SETTING} set to another folder allows that one"
+        ))
+    })?;
+    refuse_agent_files(std::slice::from_ref(path), agent)?;
+    refuse_data_directory(raw, path, agent)?;
+    Ok(Some(path.clone()))
 }
 
 fn resolve_with_policy(
@@ -1845,13 +1877,13 @@ mod tests {
         ] {
             write(&root, name);
         }
-        let resolve = |name| resolve_key_dir_for_agent(Some(name), &agent);
+        let resolve = |name| resolve_key_dir_for_agent(Some(name), &agent, true);
         with_agent_folder(&root, || {
             let error = resolve("peers").unwrap_err().to_string();
             assert!(error.contains("JACS_MCP_ALLOW_KEY_DIR=true"), "{error}");
             unsafe { std::env::set_var("JACS_MCP_ALLOW_KEY_DIR", "true") };
             assert_eq!(resolve("peers").unwrap(), Some(root.join("peers")));
-            assert_eq!(resolve_key_dir_for_agent(None, &agent).unwrap(), None);
+            assert_eq!(resolve_key_dir_for_agent(None, &agent, true).unwrap(), None);
             for name in [
                 "jacs_keys",
                 "jacs_data",
@@ -1863,6 +1895,76 @@ mod tests {
                 assert!(error.contains("protected"), "{name}: {error}");
             }
             unsafe { std::env::remove_var("JACS_MCP_ALLOW_KEY_DIR") };
+        });
+    }
+
+    #[test]
+    #[cfg(unix)]
+    #[serial_test::serial(mcp_path_policy_env)]
+    fn a_key_directory_can_be_named_in_every_way() {
+        use std::os::unix::fs::symlink;
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().canonicalize().unwrap().join("project");
+        let outside = root.with_file_name("outside");
+        write(&root, "peers/a.pem");
+        write(&outside, "peers/b.pem");
+        write(&root, "jacs_keys/own.pem");
+        symlink("peers", root.join("link")).unwrap();
+        symlink(outside.join("peers"), root.join("out")).unwrap();
+        let agent = agent_storage(&root, "jacs_data");
+        let resolve = |raw: &str| {
+            let [python, node] = [true, false].map(|base_first| {
+                resolve_key_dir_for_agent(Some(raw), &agent, base_first)
+                    .map(Option::unwrap)
+                    .map_err(|error| error.to_string())
+            });
+            assert_eq!(python, node, "{raw}");
+            node
+        };
+        let [full, full_outside] =
+            [&root, &outside].map(|folder| folder.join("peers").display().to_string());
+        with_agent_folder(&root, || {
+            let allow = |value: &Path, body: &dyn Fn()| {
+                with_env("JACS_MCP_ALLOW_KEY_DIR", value, body);
+            };
+            allow(Path::new("true"), &|| {
+                for raw in ["peers", "peers/", "./peers", "link", "peers/../link", &full] {
+                    assert_eq!(resolve(raw), Ok(root.join("peers")), "{raw}");
+                }
+                assert_eq!(resolve("."), Ok(root.clone()));
+                // Without keys, as before.
+                assert_eq!(resolve("missing"), Ok(root.join("missing")));
+                for raw in [
+                    "out",
+                    "../outside/peers",
+                    "..",
+                    "/",
+                    "missing/../..",
+                    &full_outside,
+                ] {
+                    let error = resolve(raw).unwrap_err();
+                    assert!(error.contains("JACS_MCP_ALLOW_KEY_DIR"), "{raw}: {error}");
+                }
+            });
+            allow(Path::new("/"), &|| {
+                for raw in ["out", "../outside/peers", "out/../peers", &full_outside] {
+                    assert_eq!(resolve(raw), Ok(outside.join("peers")), "{raw}");
+                }
+                assert_eq!(resolve("peers"), Ok(root.join("peers")));
+                // The other tools stay in the base directory.
+                assert!(super::resolve("../outside/peers/b.pem", PathKind::Input).is_err());
+                assert!(resolve("jacs_keys").unwrap_err().contains("protected"));
+            });
+            allow(&outside, &|| {
+                assert_eq!(resolve("peers"), Ok(outside.join("peers")));
+                assert_eq!(resolve(&full_outside), Ok(outside.join("peers")));
+                assert!(resolve(&full).is_err());
+            });
+            for value in ["", "false", "0", "peers", "yes"] {
+                allow(Path::new(value), &|| {
+                    assert!(resolve("peers").unwrap_err().contains("disabled"));
+                });
+            }
         });
     }
 
