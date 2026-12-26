@@ -865,7 +865,7 @@ fn ensure_editable_agreement_document(
     agent: &mut Agent,
     document_string: &str,
 ) -> BindingResult<JACSDocument> {
-    match agent.load_document(document_string) {
+    match agent.load_given_document(document_string) {
         Ok(doc) => {
             let level = doc
                 .value
@@ -1435,12 +1435,11 @@ impl AgentWrapper {
         required_algorithms: Option<Vec<String>>,
         minimum_strength: Option<String>,
     ) -> BindingResult<String> {
-        use jacs::agent::agreement::{Agreement, AgreementOptions};
+        use jacs::agent::agreement::AgreementOptions;
 
         self.with_private_key_password(|| {
             let mut agent = self.lock()?;
             let base_doc = ensure_editable_agreement_document(&mut agent, document_string)?;
-            let document_key = base_doc.getkey();
 
             let options = AgreementOptions {
                 timeout,
@@ -1450,8 +1449,8 @@ impl AgentWrapper {
             };
 
             let agreement_doc = agent
-                .create_agreement_with_options(
-                    &document_key,
+                .create_agreement_on_document(
+                    &base_doc,
                     agentids.as_slice(),
                     question.as_deref(),
                     context.as_deref(),
@@ -1626,12 +1625,12 @@ impl AgentWrapper {
         extract_only: Option<bool>,
     ) -> BindingResult<String> {
         let mut agent = self.lock()?;
-        let doc = agent.load_document(document_string).map_err(|e| {
+        let doc = agent.load_given_document(document_string).map_err(|e| {
             BindingCoreError::document_failed(format!("Failed to load signed document: {}", e))
         })?;
         let document_key = doc.getkey();
         agent
-            .save_document(&document_key, outputfilename, export_embedded, extract_only)
+            .save_given_document(&doc, outputfilename, export_embedded, extract_only)
             .map_err(|e| {
                 BindingCoreError::document_failed(format!(
                     "Failed to persist signed document '{}': {}",

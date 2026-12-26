@@ -110,6 +110,24 @@ fn key_of(document: &Value) -> String {
     format!("{}:{}", field("jacsId"), field("jacsVersion"))
 }
 
+/// The same id and version with other content and a valid signature.
+fn signed_again(signer: &mut Agent, document: &Value) -> Value {
+    let mut value = document.clone();
+    value["proposal"] = json!("signed again");
+    value["jacsSignature"] = signer
+        .signing_procedure(&value, None, "jacsSignature")
+        .expect("signature");
+    value["jacsSha256"] = signer.hash_doc(&value).expect("document hash").into();
+    value
+}
+
+/// Two agents that keep their documents in the same place.
+fn agents_with_shared_documents() -> (Agent, Agent) {
+    let (first, mut second) = (new_agent(), new_agent());
+    second.set_storage(first.storage_ref().clone());
+    (first, second)
+}
+
 fn is_listed(agent: &mut Agent, document: &Value) -> bool {
     agent.get_document_keys().contains(&key_of(document))
 }
@@ -256,6 +274,89 @@ fn a_genuine_document_replaces_a_stored_one_without_a_valid_signature() {
     receiver.load_document(&genuine.to_string()).expect("load");
     assert_eq!(proposal(&receiver, &key), "genuine");
     assert!(is_listed(&mut receiver, &genuine));
+}
+
+#[test]
+#[serial(jacs_env)]
+fn a_key_names_the_document_that_the_agent_loaded_last() {
+    let _environment = Environment::local();
+    let mut signer = new_agent();
+    let (mut agent, mut other) = agents_with_shared_documents();
+    let agents = vec![agent.get_id().expect("agent id")];
+    let given = new_agreement(&mut signer, agents);
+    let swapped = changed(&signer, &given);
+
+    let key = agent
+        .load_document(&given.to_string())
+        .expect("load")
+        .getkey();
+    other.load_document(&swapped.to_string()).expect("load");
+    assert_eq!(proposal(&other, &key), "changed");
+    assert_eq!(proposal(&agent, &key), "genuine");
+    let signed = agent.sign_agreement(&key, None).expect("sign");
+    assert_eq!(signed.value["proposal"], "genuine");
+    let more = vec!["one more".to_string()];
+    let added = agent
+        .add_agents_to_agreement(&key, &more, None)
+        .expect("add an agent");
+    assert_eq!(added.value["proposal"], "genuine");
+
+    // The other agent learns the key, and stores what this one did not load.
+    let other_content = signed_again(&mut signer, &given);
+    let public_key = signer.get_public_key().expect("public key");
+    learn_key(&other, &signer);
+    other
+        .load_document(&other_content.to_string())
+        .expect("load");
+    let result = agent.verify_document_signature(&key, None, None, Some(public_key), None);
+    assert!(result.is_err(), "another document was verified");
+    assert!(agent.get_document(&key).is_err());
+    agent
+        .load_document(&other_content.to_string())
+        .expect("load the stored one");
+    assert_eq!(proposal(&agent, &key), "signed again");
+}
+
+#[test]
+#[serial(jacs_env)]
+fn an_agent_signs_the_given_document_while_another_agent_loads_a_changed_one() {
+    let _environment = Environment::local();
+    let mut signer = new_agent();
+    let (mut agent, mut other) = agents_with_shared_documents();
+    let agents = vec![agent.get_id().expect("agent id")];
+    let given = new_agreement(&mut signer, agents.clone());
+    let swapped = changed(&signer, &given).to_string();
+    let given = given.to_string();
+    let is_done = std::sync::atomic::AtomicBool::new(false);
+    let signed_others = std::thread::scope(|threads| {
+        threads.spawn(|| {
+            while !is_done.load(std::sync::atomic::Ordering::Relaxed) {
+                let _ = other.load_document(&swapped);
+            }
+        });
+        let signed_others = (0..200)
+            .filter(|_| {
+                let agreement = document_add_agreement(
+                    &mut agent,
+                    &given,
+                    agents.clone(),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    true,
+                    None,
+                )
+                .expect("agreement");
+                !agreement.contains("genuine")
+            })
+            .count();
+        is_done.store(true, std::sync::atomic::Ordering::Relaxed);
+        signed_others
+    });
+    assert_eq!(signed_others, 0, "signed what it was not given");
 }
 
 #[test]
