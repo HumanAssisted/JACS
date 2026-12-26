@@ -1772,6 +1772,7 @@ def sign_image(
         signer_id=outcome.get("signer_id") or (_agent_info.agent_id if _agent_info else ""),
         format=outcome.get("format", ""),
         robust=outcome.get("robust", robust),
+        unsigned_display_data=outcome.get("unsigned_display_data") or [],
     )
 
 

@@ -316,7 +316,9 @@ Embed a JACS signature inside a PNG, JPEG, or WebP image. The signature lives in
 - `robust` (bool, keyword-only): hide the signature in the pixels of a PNG, where it survives a metadata strip (off by default; a JPEG gets a standard signature and the result has `robust=False`; WebP deferred).
 - `refuse_overwrite` (bool, keyword-only): raise an error if the input already carries a signature.
 
-**Returns:** `SignImageResult`
+**Returns:** `SignImageResult`. Its `.unsigned_display_data` is empty, except
+for a robust signature of a very small picture: see
+[what a robust signature covers](../guides/media-signing.md#what-a-robust-signature-covers).
 
 ```python
 jacs.sign_image("photo.png", "signed.png")

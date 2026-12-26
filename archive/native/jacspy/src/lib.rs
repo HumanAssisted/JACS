@@ -2094,6 +2094,7 @@ impl SimpleAgent {
     ///
     /// Returns:
     ///     dict with `out_path`, `signer_id`, `format`, `robust`, `backup_path`.
+    ///     For a very small robust PNG also `unsigned_display_data`.
     #[pyo3(signature = (input_path, output_path, *, robust=false, format=None, refuse_overwrite=false))]
     fn sign_image(
         &self,

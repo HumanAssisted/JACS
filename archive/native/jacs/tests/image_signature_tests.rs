@@ -1751,7 +1751,7 @@ fn sign_image_robust_states_the_picture_size() {
         let signed = sign_bytes(&agent, "in.png", &make_fixture_png(300, 200), robust);
         let document = signature_document(&signed);
         let stated = if robust {
-            serde_json::json!({"width": 300, "height": 200})
+            serde_json::json!({"width": 300}) // the hash covers the number of pixels
         } else {
             serde_json::json!(true) // the hash covers the whole file
         };
@@ -1759,6 +1759,114 @@ fn sign_image_robust_states_the_picture_size() {
         let claim = document["content"].as_object().unwrap();
         assert_eq!(claim.len(), 9, "{claim:?}");
     }
+}
+
+/// The number of pixels that a robust signature needs for this document.
+fn pixels_for(document: &serde_json::Value) -> u32 {
+    let payload = (document.to_string().len() * 4).div_ceil(3);
+    8 * (12 + payload as u32)
+}
+
+/// Every picture that version 0.17.0 could sign gets a signature. If it has no
+/// room for the size and the display data, the result names them.
+#[test]
+fn sign_image_robust_signs_the_smallest_pictures() {
+    let dir = TempDir::new().unwrap();
+    let out_path = dir.path().join("out.png");
+    for algorithm in ["ed25519", "pq2025"] {
+        let (agent, _) = SimpleAgent::ephemeral(Some(algorithm)).unwrap();
+        // One pixel wide, so that the height is the exact number of pixels.
+        let sign = |pixels: u32| {
+            let in_path = write_fixture(&dir, "in.png", &make_fixture_png(1, pixels));
+            let options = SignImageOptions {
+                robust: true,
+                ..Default::default()
+            };
+            let (in_path, out_path) = (in_path.to_str().unwrap(), out_path.to_str().unwrap());
+            let signed = sign_image(&agent, in_path, out_path, options)?;
+            let image = fs::read(out_path).unwrap();
+            assert_eq!(
+                verify_result(&agent, "in.png", &image, true).status,
+                MediaVerifyStatus::Valid
+            );
+            let document = signature_document(&image);
+            assert!(pixels_for(&document) <= pixels);
+            let left_out = signed.unsigned_display_data;
+            let expected: &[&str] = match document.get("jacsMediaSignature") {
+                Some(_) => &[],
+                None => &["size"],
+            };
+            assert_eq!(left_out, expected);
+            Ok::<_, jacs::error::JacsError>(document)
+        };
+        // A time stamp can end with zeros, which are left out. So the length of
+        // the document is not always the same.
+        let usual = |attempt: &dyn Fn() -> bool| (0..5).any(|_| attempt());
+
+        let with_size = sign(200_000).unwrap();
+        assert_eq!(
+            with_size["jacsMediaSignature"],
+            serde_json::json!({"width": 1})
+        );
+        let mut without = with_size.clone();
+        let fields = without.as_object_mut().unwrap();
+        fields.remove("jacsMediaSignature").unwrap();
+        let signed_fields = without["jacsSignature"]["fields"].as_array_mut().unwrap();
+        signed_fields.retain(|name| name != "jacsMediaSignature");
+        let (smallest, enough) = (pixels_for(&without), pixels_for(&with_size));
+        assert_eq!(enough - smallest, 8 * 72, "{algorithm}");
+
+        let states_size = |pixels| {
+            let document = sign(pixels);
+            document.is_ok_and(|document| document.get("jacsMediaSignature").is_some())
+        };
+        assert!(usual(&|| states_size(enough)), "{algorithm}");
+        assert!(usual(&|| !states_size(enough - 1)), "{algorithm}");
+        assert!(usual(&|| sign(smallest).is_ok()), "{algorithm}");
+        assert!(usual(&|| sign(smallest - 1).is_err()), "{algorithm}");
+    }
+}
+
+/// The file keeps the rotation and the colours. So the verifier names them, and
+/// signing does too.
+#[test]
+fn sign_image_robust_names_what_a_small_picture_has_no_room_for() {
+    let agent = ephemeral_ed25519();
+    let dir = TempDir::new().unwrap();
+    let sign = |width| {
+        let photo = make_fixture_png(width, 125);
+        let photo = with_png_chunks(&photo, &[gamma(100_000), exif_orientation(6)]);
+        let in_path = write_fixture(&dir, "in.png", &photo);
+        let out_path = dir.path().join("out.png");
+        let options = SignImageOptions {
+            robust: true,
+            ..Default::default()
+        };
+        let signed = sign_image(
+            &agent,
+            in_path.to_str().unwrap(),
+            out_path.to_str().unwrap(),
+            options,
+        );
+        (signed.unwrap(), fs::read(out_path).unwrap())
+    };
+    let (signed, image) = sign(125);
+    assert_eq!(
+        signed.unsigned_display_data,
+        ["color", "orientation", "size"]
+    );
+    let document = signature_document(&image);
+    assert!(document.get("jacsMediaSignature").is_none());
+    let result = verify_result(&agent, "in.png", &image, false);
+    assert_eq!(result.status, MediaVerifyStatus::Valid);
+    assert_eq!(result.unsigned_display_data, ["color", "orientation"]);
+    let result = verify_result(&agent, "in.png", &image, true);
+    assert!(matches!(result.status, MediaVerifyStatus::Malformed(_)));
+
+    let (signed, image) = sign(160);
+    assert!(signed.unsigned_display_data.is_empty());
+    let result = verify_result(&agent, "in.png", &image, true);
+    assert_eq!(result.status, MediaVerifyStatus::Valid);
 }
 
 /// An EXIF block with an orientation.

@@ -11,7 +11,7 @@ use crate::agent::document::{DocumentTraits, JACSDocument};
 use crate::agent::{Agent, DOCUMENT_AGENT_SIGNATURE_FIELDNAME};
 use crate::create_minimal_blank_agent;
 use crate::error::JacsError;
-use crate::media_signing::create_image_signature;
+use crate::media_signing::{ImageStatement, create_image_signature};
 use crate::mime::mime_from_extension;
 use crate::schema::utils::{ValueExt, check_document_size};
 use crate::validation::text_prefix;
@@ -1486,7 +1486,7 @@ impl SimpleAgent {
     /// `statement` comes from [`crate::media_signing::image_signature_statement`].
     pub(crate) fn sign_image_claim_with_current_key(
         &self,
-        statement: Value,
+        statement: &ImageStatement,
         build_claim: impl FnOnce(&[u8]) -> Result<Value, JacsError>,
     ) -> Result<SignedDocument, JacsError> {
         let mut agent = self.agent.lock().map_err(|e| JacsError::Internal {

@@ -627,6 +627,12 @@ pub struct SignedMedia {
     pub robust: bool,
     /// Path to the backup file, if one was created. None if no backup taken.
     pub backup_path: Option<String>,
+    /// Names of what the robust signature does not cover, because the picture is
+    /// too small: `size` (width and height), and `color`, `orientation` and
+    /// `pixel_shape` if the file has them. Others can change these. Empty for
+    /// every other picture.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unsigned_display_data: Vec<String>,
 }
 
 /// Per-image verification status. Maps roughly to

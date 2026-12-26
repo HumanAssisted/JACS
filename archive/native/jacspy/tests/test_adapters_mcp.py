@@ -23,7 +23,7 @@ from jacs.adapters.mcp import (  # noqa: E402
 )
 from jacs.client import JacsClient  # noqa: E402
 from jacs.jacs import jacs_mcp_resolve_anywhere  # noqa: E402
-from jacs.types import VerifyImageResult  # noqa: E402
+from jacs.types import SignImageResult, VerifyImageResult  # noqa: E402
 from conftest import TEST_ALGORITHM, TEST_ALGORITHM_INTERNAL  # noqa: E402
 
 
@@ -1036,6 +1036,29 @@ class TestVerifyImageTool:
         assert result["success"] is True
         assert result["unsigned_display_data"] == ["color"]
         assert result["missing_display_data"] == ["orientation"]
+
+    @pytest.mark.parametrize("unsigned", [[], ["orientation", "size"]])
+    def test_signing_names_what_a_small_picture_has_no_room_for(
+        self, tmp_path, monkeypatch, unsigned
+    ):
+        monkeypatch.setenv("JACS_MCP_BASE_DIR", str(tmp_path.resolve()))
+        (tmp_path / "image.png").write_bytes(b"image")
+        signer = MagicMock(_agent_info=None)
+        signer.sign_image.return_value = SignImageResult(
+            out_path="out.png",
+            signer_id="signer",
+            format="png",
+            robust=True,
+            unsigned_display_data=unsigned,
+        )
+        mcp = FakeMCP()
+        register_jacs_tools(mcp, client=signer)
+
+        sign = mcp.tools["jacs_sign_image"]["fn"]
+        result = json.loads(sign("image.png", "out.png", robust=True))
+
+        assert result["success"] is True
+        assert result.get("unsigned_display_data", []) == unsigned
 
 
 class TestValidateMcpFilePath:

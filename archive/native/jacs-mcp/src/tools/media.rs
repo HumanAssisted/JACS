@@ -64,6 +64,11 @@ pub struct SignImageResult {
     /// Whether the signature is robust. False for a JPEG.
     pub robust: bool,
 
+    /// Data that the robust signature does not cover, because the picture is too
+    /// small: `size`, `color`, `orientation`, `pixel_shape`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unsigned_display_data: Vec<String>,
+
     pub message: String,
 
     #[serde(skip_serializing_if = "Option::is_none")]

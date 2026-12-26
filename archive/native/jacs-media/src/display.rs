@@ -277,11 +277,29 @@ pub fn robust_png_display_data(bytes: &[u8]) -> Result<DisplayData, MediaError> 
     png_display_data(&signed.concat())
 }
 
-/// A value that is only compared.
+/// A value that is only compared. It is short, because the signature has to fit
+/// into the pixels: the value itself, or its hash if that is not longer.
 fn digest(kind: &str, value: &[u8]) -> String {
     let hash = sha256_bytes(value);
-    let hex: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
-    format!("{kind}:{hex}")
+    let short = if value.len() < hash.len() {
+        value
+    } else {
+        &hash
+    };
+    format!("{kind}:{}", base64url(short))
+}
+
+fn base64url(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let byte = |at: usize| u32::from(chunk.get(at).copied().unwrap_or(0));
+        let bits = byte(0) << 16 | byte(1) << 8 | byte(2);
+        for digit in 0..=chunk.len() {
+            out.push(DIGITS[(bits >> (18 - 6 * digit) & 63) as usize].into());
+        }
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -1009,6 +1027,25 @@ mod tests {
         // Nothing to show, wherever it is.
         let upright = read(&[DATA, (b"eXIf", &rotated(1))]);
         assert_eq!(upright, read(&[DATA]));
+    }
+
+    #[test]
+    fn values_that_are_only_compared_are_short_and_different() {
+        for (bytes, text) in [
+            (&b""[..], ""),
+            (&[0xfb], "-w"),
+            (&[0xfb, 0xff], "-_8"),
+            (&[0xfb, 0xff, 0xbf], "-_-_"),
+            (b"hello", "aGVsbG8"),
+        ] {
+            assert_eq!(base64url(bytes), text);
+        }
+        assert_eq!(digest("gAMA", &[0, 1, 0x86, 0xa0]), "gAMA:AAGGoA");
+        // As long as a hash, so it could be one.
+        let (long, longer) = (digest("cHRM", &[1; 32]), digest("cHRM", &[1; 33]));
+        assert_eq!((long.len(), longer.len()), (5 + 43, 5 + 43));
+        assert_ne!(long, digest("cHRM", &sha256_bytes(&[1; 32])));
+        assert!(digest("cHRM", &[1; 31]).len() < long.len());
     }
 
     /// The time grows with the size of the file, not with its square.

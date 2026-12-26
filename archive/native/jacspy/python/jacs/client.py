@@ -506,6 +506,7 @@ class JacsClient:
             signer_id=outcome.get("signer_id", self.agent_id),
             format=outcome.get("format", ""),
             robust=outcome.get("robust", robust),
+            unsigned_display_data=outcome.get("unsigned_display_data") or [],
         )
 
     def verify_image(

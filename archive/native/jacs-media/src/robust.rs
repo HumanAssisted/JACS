@@ -106,6 +106,14 @@ fn pixel_bit_count_jpeg(img: &image::RgbImage) -> usize {
     img.width() as usize * img.height() as usize
 }
 
+/// The longest payload that robust signing can hide in a picture of this size.
+pub fn robust_capacity(width: u32, height: u32) -> usize {
+    let bytes = u64::from(width) * u64::from(height) / 8;
+    usize::try_from(bytes)
+        .unwrap_or(usize::MAX)
+        .saturating_sub(PREAMBLE_LEN)
+}
+
 fn capacity_exceeded(payload_bytes: usize, capacity_bits: usize) -> MediaError {
     MediaError::PayloadTooLarge {
         limit: capacity_bits / 8,
@@ -381,6 +389,24 @@ mod tests {
             MediaError::PayloadTooLarge { .. } => {}
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn robust_capacity_is_the_longest_payload_that_fits() {
+        for (width, height) in [(16, 16), (11, 13), (105, 1), (9, 9), (1, 1)] {
+            let picture = image::RgbaImage::from_pixel(width, height, image::Rgba([9; 4]));
+            let mut png = std::io::Cursor::new(Vec::new());
+            picture.write_to(&mut png, image::ImageFormat::Png).unwrap();
+            let embed = |length| embed_lsb_png(png.get_ref(), &"A".repeat(length));
+            let capacity = robust_capacity(width, height);
+            assert_eq!(
+                embed(capacity).is_ok(),
+                width * height >= 8 * 12,
+                "{width}x{height}"
+            );
+            assert!(embed(capacity + 1).is_err(), "{width}x{height}");
+        }
+        assert!(robust_capacity(u32::MAX, u32::MAX) > 1 << 31);
     }
 
     #[test]

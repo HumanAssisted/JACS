@@ -42,6 +42,12 @@ export interface SignImageOutcome {
   robust: boolean
   /** The backup of the image as it was, if one was made. */
   backup_path: string | null
+  /**
+   * Only for a robust signature of a very small picture: what the signature has
+   * no room to cover, so that others can change it. `size` (width and height),
+   * and `color`, `orientation` and `pixel_shape` if the file has them.
+   */
+  unsigned_display_data?: string[]
 }
 
 /** What `verifyImage` answers. Check that `status` is `valid`, and `signer_id`. */

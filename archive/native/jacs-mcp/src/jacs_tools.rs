@@ -2884,6 +2884,7 @@ impl JacsMcpServer {
                     signer_id: Some(signed.signer_id),
                     format: Some(signed.format),
                     robust: signed.robust,
+                    unsigned_display_data: signed.unsigned_display_data,
                     message: "Image signed".to_string(),
                     error: None,
                 };
@@ -3222,6 +3223,7 @@ fn sign_image_error_envelope(out_path: &str, message: &str, error: String) -> St
         signer_id: None,
         format: None,
         robust: false,
+        unsigned_display_data: vec![],
         message: message.to_string(),
         error: Some(error),
     };

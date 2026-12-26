@@ -293,7 +293,26 @@ fn verify_image_robust_names_display_data() {
         .arg(&out_path)
         .assert()
         .success();
-    let signed = std::fs::read(out_path).unwrap();
+    let signed = std::fs::read(&out_path).unwrap();
+
+    // Too small for a signature that covers the colours and the size.
+    let icon = with_png_chunk(&make_png(126, 126), b"gAMA", &gamma);
+    let output = cmd()
+        .current_dir(dir.path())
+        .args(["sign-image", "--robust", "--json"])
+        .arg(write_fixture(&dir, "icon.png", &icon))
+        .arg("--out")
+        .arg(&out_path)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{stderr}");
+    assert!(stderr.contains("without --robust"), "{stderr}");
+    let answer: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        answer["unsigned_display_data"],
+        serde_json::json!(["color", "size"])
+    );
 
     let (code, stdout, stderr) = verify_robust(&dir, &signed, &["--json", "--strict"]);
     assert_eq!(code, 0, "{stderr}");
