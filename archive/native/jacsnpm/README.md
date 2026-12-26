@@ -21,6 +21,54 @@ release into a cache keyed by version and platform. Use
 download fails. No musl CLI asset is published. Run `npx jacs-cli --diagnose`
 to inspect the optional CLI, or install it with `cargo install jacs-cli`.
 
+### Native libraries
+
+Up to 0.17.0, `@hai.ai/jacs` contains the libraries of all platforms. A later
+release can have one small package per platform instead, for example
+`@hai.ai/jacs-linux-x64-gnu`. `npm view @hai.ai/jacs@VERSION optionalDependencies`
+lists them. Your package manager then installs only the one for the machine at
+hand, and nothing changes in your code.
+
+With such a release, three setups need one more step. Replace `VERSION` with the
+version of `@hai.ai/jacs`: both must be the same.
+
+**`node_modules` for another platform**, for example a Linux container or AWS
+Lambda prepared on a Mac. Name the platform during the install:
+
+| Package manager | Linux x64 with glibc |
+|---|---|
+| npm | `npm ci --os=linux --cpu=x64 --libc=glibc` (always all three: npm 11 installs no Linux library without `--libc`) |
+| pnpm | `pnpm install --os=linux --cpu=x64 --libc=glibc` |
+| Bun | `bun install --os=linux --cpu=x64` |
+| Yarn 4 | `supportedArchitectures` in `.yarnrc.yml`, as below |
+| Yarn 1 | `yarn install --ignore-platform` installs the libraries of all platforms |
+
+Use `--libc=musl` for Alpine. For several platforms in one `node_modules`, npm adds
+the others with
+`npm install --no-save --force @hai.ai/jacs-linux-x64-gnu@VERSION`. Yarn 4 in
+`.yarnrc.yml` and pnpm in `pnpm-workspace.yaml` take a list:
+
+```yaml
+supportedArchitectures:
+  os: [current, linux]
+  cpu: [current, x64]
+  libc: [current, glibc]
+```
+
+**Installs without optional dependencies** (`--omit=optional`, `--no-optional`) leave
+the library out. Add it after `npm ci --omit=optional`:
+
+```bash
+npm install --no-save --omit=optional @hai.ai/jacs-linux-x64-gnu@VERSION
+```
+
+If the application runs on one platform only, you can also list that package in
+its `dependencies`, at exactly the version of `@hai.ai/jacs`. This works with every
+package manager.
+
+**Private registries and allowlists** must offer the platform packages too, not only
+`@hai.ai/jacs`.
+
 > **Building for the browser?** Use the published
 > [`@hai.ai/jacs-wasm`](https://github.com/HumanAssisted/JACS/blob/main/jacs-wasm/README.md) package.
 > `@hai.ai/jacs` ships a `.node` native module that does not load in a browser.

@@ -123,6 +123,107 @@ token that bypasses 2FA. Use the website or an interactive 2FA session for those
 settings. See [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/)
 and [npm trust](https://docs.npmjs.com/cli/v11/commands/npm-trust/).
 
+#### One package per platform
+
+The repository variable `JACS_NPM_PLATFORM_PACKAGES` selects what the native npm
+workflow publishes:
+
+| Value | Published packages |
+|---|---|
+| unset or `false` (default) | `@hai.ai/jacs` with the native libraries of all platforms, as in 0.17.0 |
+| `true` | `@hai.ai/jacs` without native libraries, and one package with one library each: `@hai.ai/jacs-darwin-arm64`, `-darwin-x64`, `-linux-arm64-gnu`, `-linux-x64-gnu`, `-linux-x64-musl` and, if its build succeeds, `-linux-arm64-musl` |
+
+With `true`, some users need one more step: those who copy `node_modules` to another
+platform, install without optional dependencies, or use an allowlist of packages.
+Tell them in the release notes; the
+[npm README](archive/native/jacsnpm/README.md#native-libraries) has the commands.
+The libraries of this layout carry no names of internal functions.
+
+As long as the six new names are not ready, leave the variable unset. The next
+release then goes out with the single package. With `true`, the workflow stops
+before it builds if a name is missing or npm already has this version, and before
+it publishes anything if one of the packages does not accept this workflow.
+
+The setup is needed once. It takes an npm account with 2FA that may publish in
+the `@hai.ai` scope, npm 11.15 or later, and a `gh` login that may change this
+repository's Actions variables.
+
+1. Reserve the names. npm accepts a trusted publisher only for a package that
+   exists, so publish an empty version 0.0.0 of each. npm asks for the second
+   factor for every package:
+
+   ```sh
+   npm login
+   for platform in darwin-arm64 darwin-x64 linux-arm64-gnu linux-arm64-musl linux-x64-gnu linux-x64-musl; do
+     package="$(mktemp -d)"
+     printf '{"name":"@hai.ai/jacs-%s","version":"0.0.0","description":"Reserved for the native library of @hai.ai/jacs","license":"Apache-2.0","repository":{"type":"git","url":"https://github.com/HumanAssisted/JACS"}}\n' "$platform" > "$package/package.json"
+     npm publish "$package" --access public
+   done
+   ```
+
+   This check needs no login. It must report all six packages:
+
+   ```sh
+   python3 scripts/native_bindings_npm_publish.py check-names
+   ```
+
+2. Allow the workflow to publish them, **at most one day before the release tag**.
+   A new trusted publisher expires if it does not publish within two days. The
+   first command asks for the second factor; choose to skip it for the next five
+   minutes on that page:
+
+   ```sh
+   for platform in darwin-arm64 darwin-x64 linux-arm64-gnu linux-arm64-musl linux-x64-gnu linux-x64-musl; do
+     npm trust github "@hai.ai/jacs-$platform" --repo HumanAssisted/JACS --file release-npm.yml --env npm --allow-publish --yes
+     sleep 2
+   done
+   ```
+
+   Each package must now list `HumanAssisted/JACS`, `release-npm.yml`, the `npm`
+   environment and the permission to publish:
+
+   ```sh
+   for platform in darwin-arm64 darwin-x64 linux-arm64-gnu linux-arm64-musl linux-x64-gnu linux-x64-musl; do
+     npm trust list "@hai.ai/jacs-$platform"
+   done
+   ```
+
+   The build of the ARM64 musl library may fail without stopping a release. That
+   release then has no such package, and the unused permission of
+   `@hai.ai/jacs-linux-arm64-musl` expires. Repeat this step for it before the next
+   release. Otherwise a release that has the library stops before it publishes
+   anything.
+
+3. Select the layout. This must be a repository variable, not a variable of the
+   `npm` environment:
+
+   ```sh
+   gh variable set JACS_NPM_PLATFORM_PACKAGES --body true --repo HumanAssisted/JACS
+   ```
+
+   To return to the single package:
+
+   ```sh
+   gh variable delete JACS_NPM_PLATFORM_PACKAGES --repo HumanAssisted/JACS
+   ```
+
+The workflow publishes the platform packages first, waits until npm serves them
+and publishes `@hai.ai/jacs` last. Until then, users keep getting the previous
+version. It waits at most 40 minutes for all packages together, and stops at once
+if npm refuses a request. If the publish job fails, fix the cause and rerun only the failed jobs:
+
+```sh
+gh run rerun <run-id> --failed
+```
+
+The rerun skips every package that npm already has with the same checksum. If npm
+does not let the workflow publish a package, its trusted publisher is missing or
+expired: remove an expired one with
+`npm trust revoke --id <id> @hai.ai/jacs-<platform>`, repeat step 2 for that
+package and then rerun the failed jobs. Do not rerun all jobs and do not push the
+tag again after a package was published. That builds other bytes for a version
+that npm never replaces, so the workflow stops.
+
 ### Rust and Python
 
 - **crates.io:** `release-crate.yml` publishes every crate in
@@ -207,6 +308,9 @@ and [npm trust](https://docs.npmjs.com/cli/v11/commands/npm-trust/).
    ```sh
    make release-jacsnpm
    ```
+
+   Before the first release with
+   [one package per platform](#one-package-per-platform), finish its npm setup.
 
 8. Release Python and wait for **Release PyPI**:
 
