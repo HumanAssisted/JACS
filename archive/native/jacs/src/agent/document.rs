@@ -1062,7 +1062,7 @@ impl Agent {
             let folders = self.locations(Path::new(folder));
             targets
                 .iter()
-                .any(|target| folders.iter().any(|folder| target.starts_with(folder)))
+                .any(|target| folders.iter().any(|folder| target.is_in(folder)))
         };
         // Documents are stored below the root of the storage and saved below the data directory.
         // Both can be the same folder.
@@ -1074,11 +1074,11 @@ impl Agent {
             .into_iter()
             .flat_map(|folder| ["archive/unverified", "unverified"].map(|sub| (folder, sub)))
             .flat_map(|(folder, sub)| self.locations(&Path::new(folder).join(sub)))
-            .any(|folder| targets.iter().any(|target| folder.starts_with(target)));
+            .any(|folder| targets.iter().any(|target| folder.is_in(target)));
         let is_stored = is_in(DOCUMENTS);
         let is_document = targets
             .iter()
-            .filter_map(|target| target.last())
+            .filter_map(|target| target.names.last())
             .any(|name| is_document_file_name(name));
         let is_allowed = if is_folder {
             false
@@ -1104,7 +1104,7 @@ impl Agent {
     }
 
     /// Where a path of the storage itself is, and where it leads to, see [`comparable_locations`].
-    fn locations(&self, path: &Path) -> [Vec<String>; 2] {
+    fn locations(&self, path: &Path) -> [Location; 2] {
         match self.storage.root() {
             Some(root) => comparable_locations(&root.join(path)),
             None => comparable_locations(path),
@@ -1120,12 +1120,10 @@ impl Agent {
         let targets = locations(Path::new(path));
         let [_, data] = locations(Path::new(data_directory));
         // The target is in the reserved folder, or it would take the place of that folder.
-        let hits = |target: &[String], reserved: &[String]| {
+        let hits = |target: &Location, reserved: &Location| {
             // Around the data directory, a reserved folder reaches up to the data directory.
-            let in_data = data.len() > reserved.len()
-                && data.starts_with(reserved)
-                && target.starts_with(&data);
-            !in_data && (target.starts_with(reserved) || reserved.starts_with(target))
+            let in_data = data.is_in(reserved) && !reserved.is_in(&data) && target.is_in(&data);
+            !in_data && (target.is_in(reserved) || reserved.is_in(target))
         };
 
         let mut reserved = vec![
@@ -1165,13 +1163,16 @@ impl Agent {
                 .any(|keys| {
                     // Other files can lie beside the keys if the data directory is the key
                     // directory or lies in it. Only the names of key files are reserved then.
-                    let shared = data.starts_with(keys);
+                    let shared = data.is_in(keys);
                     targets.iter().any(|target| {
+                        let is_key_file = |names: &[String]| {
+                            let name = names.first();
+                            name.is_none_or(|name| is_key_file_name(name, paths))
+                        };
                         hits(target, keys)
                             && (!shared
-                                || target
-                                    .get(keys.len())
-                                    .is_none_or(|name| is_key_file_name(name, paths)))
+                                || !target.is_in(keys)
+                                || target.names_below(keys).any(is_key_file))
                     })
                 }))
     }
@@ -1219,25 +1220,84 @@ fn is_key_file_name(name: &str, paths: &KeyPaths) -> bool {
         || first_part(name) == first_part(&paths.public_key_filename)
 }
 
+/// A place in the file system that can be compared with others.
+#[derive(Debug)]
+struct Location {
+    /// The parts of its absolute path, in a form in which two names are equal if a file system can
+    /// treat them as equal.
+    names: Vec<String>,
+    /// For each part, the folder that the path leads to up to there, if it exists.
+    ///
+    /// One folder can have several paths without a link between them: macOS has `/private` also as
+    /// `/System/Volumes/Data/private` and `/.nofollow/private`, and Linux can mount a folder twice.
+    folders: Vec<Option<FolderId>>,
+}
+
+/// What a folder is known by to the system: its device and its number there.
+type FolderId = (u64, u64);
+
+impl Location {
+    fn new(path: &Path) -> Self {
+        let mut so_far = PathBuf::new();
+        let (names, folders) = path
+            .components()
+            .filter(|part| *part != Component::CurDir)
+            .map(|part| {
+                so_far.push(part);
+                let name: String = part.as_os_str().to_string_lossy().nfkc().collect();
+                // Windows ignores dots and spaces at the end of a name.
+                let name = name.trim_end_matches(['.', ' ']).to_lowercase();
+                (name, folder_id(&so_far))
+            })
+            .unzip();
+        Self { names, folders }
+    }
+
+    fn is_in(&self, folder: &Self) -> bool {
+        self.names_below(folder).next().is_some()
+    }
+
+    /// The names that lead from `folder` to this place, for each way in which it is in that folder.
+    /// They are empty for the folder itself.
+    fn names_below<'a>(&'a self, folder: &'a Self) -> impl Iterator<Item = &'a [String]> {
+        // Names are all there is for the part of a path that does not exist yet.
+        let existing = folder.folders.iter().rposition(Option::is_some);
+        let same_folder = existing.into_iter().flat_map(move |last| {
+            let missing = &folder.names[last + 1..];
+            let folders = self.folders.iter().enumerate();
+            folders
+                .filter(move |(_, id)| **id == folder.folders[last])
+                .filter_map(move |(end, _)| self.names[end + 1..].strip_prefix(missing))
+        });
+        self.names
+            .strip_prefix(folder.names.as_slice())
+            .into_iter()
+            .chain(same_folder)
+    }
+}
+
+#[cfg(unix)]
+fn folder_id(path: &Path) -> Option<FolderId> {
+    use std::os::unix::fs::MetadataExt;
+
+    let folder = path.metadata().ok().filter(std::fs::Metadata::is_dir)?;
+    // Some network file systems do not number their folders.
+    (folder.ino() != 0).then(|| (folder.dev(), folder.ino()))
+}
+
+/// Windows has one full path for a folder, and `canonicalize` finds it.
+#[cfg(not(unix))]
+fn folder_id(_path: &Path) -> Option<FolderId> {
+    None
+}
+
 /// Where `path` itself is, and where it leads to if it is a link.
-///
-/// Both come as the parts of an absolute path, in a form in which two names are equal if a file
-/// system can treat them as equal.
-fn comparable_locations(path: &Path) -> [Vec<String>; 2] {
+fn comparable_locations(path: &Path) -> [Location; 2] {
     let itself = match (path.parent(), path.file_name()) {
         (Some(folder), Some(name)) => resolve_links(folder).join(name),
         _ => path.to_path_buf(),
     };
-    [itself, resolve_links(path)].map(|path| {
-        path.components()
-            .filter(|part| *part != Component::CurDir)
-            .map(|part| {
-                let name: String = part.as_os_str().to_string_lossy().nfkc().collect();
-                // Windows ignores dots and spaces at the end of a name.
-                name.trim_end_matches(['.', ' ']).to_lowercase()
-            })
-            .collect()
-    })
+    [itself, resolve_links(path)].map(|path| Location::new(&path))
 }
 
 /// Where `path` leads to, as an absolute path. A part of it, or of a link in it, need not exist yet.
@@ -1803,6 +1863,31 @@ mod tests {
         encoder.write_all(input).expect("gzip write");
         let compressed = encoder.finish().expect("gzip finish");
         STANDARD.encode(compressed)
+    }
+
+    #[test]
+    fn a_folder_is_the_same_one_by_each_of_its_paths() {
+        let location = |names: &[&str], folders: &[u64]| Location {
+            names: names.iter().map(|name| name.to_string()).collect(),
+            folders: (0..names.len())
+                .map(|part| folders.get(part).map(|number| (1, *number)))
+                .collect(),
+        };
+        // `/data` is also `/second/data`. The key directory in it does not exist yet.
+        let keys = location(&["/", "data", "keys"], &[1, 2]);
+        let key = location(&["/", "second", "data", "keys", "key.pem"], &[1, 3, 2]);
+        let below: Vec<_> = key.names_below(&keys).collect();
+        assert_eq!(below, [["key.pem"]]);
+        assert!(!keys.is_in(&key));
+        let data = location(&["/", "second", "data"], &[1, 3, 2]);
+        assert!(keys.is_in(&data));
+        assert!(data.is_in(&location(&["/", "data"], &[1, 2])));
+
+        // Another folder with these names, and another name in the same folder.
+        let other = location(&["/", "second", "data", "keys"], &[1, 3, 4]);
+        assert!(!other.is_in(&keys));
+        let other = location(&["/", "second", "data", "keys.txt"], &[1, 3, 2]);
+        assert!(!other.is_in(&keys));
     }
 
     #[test]
