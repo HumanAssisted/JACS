@@ -211,4 +211,53 @@ describe('native library loader', function () {
     expect(error.code).to.equal('ERR_DLOPEN_FAILED');
     expect(error.message).to.include('GLIBC_2.38');
   });
+
+  it('refuses an omitted optional arm64 musl package even when a hoisted copy exists', function () {
+    const withoutArm64Musl = Object.fromEntries(
+      Object.keys(RELEASED)
+        .filter((name) => name !== 'linux-arm64-musl')
+        .map((name) => [`@hai.ai/jacs-${name}`, '1.2.3']),
+    );
+    writeManifest(withoutArm64Musl);
+    installPlatformPackage('linux-arm64-musl', `exports.hashString = () => 'older-hoisted';`);
+    const error = loadError(RELEASED['linux-arm64-musl']);
+    expect(error.code).to.equal('MODULE_NOT_FOUND');
+    expect(error.message).to.include('no native library for linux-arm64-musl');
+  });
+
+  it('detects musl from partial process reports without header and libc.musl-aarch64.so.1', function () {
+    Object.keys(RELEASED).forEach((other) => installPlatformPackage(other));
+    const loaded = load({
+      platform: 'linux',
+      arch: 'arm64',
+      report: { getReport: () => ({ sharedObjects: ['/lib/libc.musl-aarch64.so.1'] }) },
+      files: {},
+    });
+    expect(loaded.hashString()).to.equal('linux-arm64-musl');
+  });
+
+  it('does not throw when closing a probed system file fails', function () {
+    Object.keys(RELEASED).forEach((other) => installPlatformPackage(other));
+    const { closeSync } = fs;
+    let closedOnce = false;
+    fs.closeSync = (fd) => {
+      if (!closedOnce) {
+        closedOnce = true;
+        closeSync(fd);
+        throw new Error('simulated EIO on close');
+      }
+      return closeSync(fd);
+    };
+    try {
+      const loaded = load({
+        platform: 'linux',
+        arch: 'x64',
+        report: undefined,
+        files: { '/proc/self/exe': INTERPRETERS.musl },
+      });
+      expect(loaded.hashString()).to.equal('linux-x64-musl');
+    } finally {
+      fs.closeSync = closeSync;
+    }
+  });
 });

@@ -135,9 +135,17 @@ def check_names(version: str | None = None, open_url=open_no_redirect) -> None:
         raise ValueError(f"npm already has version {version} of {', '.join(published)}, "
                          f"and a new build has other bytes. {FINISH}")
     for name, found in metadata.items():
-        latest = found["dist-tags"]["latest"]
-        if not serves_tarball(name, found["versions"][latest]["dist"], open_url):
-            raise RegistryError(f"npm does not serve {name}@{latest} yet; try again in some minutes")
+        versions = found.get("versions") or {}
+        dist_tags = found.get("dist-tags") or {}
+        probe_version = (
+            dist_tags.get("latest")
+            or next(iter(dist_tags.values()), None)
+            or next(iter(versions), None)
+        )
+        if not probe_version or probe_version not in versions:
+            raise RegistryError(f"npm lists no tarball version for {name}; try again in some minutes")
+        if not serves_tarball(name, versions[probe_version]["dist"], open_url):
+            raise RegistryError(f"npm does not serve {name}@{probe_version} yet; try again in some minutes")
     print(f"npm has all {len(PLATFORMS)} platform packages of {MAIN_PACKAGE}")
 
 

@@ -19,6 +19,26 @@ function isMusl() {
   return linuxLibc() === 'musl'
 }
 
+// In a split release (whose own package.json declares @hai.ai/jacs-* optionalDependencies),
+// refuse to resolve an undeclared platform package so an omitted target (e.g. linux-arm64-musl
+// when its build was skipped) cannot silently load an older hoisted copy from node_modules.
+function assertDeclaredPlatformPackage(name) {
+  let dependencies = null
+  try {
+    const manifest = JSON.parse(readFileSync(join(__dirname, 'package.json'), 'utf8'))
+    if (manifest && manifest.name === '@hai.ai/jacs' && manifest.optionalDependencies && typeof manifest.optionalDependencies === 'object') {
+      dependencies = manifest.optionalDependencies
+    }
+  } catch {}
+  if (!dependencies) return
+  const declared = Object.keys(dependencies).filter((dependency) => dependency.startsWith('@hai.ai/jacs-'))
+  if (declared.length > 0 && !Object.prototype.hasOwnProperty.call(dependencies, name)) {
+    const error = new Error(`Cannot find module '${name}'`)
+    error.code = 'MODULE_NOT_FOUND'
+    throw error
+  }
+}
+
 // Say what to do when the platform package is missing. Every other load error,
 // for example a C library that is too old, already names its cause.
 function explainLoadError(error) {
@@ -232,6 +252,7 @@ switch (platform) {
             if (localFileExisted) {
               nativeBinding = require('./jacs.linux-arm64-musl.node')
             } else {
+              assertDeclaredPlatformPackage('@hai.ai/jacs-linux-arm64-musl')
               nativeBinding = require('@hai.ai/jacs-linux-arm64-musl')
             }
           } catch (e) {

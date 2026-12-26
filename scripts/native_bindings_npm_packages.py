@@ -18,7 +18,6 @@ from collections.abc import Collection
 import hashlib
 import json
 from pathlib import Path
-import re
 import struct
 import subprocess
 import sys
@@ -74,13 +73,19 @@ def platform_dependencies(version: str, available: Collection[str]) -> dict[str,
 def released_platform_packages(manifest: dict, version: str) -> list[str]:
     """Return the platform packages of a published main package, none for the single package.
 
-    Every optional dependency must be one, at exactly the version of the main package.
+    Every optional dependency must be a known platform package, at exactly the version
+    of the main package.
     """
-    dependencies = manifest.get("optionalDependencies") or {}
-    for name, required in dependencies.items():
-        if not re.fullmatch(rf"{re.escape(MAIN_PACKAGE)}-[a-z0-9]+(-[a-z0-9]+)+", name) or required != version:
+    raw_dependencies = manifest.get("optionalDependencies")
+    if raw_dependencies is None:
+        return []
+    if not isinstance(raw_dependencies, dict):
+        raise ValueError(f"{MAIN_PACKAGE}@{version} optionalDependencies must be a JSON object")
+    known_packages = {package_name(platform) for platform in PLATFORMS}
+    for name, required in raw_dependencies.items():
+        if name not in known_packages or required != version:
             raise ValueError(f"{MAIN_PACKAGE}@{version} depends on {name}@{required}")
-    return list(dependencies)
+    return list(raw_dependencies)
 
 
 def library_platform(data: bytes) -> Platform:

@@ -139,9 +139,9 @@ class RecordedRegistryProvenanceTests(unittest.TestCase):
 
     def test_the_installed_packages_must_be_the_requested_ones(self) -> None:
         for name in ("@hai.ai/jacs", *SPLIT):
-            with self.subTest(name=name), self.assertRaisesRegex(RuntimeError, f"identity mismatch for {name}@"):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, f"identity mismatch for {name}@"):
                 self.verify_npm({"optionalDependencies": SPLIT}, served={name: "0.18.1"})
-        with self.assertRaisesRegex(RuntimeError, "identity mismatch"):
+        with self.assertRaisesRegex(ValueError, "identity mismatch"):
             self.verify_npm({"version": "0.18.1"})
 
     def test_every_package_needs_a_verified_provenance_attestation(self) -> None:
@@ -207,6 +207,16 @@ class RecordedRegistryProvenanceTests(unittest.TestCase):
         attempts.clear()
         with self.assertRaises(ValueError):
             module.verify_new_npm_release("0.18.0", 600, verify=wrong, sleep=sleep)
+        self.assertEqual(len(attempts), 1)
+
+        attempts.clear()
+        with self.assertRaisesRegex(ValueError, "identity mismatch"):
+            module.verify_new_npm_release(
+                "0.18.0",
+                600,
+                verify=lambda p, v: (attempts.append((p, v)), self.verify_npm({"version": "0.18.1"})) and None,
+                sleep=sleep,
+            )
         self.assertEqual(len(attempts), 1)
 
 

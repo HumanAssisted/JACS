@@ -98,7 +98,7 @@ def _require_identity(manifest: object, package: str, version: str) -> dict:
         or manifest.get("name") != package
         or manifest.get("version") != version
     ):
-        raise RuntimeError(f"npm package identity mismatch for {package}@{version}")
+        raise ValueError(f"npm package identity mismatch for {package}@{version}")
     return manifest
 
 

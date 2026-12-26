@@ -12,7 +12,11 @@ function startOf(file) {
   } catch (_) {
     return '';
   } finally {
-    if (descriptor !== undefined) fs.closeSync(descriptor);
+    if (descriptor !== undefined) {
+      try {
+        fs.closeSync(descriptor);
+      } catch (_) {}
+    }
   }
 }
 
@@ -24,9 +28,17 @@ function startOf(file) {
  */
 function linuxLibc() {
   try {
-    const report = process.report.getReport();
-    if (report.header.glibcVersionRuntime) return 'glibc';
-    if (report.sharedObjects.some((entry) => /(?:^|[/\\])(?:ld-)?musl[^/\\]*\.so/i.test(entry))) return 'musl';
+    const report = process.report && typeof process.report.getReport === 'function'
+      ? process.report.getReport()
+      : null;
+    if (report && report.header && report.header.glibcVersionRuntime) return 'glibc';
+    if (
+      report
+      && Array.isArray(report.sharedObjects)
+      && report.sharedObjects.some((entry) => /(?:^|[/\\])(?:ld-|libc\.)?musl[^/\\]*\.so/i.test(entry))
+    ) {
+      return 'musl';
+    }
   } catch (_) {
     // An embedding runtime can disable or shorten process reports.
   }

@@ -65,7 +65,9 @@ function detectLinuxLibc() {
   if (process.platform !== 'linux') return null;
   // The CLI is a separate program. On Alpine it finds no glibc, even when this
   // Node brings its own.
-  if (fs.existsSync('/etc/alpine-release')) return 'musl';
+  try {
+    if (fs.existsSync('/etc/alpine-release')) return 'musl';
+  } catch (_) {}
   return linuxLibc();
 }
 

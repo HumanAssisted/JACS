@@ -307,6 +307,22 @@ class CheckNamesTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, f"version 1.2.3 of {name}, .*--failed"):
                 release.check_names(VERSION, npm.open)
 
+    def test_bootstrap_only_package_without_latest_tag_passes_check_names(self):
+        npm = FakeNpm()
+        base_open = npm.open
+
+        def open_bootstrap(request, *, timeout):
+            name = urllib.parse.unquote(request.full_url.removeprefix(release.REGISTRY + "/"))
+            if name == packages.package_name("linux-arm64-musl"):
+                return FakeNpm.answer({
+                    "dist-tags": {"bootstrap": "0.0.0"},
+                    "versions": {"0.0.0": {"dist": {"tarball": f"{release.REGISTRY}/{name}/-/package-0.0.0.tgz"}}},
+                })
+            return base_open(request, timeout=timeout)
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            release.check_names(VERSION, open_bootstrap)
+
 
 if __name__ == "__main__":
     unittest.main()

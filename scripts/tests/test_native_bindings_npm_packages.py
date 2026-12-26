@@ -330,11 +330,15 @@ class PublishedManifestTests(unittest.TestCase):
             self.assertEqual(packages.released_platform_packages(manifest, VERSION), list(dependencies or {}))
         for name, required in {
             "@hai.ai/jacs-linux-x64-gnu": "^1.2.3", "@hai.ai/jacs-darwin-x64": "1.2.4", "@hai.ai/jacs-wasm": VERSION,
+            "@hai.ai/jacs-random-addon": VERSION,
             "other": VERSION, "@other/jacs-linux-x64-gnu": VERSION, "@hai.ai/jacs-linux-x64-gnu\n": VERSION,
             "@hai.ai/jacs-linux-x64-gnu@npm:other": VERSION, "--registry": VERSION, "@hai.ai/jacs-../x-y": VERSION,
         }.items():
             with self.subTest(name=name, required=required), self.assertRaisesRegex(ValueError, "depends on"):
                 packages.released_platform_packages({"optionalDependencies": {name: required}}, VERSION)
+        for bad in ([], "not-a-dict", 123):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "JSON object"):
+                packages.released_platform_packages({"optionalDependencies": bad}, VERSION)
 
 
 if __name__ == "__main__":
