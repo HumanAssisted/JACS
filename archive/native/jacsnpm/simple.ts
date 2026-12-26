@@ -1892,9 +1892,10 @@ export async function verifyById(documentId: string): Promise<VerificationResult
   }
 
   try {
-    const verified = await agent.verifyDocumentById(documentId);
-    requireLiteralTrueVerification(verified, 'Native stored-document verification');
+    // Read it once, so that the result is about the document that was verified.
     const storedJson = await agent.getDocumentById(documentId);
+    const verified = await agent.verifyDocument(storedJson);
+    requireLiteralTrueVerification(verified, 'Native stored-document verification');
     const stored = JSON.parse(storedJson);
     const metadata = authenticatedSignatureMetadata(stored);
     return {
@@ -1919,9 +1920,10 @@ export function verifyByIdSync(documentId: string): VerificationResult {
   }
 
   try {
-    const verified = agent.verifyDocumentByIdSync(documentId);
-    requireLiteralTrueVerification(verified, 'Native stored-document verification');
+    // Read it once, so that the result is about the document that was verified.
     const storedJson = agent.getDocumentByIdSync(documentId);
+    const verified = agent.verifyDocumentSync(storedJson);
+    requireLiteralTrueVerification(verified, 'Native stored-document verification');
     const stored = JSON.parse(storedJson);
     const metadata = authenticatedSignatureMetadata(stored);
     return {

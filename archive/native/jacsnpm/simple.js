@@ -1237,9 +1237,10 @@ async function verifyById(documentId) {
         return invalidDocumentIdResult(documentId);
     }
     try {
-        const verified = await agent.verifyDocumentById(documentId);
-        (0, verification_1.requireLiteralTrueVerification)(verified, 'Native stored-document verification');
+        // Read it once, so that the result is about the document that was verified.
         const storedJson = await agent.getDocumentById(documentId);
+        const verified = await agent.verifyDocument(storedJson);
+        (0, verification_1.requireLiteralTrueVerification)(verified, 'Native stored-document verification');
         const stored = JSON.parse(storedJson);
         const metadata = (0, verification_1.authenticatedSignatureMetadata)(stored);
         return {
@@ -1262,9 +1263,10 @@ function verifyByIdSync(documentId) {
         return invalidDocumentIdResult(documentId);
     }
     try {
-        const verified = agent.verifyDocumentByIdSync(documentId);
-        (0, verification_1.requireLiteralTrueVerification)(verified, 'Native stored-document verification');
+        // Read it once, so that the result is about the document that was verified.
         const storedJson = agent.getDocumentByIdSync(documentId);
+        const verified = agent.verifyDocumentSync(storedJson);
+        (0, verification_1.requireLiteralTrueVerification)(verified, 'Native stored-document verification');
         const stored = JSON.parse(storedJson);
         const metadata = (0, verification_1.authenticatedSignatureMetadata)(stored);
         return {

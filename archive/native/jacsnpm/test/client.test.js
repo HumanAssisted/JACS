@@ -509,8 +509,8 @@ describe('JacsClient', function () {
       });
       const client = new clientModule.JacsClient();
       client.agent = {
-        verifyDocumentById: async () => true,
-        verifyDocumentByIdSync: () => true,
+        verifyDocument: async (document) => document === legacy,
+        verifyDocumentSync: (document) => document === legacy,
         getDocumentById: async () => legacy,
         getDocumentByIdSync: () => legacy,
       };
@@ -582,15 +582,15 @@ describe('JacsClient', function () {
       );
     }
 
-    (available ? it : it.skip)('rejects false/nonboolean by-id results before loading parsed attribution', async () => {
+    (available ? it : it.skip)('returns no attribution of a stored document after false/nonboolean results', async () => {
       for (const nativeResult of [false, 'true', 1, {}, null, undefined]) {
-        let loaded = false;
+        let reads = 0;
         const client = new clientModule.JacsClient();
         client.agent = {
-          verifyDocumentById: async () => nativeResult,
-          verifyDocumentByIdSync: () => nativeResult,
-          getDocumentById: async () => { loaded = true; return forgedV2; },
-          getDocumentByIdSync: () => { loaded = true; return forgedV2; },
+          verifyDocument: async (document) => document === forgedV2 && nativeResult,
+          verifyDocumentSync: (document) => document === forgedV2 && nativeResult,
+          getDocumentById: async () => { reads += 1; return forgedV2; },
+          getDocumentByIdSync: () => { reads += 1; return forgedV2; },
         };
 
         for (const result of [
@@ -601,7 +601,7 @@ describe('JacsClient', function () {
           expect(result.signerId).to.equal('');
           expect(result.timestamp).to.equal('');
         }
-        expect(loaded).to.equal(false);
+        expect(reads).to.equal(2);
       }
     });
 

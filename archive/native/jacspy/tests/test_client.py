@@ -274,13 +274,14 @@ class TestPersistentQuickstart:
 class TestVerifyByIdUsesNativeStorage:
     def test_client_verify_by_id_uses_native_document_lookup(self, monkeypatch):
         class FakeAgent:
-            def verify_document_by_id(self, doc_id):
-                assert doc_id == "doc-1:1"
+            def verify_document(self, document):
+                assert document == self.read
                 return True
 
             def get_document_by_id(self, doc_id):
                 assert doc_id == "doc-1:1"
-                return json.dumps(
+                assert not hasattr(self, "read"), "read twice"
+                self.read = json.dumps(
                     {
                         "jacsSignature": {
                             "agentID": "agent-1",
@@ -290,6 +291,7 @@ class TestVerifyByIdUsesNativeStorage:
                         }
                     }
                 )
+                return self.read
 
         def fail_open(*_args, **_kwargs):
             raise AssertionError("verify_by_id should not perform Python file reads")
@@ -311,13 +313,14 @@ class TestVerifyByIdUsesNativeStorage:
 
     def test_simple_verify_by_id_uses_native_document_lookup(self, monkeypatch):
         class FakeAgent:
-            def verify_document_by_id(self, doc_id):
-                assert doc_id == "doc-2:1"
+            def verify_document(self, document):
+                assert document == self.read
                 return True
 
             def get_document_by_id(self, doc_id):
                 assert doc_id == "doc-2:1"
-                return json.dumps(
+                assert not hasattr(self, "read"), "read twice"
+                self.read = json.dumps(
                     {
                         "jacsSignature": {
                             "agentID": "agent-2",
@@ -327,6 +330,7 @@ class TestVerifyByIdUsesNativeStorage:
                         }
                     }
                 )
+                return self.read
 
         def fail_open(*_args, **_kwargs):
             raise AssertionError("verify_by_id should not perform Python file reads")
@@ -415,7 +419,7 @@ class TestVerifyByIdUsesNativeStorage:
         self, monkeypatch, surface
     ):
         class FakeAgent:
-            def verify_document_by_id(self, _doc_id):
+            def verify_document(self, _document):
                 return True
 
             def get_document_by_id(self, _doc_id):
@@ -450,7 +454,7 @@ class TestVerifyByIdUsesNativeStorage:
         self, monkeypatch, surface
     ):
         class FakeAgent:
-            def verify_document_by_id(self, _doc_id):
+            def verify_document(self, _document):
                 return False
 
             def get_document_by_id(self, _doc_id):
