@@ -627,13 +627,31 @@ pub fn reencrypt_private_key(
     old_password: &str,
     new_password: &str,
 ) -> Result<Vec<u8>, JacsError> {
-    // Decrypt with old password
-    let plaintext = decrypt_with_password(encrypted_data, old_password)?;
+    validate_password(new_password)?;
+    crate::crypt::private_key::wiping_the_stack::<{ crate::crypt::private_key::SMALL_STACK }, _>(
+        || {
+            // Decrypt into a zeroizing owner so plaintext private key bytes are wiped on every exit path.
+            let plaintext = match core_env::decrypt_private_key(encrypted_data, old_password) {
+                Ok(zv) => zv,
+                Err(CoreError::MalformedEnvelope(reason)) => {
+                    record_kdf_policy_rejection(&reason);
+                    return Err(JacsError::CryptoError(format!(
+                        "Encrypted data too short or malformed: {reason}"
+                    )));
+                }
+                Err(CoreError::InvalidPassword) => {
+                    return Err(JacsError::CryptoError(
+                        "Decryption failed: incorrect password or corrupted data.".to_string(),
+                    ));
+                }
+                Err(other) => return Err(other.into()),
+            };
 
-    // Encrypt with new password (validates new_password internally)
-    let re_encrypted = encrypt_with_password(&plaintext, new_password)?;
-
-    Ok(re_encrypted)
+            // Encrypt with new password while wiping stack intermediates on return/unwind.
+            core_env::encrypt_private_key(plaintext.as_slice(), new_password)
+                .map_err(translate_envelope_error)
+        },
+    )
 }
 
 /// Re-encrypt an on-disk encrypted private key file under a new password,

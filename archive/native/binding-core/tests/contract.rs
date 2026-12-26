@@ -275,6 +275,22 @@ fn a_new_wrapper_password_applies_to_every_signing_call_at_once() {
 
     wrapper.reencrypt_key(PASSWORD, "An0ther!TestP@ss").unwrap();
     assert!(!has_key());
+    // Wrapper password slot was cleared, so signing with the superseded password fails
+    // and signing with the new password succeeds immediately without reloading.
+    assert!(
+        !sign[2](),
+        "stale wrapper password must be cleared on reencrypt_key"
+    );
+    set(Some(PASSWORD));
+    assert!(
+        !sign[2](),
+        "old password must no longer decrypt re-encrypted key"
+    );
+    set(Some("An0ther!TestP@ss"));
+    assert!(
+        sign[2](),
+        "new password must immediately sign without reloading"
+    );
 
     // SAFETY: as above.
     unsafe {

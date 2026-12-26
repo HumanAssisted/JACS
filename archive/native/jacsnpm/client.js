@@ -323,10 +323,13 @@ class JacsClient {
         const parsedInfo = parseLoadedAgentInfo(infoJson);
         if (this.lifecycleEpoch !== epoch) {
             this.disposeAgent(candidateAgent);
-            return parsedInfo;
+            throw new Error('Operation cancelled: superseded by a newer lifecycle operation');
         }
         this._strict = nextStrict;
         this.discardKeys();
+        if (this._keepKeyUnlocked !== null) {
+            candidateAgent.setKeepKeyUnlocked(this._keepKeyUnlocked);
+        }
         this.agent = candidateAgent;
         this.info = parsedInfo;
         // Inline-text / image methods route through JacsSimpleAgent. Loading from
@@ -380,9 +383,12 @@ class JacsClient {
         }
         if (this.lifecycleEpoch !== epoch) {
             this.disposeAgent(candidateAgent);
-            return parsedInfo;
+            throw new Error('Operation cancelled: superseded by a newer lifecycle operation');
         }
         this.discardKeys();
+        if (this._keepKeyUnlocked !== null) {
+            candidateAgent.setKeepKeyUnlocked(this._keepKeyUnlocked);
+        }
         this.agent = candidateAgent;
         this.info = parsedInfo;
         this.simpleAgent = this.newSimpleAgent(resolvedCfgPath);
@@ -955,12 +961,17 @@ class JacsClient {
      * @returns Rotation result with old_version, new_version, transition_proof, etc.
      */
     async rotateKeys(options) {
-        const epoch = this.lifecycleEpoch;
         const agent = this.requireAgent();
+        if (!this.info?.configPath) {
+            throw new Error('Key rotation is not supported for ephemeral clients');
+        }
+        const configPath = this.info.configPath;
+        this.simpleAgent?.setKeepKeyUnlocked(false);
+        this.simpleAgent = null;
         const resultJson = await agent.rotateKeys(options?.algorithm ?? null);
         const result = JSON.parse(resultJson);
-        if (this.lifecycleEpoch === epoch && this.agent === agent) {
-            this.refreshSimpleAgentAfterRotation(result);
+        if (this.agent === agent) {
+            this.refreshSimpleAgentAfterRotation(result, configPath);
         }
         return result;
     }
@@ -969,24 +980,30 @@ class JacsClient {
      */
     rotateKeysSync(options) {
         const agent = this.requireAgent();
+        if (!this.info?.configPath) {
+            throw new Error('Key rotation is not supported for ephemeral clients');
+        }
+        const configPath = this.info.configPath;
+        this.simpleAgent?.setKeepKeyUnlocked(false);
+        this.simpleAgent = null;
         const resultJson = agent.rotateKeysSync(options?.algorithm ?? null);
         const result = JSON.parse(resultJson);
-        this.refreshSimpleAgentAfterRotation(result);
+        if (this.agent === agent) {
+            this.refreshSimpleAgentAfterRotation(result, configPath);
+        }
         return result;
     }
     /**
      * Wipe and reload the auxiliary `JacsSimpleAgent` after key rotation so
      * inline text/image signing cannot keep using the retired key.
      */
-    refreshSimpleAgentAfterRotation(result) {
+    refreshSimpleAgentAfterRotation(result, configPath) {
         this.simpleAgent?.setKeepKeyUnlocked(false);
         this.simpleAgent = null;
         if (this.info && result.new_version) {
             this.info.version = String(result.new_version);
         }
-        if (this.info?.configPath) {
-            this.simpleAgent = this.newSimpleAgent(this.info.configPath);
-        }
+        this.simpleAgent = this.newSimpleAgent(configPath);
     }
     exportAgent() {
         return this.requireAgent().exportAgent();

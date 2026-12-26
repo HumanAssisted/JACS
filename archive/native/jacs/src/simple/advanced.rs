@@ -43,19 +43,16 @@ pub fn reencrypt_key(
     old_password: &str,
     new_password: &str,
 ) -> Result<(), JacsError> {
-    // Reuse the authenticated, config-relative paths installed on the loaded
-    // agent. Re-reading raw config here would select a path without repeating
-    // signed-config preflight and would resolve relative to process CWD.
-    let key_path = {
-        let mut inner = agent.agent.lock().map_err(|error| JacsError::Internal {
-            message: format!("Failed to lock agent for key re-encryption: {error}"),
-        })?;
-        inner.forget_unlocked_key();
-        inner
-            .key_paths()
-            .ok_or(JacsError::AgentNotLoaded)?
-            .private_key_enc_path()
-    };
+    // Hold the agent lock across file re-encryption and in-memory ciphertext replacement
+    // so concurrent reloads or key rotations cannot interleave and install stale ciphertext.
+    let mut inner = agent.agent.lock().map_err(|error| JacsError::Internal {
+        message: format!("Failed to lock agent for key re-encryption: {error}"),
+    })?;
+    inner.forget_unlocked_key();
+    let key_path = inner
+        .key_paths()
+        .ok_or(JacsError::AgentNotLoaded)?
+        .private_key_enc_path();
 
     info!("Re-encrypting private key at: {}", key_path);
 
@@ -69,7 +66,7 @@ pub fn reencrypt_key(
 
     // Refresh the in-memory encrypted key and wipe any unlocked cache/stale password
     // so the loaded agent cannot keep using the superseded password or key bytes.
-    lock_even_if_poisoned(agent).replace_encrypted_private_key(re_encrypted);
+    inner.replace_encrypted_private_key(re_encrypted);
 
     info!("Private key re-encrypted successfully");
     Ok(())

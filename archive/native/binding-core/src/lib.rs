@@ -1856,8 +1856,13 @@ impl AgentWrapper {
     /// Reads the encrypted private key file, decrypts with old_password,
     /// validates new_password, re-encrypts, and writes the updated file.
     pub fn reencrypt_key(&self, old_password: &str, new_password: &str) -> BindingResult<()> {
-        // Use the agent's resolved key paths. Raw config values may be
-        // relative to the config file rather than the process working directory.
+        // Acquire private_key_password BEFORE agent (matching `with_private_key_password` lock
+        // order) and hold both across file re-encryption and in-memory replacement so neither a
+        // stale wrapper password nor an interleaved reload/rotation can corrupt key state.
+        let mut password_slot = self
+            .private_key_password
+            .lock()
+            .map_err(BindingCoreError::from)?;
         let mut agent = self.lock()?;
         agent.forget_unlocked_key();
         let key_paths = agent.key_paths().ok_or_else(|| {
@@ -1865,15 +1870,10 @@ impl AgentWrapper {
         })?;
         let key_dir = key_paths.key_directory.clone();
         let key_file = key_paths.private_key_filename.clone();
-        drop(agent);
 
         // SECURITY (KM-1): reject path traversal in the config-derived filename,
         // then route the read / re-encrypt / write through the shared secure
-        // primitive. The previous bare `std::fs::write` inherited the process
-        // umask (typically 0644, world/group-readable) and followed symlinks;
-        // `reencrypt_private_key_file` writes atomically with owner-only 0o600
-        // and refuses to follow symlinks. This path is reachable from the
-        // Python, Node, and MCP `reencrypt_key` surfaces.
+        // primitive.
         jacs::validation::require_relative_path_safe(&key_file).map_err(|e| {
             BindingCoreError::generic(format!(
                 "Invalid private key filename '{}': {}",
@@ -1889,10 +1889,9 @@ impl AgentWrapper {
         )
         .map_err(|e| BindingCoreError::generic(format!("Re-encryption failed: {}", e)))?;
 
-        // Refresh the loaded encrypted key and clear any stale password/unlocked cache.
-        if let Ok(mut agent) = self.lock() {
-            agent.replace_encrypted_private_key(re_encrypted);
-        }
+        // Clear the superseded wrapper password and install the refreshed ciphertext atomically.
+        *password_slot = None;
+        agent.replace_encrypted_private_key(re_encrypted);
 
         Ok(())
     }

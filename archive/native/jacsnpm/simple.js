@@ -108,10 +108,7 @@ function adoptClientState(client, expectedEpoch) {
         catch {
             // Best-effort cleanup for a stale async completion.
         }
-        if (!state.info) {
-            throw new Error('No agent loaded. Call quickstart({ name, domain }) for zero-config setup, or load() for a persistent agent.');
-        }
-        return { ...state.info };
+        throw new Error('Operation cancelled: superseded by a newer lifecycle operation');
     }
     if (expectedEpoch === undefined) {
         lifecycleEpoch += 1;

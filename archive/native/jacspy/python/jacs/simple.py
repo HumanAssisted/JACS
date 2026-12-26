@@ -124,10 +124,28 @@ _strict: bool = False
 _simple_agent = None
 # What set_keep_key_unlocked() was last called with, if it was.
 _keep_key_unlocked: Optional[bool] = None
-# Protects global lifecycle transitions so reset() / load() cannot race with
-# set_keep_key_unlocked() or lazy SimpleAgent initialization.
+# Protects global lifecycle transitions so reset() / load() / create() cannot
+# race with set_keep_key_unlocked() or lazy SimpleAgent initialization.
 _state_lock = threading.RLock()
 _state_generation: int = 0
+
+
+def _reset_locks_in_child() -> None:
+    """Reinitialize module lock after fork() so a forked child never deadlocks."""
+    global _state_lock
+    _state_lock = threading.RLock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_locks_in_child)
+
+
+def _begin_lifecycle_transition() -> int:
+    """Advance and return a new lifecycle generation before an async/blocking load."""
+    global _state_generation
+    with _state_lock:
+        _state_generation += 1
+        return _state_generation
 
 
 def _apply_keep_key_unlocked(agent) -> None:
@@ -231,11 +249,19 @@ def _get_agent() -> JacsAgent:
     return _global_agent
 
 
-def _adopt_client_state(client) -> AgentInfo:
+def _adopt_client_state(client, expected_generation: Optional[int] = None) -> AgentInfo:
     """Copy the loaded state from JacsClient into simple.py module globals."""
     global _global_agent, _agent_info, _strict, _simple_agent, _state_generation
     with _state_lock:
-        _state_generation += 1
+        if expected_generation is not None and _state_generation != expected_generation:
+            _discard_keys(client._agent, getattr(client._agent, "_native", None))
+            try:
+                client._agent.set_private_key_password(None)
+            except Exception:
+                pass
+            raise JacsError("Operation cancelled: superseded by a newer lifecycle operation")
+        if expected_generation is None:
+            _state_generation += 1
         _discard_keys(_global_agent, _simple_agent)
         _global_agent = client._agent
         _agent_info = client._agent_info
@@ -283,15 +309,13 @@ def _get_simple_agent():
     from . import SimpleAgent as _SimpleAgent  # local import to avoid cycles
 
     agent = _SimpleAgent.load(cfg)
-    # Another thread may have called load() or reset() meanwhile.
+    # Another thread may have called load(), create(), reencrypt_key(), or reset() meanwhile.
     with _state_lock:
         if _state_generation != generation or _agent_info is not info:
             _discard_keys(agent)
-            if _agent_info is None:
-                raise AgentNotLoadedError(
-                    "Agent was reset while loading inline text / media helper."
-                )
-            return _get_simple_agent()
+            raise AgentNotLoadedError(
+                "Agent state changed while loading inline text / media helper."
+            )
         if _simple_agent is not None:
             _discard_keys(agent)
             return _simple_agent
@@ -431,9 +455,10 @@ def create(
         )
         print(f"Created agent: {agent.agent_id}")
     """
-    global _global_agent, _agent_info, _strict, _simple_agent
+    global _global_agent, _agent_info, _strict, _simple_agent, _state_generation
 
-    _strict = _resolve_strict(strict)
+    next_strict = _resolve_strict(strict)
+    generation = _begin_lifecycle_transition()
 
     data_directory, key_directory = _resolve_create_directories(
         config_path, data_directory, key_directory
@@ -472,12 +497,7 @@ def create(
         # Also cache a SimpleAgent for sign_text / verify_text / sign_image etc.
         # (Task 10). These methods live only on SimpleAgent, not JacsAgent.
         simple_agent = _SimpleAgent.load(config_path)
-        _discard_keys(_global_agent, _simple_agent)
-        _global_agent, _simple_agent = agent, simple_agent
-        _apply_keep_key_unlocked(agent)
-        _apply_keep_key_unlocked(simple_agent)
-
-        _agent_info = AgentInfo(
+        new_info = AgentInfo(
             agent_id=info_dict.get("agent_id", ""),
             version=info_dict.get("version", ""),
             name=info_dict.get("name", name),
@@ -492,9 +512,24 @@ def create(
             domain=info_dict.get("domain", domain or ""),
             dns_record=info_dict.get("dns_record", ""),
         )
+        with _state_lock:
+            if _state_generation != generation:
+                _discard_keys(agent, simple_agent)
+                try:
+                    agent.set_private_key_password(None)
+                except Exception:
+                    pass
+                raise JacsError("Operation cancelled: superseded by a newer lifecycle operation")
+            _discard_keys(_global_agent, _simple_agent)
+            _global_agent, _simple_agent = agent, simple_agent
+            _strict = next_strict
+            _agent_info = new_info
+            if _keep_key_unlocked is not None:
+                agent.set_keep_key_unlocked(_keep_key_unlocked)
+                simple_agent.set_keep_key_unlocked(_keep_key_unlocked)
 
-        logger.info("Agent created: id=%s, name=%s", _agent_info.agent_id, name)
-        return _agent_info
+        logger.info("Agent created: id=%s, name=%s", new_info.agent_id, name)
+        return new_info
 
     except ImportError:
         raise JacsError(
@@ -530,9 +565,10 @@ def load(config_path: Optional[str] = None, strict: Optional[bool] = None) -> Ag
     cfg_path = config_path or "./jacs.config.json"
     logger.debug("load() called with config_path=%s", cfg_path)
 
+    generation = _begin_lifecycle_transition()
     try:
         client = JacsClient(config_path=cfg_path, strict=strict)
-        info = _adopt_client_state(client)
+        info = _adopt_client_state(client, expected_generation=generation)
         logger.info("Agent loaded: id=%s, name=%s", info.agent_id, info.name)
         return info
     except Exception as e:
@@ -575,6 +611,7 @@ def quickstart(
     """
     from .client import JacsClient
 
+    generation = _begin_lifecycle_transition()
     try:
         client = JacsClient.quickstart(
             name=name,
@@ -584,7 +621,7 @@ def quickstart(
             config_path=config_path,
             strict=strict,
         )
-        return _adopt_client_state(client)
+        return _adopt_client_state(client, expected_generation=generation)
     except ImportError:
         raise JacsError(
             "Quickstart requires the full JACS native module. "
@@ -1343,13 +1380,14 @@ def reencrypt_key(old_password: str, new_password: str) -> None:
         jacs.reencrypt_key("OldP@ss123!", "NewStr0ng!Pass#2025")
         print("Key re-encrypted successfully")
     """
-    global _simple_agent
+    global _simple_agent, _state_generation
     logger.debug("reencrypt_key() called")
 
     try:
         agent = _get_agent()
         agent.reencrypt_key(old_password, new_password)
         with _state_lock:
+            _state_generation += 1
             _discard_keys(_simple_agent)
             _simple_agent = None
         logger.info("Private key re-encrypted successfully")
