@@ -566,33 +566,21 @@ impl Agent {
         &mut self,
         document_string: &str,
     ) -> Result<JACSDocument, JacsError> {
-        let (document, _) = self.take_in_document(document_string)?;
-        Ok(document)
-    }
-
-    /// Reads a given document and stores it, or keeps it apart. Fails if a document with other
-    /// signed content is stored under its key.
-    fn take_in_document(
-        &mut self,
-        document_string: &str,
-    ) -> Result<(JACSDocument, Kept), JacsError> {
         let document = self.read_document(document_string).map_err(|e| {
             error!("ERROR document ERROR {}", e);
             JacsError::from(e.to_string())
         })?;
         let verified = self.verify_given_signature(&document.value);
-        match self.keep_checked_document(&document, verified)? {
-            Kept::Other(reason) => {
-                let key = document.getkey();
-                Err(JacsError::DocumentError(format!(
-                    "The given document differs from the stored document with the same id and \
-                     version, {key}. {reason}. If the given one is the right one, move the stored \
-                     one away: it is documents/{key}.json in the storage of the agent, and \
-                     Agent::remove_document moves it to the archive"
-                )))
-            }
-            kept => Ok((document, kept)),
+        if let Kept::Other(reason) = self.keep_checked_document(&document, verified)? {
+            let key = document.getkey();
+            return Err(JacsError::DocumentError(format!(
+                "The given document differs from the stored document with the same id and \
+                 version, {key}. {reason}. If the given one is the right one, move the stored \
+                 one away: it is documents/{key}.json in the storage of the agent, and \
+                 Agent::remove_document moves it to the archive"
+            )));
         }
+        Ok(document)
     }
 
     /// Stores a document that was given from outside if its signature is valid.
@@ -1483,10 +1471,10 @@ impl DocumentTraits for Agent {
     }
 
     fn load_document(&mut self, document_string: &str) -> Result<JACSDocument, JacsError> {
-        let (document, kept) = self.take_in_document(document_string)?;
-        // From now on, the key means this document, and not what else has the same key.
-        let is_stored = matches!(kept, Kept::Stored);
-        self.last_loaded = (!is_stored).then(|| document.clone());
+        let document = self.load_given_document(document_string)?;
+        // From now on, the key means this document, and not what else has the same key. Another
+        // agent can use the same storage and store one at this moment.
+        self.last_loaded = Some(document.clone());
         Ok(document)
     }
 
@@ -1570,6 +1558,9 @@ impl DocumentTraits for Agent {
         else {
             return Ok(found);
         };
+        if found.value == loaded.value {
+            return Ok(found);
+        }
         // Another agent can use the same storage.
         if self.storage.document_exists(document_key)?
             && !has_same_signed_content(&found.value, &loaded.value)

@@ -405,8 +405,7 @@ pub struct Agent {
     pub config: Option<Config>,
     //  todo make read commands public but not write commands
     storage: MultiStorage,
-    /// The document that `load_document` took in last, if the storage holds another copy of it or
-    /// only an unverified one. Its key means this one.
+    /// The document that `load_document` took in last. Its key means this one, whatever is stored.
     last_loaded: Option<document::JACSDocument>,
     /// custom schemas that can be loaded to check documents
     /// the resolver might ahve trouble TEST

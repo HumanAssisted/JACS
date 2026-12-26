@@ -406,14 +406,17 @@ fn sections_outside_of_the_signature_do_not_stand_in_the_way_of_the_genuine_docu
             assert!(!taken.contains("jacsRegistration"), "{way}, {name}");
             // The signature accounts for every section of the genuine one, so that one is kept.
             assert_eq!(stored(&receiver, &genuine), genuine, "{way}, {name}");
+            if way.starts_with("load") && way != "load and save" {
+                let named = receiver.get_document(&key_of(&genuine)).expect("by key");
+                assert_eq!(named.value, genuine, "{way}, {name}");
+            }
 
             let taken = take(&mut receiver, &edited.to_string());
             assert!(taken.is_ok(), "{way}, {name}: {taken:?}");
             assert_eq!(stored(&receiver, &genuine), genuine, "{way}, {name}");
-            if ["load and save", "create an agreement"].contains(&way) {
-                let named = receiver.get_document(&key_of(&genuine)).expect("by key");
-                assert_eq!(named.value, genuine, "{way}, {name}");
-            }
+            // The key still means what this agent loaded last, whatever is stored.
+            let named = receiver.get_document(&key_of(&genuine)).expect("by key");
+            assert_eq!(named.value, edited, "{way}, {name}");
         }
     }
 }
@@ -651,6 +654,34 @@ fn an_agent_signs_the_given_document_while_another_agent_loads_a_changed_one() {
         signed_others
     });
     assert_eq!(signed_others, 0, "signed what it was not given");
+}
+
+#[test]
+#[serial(jacs_env)]
+fn a_key_never_names_a_document_that_another_agent_stored_at_the_same_time() {
+    let _environment = Environment::local();
+    let mut signer = new_agent();
+    let (mut agent, mut other) = agents_with_shared_documents();
+    learn_key(&agent, &signer);
+    let start = std::sync::Barrier::new(2);
+    let mix_ups = (0..200)
+        .filter(|_| {
+            let given = new_document(&mut signer);
+            let same_key = signed_again(&mut signer, &given).to_string();
+            std::thread::scope(|threads| {
+                threads.spawn(|| {
+                    start.wait();
+                    let _ = other.load_document(&same_key);
+                });
+                start.wait();
+                // One of the two can fail. If it does not, its key means what it was given.
+                agent.load_document(&given.to_string()).is_ok()
+            }) && agent
+                .get_document(&key_of(&given))
+                .is_ok_and(|named| named.value != given)
+        })
+        .count();
+    assert_eq!(mix_ups, 0, "a key named another document");
 }
 
 #[test]
