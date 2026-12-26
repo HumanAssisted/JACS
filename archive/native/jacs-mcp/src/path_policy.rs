@@ -31,7 +31,8 @@
 //! They additionally exclude identity/key/trust/document-store material and
 //! validate implicit backups before invoking the shared atomic file helpers.
 //! The Node and Python file tools exclude the same material through
-//! [`resolve_for_agent`].
+//! [`resolve_for_agent`]. Both compare the files themselves and not only their
+//! names, because one file can have several real paths.
 //!
 //! REVIEW_006 / Issue 006: the policy is *containment-only*; absent leaf
 //! files inside `base_dir` pass the policy (the calling tool surfaces a clean
@@ -42,8 +43,9 @@
 
 use jacs::error::JacsError;
 use jacs::storage::MultiStorage;
+use std::cell::OnceCell;
 use std::collections::HashSet;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 
 /// Operation kind. Today only `Input` is wired through every call site;
 /// `Output` is reserved for the in-place sign tools and is enforced by
@@ -122,12 +124,7 @@ impl AgentStorage {
             // JACS reads every file in there as an agent. Only a data directory
             // that is the project folder may have a user's folder of that name;
             // then the names of the stored agents protect them.
-            let data = absolute_with_existing_parent(self.data_directory.clone())?;
-            let is_project = match self.config_path.parent() {
-                Some(home) => absolute_with_existing_parent(home.into())?.starts_with(data),
-                None => false,
-            };
-            if !is_project {
+            if !self.data_is_project()? {
                 paths.push(self.data_directory.join("agent"));
             }
             // SQLite keeps recent writes in files beside the database.
@@ -139,6 +136,16 @@ impl AgentStorage {
             }));
         }
         absolute_paths(paths)
+    }
+
+    /// True if the configuration lies in the data directory.
+    fn data_is_project(&self) -> anyhow::Result<bool> {
+        let Some(home) = self.config_path.parent() else {
+            return Ok(false);
+        };
+        let [data, home] = [&self.data_directory, home]
+            .map(|path: &Path| absolute_with_existing_parent(path.into()));
+        Ok(Place::new(data?).contains(&Place::new(home?)))
     }
 
     /// Real paths of the folders where JACS stores agents and documents. The
@@ -153,32 +160,22 @@ impl AgentStorage {
         absolute_paths(folders)
     }
 
-    fn protects(&self, path: &Path) -> anyhow::Result<bool> {
-        Ok(self.first_protected(&[path.to_path_buf()])?.is_some())
+    fn own_files(&self) -> anyhow::Result<OwnFiles> {
+        let folders = self.record_folders()?;
+        let mut stores = folders.clone();
+        if self.data_is_project()? {
+            // A project can hold very many files, and JACS writes to these two.
+            let data = stores.remove(0);
+            stores.extend(["agent", "documents"].map(|name| data.join(name)));
+        }
+        Ok(OwnFiles::new(self.protected_paths()?).with_records(folders, stores))
     }
 
     /// Position of the first of `paths` that no file tool may touch.
     fn first_protected(&self, paths: &[PathBuf]) -> anyhow::Result<Option<usize>> {
-        let protected = self.protected_paths()?;
-        let record_folders = self.record_folders()?;
-        let is_own = |path: &Path| {
-            is_protected(&protected, path)
-                || (has_record_name(path) && is_protected(&record_folders, path))
-        };
-        // Most files have a single link, so look for the others when needed.
-        let mut linked = None;
+        let own = self.own_files()?;
         for (position, path) in paths.iter().enumerate() {
-            let path = absolute_with_existing_parent(path.clone())?;
-            if is_own(&path) {
-                return Ok(Some(position));
-            }
-            if let Some(file) = hard_linked_file(&path)
-                && linked
-                    .get_or_insert_with(|| {
-                        hard_linked_files([&protected[..], &record_folders].concat(), is_own)
-                    })
-                    .contains(&file)
-            {
+            if own.contains(&absolute_with_existing_parent(path.clone())?) {
                 return Ok(Some(position));
             }
         }
@@ -186,23 +183,231 @@ impl AgentStorage {
     }
 }
 
+/// The files of the agent that no file tool may touch.
+///
+/// A file can have more than one real path: a hard link, a folder that is mounted
+/// twice, or `/System/Volumes/Data/<path>` on macOS. So this compares the files
+/// themselves, and names for what does not exist yet.
+struct OwnFiles {
+    /// Protected with everything below them.
+    closed: Tree,
+    /// These hold files of the user, too. Only the names that JACS gives to the
+    /// agents and documents that it stores are protected there.
+    records: Tree,
+    /// Every file of both. There can be very many, so it is only filled for a
+    /// path that may be another name of one.
+    files: OnceCell<HashSet<Identity>>,
+}
+
+impl OwnFiles {
+    /// Expects real paths, see [`absolute_with_existing_parent`].
+    fn new(closed: Vec<PathBuf>) -> Self {
+        Self {
+            closed: Tree::new(closed.clone(), closed),
+            records: Tree::new(vec![], vec![]),
+            files: OnceCell::new(),
+        }
+    }
+
+    /// `stores` are the parts of the `folders` where JACS writes.
+    fn with_records(self, folders: Vec<PathBuf>, stores: Vec<PathBuf>) -> Self {
+        Self {
+            records: Tree::new(folders, stores),
+            ..self
+        }
+    }
+
+    /// Whether the real path `path` is one of the files, or would be one.
+    fn contains(&self, path: &Path) -> bool {
+        let place = Place::new(path.to_path_buf());
+        self.closed.contains(&place)
+            || (has_record_name(path) && self.records.contains(&place))
+            || (self.may_have_another_name(path)
+                && std::fs::metadata(path)
+                    .ok()
+                    .as_ref()
+                    .and_then(identity)
+                    .is_some_and(|file| self.files().contains(&file)))
+    }
+
+    /// The folders of a file tell where it lies, unless the file itself has a
+    /// second link or is mounted alone, as in a container.
+    fn may_have_another_name(&self, path: &Path) -> bool {
+        let is_file = |found: &std::fs::Metadata| !found.is_dir();
+        let Some(file) = std::fs::metadata(path).ok().filter(is_file) else {
+            return false;
+        };
+        let inside = |mount: &PathBuf| {
+            let mut folders = self.closed.searched.iter().chain(&self.records.searched);
+            folders.any(|folder| mount != folder && mount.starts_with(folder))
+        };
+        has_several_links(&file)
+            || (cfg!(target_os = "linux")
+                && std::fs::read("/proc/self/mountinfo").map_or(true, |table| {
+                    mount_points(&String::from_utf8_lossy(&table))
+                        .any(|mount| mount == path || inside(&mount))
+                }))
+    }
+
+    fn files(&self) -> &HashSet<Identity> {
+        self.files.get_or_init(|| {
+            let mut files = HashSet::new();
+            let mut add = |tree: &Tree, is_own: fn(&Path) -> bool| {
+                visit_files(&tree.searched, &mut |path| {
+                    if is_own(path) {
+                        let found = std::fs::symlink_metadata(path).ok();
+                        files.extend(found.as_ref().and_then(identity));
+                    }
+                });
+            };
+            add(&self.closed, |_| true);
+            add(&self.records, has_record_name);
+            files
+        })
+    }
+}
+
+/// Files and folders with everything below them.
+struct Tree {
+    places: Vec<Place>,
+    /// The parts of them to search, and the folders found in there.
+    searched: Vec<PathBuf>,
+    folders: HashSet<Identity>,
+}
+
+impl Tree {
+    fn new(paths: Vec<PathBuf>, searched: Vec<PathBuf>) -> Self {
+        let folders = visit_files(&searched, &mut |_| ());
+        Self {
+            places: paths.into_iter().map(Place::new).collect(),
+            searched,
+            folders,
+        }
+    }
+
+    fn contains(&self, place: &Place) -> bool {
+        let is_known = |(part, _): &(Identity, PathBuf)| self.folders.contains(part);
+        self.places.iter().any(|tree| tree.contains(place)) || place.existing.iter().any(is_known)
+    }
+}
+
+/// A path that may not exist yet, and the file or folder itself.
+struct Place {
+    path: PathBuf,
+    /// Every part of the path that exists, the longest first, with the rest.
+    existing: Vec<(Identity, PathBuf)>,
+}
+
+impl Place {
+    fn new(path: PathBuf) -> Self {
+        let existing = path
+            .ancestors()
+            .filter_map(|part| {
+                let rest = path.strip_prefix(part).ok()?.to_path_buf();
+                Some((identity(&std::fs::metadata(part).ok()?)?, rest))
+            })
+            .collect();
+        Self { path, existing }
+    }
+
+    /// Whether `other` is this file or folder or lies in it, whatever the two
+    /// are called.
+    fn contains(&self, other: &Place) -> bool {
+        reserved_path_contains(&self.path, &other.path)
+            || self.existing.first().is_some_and(|(folder, rest)| {
+                other.existing.iter().any(|(other, other_rest)| {
+                    folder == other && reserved_path_contains(rest, other_rest)
+                })
+            })
+    }
+}
+
+/// The device and the number of a file or folder, the same under all its names.
+type Identity = (u64, u64);
+
+#[cfg(unix)]
+fn identity(found: &std::fs::Metadata) -> Option<Identity> {
+    use std::os::unix::fs::MetadataExt;
+    Some((found.dev(), found.ino()))
+}
+
+/// The standard library does not tell it for other systems, so only names count
+/// there.
+#[cfg(not(unix))]
+fn identity(_: &std::fs::Metadata) -> Option<Identity> {
+    None
+}
+
+#[cfg(unix)]
+fn has_several_links(file: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    file.nlink() > 1
+}
+
+#[cfg(not(unix))]
+fn has_several_links(_: &std::fs::Metadata) -> bool {
+    false
+}
+
+/// Call `visit` for every file at and below `paths`, and return the folders. It
+/// follows no links.
+fn visit_files(paths: &[PathBuf], visit: &mut dyn FnMut(&Path)) -> HashSet<Identity> {
+    let mut folders = HashSet::new();
+    let mut pending: Vec<PathBuf> = Vec::new();
+    for path in paths {
+        match std::fs::symlink_metadata(path) {
+            Ok(found) if found.is_dir() => pending.push(path.clone()),
+            Ok(_) => visit(path),
+            Err(_) => {}
+        }
+    }
+    while let Some(folder) = pending.pop() {
+        folders.extend(std::fs::metadata(&folder).ok().as_ref().and_then(identity));
+        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                pending.push(entry.path());
+            } else {
+                visit(&entry.path());
+            }
+        }
+    }
+    folders
+}
+
+/// The mount points in `/proc/self/mountinfo` of Linux.
+fn mount_points(table: &str) -> impl Iterator<Item = PathBuf> + '_ {
+    table.lines().filter_map(|line| {
+        let mut name = line.split(' ').nth(4)?.to_string();
+        for (code, character) in [
+            ("\\040", " "),
+            ("\\011", "\t"),
+            ("\\012", "\n"),
+            ("\\134", "\\"),
+        ] {
+            name = name.replace(code, character);
+        }
+        Some(name.into())
+    })
+}
+
 /// [`resolve`] for the file tools of a loaded agent in the Node and Python
 /// clients. Like [`LocalFilePolicy`], it also refuses the agent's own
 /// configuration and keys, the agents and documents that it stores, and the
-/// trust store, also as the backup of a file that is written over. It compares
-/// real paths, so another spelling, a symlink or a hard link makes no difference.
+/// trust store, also as the backup of a file that is written over. Another
+/// spelling, a link or another real path of such a file makes no difference.
 pub fn resolve_for_agent(
     raw: &str,
     kind: PathKind,
     agent: &AgentStorage,
 ) -> Result<PathBuf, JacsError> {
     let path = resolve(raw, kind)?;
-    refuse_agent_file(&path, agent)?;
+    let mut touched = vec![path.clone()];
     if kind == PathKind::InPlace || (kind == PathKind::Output && path.exists()) {
         let mut backup = path.clone().into_os_string();
         backup.push(".bak");
-        refuse_agent_file(Path::new(&backup), agent)?;
+        touched.push(backup.into());
     }
+    refuse_agent_files(&touched, agent)?;
     Ok(path)
 }
 
@@ -259,7 +464,7 @@ pub fn resolve_anywhere(raw: &str, agent: &AgentStorage) -> Result<PathBuf, Jacs
 /// return the number of files. A folder stands for every file below it, listed
 /// as the agent does it: links are followed, and special files are left out.
 fn check_files_to_sign(path: &Path, agent: &AgentStorage) -> Result<usize, JacsError> {
-    refuse_agent_file(path, agent)?;
+    refuse_agent_files(&[path.to_path_buf()], agent)?;
     if path.is_file() {
         return Ok(1);
     }
@@ -277,10 +482,10 @@ fn check_files_to_sign(path: &Path, agent: &AgentStorage) -> Result<usize, JacsE
     }
 }
 
-fn refuse_agent_file(path: &Path, agent: &AgentStorage) -> Result<(), JacsError> {
-    match agent.protects(path) {
-        Ok(false) => Ok(()),
-        Ok(true) => Err(protected_storage_error()),
+fn refuse_agent_files(paths: &[PathBuf], agent: &AgentStorage) -> Result<(), JacsError> {
+    match agent.first_protected(paths) {
+        Ok(None) => Ok(()),
+        Ok(Some(_)) => Err(protected_storage_error()),
         Err(e) => Err(policy_failure(e)),
     }
 }
@@ -457,9 +662,7 @@ impl LocalFilePolicy {
             config_dir.join("documents"),
         ])?);
         ensure!(
-            !excluded
-                .iter()
-                .any(|path| reserved_path_contains(path, &root)),
+            !OwnFiles::new(excluded.clone()).contains(&root),
             "MCP content root overlaps protected config/key/trust/document storage"
         );
         let policy = Self {
@@ -491,7 +694,7 @@ impl LocalFilePolicy {
         let canonical = absolute_with_existing_parent(path.clone()).map_err(|e| {
             JacsError::ValidationError(format!("MCP path policy could not resolve target: {e}"))
         })?;
-        if is_protected(&self.excluded, &canonical) {
+        if OwnFiles::new(self.excluded.clone()).contains(&canonical) {
             return Err(protected_storage_error());
         }
         // Unlike legacy standalone helpers, an active grant never permits
@@ -539,53 +742,11 @@ fn protected_storage_error() -> JacsError {
     JacsError::ValidationError(PROTECTED_STORAGE.into())
 }
 
-fn is_protected(protected: &[PathBuf], path: &Path) -> bool {
-    protected
-        .iter()
-        .any(|protected| reserved_path_contains(protected, path))
-}
-
 /// JACS names the agents and documents that it stores `<id>:<version>`.
 fn has_record_name(path: &Path) -> bool {
     path.file_name()
         .and_then(|name| name.to_str()?.split_once(':'))
         .is_some_and(|(id, _)| uuid::Uuid::parse_str(id).is_ok())
-}
-
-/// A hard link is a second real path to the same file, so compare the files
-/// themselves. This is the identity of a file with several links.
-#[cfg(unix)]
-fn hard_linked_file(path: &Path) -> Option<(u64, u64)> {
-    use std::os::unix::fs::MetadataExt;
-    std::fs::symlink_metadata(path)
-        .ok()
-        .filter(|file| file.is_file() && file.nlink() > 1)
-        .map(|file| (file.dev(), file.ino()))
-}
-
-#[cfg(not(unix))]
-fn hard_linked_file(_: &Path) -> Option<(u64, u64)> {
-    None
-}
-
-/// The agent's own files with several links, in and below the given paths.
-fn hard_linked_files(
-    mut pending: Vec<PathBuf>,
-    is_own: impl Fn(&Path) -> bool,
-) -> HashSet<(u64, u64)> {
-    let mut files = HashSet::new();
-    while let Some(next) = pending.pop() {
-        if let Ok(entries) = std::fs::symlink_metadata(&next)
-            .and_then(|found| found.is_dir().then(|| std::fs::read_dir(&next)).transpose())
-        {
-            match entries {
-                Some(entries) => pending.extend(entries.flatten().map(|entry| entry.path())),
-                None if is_own(&next) => files.extend(hard_linked_file(&next)),
-                None => {}
-            }
-        }
-    }
-    files
 }
 
 /// Reserve case-equivalent protected names even before the final component
@@ -596,8 +757,18 @@ fn reserved_path_contains(reserved: &Path, candidate: &Path) -> bool {
     // Some letters have no lowercase of their own and still equal another one
     // on such a disk, for example the long s. Only their uppercase shows that.
     let fold = |part: Component| {
-        let name = part.as_os_str().to_string_lossy().to_lowercase();
-        name.to_uppercase()
+        let name = match part {
+            Component::Prefix(prefix) => drive_name(prefix.kind()),
+            // Windows also finds a file by its name with dots or spaces at the
+            // end, or with the name of its content, `::$DATA`.
+            Component::Normal(name) if cfg!(windows) => {
+                let name = name.to_string_lossy();
+                let name = name.split(':').next().unwrap_or_default();
+                name.trim_end_matches(['.', ' ']).into()
+            }
+            _ => part.as_os_str().to_string_lossy().into_owned(),
+        };
+        name.to_lowercase().to_uppercase()
     };
     let mut parts = candidate.components();
     reserved.components().all(|reserved| {
@@ -605,6 +776,22 @@ fn reserved_path_contains(reserved: &Path, candidate: &Path) -> bool {
             .next()
             .is_some_and(|candidate| fold(reserved) == fold(candidate))
     })
+}
+
+/// The drive that a Windows path starts with, for `\\?\C:` and for the network
+/// name `\\<computer>\C$`, too.
+fn drive_name(prefix: Prefix) -> String {
+    match prefix {
+        Prefix::Disk(drive) | Prefix::VerbatimDisk(drive) => char::from(drive).into(),
+        Prefix::UNC(computer, share) | Prefix::VerbatimUNC(computer, share) => {
+            let share = share.to_string_lossy();
+            match share.strip_suffix('$') {
+                Some(drive) if drive.len() == 1 => drive.into(),
+                _ => format!("{}\\{share}", computer.to_string_lossy()),
+            }
+        }
+        Prefix::Verbatim(name) | Prefix::DeviceNS(name) => name.to_string_lossy().into_owned(),
+    }
 }
 
 fn absolute_paths(paths: Vec<PathBuf>) -> anyhow::Result<Vec<PathBuf>> {
@@ -627,7 +814,14 @@ fn absolute_with_existing_parent(path: PathBuf) -> anyhow::Result<PathBuf> {
         .ancestors()
         .find(|part| part.exists())
         .ok_or_else(|| anyhow::anyhow!("Path has no existing parent"))?;
-    let path = anchor.canonicalize()?.join(path.strip_prefix(anchor)?);
+    let real = anchor.canonicalize()?;
+    // An open file, `/dev/fd/<number>`, has no path of its own on macOS.
+    let identity = |path: &Path| std::fs::metadata(path).ok().map(|found| identity(&found));
+    anyhow::ensure!(
+        identity(&real) == identity(anchor),
+        "The system does not tell the real path"
+    );
+    let path = real.join(path.strip_prefix(anchor)?);
     // Joining an empty rest adds a slash, and no file has such a path.
     Ok(path.components().collect())
 }
@@ -1016,7 +1210,7 @@ mod tests {
             assert!(resolve_for_agent("report.txt", PathKind::Input, &ephemeral).is_ok());
             // Below the working directory, wherever the agent keeps its keys.
             let password = std::path::absolute("jacs_keys/.jacs_password").unwrap();
-            assert!(ephemeral.protects(&password).unwrap());
+            assert!(ephemeral.first_protected(&[password]).unwrap().is_some());
             unsafe { std::env::remove_var("JACS_MCP_OVERWRITE_OK") };
         });
     }
@@ -1091,6 +1285,256 @@ mod tests {
             }
             assert!(resolve_for_agent("report-copy.txt", PathKind::Input, &agent).is_ok());
         });
+    }
+
+    /// Other names for an existing path, which the system does not resolve to
+    /// the usual one.
+    #[cfg(target_os = "macos")]
+    fn other_names(path: &Path) -> Vec<PathBuf> {
+        ["/System/Volumes/Data", "/.nofollow", "/SYSTEM/volumes/data"]
+            .iter()
+            .map(|prefix| {
+                let name = PathBuf::from(format!("{prefix}{}", path.display()));
+                assert!(name.parent().unwrap().exists(), "{name:?}");
+                name
+            })
+            .collect()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn file_number_name(path: &Path) -> PathBuf {
+        use std::os::unix::fs::MetadataExt;
+        let found = fs::metadata(path).unwrap();
+        let name = PathBuf::from(format!("/.vol/{}/{}", found.dev(), found.ino()));
+        assert!(name.exists(), "{name:?}");
+        name
+    }
+
+    /// A second mount of a folder has the same files under other names, and no
+    /// link tells so. Links stand for it here, because only root can mount.
+    #[test]
+    #[cfg(unix)]
+    fn own_files_are_known_by_another_mount() {
+        use std::os::unix::fs::symlink;
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let stored = format!("jacs_data/documents/{RECORD}");
+        for name in ["config.json", "jacs_keys/old/key.pem", "notes.md", &stored] {
+            write(&root, name);
+        }
+        let data = root.join("jacs_data");
+        let own = OwnFiles::new(vec![
+            root.join("config.json"),
+            root.join("config.json.bak"),
+            root.join("jacs_keys"),
+        ])
+        .with_records(vec![data.clone()], vec![data]);
+
+        let mounts = TempDir::new().unwrap();
+        for (mount, target) in [
+            ("project", ""),
+            ("keys", "jacs_keys"),
+            ("old", "jacs_keys/old"),
+            ("documents", "jacs_data/documents"),
+            ("user", "notes.md"),
+        ] {
+            symlink(root.join(target), mounts.path().join(mount)).unwrap();
+        }
+        for name in [
+            "project/config.json",
+            "project/config.json.bak",
+            "project/CONFIG.json.bak",
+            "project/jacs_keys/new.pem",
+            "project/jacs_keys/new/key.pem",
+            "keys",
+            "keys/new.pem",
+            "old/key.pem",
+            "old/new.pem",
+            &format!("documents/{RECORD}"),
+            &format!("documents/new/{RECORD}"),
+        ] {
+            assert!(own.contains(&mounts.path().join(name)), "{name}");
+        }
+        for name in [
+            "project",
+            "project/notes.md",
+            "project/config.json.bak2",
+            "documents/user.pdf",
+            "documents",
+            "user",
+            "new.pem",
+            "config.json.bak",
+        ] {
+            assert!(!own.contains(&mounts.path().join(name)), "{name}");
+        }
+        // Files that are mounted alone.
+        for (name, is_own) in [
+            ("jacs_keys/old/key.pem", true),
+            (&stored, true),
+            ("notes.md", false),
+        ] {
+            let file = identity(&fs::metadata(root.join(name)).unwrap()).unwrap();
+            assert_eq!(own.files().contains(&file), is_own, "{name}");
+        }
+        let table = "36 35 98:0 / / rw shared:1 - ext4 /dev/sda1 rw\n\
+                     37 36 98:0 /k /work/my\\040key\\134040 ro - ext4 /dev/sda1 rw\n";
+        let mounts: Vec<PathBuf> = mount_points(table).collect();
+        assert_eq!(mounts, ["/", "/work/my key\\040"].map(PathBuf::from));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    #[serial_test::serial(mcp_path_policy_env)]
+    fn an_open_file_has_no_other_name() {
+        use std::os::fd::AsRawFd;
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        write(&root, "jacs_keys/jacs.private.pem.enc");
+        let agent = agent_storage(&root, "jacs_data");
+        let key = fs::File::open(root.join("jacs_keys/jacs.private.pem.enc")).unwrap();
+        let name = format!("/dev/fd/{}", key.as_raw_fd());
+        assert!(Path::new(&name).is_file());
+        with_agent_folder(&root, || {
+            assert!(resolve_anywhere(&name, &agent).is_err());
+        });
+    }
+
+    #[test]
+    fn a_drive_has_the_same_name_in_every_windows_path() {
+        use std::ffi::OsStr;
+        let [pc, drive, share] = ["localhost", "C$", "files"].map(OsStr::new);
+        for prefix in [
+            Prefix::Disk(b'C'),
+            Prefix::VerbatimDisk(b'C'),
+            Prefix::UNC(pc, drive),
+            Prefix::VerbatimUNC(pc, drive),
+        ] {
+            assert_eq!(drive_name(prefix), "C");
+        }
+        assert_ne!(drive_name(Prefix::UNC(pc, share)), "C");
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    #[serial_test::serial(mcp_path_policy_env)]
+    fn no_other_name_of_an_agent_file_is_accepted() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let agent = agent_storage(&root, "jacs_data");
+        let stored = format!("documents/{RECORD}");
+        let own = [
+            "jacs.config.json",
+            "jacs_keys/jacs.private.pem.enc",
+            "jacs_data/public_keys/hash.pem",
+            "jacs_data/jacs_documents.sqlite3",
+            "trusted/agent.json",
+            "secrets/password",
+            &stored,
+        ];
+        for name in own.iter().chain(&["report.txt", "docs/note.txt"]) {
+            write(&root, name);
+        }
+        with_agent_folder(&root, || {
+            unsafe { std::env::set_var("JACS_MCP_BASE_DIR", "/") };
+            unsafe { std::env::set_var("JACS_MCP_OVERWRITE_OK", "1") };
+            let relative = |path: &Path| path.display().to_string()[1..].to_string();
+            let missing = ["jacs.config.json.bak", "jacs_keys/new.pem"];
+            for name in own.iter().chain(&missing) {
+                for other in other_names(&root.join(name)) {
+                    for kind in [PathKind::Input, PathKind::Output, PathKind::InPlace] {
+                        let error = resolve_for_agent(&relative(&other), kind, &agent).unwrap_err();
+                        assert!(
+                            error.to_string().contains("protected"),
+                            "{other:?}: {error}"
+                        );
+                    }
+                    if other.exists() {
+                        let error = resolve_anywhere(other.to_str().unwrap(), &agent).unwrap_err();
+                        assert!(
+                            error.to_string().contains("protected"),
+                            "{other:?}: {error}"
+                        );
+                    }
+                }
+                if root.join(name).exists() {
+                    let number = file_number_name(&root.join(name));
+                    assert!(resolve_anywhere(number.to_str().unwrap(), &agent).is_err());
+                    assert!(
+                        resolve_for_agent(&relative(&number), PathKind::Input, &agent).is_err()
+                    );
+                }
+            }
+            for folder in ["", "jacs_keys", "trusted"] {
+                for other in other_names(&root.join(folder)) {
+                    let error = resolve_anywhere(other.to_str().unwrap(), &agent).unwrap_err();
+                    assert!(
+                        error.to_string().contains("protected"),
+                        "{other:?}: {error}"
+                    );
+                }
+                let number = file_number_name(&root.join(folder));
+                assert!(resolve_anywhere(number.to_str().unwrap(), &agent).is_err());
+            }
+            // The user's own files have those names too.
+            for other in other_names(&root.join("report.txt")) {
+                for kind in [PathKind::Input, PathKind::Output, PathKind::InPlace] {
+                    resolve_for_agent(&relative(&other), kind, &agent).unwrap();
+                }
+                resolve_anywhere(other.to_str().unwrap(), &agent).unwrap();
+            }
+            for other in other_names(&root.join("docs")) {
+                resolve_anywhere(other.to_str().unwrap(), &agent).unwrap();
+            }
+            // The configuration can use such a name as well.
+            for other in other_names(&root) {
+                let agent = agent_storage(&other, "jacs_data");
+                for name in [
+                    "jacs.config.json",
+                    "jacs_keys/jacs.private.pem.enc",
+                    &stored,
+                ] {
+                    let raw = root.join(name).display().to_string();
+                    assert!(resolve_anywhere(&raw, &agent).is_err(), "{other:?}: {raw}");
+                    assert!(resolve_for_agent(&raw[1..], PathKind::Output, &agent).is_err());
+                }
+            }
+            unsafe { std::env::remove_var("JACS_MCP_OVERWRITE_OK") };
+        });
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn captured_policy_rejects_other_names_of_protected_files() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        for name in ["jacs.config.json", "jacs_data/user.txt", "report.md"] {
+            write(&root, name);
+        }
+        let mut policy = captured_policy(Path::new("/"));
+        policy.overwrite = true;
+        policy.excluded = vec![
+            root.join("jacs.config.json"),
+            root.join("report.md.bak"),
+            root.join("jacs_data"),
+        ];
+        for name in [
+            "jacs.config.json",
+            "jacs_data/user.txt",
+            "jacs_data/new.png",
+        ] {
+            for other in other_names(&root.join(name)) {
+                for kind in [PathKind::Input, PathKind::Output] {
+                    let raw = other.display().to_string();
+                    let error = policy.resolve(&raw[1..], kind).unwrap_err().to_string();
+                    assert!(error.contains("protected"), "{raw}: {error}");
+                }
+            }
+        }
+        for other in other_names(&root.join("report.md")) {
+            let raw = other.display().to_string();
+            policy.resolve(&raw[1..], PathKind::Input).unwrap();
+            assert!(policy.check_backup(&raw[1..]).is_err());
+        }
     }
 
     #[test]

@@ -42,6 +42,17 @@ function resolvedRawPath(c) {
   throw new Error(`[case ${c.id}] requires raw_path or raw_path_escaped`);
 }
 
+/** Other names of a file on macOS that the system does not resolve to the usual one. */
+function otherNames(file) {
+  if (process.platform !== 'darwin') return [];
+  const names = [`/System/Volumes/Data${file}`, `/.nofollow${file}`];
+  if (fs.existsSync(file)) {
+    const { dev, ino } = fs.statSync(file);
+    names.push(`/.vol/${dev}/${ino}`);
+  }
+  return names;
+}
+
 function withEnv(envOverrides, body) {
   const saved = {};
   for (const k of Object.keys(envOverrides)) {
@@ -340,6 +351,7 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
       fs.linkSync(path.join(root, name), path.join(outside, `hard-${index}.txt`));
       names.push(path.join(outside, `link-${index}.txt`), path.join(outside, `hard-${index}.txt`));
     }
+    names.push(...own.flatMap((name) => otherNames(path.join(root, name))), ...otherNames(root));
     for (const base of [root, '/']) {
       setEnv('JACS_MCP_BASE_DIR', base);
       for (const name of names) {
@@ -363,6 +375,27 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
       const label = `${tool} ${JSON.stringify(args)}`;
       expect(result, label).to.have.property('success', false);
       expect(result.error, label).to.match(/protected config\/key\/trust\/document storage/);
+    }
+    // With the whole disk as the base directory, no other name helps either.
+    setEnv('JACS_MCP_BASE_DIR', '/');
+    setEnv('JACS_MCP_OVERWRITE_OK', '1');
+    try {
+      for (const name of [...own, 'jacs.config.json.bak', 'jacs_keys/new.png']) {
+        for (const other of otherNames(path.join(root, name))) {
+          const raw = other.slice(1);
+          for (const [tool, args] of [
+            ['jacs_sign_text', { file_path: raw }],
+            ['jacs_verify_text', { file_path: raw }],
+            ['jacs_sign_image', { input_path: path.join(root, 'report.txt').slice(1), output_path: raw }],
+          ]) {
+            const result = await call(tool, args);
+            expect(result, `${tool} ${raw}`).to.have.property('success', false);
+            expect(result.error, `${tool} ${raw}`).to.match(/protected|could not canonicalise/);
+          }
+        }
+      }
+    } finally {
+      setEnv('JACS_MCP_OVERWRITE_OK', undefined);
     }
     for (const [name, bytes] of before) {
       expect(fs.readFileSync(path.join(root, name)).equals(bytes), name).to.equal(true);
