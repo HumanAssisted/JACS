@@ -438,9 +438,14 @@ pub(crate) fn wiping_the_stack<const WORDS: usize, T>(work: impl FnOnce() -> T) 
         stack.zeroize();
         std::hint::black_box(&stack);
     }
-    let result = run(work);
-    wipe::<WORDS>();
-    result
+    struct StackWipe<const WORDS: usize>;
+    impl<const WORDS: usize> Drop for StackWipe<WORDS> {
+        fn drop(&mut self) {
+            wipe::<WORDS>();
+        }
+    }
+    let _wipe = StackWipe::<WORDS>;
+    run(work)
 }
 
 // ---------------------------------------------------------------------------

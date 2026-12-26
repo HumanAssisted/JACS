@@ -122,6 +122,8 @@ export declare class JacsClient {
     private simpleAgent;
     /** What `setKeepKeyUnlocked` was last called with, if it was. */
     private _keepKeyUnlocked;
+    /** Monotonic lifecycle epoch used to reject stale async load/create/rotate completions. */
+    private lifecycleEpoch;
     private info;
     private _strict;
     constructor(options?: JacsClientOptions);
@@ -174,6 +176,8 @@ export declare class JacsClient {
      * when the garbage collector frees them, and calls that still run keep none.
      */
     private discardKeys;
+    private disposeAgent;
+    private createDetachedAgent;
     /** The next agent of this client. */
     private newAgent;
     private newSimpleAgent;
@@ -292,6 +296,11 @@ export declare class JacsClient {
     rotateKeysSync(options?: {
         algorithm?: string;
     }): RotationResult;
+    /**
+     * Wipe and reload the auxiliary `JacsSimpleAgent` after key rotation so
+     * inline text/image signing cannot keep using the retired key.
+     */
+    private refreshSimpleAgentAfterRotation;
     exportAgent(): string;
     /** @deprecated Use getPublicKey() instead. */
     sharePublicKey(): string;

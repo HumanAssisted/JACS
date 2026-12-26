@@ -250,6 +250,8 @@ let agentInfo: AgentInfo | null = null;
 let strictMode: boolean = false;
 /** What `setKeepKeyUnlocked` was last called with, if it was. */
 let keepKeyUnlocked: boolean | null = null;
+/** Monotonic lifecycle epoch used to reject stale async load/quickstart completions. */
+let lifecycleEpoch: number = 0;
 
 /**
  * The agents are not used any more. They forget their keys now, and not only
@@ -260,13 +262,29 @@ function discardKeys(): void {
   globalSimpleAgent?.setKeepKeyUnlocked(false);
 }
 
-function adoptClientState(client: unknown): AgentInfo {
+function adoptClientState(client: unknown, expectedEpoch?: number): AgentInfo {
   const state = client as {
     agent: JacsAgent | null;
     simpleAgent: JacsSimpleAgent | null;
     info: AgentInfo | null;
     _strict: boolean;
   };
+  if (expectedEpoch !== undefined && expectedEpoch !== lifecycleEpoch) {
+    state.agent?.setKeepKeyUnlocked(false);
+    state.simpleAgent?.setKeepKeyUnlocked(false);
+    try {
+      state.agent?.setPrivateKeyPassword(null);
+    } catch {
+      // Best-effort cleanup for a stale async completion.
+    }
+    if (!state.info) {
+      throw new Error('No agent loaded. Call quickstart({ name, domain }) for zero-config setup, or load() for a persistent agent.');
+    }
+    return { ...state.info };
+  }
+  if (expectedEpoch === undefined) {
+    lifecycleEpoch += 1;
+  }
   discardKeys();
   globalAgent = state.agent ?? null;
   globalSimpleAgent = state.simpleAgent ?? null;
@@ -1100,9 +1118,10 @@ function ensurePassword(configPath?: string | null, keyDirectory?: string | null
  * @returns Promise<QuickstartInfo>
  */
 export async function quickstart(options: QuickstartOptions): Promise<QuickstartInfo> {
+  const epoch = ++lifecycleEpoch;
   const { JacsClient } = require('./client');
   const client = await JacsClient.quickstart(options);
-  return toQuickstartInfo(adoptClientState(client));
+  return toQuickstartInfo(adoptClientState(client, epoch));
 }
 
 /**
@@ -1190,10 +1209,11 @@ export function createSync(options: CreateAgentOptions): AgentInfo {
  * Loads an existing agent from a configuration file.
  */
 export async function load(configPath?: string, options?: LoadOptions): Promise<AgentInfo> {
+  const epoch = ++lifecycleEpoch;
   const { JacsClient } = require('./client');
   const client = new JacsClient({ strict: options?.strict });
   await client.load(configPath, options);
-  return adoptClientState(client);
+  return adoptClientState(client, epoch);
 }
 
 /**
@@ -1380,6 +1400,13 @@ export interface ExtractMediaOpts {
 }
 
 function requireSimpleAgent(): JacsSimpleAgent {
+  if (!globalSimpleAgent && agentInfo?.configPath) {
+    const loaded = JacsSimpleAgent.load(agentInfo.configPath, strictMode);
+    if (keepKeyUnlocked !== null) {
+      loaded.setKeepKeyUnlocked(keepKeyUnlocked);
+    }
+    globalSimpleAgent = loaded;
+  }
   if (!globalSimpleAgent) {
     throw new Error(
       'No agent loaded. Call quickstart({ name, domain }), load(), or create() first.',
@@ -1885,6 +1912,9 @@ export function verifyByIdSync(documentId: string): VerificationResult {
 export async function reencryptKey(oldPassword: string, newPassword: string): Promise<void> {
   const agent = requireAgent();
   await agent.reencryptKey(oldPassword, newPassword);
+  // Drop the auxiliary SimpleAgent so it cannot retain the old unlocked/encrypted key.
+  globalSimpleAgent?.setKeepKeyUnlocked(false);
+  globalSimpleAgent = null;
 }
 
 /**
@@ -1893,6 +1923,8 @@ export async function reencryptKey(oldPassword: string, newPassword: string): Pr
 export function reencryptKeySync(oldPassword: string, newPassword: string): void {
   const agent = requireAgent();
   agent.reencryptKeySync(oldPassword, newPassword);
+  globalSimpleAgent?.setKeepKeyUnlocked(false);
+  globalSimpleAgent = null;
 }
 
 // =============================================================================
@@ -2013,6 +2045,7 @@ export function debugInfo(): Record<string, unknown> {
 }
 
 export function reset(): void {
+  lifecycleEpoch += 1;
   if (globalAgent) {
     try {
       globalAgent.setPrivateKeyPassword(null);

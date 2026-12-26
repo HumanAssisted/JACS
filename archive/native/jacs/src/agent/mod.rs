@@ -452,6 +452,9 @@ pub struct Agent {
     unlocked_key: Option<UnlockedKey>,
     /// What `set_keep_key_unlocked` has set. `None` leaves it to the environment.
     keep_key_unlocked: Option<bool>,
+    /// True after `UnlockedKey::new` failed once for this agent, so we do not
+    /// spam warnings or overwrite the caller's `keep_key_unlocked` preference.
+    keep_key_unlocked_unavailable: bool,
     /// TEST-ONLY compatibility fixture mode. It models a pre-compat-key
     /// Ed25519 identity; normal public creation also supports Ed25519 but
     /// follows the current keyring/bootstrap behavior.
@@ -525,6 +528,7 @@ impl Agent {
             password: None,
             unlocked_key: None,
             keep_key_unlocked: None,
+            keep_key_unlocked_unavailable: false,
             legacy_ed25519_keygen_for_fixtures: false,
             #[cfg(feature = "attestation")]
             adapters: crate::attestation::adapters::default_adapters(),
@@ -712,6 +716,7 @@ impl Agent {
             password: password.map(|p| zeroize::Zeroizing::new(String::from(p))),
             unlocked_key: None,
             keep_key_unlocked: None,
+            keep_key_unlocked_unavailable: false,
             legacy_ed25519_keygen_for_fixtures: false,
             #[cfg(feature = "attestation")]
             adapters: crate::attestation::adapters::default_adapters(),
@@ -835,6 +840,7 @@ impl Agent {
             password: None,
             unlocked_key: None,
             keep_key_unlocked: None,
+            keep_key_unlocked_unavailable: false,
             legacy_ed25519_keygen_for_fixtures: false,
             #[cfg(feature = "attestation")]
             adapters: crate::attestation::adapters::default_adapters(),
@@ -1060,6 +1066,7 @@ impl Agent {
             password: None,
             unlocked_key: None,
             keep_key_unlocked: None,
+            keep_key_unlocked_unavailable: false,
             legacy_ed25519_keygen_for_fixtures,
             #[cfg(feature = "attestation")]
             adapters: crate::attestation::adapters::default_adapters(),
@@ -1220,7 +1227,7 @@ impl Agent {
             encrypted_key,
             &password,
         )?;
-        if keep {
+        if keep && !self.keep_key_unlocked_unavailable {
             self.unlocked_key = UnlockedKey::new(key.as_slice(), encrypted_key, &password);
             if self.unlocked_key.is_none() {
                 warn!(
@@ -1228,11 +1235,19 @@ impl Agent {
                      memory for it or cannot keep it from child processes. Every signature \
                      unlocks it again, which is slower. On Linux, see `ulimit -l`."
                 );
-                // Off for this agent: a new try each time would log this again.
-                self.keep_key_unlocked = Some(false);
+                // Latch warning suppression without overwriting `self.keep_key_unlocked`.
+                self.keep_key_unlocked_unavailable = true;
             }
         }
         Ok(LockedVec::for_this_process(key.as_slice().to_vec()))
+    }
+
+    /// Replace the loaded encrypted private key bytes after an on-disk
+    /// re-encryption, wiping any cached unlocked key and stale agent password.
+    pub fn replace_encrypted_private_key(&mut self, encrypted_key: Vec<u8>) {
+        self.forget_unlocked_key();
+        self.password = None;
+        self.private_key = Some(SecretBox::new(Box::new(encrypted_key)));
     }
 
     /// Forget the unlocked private key at once.
@@ -1264,6 +1279,7 @@ impl Agent {
     /// Ephemeral agents have no password and always hold their key.
     pub fn set_keep_key_unlocked(&mut self, keep: bool) {
         self.keep_key_unlocked = Some(keep);
+        self.keep_key_unlocked_unavailable = false;
         if !keep {
             self.forget_unlocked_key();
         }
@@ -4458,6 +4474,7 @@ impl AgentBuilder {
             password: None,
             unlocked_key: None,
             keep_key_unlocked: None,
+            keep_key_unlocked_unavailable: false,
             legacy_ed25519_keygen_for_fixtures: false,
             #[cfg(feature = "attestation")]
             adapters: crate::attestation::adapters::default_adapters(),

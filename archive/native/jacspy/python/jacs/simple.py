@@ -56,6 +56,7 @@ Example:
 import json
 import logging
 import os
+import threading
 from typing import Optional, Union, List, Any
 
 # Configure module logger
@@ -123,18 +124,21 @@ _strict: bool = False
 _simple_agent = None
 # What set_keep_key_unlocked() was last called with, if it was.
 _keep_key_unlocked: Optional[bool] = None
+# Protects global lifecycle transitions so reset() / load() cannot race with
+# set_keep_key_unlocked() or lazy SimpleAgent initialization.
+_state_lock = threading.RLock()
+_state_generation: int = 0
 
 
 def _apply_keep_key_unlocked(agent) -> None:
     """Pass what set_keep_key_unlocked() was called with on to an agent in use."""
-    while agent is not None:
+    if agent is None:
+        return
+    with _state_lock:
         keep = _keep_key_unlocked
         if keep is None:
             return
         agent.set_keep_key_unlocked(keep)
-        # Another thread may have called set_keep_key_unlocked() meanwhile.
-        if keep is _keep_key_unlocked:
-            return
 
 
 def _discard_keys(*agents) -> None:
@@ -166,18 +170,20 @@ def reset():
     After calling reset(), you must call load() or create() again before
     using any signing or verification functions.
     """
-    global _global_agent, _agent_info, _strict, _simple_agent, _keep_key_unlocked
-    _discard_keys(_global_agent, _simple_agent)
-    if _global_agent is not None:
-        try:
-            _global_agent.set_private_key_password(None)
-        except Exception:
-            pass
-    _global_agent = None
-    _agent_info = None
-    _strict = False
-    _simple_agent = None
-    _keep_key_unlocked = None
+    global _global_agent, _agent_info, _strict, _simple_agent, _keep_key_unlocked, _state_generation
+    with _state_lock:
+        _state_generation += 1
+        _discard_keys(_global_agent, _simple_agent)
+        if _global_agent is not None:
+            try:
+                _global_agent.set_private_key_password(None)
+            except Exception:
+                pass
+        _global_agent = None
+        _agent_info = None
+        _strict = False
+        _simple_agent = None
+        _keep_key_unlocked = None
 
 
 def forget_unlocked_key() -> None:
@@ -187,9 +193,10 @@ def forget_unlocked_key() -> None:
     ``JACS_KEEP_KEY_UNLOCKED=true``. The next signature unlocks the key from the
     password again.
     """
-    for agent in (_get_agent(), _simple_agent):
-        if agent is not None:
-            agent.forget_unlocked_key()
+    with _state_lock:
+        for agent in (_get_agent(), _simple_agent):
+            if agent is not None:
+                agent.forget_unlocked_key()
 
 
 def set_keep_key_unlocked(keep: bool) -> None:
@@ -205,10 +212,14 @@ def set_keep_key_unlocked(keep: bool) -> None:
     any other value of that variable forbids it for all of them.
     """
     global _keep_key_unlocked
-    agent = _get_agent()
-    _keep_key_unlocked = bool(keep)
-    _apply_keep_key_unlocked(agent)
-    _apply_keep_key_unlocked(_simple_agent)
+    if not isinstance(keep, bool):
+        raise TypeError("keep must be a bool")
+    with _state_lock:
+        agent = _get_agent()
+        _keep_key_unlocked = keep
+        agent.set_keep_key_unlocked(keep)
+        if _simple_agent is not None:
+            _simple_agent.set_keep_key_unlocked(keep)
 
 
 def _get_agent() -> JacsAgent:
@@ -222,25 +233,28 @@ def _get_agent() -> JacsAgent:
 
 def _adopt_client_state(client) -> AgentInfo:
     """Copy the loaded state from JacsClient into simple.py module globals."""
-    global _global_agent, _agent_info, _strict, _simple_agent
-    _discard_keys(_global_agent, _simple_agent)
-    _global_agent = client._agent
-    _agent_info = client._agent_info
-    _strict = client._strict
-    # Cache the underlying SimpleAgent so sign_text/verify_text/etc can work.
-    # For ephemeral clients, the wrapped agent *is* a native SimpleAgent
-    # (via _EphemeralAgentAdapter._native). For persistent clients, we lazily
-    # load a SimpleAgent from the same config when a text/image method is
-    # called (see _get_simple_agent below).
-    inner_native = getattr(_global_agent, "_native", None)
-    if inner_native is not None and hasattr(inner_native, "sign_text_file"):
-        _simple_agent = inner_native
-    else:
-        _simple_agent = None
-    _apply_keep_key_unlocked(_global_agent)
-    if _agent_info is None:
-        raise AgentNotLoadedError("No agent loaded on this JACS module instance.")
-    return _agent_info
+    global _global_agent, _agent_info, _strict, _simple_agent, _state_generation
+    with _state_lock:
+        _state_generation += 1
+        _discard_keys(_global_agent, _simple_agent)
+        _global_agent = client._agent
+        _agent_info = client._agent_info
+        _strict = client._strict
+        # Cache the underlying SimpleAgent so sign_text/verify_text/etc can work.
+        # For ephemeral clients, the wrapped agent *is* a native SimpleAgent
+        # (via _EphemeralAgentAdapter._native). For persistent clients, we lazily
+        # load a SimpleAgent from the same config when a text/image method is
+        # called (see _get_simple_agent below).
+        inner_native = getattr(_global_agent, "_native", None)
+        if inner_native is not None and hasattr(inner_native, "sign_text_file"):
+            _simple_agent = inner_native
+        else:
+            _simple_agent = None
+        if _keep_key_unlocked is not None and _global_agent is not None:
+            _global_agent.set_keep_key_unlocked(_keep_key_unlocked)
+        if _agent_info is None:
+            raise AgentNotLoadedError("No agent loaded on this JACS module instance.")
+        return _agent_info
 
 
 def _get_simple_agent():
@@ -252,9 +266,11 @@ def _get_simple_agent():
     path the first time an inline/media method is called.
     """
     global _simple_agent
-    if _simple_agent is not None:
-        return _simple_agent
-    info = _agent_info
+    with _state_lock:
+        if _simple_agent is not None:
+            return _simple_agent
+        info = _agent_info
+        generation = _state_generation
     if info is None:
         raise AgentNotLoadedError(
             "No agent loaded. Call jacs.create() / jacs.load() / jacs.quickstart() first."
@@ -268,10 +284,21 @@ def _get_simple_agent():
 
     agent = _SimpleAgent.load(cfg)
     # Another thread may have called load() or reset() meanwhile.
-    if _agent_info is info:
+    with _state_lock:
+        if _state_generation != generation or _agent_info is not info:
+            _discard_keys(agent)
+            if _agent_info is None:
+                raise AgentNotLoadedError(
+                    "Agent was reset while loading inline text / media helper."
+                )
+            return _get_simple_agent()
+        if _simple_agent is not None:
+            _discard_keys(agent)
+            return _simple_agent
         _simple_agent = agent
-        _apply_keep_key_unlocked(agent)
-    return agent
+        if _keep_key_unlocked is not None:
+            agent.set_keep_key_unlocked(_keep_key_unlocked)
+        return agent
 
 
 def _resolve_create_directories(
@@ -1316,11 +1343,15 @@ def reencrypt_key(old_password: str, new_password: str) -> None:
         jacs.reencrypt_key("OldP@ss123!", "NewStr0ng!Pass#2025")
         print("Key re-encrypted successfully")
     """
+    global _simple_agent
     logger.debug("reencrypt_key() called")
 
     try:
         agent = _get_agent()
         agent.reencrypt_key(old_password, new_password)
+        with _state_lock:
+            _discard_keys(_simple_agent)
+            _simple_agent = None
         logger.info("Private key re-encrypted successfully")
     except Exception as e:
         raise JacsError(f"Failed to re-encrypt key: {e}")

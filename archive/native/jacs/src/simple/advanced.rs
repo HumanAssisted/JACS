@@ -61,7 +61,15 @@ pub fn reencrypt_key(
 
     // Route through the shared secure primitive (KM-1): reads without following
     // symlinks and writes back atomically with owner-only 0o600 permissions.
-    crate::crypt::aes_encrypt::reencrypt_private_key_file(&key_path, old_password, new_password)?;
+    let re_encrypted = crate::crypt::aes_encrypt::reencrypt_private_key_file_bytes(
+        &key_path,
+        old_password,
+        new_password,
+    )?;
+
+    // Refresh the in-memory encrypted key and wipe any unlocked cache/stale password
+    // so the loaded agent cannot keep using the superseded password or key bytes.
+    lock_even_if_poisoned(agent).replace_encrypted_private_key(re_encrypted);
 
     info!("Private key re-encrypted successfully");
     Ok(())

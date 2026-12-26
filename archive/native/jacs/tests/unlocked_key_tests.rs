@@ -326,7 +326,14 @@ fn a_key_is_not_kept_in_memory_that_cannot_be_locked() {
     assert!(verifies(&agent, &signature.unwrap(), public_key));
     assert_eq!(has_key, !limited);
     if limited {
-        assert_eq!(agent.keep_key_unlocked(), Some(false), "it tries only once");
+        assert_eq!(
+            agent.keep_key_unlocked(),
+            None,
+            "failed mlock must not clobber the explicit setting"
+        );
+        // Even after restoring the limit, it tries only once until explicitly re-enabled.
+        assert_signs(&mut agent);
+        assert!(!agent.has_unlocked_key(), "it tries only once");
         agent.set_keep_key_unlocked(true);
         assert_signs(&mut agent);
         assert!(agent.has_unlocked_key());
@@ -420,11 +427,14 @@ fn reencryption_works_as_before_while_a_key_is_kept() {
     let sign = |agent: &SimpleAgent| agent.sign_message(&json!({"n": 1}));
     sign(&stored.agent).unwrap();
     advanced::reencrypt_key(&stored.agent, PASSWORD, NEW_PASSWORD).unwrap();
-    // The loaded agent works with what it loaded until it is loaded again.
-    sign(&stored.agent).unwrap();
+    // Re-encryption replaces the loaded encrypted key and wipes the unlocked cache,
+    // so the superseded password no longer works on the loaded agent.
+    assert!(sign(&stored.agent).is_err());
 
     assert!(SimpleAgent::load(Some(&stored.config()), None).is_err());
     env.set(PASSWORD_ENV, Some(NEW_PASSWORD));
+    // Once the password matches the re-encrypted key, the loaded agent signs again.
+    sign(&stored.agent).unwrap();
     sign(&SimpleAgent::load(Some(&stored.config()), None).unwrap()).unwrap();
 }
 

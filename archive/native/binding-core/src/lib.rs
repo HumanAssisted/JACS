@@ -1882,8 +1882,17 @@ impl AgentWrapper {
         })?;
         let key_path = format!("{}/{}", key_dir, key_file);
 
-        jacs::crypt::aes_encrypt::reencrypt_private_key_file(&key_path, old_password, new_password)
-            .map_err(|e| BindingCoreError::generic(format!("Re-encryption failed: {}", e)))?;
+        let re_encrypted = jacs::crypt::aes_encrypt::reencrypt_private_key_file_bytes(
+            &key_path,
+            old_password,
+            new_password,
+        )
+        .map_err(|e| BindingCoreError::generic(format!("Re-encryption failed: {}", e)))?;
+
+        // Refresh the loaded encrypted key and clear any stale password/unlocked cache.
+        if let Ok(mut agent) = self.lock() {
+            agent.replace_encrypted_private_key(re_encrypted);
+        }
 
         Ok(())
     }

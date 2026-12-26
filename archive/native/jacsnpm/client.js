@@ -35,23 +35,13 @@ var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (
 }) : function(o, v) {
     o["default"] = v;
 });
-var __importStar = (this && this.__importStar) || (function () {
-    var ownKeys = function(o) {
-        ownKeys = Object.getOwnPropertyNames || function (o) {
-            var ar = [];
-            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
-            return ar;
-        };
-        return ownKeys(o);
-    };
-    return function (mod) {
-        if (mod && mod.__esModule) return mod;
-        var result = {};
-        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
-        __setModuleDefault(result, mod);
-        return result;
-    };
-})();
+var __importStar = (this && this.__importStar) || function (mod) {
+    if (mod && mod.__esModule) return mod;
+    var result = {};
+    if (mod != null) for (var k in mod) if (k !== "default" && Object.prototype.hasOwnProperty.call(mod, k)) __createBinding(result, mod, k);
+    __setModuleDefault(result, mod);
+    return result;
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.JacsClient = exports.createConfig = exports.hashString = void 0;
 const index_1 = require("./index");
@@ -191,6 +181,8 @@ class JacsClient {
         this.simpleAgent = null;
         /** What `setKeepKeyUnlocked` was last called with, if it was. */
         this._keepKeyUnlocked = null;
+        /** Monotonic lifecycle epoch used to reject stale async load/create/rotate completions. */
+        this.lifecycleEpoch = 0;
         this.info = null;
         this._strict = false;
         this._strict = resolveStrict(options?.strict);
@@ -314,15 +306,29 @@ class JacsClient {
     // Lifecycle
     // ---------------------------------------------------------------------------
     async load(configPath, options) {
-        if (options?.strict !== undefined) {
-            this._strict = options.strict;
-        }
+        const epoch = ++this.lifecycleEpoch;
+        const nextStrict = options?.strict !== undefined ? options.strict : this._strict;
         const requestedPath = configPath || './jacs.config.json';
         const resolvedConfigPath = path.resolve(requestedPath);
         const resolvedPassword = resolvePrivateKeyPassword(resolvedConfigPath, null, null);
-        this.agent = this.newAgent(resolvedPassword || null);
-        const infoJson = await this.agent.loadWithInfo(resolvedConfigPath);
-        this.info = parseLoadedAgentInfo(infoJson);
+        const candidateAgent = this.createDetachedAgent(resolvedPassword || null);
+        let infoJson;
+        try {
+            infoJson = await candidateAgent.loadWithInfo(resolvedConfigPath);
+        }
+        catch (err) {
+            this.disposeAgent(candidateAgent);
+            throw err;
+        }
+        const parsedInfo = parseLoadedAgentInfo(infoJson);
+        if (this.lifecycleEpoch !== epoch) {
+            this.disposeAgent(candidateAgent);
+            return parsedInfo;
+        }
+        this._strict = nextStrict;
+        this.discardKeys();
+        this.agent = candidateAgent;
+        this.info = parsedInfo;
         // Inline-text / image methods route through JacsSimpleAgent. Loading from
         // the same config makes both agents share the same persistent identity.
         // Best-effort: callers without a resolvable password (or running on a
@@ -332,6 +338,7 @@ class JacsClient {
         return this.info;
     }
     loadSync(configPath, options) {
+        this.lifecycleEpoch += 1;
         if (options?.strict !== undefined) {
             this._strict = options.strict;
         }
@@ -345,6 +352,7 @@ class JacsClient {
         return this.info;
     }
     async create(options) {
+        const epoch = ++this.lifecycleEpoch;
         const resolvedPassword = resolvePrivateKeyPassword(options.configPath ?? null, options.keyDirectory ?? null, options.password ?? null);
         if (!resolvedPassword) {
             throw new Error('Missing private key password. Pass options.password or set JACS_PRIVATE_KEY_PASSWORD.');
@@ -356,16 +364,32 @@ class JacsClient {
         const resultJson = await (0, index_1.createAgent)(normalizedOptions.name, resolvedPassword, normalizedOptions.algorithm ?? null, normalizedOptions.dataDirectory ?? null, normalizedOptions.keyDirectory ?? null, normalizedOptions.configPath ?? null, normalizedOptions.agentType ?? null, normalizedOptions.description ?? null, normalizedOptions.domain ?? null, normalizedOptions.defaultStorage ?? null);
         const result = JSON.parse(resultJson);
         const cfgPath = result.config_path || normalizedOptions.configPath || './jacs.config.json';
-        this.agent = this.newAgent(resolvedPassword);
-        const infoJson = await this.agent.loadWithInfo(path.resolve(cfgPath));
-        this.info = parseLoadedAgentInfo(infoJson);
-        if (this.info && result.dns_record && !this.info.dnsRecord) {
-            this.info.dnsRecord = result.dns_record;
+        const resolvedCfgPath = path.resolve(cfgPath);
+        const candidateAgent = this.createDetachedAgent(resolvedPassword);
+        let infoJson;
+        try {
+            infoJson = await candidateAgent.loadWithInfo(resolvedCfgPath);
         }
-        this.simpleAgent = this.newSimpleAgent(path.resolve(cfgPath));
+        catch (err) {
+            this.disposeAgent(candidateAgent);
+            throw err;
+        }
+        const parsedInfo = parseLoadedAgentInfo(infoJson);
+        if (result.dns_record && !parsedInfo.dnsRecord) {
+            parsedInfo.dnsRecord = result.dns_record;
+        }
+        if (this.lifecycleEpoch !== epoch) {
+            this.disposeAgent(candidateAgent);
+            return parsedInfo;
+        }
+        this.discardKeys();
+        this.agent = candidateAgent;
+        this.info = parsedInfo;
+        this.simpleAgent = this.newSimpleAgent(resolvedCfgPath);
         return this.info;
     }
     createSync(options) {
+        this.lifecycleEpoch += 1;
         const resolvedPassword = resolvePrivateKeyPassword(options.configPath ?? null, options.keyDirectory ?? null, options.password ?? null);
         if (!resolvedPassword) {
             throw new Error('Missing private key password. Pass options.password or set JACS_PRIVATE_KEY_PASSWORD.');
@@ -387,6 +411,7 @@ class JacsClient {
         return this.info;
     }
     reset() {
+        this.lifecycleEpoch += 1;
         if (this.agent) {
             try {
                 this.agent.setPrivateKeyPassword(null);
@@ -444,15 +469,32 @@ class JacsClient {
         this.agent?.setKeepKeyUnlocked(false);
         this.simpleAgent?.setKeepKeyUnlocked(false);
     }
-    /** The next agent of this client. */
-    newAgent(password) {
-        this.discardKeys();
+    disposeAgent(agent) {
+        try {
+            agent.setPrivateKeyPassword(null);
+        }
+        catch {
+            // Best-effort cleanup for a discarded agent.
+        }
+        try {
+            agent.setKeepKeyUnlocked(false);
+        }
+        catch {
+            // Best-effort cleanup for a discarded agent.
+        }
+    }
+    createDetachedAgent(password) {
         const agent = new index_1.JacsAgent();
         configurePrivateKeyPassword(agent, password);
         if (this._keepKeyUnlocked !== null) {
             agent.setKeepKeyUnlocked(this._keepKeyUnlocked);
         }
         return agent;
+    }
+    /** The next agent of this client. */
+    newAgent(password) {
+        this.discardKeys();
+        return this.createDetachedAgent(password);
     }
     newSimpleAgent(configPath) {
         const agent = tryLoadSimpleAgent(configPath, this._strict);
@@ -913,9 +955,14 @@ class JacsClient {
      * @returns Rotation result with old_version, new_version, transition_proof, etc.
      */
     async rotateKeys(options) {
+        const epoch = this.lifecycleEpoch;
         const agent = this.requireAgent();
         const resultJson = await agent.rotateKeys(options?.algorithm ?? null);
-        return JSON.parse(resultJson);
+        const result = JSON.parse(resultJson);
+        if (this.lifecycleEpoch === epoch && this.agent === agent) {
+            this.refreshSimpleAgentAfterRotation(result);
+        }
+        return result;
     }
     /**
      * Rotate the agent's cryptographic keys (sync variant).
@@ -923,7 +970,23 @@ class JacsClient {
     rotateKeysSync(options) {
         const agent = this.requireAgent();
         const resultJson = agent.rotateKeysSync(options?.algorithm ?? null);
-        return JSON.parse(resultJson);
+        const result = JSON.parse(resultJson);
+        this.refreshSimpleAgentAfterRotation(result);
+        return result;
+    }
+    /**
+     * Wipe and reload the auxiliary `JacsSimpleAgent` after key rotation so
+     * inline text/image signing cannot keep using the retired key.
+     */
+    refreshSimpleAgentAfterRotation(result) {
+        this.simpleAgent?.setKeepKeyUnlocked(false);
+        this.simpleAgent = null;
+        if (this.info && result.new_version) {
+            this.info.version = String(result.new_version);
+        }
+        if (this.info?.configPath) {
+            this.simpleAgent = this.newSimpleAgent(this.info.configPath);
+        }
     }
     exportAgent() {
         return this.requireAgent().exportAgent();

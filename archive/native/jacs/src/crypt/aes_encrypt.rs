@@ -652,6 +652,16 @@ pub fn reencrypt_private_key_file(
     old_password: &str,
     new_password: &str,
 ) -> Result<(), JacsError> {
+    reencrypt_private_key_file_bytes(key_path, old_password, new_password).map(|_| ())
+}
+
+/// Re-encrypt a private key file on disk and return the newly encrypted bytes so
+/// loaded in-memory agents can immediately replace their stale encrypted copy.
+pub fn reencrypt_private_key_file_bytes(
+    key_path: &str,
+    old_password: &str,
+    new_password: &str,
+) -> Result<Vec<u8>, JacsError> {
     let encrypted_data =
         crate::secure_io::read_no_follow(key_path).map_err(|e| JacsError::FileReadFailed {
             path: key_path.to_string(),
@@ -665,7 +675,7 @@ pub fn reencrypt_private_key_file(
             message: format!("Failed to write re-encrypted key to '{}': {}", key_path, e),
         })?;
 
-    Ok(())
+    Ok(re_encrypted)
 }
 
 #[cfg(test)]
