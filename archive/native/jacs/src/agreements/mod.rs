@@ -166,19 +166,19 @@ pub fn sign(agent: &SimpleAgent, document: &str) -> Result<SignedDocument, JacsE
         message: format!("Failed to acquire agent lock: {}", e),
     })?;
 
-    // Read the document
-    let jacs_doc = inner
-        .take_in_document(document)
-        .map_err(|e| JacsError::DocumentMalformed {
-            field: "document".to_string(),
-            reason: e.to_string(),
-        })?;
+    // Read and validate agreement structure before persisting.
+    let jacs_doc = inner.read_document(document)?;
+    inner.validate_agreement_v1_input(&jacs_doc, None)?;
+    inner.keep_taken_document(&jacs_doc)?;
 
     // Sign the agreement
     let signed_doc = inner
         .sign_agreement_document(&jacs_doc, None)
-        .map_err(|e| JacsError::SigningFailed {
-            reason: format!("Failed to sign agreement: {}", e),
+        .map_err(|e| match e {
+            JacsError::StorageError(_) => e,
+            other => JacsError::SigningFailed {
+                reason: format!("Failed to sign agreement: {}", other),
+            },
         })?;
 
     SignedDocument::from_jacs_document(signed_doc, "signed agreement")
@@ -222,13 +222,10 @@ pub fn check(agent: &SimpleAgent, document: &str) -> Result<AgreementStatus, Jac
         message: format!("Failed to acquire agent lock: {}", e),
     })?;
 
-    // Read the document
-    let jacs_doc = inner
-        .take_in_document(document)
-        .map_err(|e| JacsError::DocumentMalformed {
-            field: "document".to_string(),
-            reason: e.to_string(),
-        })?;
+    // Read and validate agreement structure before persisting.
+    let jacs_doc = inner.read_document(document)?;
+    inner.validate_agreement_v1_input(&jacs_doc, None)?;
+    inner.keep_taken_document(&jacs_doc)?;
 
     // Get the unsigned agents
     let unsigned = jacs_doc

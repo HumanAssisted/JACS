@@ -122,7 +122,8 @@ pub fn png_display_data(bytes: &[u8]) -> Result<DisplayData, MediaError> {
                     _ => target.show(COLOR, digest("cICP", body)),
                 }
             }
-            b"sRGB" => data.show(COLOR, SRGB),
+            b"sRGB" if body == [0] => data.show(COLOR, SRGB),
+            b"sRGB" => data.show(COLOR, digest("sRGB", body)),
             // Every other colour chunk goes before these two, so the values of
             // sRGB never change a picture.
             b"gAMA" if body == SRGB_GAMMA => {}
@@ -249,8 +250,10 @@ pub(crate) fn kept_chunks(bytes: &[u8]) -> Result<Vec<u8>, MediaError> {
     }
     // Viewers assume sRGB without these chunks. With them, some programs write
     // another gamma when they save the picture again, and it counts as changed.
+    // Non-default sRGB rendering intents (1..=3) are preserved rather than dropped.
     let is_default = |&&(kind, body, _): &&(&[u8], &[u8], &[u8])| match kind {
-        b"sRGB" => true,
+        b"sRGB" => body == [0],
+        b"cICP" => body == [1, 13, 0, 1],
         b"gAMA" => body == SRGB_GAMMA,
         b"cHRM" => body == SRGB_PRIMARIES.map(u32::to_be_bytes).as_flattened(),
         _ => false,
@@ -264,12 +267,12 @@ pub(crate) fn kept_chunks(bytes: &[u8]) -> Result<Vec<u8>, MediaError> {
     }
     if let Some((_, body, _)) = find(b"eXIf", &[b"IDAT"]) {
         let mut data = DisplayData::default();
-        read_exif(body, &mut data, &mut DisplayData::default());
-        if let Some([orientation]) = data
-            .shown
-            .get(ORIENTATION)
-            .map(|values| values.iter().collect::<Vec<_>>())
-            .as_deref()
+        if read_exif(body, &mut data, &mut DisplayData::default()).is_some()
+            && let Some([orientation]) = data
+                .shown
+                .get(ORIENTATION)
+                .map(|values| values.iter().collect::<Vec<_>>())
+                .as_deref()
             && let Ok(orientation @ 2..=8) = orientation.parse::<u8>()
         {
             // One entry in big-endian order: tag 0x0112, a short, one value.
@@ -385,6 +388,14 @@ fn read_exif(exif: &[u8], data: &mut DisplayData, some: &mut DisplayData) -> Opt
             0x0112 => {
                 let format = number(entry.checked_add(2)?, 2)?;
                 let count = number(entry.checked_add(4)?, 4)?;
+                let inline_limit = match format {
+                    3 => 2,
+                    4 => 1,
+                    _ => return None,
+                };
+                if count == 0 || count > inline_limit {
+                    return None;
+                }
                 let orientation = match format {
                     3 => number(value, 2)?,
                     4 => number(value, 4)?,
@@ -559,11 +570,13 @@ fn matrix_profile_color(profile: &[u8]) -> Option<String> {
         Some(u32::from_be_bytes(bytes.try_into().ok()?))
     };
     // Viewers leave out a profile with another header: they expect the version 2
-    // or 4, the class of a monitor, a known rendering intent and the file mark.
+    // or 4, the class of a monitor, a relative/perceptual/saturation rendering
+    // intent (0..=2; Absolute Colorimetric intent 3 depends on `wtpt`) and the
+    // file mark.
     if !matches!(profile.get(8)?, 2 | 4)
         || profile.get(12..24)? != b"mntrRGB XYZ "
         || profile.get(36..40)? != b"acsp"
-        || profile.get(64..68)?[..3] != [0; 3]
+        || !matches!(profile.get(64..68)?, [0, 0, 0, 0..=2])
     {
         return None;
     }
@@ -583,8 +596,9 @@ fn matrix_profile_color(profile: &[u8]) -> Option<String> {
             // Names, notes and measurements do not change the colours.
             b"desc" | b"cprt" | b"wtpt" | b"bkpt" | b"chad" | b"chrm" | b"dmnd" | b"dmdd"
             | b"vued" | b"view" | b"lumi" | b"meas" | b"tech" => continue,
-            // Notes of Apple about the monitor. Screenshots have its profile.
-            b"dscm" | b"mmod" | b"ndin" | b"vcgt" | b"vcgp" | b"aarg" | b"aagg" | b"aabg" => {
+            // Benign Apple monitor metadata tags. Note that `aarg`/`aagg`/`aabg`
+            // are active ColorSync TRC curves and MUST NOT be skipped.
+            b"dscm" | b"mmod" | b"ndin" | b"vcgt" | b"vcgp" => {
                 continue;
             }
             _ => return None,

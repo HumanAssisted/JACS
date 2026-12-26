@@ -1785,11 +1785,11 @@ fn sign_image_robust_signs_the_smallest_pictures() {
             let (in_path, out_path) = (in_path.to_str().unwrap(), out_path.to_str().unwrap());
             let signed = sign_image(&agent, in_path, out_path, options)?;
             let image = fs::read(out_path).unwrap();
+            let document = signature_document(&image);
             assert_eq!(
                 verify_result(&agent, "in.png", &image, true).status,
                 MediaVerifyStatus::Valid
             );
-            let document = signature_document(&image);
             assert!(pixels_for(&document) <= pixels);
             let left_out = signed.unsigned_display_data;
             let expected: &[&str] = match document.get("jacsMediaSignature") {
@@ -1821,8 +1821,15 @@ fn sign_image_robust_signs_the_smallest_pictures() {
             let document = sign(pixels);
             document.is_ok_and(|document| document.get("jacsMediaSignature").is_some())
         };
+        let omits_size_and_succeeds = |pixels| {
+            let document = sign(pixels);
+            document.is_ok_and(|document| document.get("jacsMediaSignature").is_none())
+        };
         assert!(usual(&|| states_size(enough)), "{algorithm}");
-        assert!(usual(&|| !states_size(enough - 1)), "{algorithm}");
+        assert!(
+            usual(&|| omits_size_and_succeeds(enough - 1)),
+            "{algorithm}"
+        );
         assert!(usual(&|| sign(smallest).is_ok()), "{algorithm}");
         assert!(usual(&|| sign(smallest - 1).is_err()), "{algorithm}");
     }

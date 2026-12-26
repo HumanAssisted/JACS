@@ -248,7 +248,9 @@ impl InMemoryReplayStore {
         let of_signer = signer.map_or(0, |signer| {
             live.of_signer.get(&signer).copied().unwrap_or_default()
         });
-        if free == 0 || (signer.is_some() && of_signer >= free) {
+        // Keep each signer within half of the remaining capacity (floor),
+        // while still allowing 1 entry when max_entries == 1.
+        if free == 0 || (signer.is_some() && self.max_entries > 1 && of_signer + 1 >= free) {
             let full = if free == 0 {
                 format!(
                     "is full: it remembers {} messages that are still valid",
@@ -855,9 +857,19 @@ mod tests {
         assert!(error.contains("full for this signer"), "{error}");
         assert!(error.contains(STORE_MAX_ENTRIES_VARIABLE), "{error}");
 
-        // Each of the next signers that sends as much as it can gets half of what is left.
+        // Each of the next signers that sends as much as it can gets at most half of what is left.
         let next = [1, 2, 3, 4].map(|signer| fill(&format!("greedy-{signer}")));
-        assert_eq!(next, [250, 125, 63, 31]);
+        assert_eq!(next, [250, 125, 62, 31]);
+
+        // Odd total capacity still holds one signer to floor(capacity / 2).
+        let odd = InMemoryReplayStore::new(ttl, 5);
+        let accepted = (0..5)
+            .take_while(|n| {
+                odd.consume_for_signer("odd", &format!("odd-{n}"), ttl)
+                    .is_ok()
+            })
+            .count();
+        assert_eq!(accepted, 2);
         assert!(store.consume_for_signer("new", "hello", ttl).expect("room"));
         // Nothing was forgotten for that.
         assert!(!store.consume_for_signer("alone", "alone-0", ttl).unwrap());

@@ -503,8 +503,17 @@ pub fn apply_with_agent(
     document: &str,
     mutation: AgreementV2Mutation,
 ) -> Result<JACSDocument, JacsError> {
-    let current = agent.take_in_document(document)?;
+    let current = agent.read_document(document)?;
     assert_agreement_v2(&current.value)?;
+    let stored_hash = required_str(&current.value, "jacsAgreementHash")?;
+    let recomputed_hash = compute_agreement_hash(&current.value)?;
+    if stored_hash != recomputed_hash {
+        return Err(JacsError::HashMismatch {
+            expected: recomputed_hash,
+            got: stored_hash.to_string(),
+        });
+    }
+    agent.keep_taken_document(&current)?;
     assert_controller(agent, &current.value)?;
 
     if let AgreementV2Mutation::SetSignaturePolicy { signature_policy } = &mutation
@@ -552,10 +561,8 @@ pub fn sign_with_agent(
     document: &str,
     role: AgreementV2Role,
 ) -> Result<JACSDocument, JacsError> {
-    let current = agent.take_in_document(document)?;
+    let current = agent.read_document(document)?;
     assert_agreement_v2(&current.value)?;
-    assert_accepts_signature(&current.value)?;
-
     let stored_hash = required_str(&current.value, "jacsAgreementHash")?;
     let agreement_jacs_id = required_str(&current.value, "jacsId")?;
     let recomputed_hash = compute_agreement_hash(&current.value)?;
@@ -565,6 +572,8 @@ pub fn sign_with_agent(
             got: stored_hash.to_string(),
         });
     }
+    agent.keep_taken_document(&current)?;
+    assert_accepts_signature(&current.value)?;
 
     let agent_id = agent.get_id()?;
     let normalized_agent_id = normalize_agent_id(&agent_id).to_string();

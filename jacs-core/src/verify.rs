@@ -388,13 +388,17 @@ pub fn unsigned_sections(document: &Value) -> Vec<String> {
     else {
         return Vec::new();
     };
-    let signed_fields = signature.get("fields").and_then(Value::as_array);
+    let signed_fields: std::collections::HashSet<&str> = signature
+        .get("fields")
+        .and_then(Value::as_array)
+        .map(|fields| fields.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
     sections
         .iter()
         .filter(|(name, value)| match name.as_str() {
             "jacsSignature" => false,
             "jacsSha256" => crate::document_hash_v1(document).ok().as_deref() != value.as_str(),
-            name => !signed_fields.is_some_and(|fields| fields.iter().any(|field| field == name)),
+            name => !signed_fields.contains(name),
         })
         .map(|(name, _)| name.clone())
         .collect()
