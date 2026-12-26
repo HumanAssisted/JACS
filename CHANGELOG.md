@@ -150,20 +150,27 @@ names it.
 
 | What changes | Why | For the earlier use |
 | --- | --- | --- |
-| The Node MCP tool `jacs_sign_file` signs files and folders inside the base directory: `JACS_MCP_BASE_DIR`, or the working directory. Links and `..` work if they stay inside. | The operator of a server decides which files its callers get, not the caller. | `JACS_MCP_BASE_DIR=/` for any file of the user, or a folder that holds the files |
+| The Node MCP tool `jacs_sign_file` signs files and folders inside the base directory: `JACS_MCP_BASE_DIR`, or the working directory. Links and `..` work if they stay inside. | The operator of a server decides which files its callers get, not the caller. | `JACS_MCP_SIGN_FILE_DIR=/` for any file of the user, or a folder that holds the files. It counts for this tool only |
 | `jacs_sign_file` in Node and Python puts the file into the signed document (`embed` is true by default). | Without the file, the document did not verify, unless the file lay in the data directory. | `embed: false` in the call |
-| The Node and Python MCP tools do not write into the agent's data directory. They still read the files that you keep there. | JACS trusts what lies there. | `JACS_MCP_BASE_DIR` set to the data directory or a folder in it |
-| `key_dir` in the Node MCP verify tools needs the operator's permission, and is a relative path inside the base directory. | A caller could bring the key that makes a signature valid. | `JACS_MCP_ALLOW_KEY_DIR=true`, and `JACS_MCP_BASE_DIR` if the keys lie elsewhere |
+| The Node and Python MCP tools do not write into the agent's data directory. They still read the files that you keep there. | JACS trusts what lies there. | `JACS_MCP_ALLOW_DATA_DIR=true` |
+| `key_dir` in the Node MCP verify tools needs the operator's permission, and lies inside the base directory. | A caller could bring the key that makes a signature valid. | `JACS_MCP_ALLOW_KEY_DIR=/` for every folder, `true` for those inside the base directory, or one folder that holds the keys. In the data directory it needs `JACS_MCP_ALLOW_DATA_DIR=true`, too |
+| A Node or Python MCP server whose working directory is `/` refuses to use files. Some programs start their servers there. | Nobody chose to open the whole disk. | `JACS_MCP_BASE_DIR`, with the folder that the file tools may use, or `/` |
 | The Express and Koa middleware answers 401 to every `POST`, `PUT` or `PATCH` that has no verified document, also if the body is empty or was not parsed. | A handler behind the middleware counts on the check. | `unsignedPaths` for uploads, webhooks, forms or a logout. For all paths: `optional: true`, or `verify: false` if the app only signs responses |
 
 - The agent's own files stay closed with every setting: keys, passwords, the
   configuration, stored agents and documents, files in quarantine, and the trust
   store. `key_dir` cannot name a folder that holds them, in Node and Python.
+- These settings are variables in the environment of the server, and each opens only
+  what its row names. With `JACS_MCP_SIGN_FILE_DIR=/`, `JACS_MCP_ALLOW_DATA_DIR=true`
+  and `JACS_MCP_ALLOW_KEY_DIR=/`, one server does everything that it did in 0.17.0.
 - `jacs_sign_file` in Python now follows the same rules as in Node, so it also takes
-  folders, absolute paths, links and `..` inside the base directory.
+  folders, absolute paths, links and `..`, and `JACS_MCP_SIGN_FILE_DIR`. `key_dir` in
+  Python takes every spelling and a folder as permission, too.
 - A signed document names a file that was reached through a link as it is called where
   it really lies. Before, Node recorded the name of the link.
 - The `signFile` and `sign_file` functions for programs are unchanged.
+- The Express and Koa middleware also verifies a request whose method is written in
+  lower case, as HTTP/2 allows.
 - New option `unsignedPaths` of `jacsMiddleware` and `jacsKoaMiddleware`: path prefixes,
   or a function that returns `true`. Such a request has no `jacsPayload`. See the
   [Express guide](archive/native/jacs/docs/jacsbook/src/nodejs/express.md#unsigned-requests-in-the-same-app).
