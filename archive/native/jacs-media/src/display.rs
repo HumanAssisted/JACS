@@ -40,6 +40,9 @@ pub struct DisplayData {
     /// Everything else that changes the picture, as names with the values in the
     /// file: `color`, `orientation` (as in EXIF), `pixel_shape`, and `chunk:iDOT`.
     pub shown: BTreeMap<String, BTreeSet<String>>,
+    /// Names in `shown` with a value that only some viewers use, because of the
+    /// place or the form in which the file has it.
+    pub uncertain: BTreeSet<String>,
     /// Names of data that viewers ignore and signing leaves out: `chunk:` with
     /// an ancillary chunk that is not known, and `trailing_data` after the end.
     pub other: BTreeSet<String>,
@@ -57,7 +60,29 @@ impl DisplayData {
         let is_default = |values: &BTreeSet<String>| values.iter().eq([default]);
         if self.shown.get(name).is_some_and(is_default) {
             self.shown.remove(name);
+            self.uncertain.remove(name);
         }
+    }
+
+    /// Add the values of `more`.
+    fn add(&mut self, more: DisplayData) {
+        for (name, values) in more.shown {
+            self.shown.entry(name).or_default().extend(values);
+        }
+    }
+
+    /// Add the values that only some viewers use.
+    fn add_uncertain(&mut self, some: DisplayData) {
+        for (name, values) in &some.shown {
+            if !self
+                .shown
+                .get(name)
+                .is_some_and(|known| values.is_subset(known))
+            {
+                self.uncertain.insert(name.clone());
+            }
+        }
+        self.add(some);
     }
 }
 
@@ -67,6 +92,9 @@ impl DisplayData {
 pub fn png_display_data(bytes: &[u8]) -> Result<DisplayData, MediaError> {
     let chunks = parse_chunks(bytes)?;
     let mut data = DisplayData::default();
+    // What only some viewers use.
+    let mut some = DisplayData::default();
+    let mut in_header = true;
     for (index, &(kind, body, chunk)) in chunks.iter().enumerate() {
         if !chunk.ends_with(&png_crc32(kind, body).to_be_bytes()) || !is_clear(&chunks, index) {
             return Err(MediaError::Unsupported(format!(
@@ -80,7 +108,8 @@ pub fn png_display_data(bytes: &[u8]) -> Result<DisplayData, MediaError> {
                 (data.width, data.height) = (size(0).unwrap_or(0), size(4).unwrap_or(0));
             }
             // Decoded into the pixels.
-            b"PLTE" | b"tRNS" | b"IDAT" | b"IEND" => {}
+            b"PLTE" | b"tRNS" | b"IEND" => {}
+            b"IDAT" => in_header = false,
             b"bKGD" | b"hIST" | b"sBIT" | b"sPLT" | b"tIME" => {}
             b"iCCP" => data.show(COLOR, profile_color(body, chunk)),
             b"cICP" => match body {
@@ -93,19 +122,30 @@ pub fn png_display_data(bytes: &[u8]) -> Result<DisplayData, MediaError> {
             // sRGB never change a picture.
             b"gAMA" if body == SRGB_GAMMA => {}
             b"cHRM" if body == SRGB_PRIMARIES.map(u32::to_be_bytes).as_flattened() => {}
-            b"cHRM" if body == P3_PRIMARIES.map(u32::to_be_bytes).as_flattened() => {
-                data.show(COLOR, DISPLAY_P3);
+            b"cHRM" => {
+                // Primaries count together with a gamma, a profile or a name.
+                let alone = chunks.iter().all(|chunk| !gives_colors(chunk.0));
+                let target = if alone { &mut some } else { &mut data };
+                if body == P3_PRIMARIES.map(u32::to_be_bytes).as_flattened() {
+                    target.show(COLOR, DISPLAY_P3);
+                } else {
+                    target.show(COLOR, digest("cHRM", body));
+                }
             }
-            b"gAMA" | b"cHRM" | b"mDCV" | b"cLLI" => {
+            b"gAMA" | b"mDCV" | b"cLLI" => {
                 data.show(COLOR, digest(&String::from_utf8_lossy(kind), body));
             }
             b"pHYs" => read_density(body, &mut data),
             b"eXIf" => {
-                if read_exif(body, &mut data).is_none() {
-                    data.show(ORIENTATION, UNREADABLE);
+                let mut all = DisplayData::default();
+                if read_exif(body, &mut all, &mut some).is_none() {
+                    all.show(ORIENTATION, UNREADABLE);
                 }
+                // Many viewers read no EXIF after the image data.
+                let target = if in_header { &mut data } else { &mut some };
+                target.add(all);
             }
-            b"iTXt" | b"tEXt" | b"zTXt" => read_text(kind, body, &mut data),
+            b"iTXt" | b"tEXt" | b"zTXt" => read_text(kind, body, &mut some),
             // Apple decodes the rows in parallel by the offsets in this chunk.
             b"iDOT" => data.show("chunk:iDOT", digest("iDOT", body)),
             _ if data.other.len() < MAX_OTHER_NAMES => {
@@ -119,6 +159,7 @@ pub fn png_display_data(bytes: &[u8]) -> Result<DisplayData, MediaError> {
     if end < bytes.len() {
         data.other.insert("trailing_data".to_string());
     }
+    data.add_uncertain(some);
     data.drop_default(COLOR, SRGB);
     data.drop_default(ORIENTATION, UPRIGHT);
     if png_color_type(&chunks) == Some(3) && !crate::robust::pixels_fit_palette(bytes, &chunks)? {
@@ -127,6 +168,11 @@ pub fn png_display_data(bytes: &[u8]) -> Result<DisplayData, MediaError> {
         ));
     }
     Ok(data)
+}
+
+/// Whether a chunk of this type says how to show the colours.
+fn gives_colors(kind: &[u8]) -> bool {
+    matches!(kind, b"cICP" | b"iCCP" | b"sRGB" | b"gAMA")
 }
 
 /// Whether all decoders read the chunk at `index` in the same way.
@@ -149,8 +195,13 @@ fn is_clear(chunks: &ChunkList<'_>, index: usize) -> bool {
                 && before_data(kind)
                 && position(b"PLTE").is_some_and(fits)
         }
-        b"iCCP" | b"cICP" | b"sRGB" | b"gAMA" | b"cHRM" | b"mDCV" | b"cLLI" | b"pHYs" | b"eXIf"
-        | b"iDOT" => first(kind),
+        // The PNG specification asks for this order. Many viewers leave out a
+        // chunk that comes too late.
+        b"iCCP" | b"cICP" | b"sRGB" | b"gAMA" | b"cHRM" | b"mDCV" | b"cLLI" => {
+            before_data(kind) && position(b"PLTE").is_none_or(|palette| palette > index)
+        }
+        b"pHYs" | b"iDOT" => before_data(kind),
+        b"eXIf" => first(kind),
         // Some viewers show the frames and others the picture.
         b"acTL" | b"fcTL" | b"fdAT" => false,
         // A capital first letter: without knowing the chunk, nobody can show
@@ -169,22 +220,29 @@ pub(crate) fn kept_chunks(bytes: &[u8]) -> Result<Vec<u8>, MediaError> {
     let intact = |&&(kind, body, chunk): &&(&[u8], &[u8], &[u8])| {
         chunk.ends_with(&png_crc32(kind, body).to_be_bytes())
     };
+    // Only where viewers look for them, see `is_clear`.
+    let find = |wanted: &[u8], end: &[&[u8]]| {
+        let mut header = chunks.iter().take_while(|chunk| !end.contains(&chunk.0));
+        header.find(|chunk| chunk.0 == wanted).filter(intact)
+    };
     let mut kept = Vec::new();
     for wanted in [
-        b"cICP", b"iCCP", b"sRGB", b"gAMA", b"cHRM", b"mDCV", b"cLLI", b"pHYs",
+        b"cICP", b"iCCP", b"sRGB", b"gAMA", b"cHRM", b"mDCV", b"cLLI",
     ] {
-        let mut header = chunks.iter().take_while(|chunk| chunk.0 != b"IDAT");
-        let found = header.find(|chunk| chunk.0 == wanted);
-        if let Some((_, _, chunk)) = found.filter(intact)
+        if let Some((_, _, chunk)) = find(wanted, &[b"PLTE", b"IDAT"])
             && !(wanted == b"iCCP" && is_grey)
+            // Alone they have no effect.
+            && !(wanted == b"cHRM" && kept.is_empty())
         {
             kept.extend_from_slice(chunk);
         }
     }
-    let exif = chunks.iter().find(|chunk| chunk.0 == b"eXIf");
-    if let Some((_, body, _)) = exif.filter(intact) {
+    if let Some((_, _, chunk)) = find(b"pHYs", &[b"IDAT"]) {
+        kept.extend_from_slice(chunk);
+    }
+    if let Some((_, body, _)) = find(b"eXIf", &[b"IDAT"]) {
         let mut data = DisplayData::default();
-        read_exif(body, &mut data);
+        read_exif(body, &mut data, &mut DisplayData::default());
         if let Some([orientation]) = data
             .shown
             .get(ORIENTATION)
@@ -213,6 +271,7 @@ pub fn robust_png_display_data(bytes: &[u8]) -> Result<DisplayData, MediaError> 
         PNG_SIGNATURE,
         &build_chunk(b"IHDR", &header),
         &kept_chunks(bytes)?,
+        &build_chunk(b"IDAT", b""),
         &build_chunk(b"IEND", b""),
     ];
     png_display_data(&signed.concat())
@@ -230,7 +289,7 @@ fn digest(kind: &str, value: &[u8]) -> String {
 // ---------------------------------------------------------------------------
 
 fn read_density(body: &[u8], data: &mut DisplayData) {
-    let Ok(&[x0, x1, x2, x3, y0, y1, y2, y3, _]) = <&[u8; 9]>::try_from(body) else {
+    let Ok(&[x0, x1, x2, x3, y0, y1, y2, y3, 0 | 1]) = <&[u8; 9]>::try_from(body) else {
         return data.show(PIXEL_SHAPE, UNREADABLE);
     };
     let density = |bytes| u64::from(u32::from_be_bytes(bytes));
@@ -254,10 +313,14 @@ fn show_pixel_shape(x: u64, y: u64, data: &mut DisplayData) {
 // ---------------------------------------------------------------------------
 
 /// Read the orientation and the pixel shape from the main directory of an EXIF
-/// block. The other directories describe the thumbnail and the camera. `None`
-/// if the block is broken.
-fn read_exif(exif: &[u8], data: &mut DisplayData) -> Option<()> {
-    let tiff = exif.strip_prefix(b"Exif\0\0").unwrap_or(exif);
+/// block. The other directories describe the thumbnail and the camera. Values that
+/// only some viewers use go to `some`. `None` if the block is broken.
+fn read_exif(exif: &[u8], data: &mut DisplayData, some: &mut DisplayData) -> Option<()> {
+    // The prefix belongs into a JPEG.
+    let (tiff, has_prefix) = match exif.strip_prefix(b"Exif\0\0") {
+        Some(tiff) => (tiff, true),
+        None => (exif, false),
+    };
     let big_endian = match tiff.get(..4)? {
         b"MM\0*" => true,
         b"II*\0" => false,
@@ -280,17 +343,24 @@ fn read_exif(exif: &[u8], data: &mut DisplayData) -> Option<()> {
         let value = entry.checked_add(8)?;
         match number(entry, 2)? {
             0x0112 => {
-                let orientation = match number(entry.checked_add(2)?, 2)? {
+                let format = number(entry.checked_add(2)?, 2)?;
+                let count = number(entry.checked_add(4)?, 4)?;
+                let orientation = match format {
                     3 => number(value, 2)?,
                     4 => number(value, 4)?,
                     _ => return None,
                 };
+                let is_usual = (format, count, has_prefix) == (3, 1, false);
                 // Viewers show a value that is not defined upright.
                 let orientation = match orientation {
                     2..=8 => orientation.to_string(),
                     _ => UPRIGHT.to_string(),
                 };
-                data.show(ORIENTATION, orientation);
+                if is_usual {
+                    data.show(ORIENTATION, orientation);
+                } else {
+                    some.show(ORIENTATION, orientation);
+                }
             }
             tag @ (0x011a | 0x011b) => {
                 let at = number(value, 4)? as usize;
@@ -302,7 +372,7 @@ fn read_exif(exif: &[u8], data: &mut DisplayData) -> Option<()> {
     }
     if let [Some((x, x_unit)), Some((y, y_unit))] = density {
         let scale = |value, unit| u64::from(value) * u64::from(unit);
-        show_pixel_shape(scale(x, y_unit), scale(y, x_unit), data);
+        show_pixel_shape(scale(x, y_unit), scale(y, x_unit), some);
     }
     Some(())
 }
@@ -442,11 +512,19 @@ fn inflate_profile(chunk: &[u8]) -> Option<Vec<u8>> {
 /// Name the colours of a profile that consists of three primaries and three
 /// curves, as most do. `None` for any other profile.
 fn matrix_profile_color(profile: &[u8]) -> Option<String> {
+    let size = u32::from_be_bytes(profile.get(..4)?.try_into().ok()?);
+    let profile = profile.get(..size as usize)?;
     let number = |at: usize| {
         let bytes = profile.get(at..at.checked_add(4)?)?;
         Some(u32::from_be_bytes(bytes.try_into().ok()?))
     };
-    if profile.get(16..24)? != b"RGB XYZ " {
+    // Viewers leave out a profile with another header: they expect the version 2
+    // or 4, the class of a monitor, a known rendering intent and the file mark.
+    if !matches!(profile.get(8)?, 2 | 4)
+        || profile.get(12..24)? != b"mntrRGB XYZ "
+        || profile.get(36..40)? != b"acsp"
+        || profile.get(64..68)?[..3] != [0; 3]
+    {
         return None;
     }
     let mut parts: [Option<&[u8]>; 6] = [None; 6];
@@ -601,6 +679,11 @@ mod tests {
         out
     }
 
+    /// Whether only some viewers use the value under `name`.
+    fn is_uncertain(chunks: &[Chunk<'_>], name: &str) -> bool {
+        read(chunks).uncertain.contains(name)
+    }
+
     fn rotated(orientation: u8) -> Vec<u8> {
         exif(&[(0x0112, 3, [0, orientation, 0, 0])])
     }
@@ -658,7 +741,9 @@ mod tests {
         tags.extend(extra.map(|name| (*name, vec![1; 40])));
 
         let mut out = vec![0; 128];
+        out[8] = 4; // version
         out[12..24].copy_from_slice(b"mntrRGB XYZ ");
+        out[36..40].copy_from_slice(b"acsp");
         out.extend((tags.len() as u32).to_be_bytes());
         let mut offset = 132 + 12 * tags.len();
         for (name, body) in &tags {
@@ -668,6 +753,8 @@ mod tests {
             offset += body.len();
         }
         tags.iter().for_each(|(_, body)| out.extend(body));
+        let size = out.len() as u32;
+        out[..4].copy_from_slice(&size.to_be_bytes());
         out
     }
 
@@ -829,6 +916,18 @@ mod tests {
             ("tRNS", 3, &[palette, (b"tRNS", &[0; 3]), DATA]),
             ("sRGB", 6, &[(b"sRGB", &[0]), (b"sRGB", &[0]), DATA]),
             ("eXIf", 6, &[(b"eXIf", &[]), DATA, (b"eXIf", &[])]),
+            // Many viewers leave out a colour chunk after the palette or the data.
+            ("iCCP", 2, &[palette, (b"iCCP", b"a\0\0"), DATA]),
+            ("cICP", 2, &[palette, (b"cICP", &[12, 13, 0, 1]), DATA]),
+            ("sRGB", 2, &[palette, (b"sRGB", &[0]), DATA]),
+            ("gAMA", 2, &[palette, (b"gAMA", &[0; 4]), DATA]),
+            ("cHRM", 2, &[palette, (b"cHRM", &[0; 32]), DATA]),
+            ("mDCV", 2, &[palette, (b"mDCV", &[0; 24]), DATA]),
+            ("cLLI", 2, &[palette, (b"cLLI", &[0; 8]), DATA]),
+            ("iCCP", 2, &[DATA, (b"iCCP", b"a\0\0")]),
+            ("gAMA", 2, &[DATA, (b"gAMA", &[0; 4])]),
+            ("pHYs", 2, &[DATA, (b"pHYs", &[0; 9])]),
+            ("iDOT", 2, &[DATA, (b"iDOT", &[0; 28])]),
             ("IHDR", 6, &[(b"IHDR", &[0; 13]), DATA]),
             ("IDAT", 6, &[DATA, (b"tEXt", b""), DATA]),
             // The picture has no palette.
@@ -845,6 +944,10 @@ mod tests {
             let error = read(color_type, chunks).expect_err(name);
             assert!(error.contains(&format!("'{name}'")), "{name}: {error}");
         }
+        // The usual order.
+        let density: Chunk<'_> = (b"pHYs", &[0; 9]);
+        let given: &[Chunk<'_>] = &[(b"gAMA", &SRGB_GAMMA), palette, density, DATA];
+        read(2, given).unwrap();
         // A pixel with the second colour of a palette with two or one.
         let second: Chunk<'_> = (b"IDAT", &SECOND_COLOR);
         read(3, &[palette, second]).unwrap();
@@ -861,6 +964,51 @@ mod tests {
         let png = small_png(6, &[DATA]);
         let png = [&png[..png.len() - end.len()], &build_chunk(b"IEND", b"x")].concat();
         assert!(png_display_data(&png).is_err());
+    }
+
+    /// Viewers differ in what they read, so such a value does not stand for the one
+    /// that was signed.
+    #[test]
+    fn values_that_only_some_viewers_use_are_uncertain() {
+        let usual = rotated(6);
+        let long = exif(&[(0x0112, 4, [0, 0, 0, 6])]);
+        let mut twice = rotated(6);
+        twice[17] = 2; // values
+        let packet = xmp("<a tiff:Orientation='6'/>");
+        let wide = P3_PRIMARIES.map(u32::to_be_bytes);
+        let wide: Chunk<'_> = (b"cHRM", wide.as_flattened());
+        let gamma: Chunk<'_> = (b"gAMA", &SRGB_GAMMA);
+        let resolution = exif(&[(0x011a, 5, [0, 0, 0, 38]), (0x011b, 5, [0, 0, 0, 46])]);
+        let ratio = [0, 0, 0, 72, 0, 0, 0, 1, 0, 0, 0, 144, 0, 0, 0, 1];
+        let resolution = [&resolution[..], &ratio].concat();
+        let density: Chunk<'_> = (b"pHYs", &[0, 0, 11, 19, 0, 0, 22, 38, 1]);
+        for (name, uncertain, chunks) in [
+            (ORIENTATION, false, &[(b"eXIf", &usual[..]), DATA][..]),
+            (ORIENTATION, true, &[DATA, (b"eXIf", &usual)]),
+            (ORIENTATION, true, &[(b"eXIf", &long), DATA]),
+            (ORIENTATION, true, &[(b"eXIf", &twice), DATA]),
+            (
+                ORIENTATION,
+                true,
+                &[(b"eXIf", &[b"Exif\0\0", &usual[..]].concat()), DATA],
+            ),
+            (ORIENTATION, true, &[(b"iTXt", &packet), DATA]),
+            (
+                ORIENTATION,
+                false,
+                &[(b"eXIf", &usual), DATA, (b"iTXt", &packet)],
+            ),
+            (COLOR, false, &[gamma, wide, DATA]),
+            (COLOR, true, &[wide, DATA]),
+            (PIXEL_SHAPE, true, &[(b"eXIf", &resolution), DATA]),
+            (PIXEL_SHAPE, false, &[density, (b"eXIf", &resolution), DATA]),
+        ] {
+            assert!(value(chunks, name).is_some(), "{chunks:02x?}");
+            assert_eq!(is_uncertain(chunks, name), uncertain, "{chunks:02x?}");
+        }
+        // Nothing to show, wherever it is.
+        let upright = read(&[DATA, (b"eXIf", &rotated(1))]);
+        assert_eq!(upright, read(&[DATA]));
     }
 
     /// The time grows with the size of the file, not with its square.
@@ -884,7 +1032,9 @@ mod tests {
     fn exif_orientation_is_read_from_the_main_directory() {
         let of = |body: &[u8]| {
             let mut data = DisplayData::default();
-            let whole = read_exif(body, &mut data).is_some();
+            let mut some = DisplayData::default();
+            let whole = read_exif(body, &mut data, &mut some).is_some();
+            data.add(some);
             let values = data.shown.remove(ORIENTATION).unwrap_or_default();
             (whole, values.into_iter().collect::<Vec<_>>().join(" "))
         };
@@ -1038,6 +1188,31 @@ mod tests {
         assert_eq!(same("a", None), same("another name", Some(b"cprt")));
     }
 
+    /// Viewers leave out a profile with a broken header, so it does not have the
+    /// colours that its tables say.
+    #[test]
+    fn a_profile_that_viewers_refuse_has_other_colours() {
+        let color = |profile: &[u8]| value(&[(b"iCCP", &iccp("a", profile)), DATA], COLOR);
+        let sample = profile(&P3_XYZ, Curve::Formula, None);
+        assert_eq!(color(&sample).as_deref(), Some(DISPLAY_P3));
+        let longer = [&sample[..], &[0; 4]].concat();
+        assert_eq!(color(&longer).as_deref(), Some(DISPLAY_P3));
+        // Size, version, class, file mark and rendering intent.
+        for (at, value) in [
+            (2, 0xff),
+            (3, 0x80),
+            (8, 3),
+            (8, 0),
+            (12, 0),
+            (36, 0),
+            (64, 1),
+        ] {
+            let mut broken = sample.clone();
+            broken[at] = value;
+            assert_eq!(color(&broken), Some(digest("iCCP", &broken)), "{at}");
+        }
+    }
+
     #[test]
     fn a_broken_or_huge_profile_is_compared_and_not_read() {
         let sample = profile(&SRGB_XYZ, Curve::Formula, None);
@@ -1108,6 +1283,78 @@ mod tests {
         assert_eq!(hash(&signed).unwrap(), hash(&plain).unwrap());
         // Signing the signed file again changes nothing more.
         assert_eq!(kept_chunks(&signed).unwrap(), kept_chunks(&input).unwrap());
+    }
+
+    /// Whatever the given file has, viewers show all that the signed file states.
+    #[test]
+    fn robust_signing_writes_no_uncertain_display_data() {
+        let picture = image::RgbImage::from_pixel(16, 16, image::Rgb([1, 2, 3]));
+        let mut plain = std::io::Cursor::new(Vec::new());
+        picture
+            .write_to(&mut plain, image::ImageFormat::Png)
+            .unwrap();
+        let plain = plain.into_inner();
+        let data = plain.windows(4).position(|kind| kind == b"IDAT").unwrap() - 4;
+        let end = plain.len() - 12;
+
+        let wide = iccp("P3", &profile(&P3_XYZ, Curve::Formula, None));
+        let primaries = P3_PRIMARIES.map(u32::to_be_bytes);
+        let (turned, long) = (rotated(6), exif(&[(0x0112, 4, [0, 0, 0, 6])]));
+        let packet = xmp("<a tiff:Orientation='6'/>");
+        let chunks: [Chunk<'_>; 12] = [
+            (b"PLTE", &[1, 2, 3]),
+            (b"iCCP", &wide),
+            (b"iCCP", b"broken"),
+            (b"cHRM", primaries.as_flattened()),
+            (b"cHRM", &[1; 32]),
+            (b"gAMA", &[0, 0, 1, 0]),
+            (b"cICP", &[12, 13, 0, 1]),
+            (b"pHYs", &[0, 0, 0, 1, 0, 0, 0, 2, 0]),
+            (b"pHYs", &[0, 0, 0, 1, 0, 0, 0, 2, 9]),
+            (b"eXIf", &turned),
+            (b"eXIf", &long),
+            (b"iTXt", &packet),
+        ];
+        let written = chunks.map(|(kind, body)| build_chunk(kind, body));
+        let mut kept = BTreeSet::new();
+        // Two chunks before the image data and one after it.
+        for (first, second, last) in (0..12 * 12 * 12).map(|n| (n % 12, n / 12 % 12, n / 144)) {
+            let input = [
+                &plain[..data],
+                &written[first],
+                &written[second],
+                &plain[data..end],
+                &written[last],
+                &plain[end..],
+            ]
+            .concat();
+            // The decoder accepts one palette, and only before the image data.
+            if first == second && first == 0 || last == 0 {
+                continue;
+            }
+            let signed = crate::robust::embed_lsb_png(&input, "payload").unwrap();
+            let shown = png_display_data(&signed).unwrap();
+            assert_eq!(shown, robust_png_display_data(&input).unwrap());
+            assert!(shown.uncertain.is_empty() && shown.other.is_empty());
+            kept.extend(shown.shown.into_keys());
+        }
+        assert!(kept.iter().eq([COLOR, ORIENTATION, PIXEL_SHAPE]));
+
+        // A chunk that comes too late has no effect, also in the signed file.
+        let late = |before: &[usize], after: &[usize]| {
+            let chunks = |list: &[usize]| list.iter().flat_map(|&i| written[i].clone()).collect();
+            let (before, after): (Vec<u8>, Vec<u8>) = (chunks(before), chunks(after));
+            let parts = [
+                &plain[..data],
+                &before,
+                &plain[data..end],
+                &after,
+                &plain[end..],
+            ];
+            kept_chunks(&parts.concat()).unwrap()
+        };
+        assert_eq!(late(&[0, 1], &[5, 7, 9]), b"");
+        assert_eq!(late(&[1, 0], &[]), written[1]);
     }
 
     /// The signed picture is stored in colour. A profile for grey is wrong there.

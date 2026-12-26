@@ -1840,6 +1840,46 @@ fn robust_signature_covers_orientation_and_colours() {
     }
 }
 
+/// Display data counts only where viewers look for it. In another place many of
+/// them leave it out and show another picture.
+#[test]
+fn verify_image_robust_covers_the_place_of_display_data() {
+    let agent = ephemeral_ed25519();
+    let profile = png_chunk(b"iCCP", b"a name\0\0a profile");
+    let density = png_chunk(b"pHYs", &[0, 0, 11, 19, 0, 0, 22, 38, 1]);
+    let palette = png_chunk(b"PLTE", &[1, 2, 3]);
+    let photo = with_png_chunks(
+        &make_fixture_png(300, 200),
+        &[profile.clone(), density.clone(), exif_orientation(6)],
+    );
+    let signed = sign_bytes(&agent, "in.png", &photo, true);
+    let moved_back = |kind: &[u8; 4], chunk: &[u8]| {
+        let without = without_png_chunk(&signed, kind);
+        let end = without.len() - 12; // IEND
+        [&without[..end], chunk, &without[end..]].concat()
+    };
+    let late_exif = moved_back(b"eXIf", &exif_orientation(6));
+    for strict in [false, true] {
+        let check = |image: &[u8]| verify_result(&agent, "in.png", image, strict);
+        assert_eq!(check(&signed).status, MediaVerifyStatus::Valid);
+        for (name, image) in [
+            ("iCCP", moved_back(b"iCCP", &profile)),
+            ("iCCP", signed_with(&signed, palette.clone())),
+            ("pHYs", moved_back(b"pHYs", &density)),
+        ] {
+            let MediaVerifyStatus::Malformed(reason) = check(&image).status else {
+                panic!("{name}: {:?}", check(&image).status);
+            };
+            assert!(reason.contains(&format!("'{name}'")), "{reason}");
+        }
+        // An older version of the specification allows EXIF there, so some
+        // viewers turn the picture and others do not.
+        let result = check(&late_exif);
+        assert_eq!(result.status, MediaVerifyStatus::Valid);
+        assert_eq!(result.missing_display_data, ["orientation"]);
+    }
+}
+
 /// `png` with one more chunk directly after the header.
 fn signed_with(png: &[u8], chunk: Vec<u8>) -> Vec<u8> {
     [&png[..33], &chunk, &png[33..]].concat()

@@ -83,7 +83,9 @@ All other metadata of the given file, such as the camera, the place and comments
 | Another size, or display data that was added or changed | `hash_mismatch`; `unsigned_display_data` has the names |
 | Signed display data that is gone, for example after a metadata strip | `valid`; `missing_display_data` has the names. The pixels are the signed ones, but viewers can show them turned or in other colours |
 | Data that viewers ignore: chunks that are not known (`chunk:XXXX`) or bytes after the end (`trailing_data`) | `valid`; `unsigned_display_data` has the names |
-| Animation, or a damaged structure that viewers show in different ways | `malformed` |
+| Animation, a colour chunk after the palette or the image data, or a damaged structure: viewers show such a file in different ways | `malformed` |
+
+Display data counts as present only in a form that all viewers read. A rotation that is only in XMP, or in EXIF after the image data, is named in `missing_display_data` if it was signed, and in `unsigned_display_data` if it was not.
 
 Harmless data that tools add when they save a picture again has no effect: text, sRGB information, square pixels, EXIF without a rotation.
 

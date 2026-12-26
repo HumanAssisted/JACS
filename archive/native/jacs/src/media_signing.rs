@@ -401,7 +401,7 @@ pub(crate) fn compare_display(
             };
             if signed
                 .as_array()
-                .is_some_and(|signed| !signed.iter().all(has))
+                .is_some_and(|signed| actual.uncertain.contains(name) || !signed.iter().all(has))
             {
                 result.missing.push(name.clone());
             }
@@ -676,6 +676,7 @@ mod tests {
                 height: 20,
                 shown: shown.collect(),
                 other: other.iter().map(|name| name.to_string()).collect(),
+                uncertain: Default::default(),
             }
         };
         let compare = |statement: Value, actual: &jacs_media::DisplayData| {
@@ -705,6 +706,13 @@ mod tests {
         assert_eq!(
             compare(turned.clone(), &partly),
             verdict(false, "", "color")
+        );
+        // Still there, but not for every viewer.
+        let mut moved = same.clone();
+        moved.uncertain.insert("orientation".into());
+        assert_eq!(
+            compare(turned.clone(), &moved),
+            verdict(false, "", "orientation")
         );
         // Added or changed.
         assert_eq!(
