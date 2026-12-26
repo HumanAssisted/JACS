@@ -8,7 +8,14 @@
  * Path prefixes such as `'/webhooks'`, or a function that returns `true` for a
  * request that needs no signature.
  */
-export type UnsignedPaths<Request> = readonly string[] | ((request: Request) => boolean | Promise<boolean>);
+export type UnsignedPaths<Request> = readonly string[] | UnsignedTest<Request>['test'];
+/**
+ * As a method, so that TypeScript also takes a function for the request type of
+ * a framework, which has more than `Request`.
+ */
+interface UnsignedTest<Request> {
+    test(request: Request): boolean | Promise<boolean>;
+}
 /**
  * Tell which requests need no signature. `pathOf` returns the path that the
  * router matches, which starts where the middleware is mounted.
@@ -22,3 +29,4 @@ export declare function unsignedPathMatcher<Request>(unsignedPaths: UnsignedPath
 export declare function isMissingBody(body: unknown): boolean;
 /** Why a request without a verifiable body is refused, and what allows it. */
 export declare function unverifiableBodyDetails(body: unknown): string[];
+export {};

@@ -9,9 +9,15 @@
  * Path prefixes such as `'/webhooks'`, or a function that returns `true` for a
  * request that needs no signature.
  */
-export type UnsignedPaths<Request> =
-  | readonly string[]
-  | ((request: Request) => boolean | Promise<boolean>);
+export type UnsignedPaths<Request> = readonly string[] | UnsignedTest<Request>['test'];
+
+/**
+ * As a method, so that TypeScript also takes a function for the request type of
+ * a framework, which has more than `Request`.
+ */
+interface UnsignedTest<Request> {
+  test(request: Request): boolean | Promise<boolean>;
+}
 
 const HINT =
   'To accept requests without a signature, set unsignedPaths for some paths, '
