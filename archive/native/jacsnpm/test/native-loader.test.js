@@ -46,10 +46,13 @@ describe('native library loader', function () {
     fs.writeFileSync(path.join(modules, '@hai.ai/jacs/package.json'), JSON.stringify(manifest));
   }
 
-  function installPlatformPackage(name, source = `exports.hashString = () => '${name}';`) {
+  function installPlatformPackage(name, source = `exports.hashString = () => '${name}';`, version = '1.2.3') {
     const folder = path.join(modules, `@hai.ai/jacs-${name}`);
     fs.mkdirSync(folder);
-    fs.writeFileSync(path.join(folder, 'package.json'), JSON.stringify({ main: 'library.js' }));
+    fs.writeFileSync(
+      path.join(folder, 'package.json'),
+      JSON.stringify({ name: `@hai.ai/jacs-${name}`, version, main: 'library.js' }),
+    );
     fs.writeFileSync(path.join(folder, 'library.js'), source);
   }
 
@@ -223,6 +226,23 @@ describe('native library loader', function () {
     const error = loadError(RELEASED['linux-arm64-musl']);
     expect(error.code).to.equal('MODULE_NOT_FOUND');
     expect(error.message).to.include('no native library for linux-arm64-musl');
+  });
+
+  it('refuses a declared platform package whose installed version does not match', function () {
+    writeManifest(Object.fromEntries(
+      Object.keys(RELEASED).map((name) => [`@hai.ai/jacs-${name}`, '1.2.3']),
+    ));
+    const dir = path.join(modules, '@hai.ai/jacs-darwin-arm64');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, 'package.json'),
+      JSON.stringify({ name: '@hai.ai/jacs-darwin-arm64', version: '0.16.0', main: 'index.js' }),
+    );
+    fs.writeFileSync(path.join(dir, 'index.js'), `exports.hashString = () => 'stale-version';`);
+    const error = loadError(RELEASED['darwin-arm64']);
+    expect(error.message).to.include('Incompatible platform package');
+    expect(error.message).to.include('1.2.3');
+    expect(error.message).to.include('0.16.0');
   });
 
   it('detects musl from partial process reports without header and libc.musl-aarch64.so.1', function () {

@@ -20,23 +20,57 @@ function isMusl() {
 }
 
 // In a split release (whose own package.json declares @hai.ai/jacs-* optionalDependencies),
-// refuse to resolve an undeclared platform package so an omitted target (e.g. linux-arm64-musl
-// when its build was skipped) cannot silently load an older hoisted copy from node_modules.
-function assertDeclaredPlatformPackage(name) {
-  let dependencies = null
+// refuse undeclared platform packages AND version-mismatched hoisted copies before loading
+// their native binary. Preserves local dev builds (which declare no @hai.ai/jacs-* deps).
+function requirePlatformPackage(name) {
+  let manifest = null
   try {
-    const manifest = JSON.parse(readFileSync(join(__dirname, 'package.json'), 'utf8'))
-    if (manifest && manifest.name === '@hai.ai/jacs' && manifest.optionalDependencies && typeof manifest.optionalDependencies === 'object') {
-      dependencies = manifest.optionalDependencies
-    }
+    manifest = JSON.parse(readFileSync(join(__dirname, 'package.json'), 'utf8'))
   } catch {}
-  if (!dependencies) return
-  const declared = Object.keys(dependencies).filter((dependency) => dependency.startsWith('@hai.ai/jacs-'))
-  if (declared.length > 0 && !Object.prototype.hasOwnProperty.call(dependencies, name)) {
-    const error = new Error(`Cannot find module '${name}'`)
-    error.code = 'MODULE_NOT_FOUND'
-    throw error
+  const dependencies =
+    manifest &&
+    manifest.name === '@hai.ai/jacs' &&
+    manifest.optionalDependencies &&
+    typeof manifest.optionalDependencies === 'object'
+      ? manifest.optionalDependencies
+      : null
+  if (dependencies) {
+    const declared = Object.keys(dependencies).filter((dependency) =>
+      dependency.startsWith('@hai.ai/jacs-')
+    )
+    if (declared.length > 0) {
+      if (!Object.prototype.hasOwnProperty.call(dependencies, name)) {
+        const error = new Error(`Cannot find module '${name}'`)
+        error.code = 'MODULE_NOT_FOUND'
+        throw error
+      }
+      const expectedVersion = dependencies[name]
+      let resolvedManifestPath
+      try {
+        resolvedManifestPath = require.resolve(`${name}/package.json`)
+      } catch (e) {
+        if (e && e.code === 'MODULE_NOT_FOUND') {
+          const error = new Error(`Cannot find module '${name}'`)
+          error.code = 'MODULE_NOT_FOUND'
+          throw error
+        }
+        throw e
+      }
+      const resolvedManifest = JSON.parse(readFileSync(resolvedManifestPath, 'utf8'))
+      if (
+        !resolvedManifest ||
+        resolvedManifest.name !== name ||
+        (typeof expectedVersion === 'string' && resolvedManifest.version !== expectedVersion)
+      ) {
+        throw new Error(
+          `Incompatible platform package '${name}': expected ${name}@${expectedVersion}, ` +
+            `found ${resolvedManifest && resolvedManifest.name}@${resolvedManifest && resolvedManifest.version}. ` +
+            'Reinstall @hai.ai/jacs so the native library version matches.'
+        )
+      }
+    }
   }
+  return require(name)
 }
 
 // Say what to do when the platform package is missing. Every other load error,
@@ -87,7 +121,7 @@ switch (platform) {
           if (localFileExisted) {
             nativeBinding = require('./jacs.android-arm64.node')
           } else {
-            nativeBinding = require('@hai.ai/jacs-android-arm64')
+            nativeBinding = requirePlatformPackage('@hai.ai/jacs-android-arm64')
           }
         } catch (e) {
           loadError = e
@@ -99,7 +133,7 @@ switch (platform) {
           if (localFileExisted) {
             nativeBinding = require('./jacs.android-arm-eabi.node')
           } else {
-            nativeBinding = require('@hai.ai/jacs-android-arm-eabi')
+            nativeBinding = requirePlatformPackage('@hai.ai/jacs-android-arm-eabi')
           }
         } catch (e) {
           loadError = e
@@ -119,7 +153,7 @@ switch (platform) {
           if (localFileExisted) {
             nativeBinding = require('./jacs.win32-x64-msvc.node')
           } else {
-            nativeBinding = require('@hai.ai/jacs-win32-x64-msvc')
+            nativeBinding = requirePlatformPackage('@hai.ai/jacs-win32-x64-msvc')
           }
         } catch (e) {
           loadError = e
@@ -133,7 +167,7 @@ switch (platform) {
           if (localFileExisted) {
             nativeBinding = require('./jacs.win32-ia32-msvc.node')
           } else {
-            nativeBinding = require('@hai.ai/jacs-win32-ia32-msvc')
+            nativeBinding = requirePlatformPackage('@hai.ai/jacs-win32-ia32-msvc')
           }
         } catch (e) {
           loadError = e
@@ -147,7 +181,7 @@ switch (platform) {
           if (localFileExisted) {
             nativeBinding = require('./jacs.win32-arm64-msvc.node')
           } else {
-            nativeBinding = require('@hai.ai/jacs-win32-arm64-msvc')
+            nativeBinding = requirePlatformPackage('@hai.ai/jacs-win32-arm64-msvc')
           }
         } catch (e) {
           loadError = e
@@ -173,7 +207,7 @@ switch (platform) {
           if (localFileExisted) {
             nativeBinding = require('./jacs.darwin-x64.node')
           } else {
-            nativeBinding = require('@hai.ai/jacs-darwin-x64')
+            nativeBinding = requirePlatformPackage('@hai.ai/jacs-darwin-x64')
           }
         } catch (e) {
           loadError = e
@@ -187,7 +221,7 @@ switch (platform) {
           if (localFileExisted) {
             nativeBinding = require('./jacs.darwin-arm64.node')
           } else {
-            nativeBinding = require('@hai.ai/jacs-darwin-arm64')
+            nativeBinding = requirePlatformPackage('@hai.ai/jacs-darwin-arm64')
           }
         } catch (e) {
           loadError = e
@@ -206,7 +240,7 @@ switch (platform) {
       if (localFileExisted) {
         nativeBinding = require('./jacs.freebsd-x64.node')
       } else {
-        nativeBinding = require('@hai.ai/jacs-freebsd-x64')
+        nativeBinding = requirePlatformPackage('@hai.ai/jacs-freebsd-x64')
       }
     } catch (e) {
       loadError = e
@@ -223,7 +257,7 @@ switch (platform) {
             if (localFileExisted) {
               nativeBinding = require('./jacs.linux-x64-musl.node')
             } else {
-              nativeBinding = require('@hai.ai/jacs-linux-x64-musl')
+              nativeBinding = requirePlatformPackage('@hai.ai/jacs-linux-x64-musl')
             }
           } catch (e) {
             loadError = e
@@ -236,7 +270,7 @@ switch (platform) {
             if (localFileExisted) {
               nativeBinding = require('./jacs.linux-x64-gnu.node')
             } else {
-              nativeBinding = require('@hai.ai/jacs-linux-x64-gnu')
+              nativeBinding = requirePlatformPackage('@hai.ai/jacs-linux-x64-gnu')
             }
           } catch (e) {
             loadError = e
@@ -252,8 +286,7 @@ switch (platform) {
             if (localFileExisted) {
               nativeBinding = require('./jacs.linux-arm64-musl.node')
             } else {
-              assertDeclaredPlatformPackage('@hai.ai/jacs-linux-arm64-musl')
-              nativeBinding = require('@hai.ai/jacs-linux-arm64-musl')
+              nativeBinding = requirePlatformPackage('@hai.ai/jacs-linux-arm64-musl')
             }
           } catch (e) {
             loadError = e
@@ -266,7 +299,7 @@ switch (platform) {
             if (localFileExisted) {
               nativeBinding = require('./jacs.linux-arm64-gnu.node')
             } else {
-              nativeBinding = require('@hai.ai/jacs-linux-arm64-gnu')
+              nativeBinding = requirePlatformPackage('@hai.ai/jacs-linux-arm64-gnu')
             }
           } catch (e) {
             loadError = e
@@ -282,7 +315,7 @@ switch (platform) {
             if (localFileExisted) {
               nativeBinding = require('./jacs.linux-arm-musleabihf.node')
             } else {
-              nativeBinding = require('@hai.ai/jacs-linux-arm-musleabihf')
+              nativeBinding = requirePlatformPackage('@hai.ai/jacs-linux-arm-musleabihf')
             }
           } catch (e) {
             loadError = e
@@ -295,7 +328,7 @@ switch (platform) {
             if (localFileExisted) {
               nativeBinding = require('./jacs.linux-arm-gnueabihf.node')
             } else {
-              nativeBinding = require('@hai.ai/jacs-linux-arm-gnueabihf')
+              nativeBinding = requirePlatformPackage('@hai.ai/jacs-linux-arm-gnueabihf')
             }
           } catch (e) {
             loadError = e
@@ -311,7 +344,7 @@ switch (platform) {
             if (localFileExisted) {
               nativeBinding = require('./jacs.linux-riscv64-musl.node')
             } else {
-              nativeBinding = require('@hai.ai/jacs-linux-riscv64-musl')
+              nativeBinding = requirePlatformPackage('@hai.ai/jacs-linux-riscv64-musl')
             }
           } catch (e) {
             loadError = e
@@ -324,7 +357,7 @@ switch (platform) {
             if (localFileExisted) {
               nativeBinding = require('./jacs.linux-riscv64-gnu.node')
             } else {
-              nativeBinding = require('@hai.ai/jacs-linux-riscv64-gnu')
+              nativeBinding = requirePlatformPackage('@hai.ai/jacs-linux-riscv64-gnu')
             }
           } catch (e) {
             loadError = e
@@ -339,7 +372,7 @@ switch (platform) {
           if (localFileExisted) {
             nativeBinding = require('./jacs.linux-s390x-gnu.node')
           } else {
-            nativeBinding = require('@hai.ai/jacs-linux-s390x-gnu')
+            nativeBinding = requirePlatformPackage('@hai.ai/jacs-linux-s390x-gnu')
           }
         } catch (e) {
           loadError = e
