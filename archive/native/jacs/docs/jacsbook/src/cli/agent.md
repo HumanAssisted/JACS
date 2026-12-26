@@ -115,8 +115,11 @@ _v1.agent.jacs.<domain>.
 TXT value:
 
 ```
-"v=jacs; jacs_agent_id=<GUID>; alg=SHA-256; enc=base64; jac_public_key_hash=<digest>"
+v=jacs; jacs_agent_id=<GUID>; alg=SHA-256; enc=base64; jac_public_key_hash=<digest>
 ```
+
+A zone file has quotation marks around the value. The form of a DNS provider wants
+the value without them.
 
 Emit commands (strict DNS by default):
 

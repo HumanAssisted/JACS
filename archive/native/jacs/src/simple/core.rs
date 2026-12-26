@@ -945,21 +945,28 @@ impl SimpleAgent {
             agent.set_storage(custom_storage);
         }
 
-        // Handle DNS record generation if domain is set
-        let mut dns_record = String::new();
-        if !params.domain.is_empty()
-            && let Ok(pk) = agent.get_public_key()
-        {
-            let digest = crate::dns::bootstrap::pubkey_digest_b64(&pk);
-            let rr = crate::dns::bootstrap::build_dns_record(
-                &params.domain,
-                3600,
-                &agent_id,
-                &digest,
-                crate::dns::bootstrap::DigestEncoding::Base64,
-            );
-            dns_record = crate::dns::bootstrap::emit_plain_bind(&rr);
-        }
+        // The configured domain may also be an address without a DNS name. Use the
+        // effective domain retained in config (not the requested param if an existing
+        // config kept an earlier domain).
+        let effective_domain = agent
+            .config
+            .as_ref()
+            .and_then(|c| c.jacs_agent_domain().as_deref())
+            .filter(|d| !d.is_empty())
+            .unwrap_or(&params.domain);
+        let dns_record = crate::dns::bootstrap::configured_dns_domain(effective_domain)
+            .and_then(|domain| {
+                crate::dns::bootstrap::build_agent_dns_record(
+                    &domain,
+                    3600,
+                    &agent_id,
+                    &agent.get_public_key().ok()?,
+                    crate::dns::bootstrap::DigestEncoding::Base64,
+                )
+                .ok()
+            })
+            .map(|record| crate::dns::bootstrap::emit_plain_bind(&record))
+            .unwrap_or_default();
 
         info!(
             "Agent '{}' created successfully with ID {} (programmatic)",

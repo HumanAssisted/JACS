@@ -170,7 +170,9 @@ DNS verification checks that an agent's public key hash matches a DNS TXT record
 jacs-compat agent dns --domain example.com --provider plain
 ```
 
-This outputs the TXT record to add to your DNS zone. Provider options: `plain`, `aws`, `azure`, `cloudflare`.
+This outputs the TXT record to add to your DNS zone. The form of a DNS provider wants only the text between the quotation marks as the value; in the current source, the command also shows it on its own line. Provider options: `plain`, `aws`, `azure`, `cloudflare`.
+
+Also serve the agent's key document at `https://example.com/.well-known/jacs-pubkey.json`, where verifiers fetch the key. In the current source, `get_well_known_json()` in Python, `getWellKnownJson()` in Node.js and `GetWellKnownJson()` in Go return it. Serve it again after every update of the agent and every key rotation. Up to 0.17.0 the Python and Node.js functions return a document that verifiers refuse, and the Go function never returns.
 
 ### Looking up an agent by domain
 

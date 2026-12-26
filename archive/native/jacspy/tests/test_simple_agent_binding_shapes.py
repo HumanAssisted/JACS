@@ -67,6 +67,8 @@ def test_create_agent_returns_exact_info_shape(tmp_path):
         "key_directory",
         "domain",
         "dns_record",
+        "dns_record_name",
+        "dns_record_value",
     }
     assert all(isinstance(info[key], str) for key in info)
 
@@ -101,6 +103,8 @@ def test_create_with_params_returns_exact_info_shape(tmp_path):
         "key_directory",
         "domain",
         "dns_record",
+        "dns_record_name",
+        "dns_record_value",
     }
     assert all(isinstance(info[key], str) for key in info)
 

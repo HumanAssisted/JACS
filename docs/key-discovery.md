@@ -111,15 +111,40 @@ Ed25519, ML-DSA-87, ES256, and RFC 10073 composite (`mldsa87-ecdsa-p384-sha512`,
 2,710-byte SPKI DER with OID `1.3.6.1.5.5.7.6.49` → 2,689-byte raw public key)
 SPKI wrappers are decoded to their raw public keys.
 
+JACS writes the native document in two forms, and verifiers accept both:
+
+- `get_well_known_json()` in Python, `getWellKnownJson()` in Node.js and
+  `GetWellKnownJson()` in Go have `publicKey` as PEM text.
+- `well_known_json` in the setup instructions has `publicKey` as Base64 raw bytes. It
+  also has the three fields that it had up to 0.17.0, which verifiers ignore:
+  `jacs_agent_id`, `jacs_dns_record` (the name of the record, with a final dot) and
+  `jacs_public_key_hash`. The last one is the DNS digest in Base64. It is not
+  `publicKeyHash`, the native alias in hexadecimal.
+
+In both forms, `algorithm` is the signing algorithm. Up to 0.17.0 the helpers wrote
+`SHA-256` there, and verifiers refused the document. The field cannot hold both.
+
 Use `jacs-compat agent dns --domain agent.example.com --encoding hex` to generate
-the configured identity's fingerprint record. The command prints publication
-material; it does not modify DNS. The Rust
-`dns::bootstrap::build_agent_dns_txt_with_uri` helper adds a validated URI.
+the configured identity's fingerprint record. In the current source,
+`jacs dns --public-identity public-identity.json --domain agent.example.com` does
+this for an identity of the portable CLI and needs no password. The commands print
+publication material; they do not modify DNS. In the form of a DNS provider, enter
+the bare value without quotation marks; in the current source, both commands show it
+on its own line. Many forms add the domain of the zone to the name themselves, so
+leave that part out there: in the zone `example.com`, the name above is entered as
+`_v1.agent.jacs.agent`. The Rust `dns::bootstrap::build_agent_dns_txt_with_uri`
+helper adds a validated URI.
 Keep historical keys available at explicit version locations if old documents
 must remain verifiable; a current-key-only well-known document is insufficient.
 
 Records are selected by `jacs_agent_id` and the candidate's raw-key digest.
-A domain can host multiple agents and overlapping old/new fingerprints.
+A domain can host multiple agents and overlapping old/new fingerprints. Without
+`uri`, every record at that name leads to the one `/.well-known/jacs-pubkey.json`,
+which describes one version of one agent. Give each further agent its own domain,
+such as `agent2.example.com`, or a record whose `uri` names its own document on the
+publisher origin. Serve the document again after every change of the agent, such as
+an update or a key rotation; documents signed by an earlier version then need the
+explicit version locations above.
 Conflicting URIs for the same agent and fingerprint are rejected. Publishing
 an old fingerprint does not mark it trusted or unrevoked. There is no built-in
 revocation feed, automatic DNS publication, transparency history, or universal

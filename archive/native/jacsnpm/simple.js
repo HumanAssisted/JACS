@@ -625,6 +625,9 @@ function toQuickstartInfo(info) {
         publicKeyPath: info.publicKeyPath || '',
         privateKeyPath: info.privateKeyPath || '',
         domain: info.domain || '',
+        dnsRecord: info.dnsRecord || '',
+        dnsRecordName: info.dnsRecordName || '',
+        dnsRecordValue: info.dnsRecordValue || '',
     };
 }
 function createRawDocumentPayload(jacsType, extra) {
@@ -698,6 +701,8 @@ function parseCreateResult(resultJson, options) {
         keyDirectory,
         domain: info.domain || options.domain || '',
         dnsRecord: info.dns_record || '',
+        dnsRecordName: info.dns_record_name || '',
+        dnsRecordValue: info.dns_record_value || '',
     };
 }
 function parseSignedResult(result) {
@@ -1395,42 +1400,21 @@ function reset() {
     agentInfo = null;
     strictMode = false;
 }
+/**
+ * The DNS TXT record of the loaded agent as one zone-file line. The form of a DNS
+ * provider wants the name and the value separately: `getSetupInstructionsSync()`
+ * returns them as `dns_owner` and `dns_record_value`.
+ */
 function getDnsRecord(domain, ttl = 3600) {
-    if (!agentInfo) {
-        throw new Error('No agent loaded. Call quickstart({ name, domain }) for zero-config setup, or load() for a persistent agent.');
-    }
-    const agentDoc = JSON.parse(exportAgent());
-    const jacsId = agentDoc.jacsId || agentDoc.agentId || '';
-    const publicKeyHash = agentDoc.jacsSignature?.publicKeyHash ||
-        agentDoc.jacsSignature?.['publicKeyHash'] ||
-        '';
-    const d = domain.replace(/\.$/, '');
-    const owner = `_v1.agent.jacs.${d}.`;
-    const txt = `v=jacs; jacs_agent_id=${jacsId}; alg=SHA-256; enc=base64; jac_public_key_hash=${publicKeyHash}`;
-    return `${owner} ${ttl} IN TXT "${txt}"`;
+    return getSetupInstructionsSync(domain, ttl).dns_record_bind;
 }
+/**
+ * The public key document to serve at `/.well-known/jacs-pubkey.json`. It describes
+ * the current version of the loaded agent: serve a new copy after every change of
+ * the agent, for example a key rotation. `algorithm` is the signing algorithm.
+ */
 function getWellKnownJson() {
-    if (!agentInfo) {
-        throw new Error('No agent loaded. Call quickstart({ name, domain }) for zero-config setup, or load() for a persistent agent.');
-    }
-    const agentDoc = JSON.parse(exportAgent());
-    const jacsId = agentDoc.jacsId || agentDoc.agentId || '';
-    const publicKeyHash = agentDoc.jacsSignature?.publicKeyHash ||
-        agentDoc.jacsSignature?.['publicKeyHash'] ||
-        '';
-    let publicKey = '';
-    try {
-        publicKey = getPublicKey();
-    }
-    catch {
-        // optional if key file missing
-    }
-    return {
-        publicKey,
-        publicKeyHash,
-        algorithm: 'SHA-256',
-        agentId: jacsId,
-    };
+    return JSON.parse(requireAgent().getWellKnownJson());
 }
 // =============================================================================
 // Setup Instructions

@@ -433,78 +433,50 @@ func VerifyStandalone(signedDocument string, opts *VerifyOptions) (*Verification
 
 // GetDnsRecord returns the DNS TXT record line for the loaded agent (for DNS-based discovery).
 // Format: _v1.agent.jacs.{domain}. TTL IN TXT "v=jacs; jacs_agent_id=...; alg=SHA-256; enc=base64; jac_public_key_hash=..."
+// This is a whole zone-file line. The form of a DNS provider wants the name and the
+// value separately: the value is the text between the quotation marks.
 func GetDnsRecord(domain string, ttl uint32) (string, error) {
 	globalMutex.Lock()
 	defer globalMutex.Unlock()
 	if globalAgent == nil {
 		return "", ErrAgentNotLoaded
 	}
-	agentJSON, err := globalAgent.GetJSON()
-	if err != nil {
-		return "", err
-	}
-	var doc map[string]interface{}
-	if err := json.Unmarshal([]byte(agentJSON), &doc); err != nil {
-		return "", err
-	}
-	jacsID := getStringField(doc, "jacsId")
-	if jacsID == "" {
-		if v, _ := doc["agentId"].(string); v != "" {
-			jacsID = v
-		}
-	}
-	sig, _ := doc["jacsSignature"].(map[string]interface{})
-	publicKeyHash := ""
-	if sig != nil {
-		if v, _ := sig["publicKeyHash"].(string); v != "" {
-			publicKeyHash = v
-		}
-	}
-	d := strings.TrimSuffix(domain, ".")
-	owner := "_v1.agent.jacs." + d + "."
-	txt := "v=jacs; jacs_agent_id=" + jacsID + "; alg=SHA-256; enc=base64; jac_public_key_hash=" + publicKeyHash
 	if ttl == 0 {
 		ttl = 3600
 	}
-	return fmt.Sprintf("%s %d IN TXT \"%s\"", owner, ttl, txt), nil
+	setupJSON, err := globalAgent.GetSetupInstructions(domain, ttl)
+	if err != nil {
+		return "", err
+	}
+	var setup struct {
+		DNSRecordBind string `json:"dns_record_bind"`
+	}
+	if err := json.Unmarshal([]byte(setupJSON), &setup); err != nil {
+		return "", err
+	}
+	return setup.DNSRecordBind, nil
 }
 
-// GetWellKnownJson returns the well-known JSON object for the loaded agent (e.g. for /.well-known/jacs-pubkey.json).
-// Keys: publicKey, publicKeyHash, algorithm, agentId.
+// GetWellKnownJson returns the public key document to serve at /.well-known/jacs-pubkey.json.
+// It describes the current version of the loaded agent: serve a new copy after every
+// change of the agent, for example a key rotation.
+// Keys: publicKey (PEM), publicKeyHash, algorithm (the signing algorithm), agentId,
+// agentVersion, timestamp.
 func GetWellKnownJson() (map[string]interface{}, error) {
 	globalMutex.Lock()
 	defer globalMutex.Unlock()
 	if globalAgent == nil {
 		return nil, ErrAgentNotLoaded
 	}
-	agentJSON, err := globalAgent.GetJSON()
+	documentJSON, err := globalAgent.GetWellKnownJson()
 	if err != nil {
 		return nil, err
 	}
-	var doc map[string]interface{}
-	if err := json.Unmarshal([]byte(agentJSON), &doc); err != nil {
+	var document map[string]interface{}
+	if err := json.Unmarshal([]byte(documentJSON), &document); err != nil {
 		return nil, err
 	}
-	jacsID := getStringField(doc, "jacsId")
-	if jacsID == "" {
-		if v, _ := doc["agentId"].(string); v != "" {
-			jacsID = v
-		}
-	}
-	sig, _ := doc["jacsSignature"].(map[string]interface{})
-	publicKeyHash := ""
-	if sig != nil {
-		if v, _ := sig["publicKeyHash"].(string); v != "" {
-			publicKeyHash = v
-		}
-	}
-	publicKey, _ := GetPublicKeyPEM()
-	return map[string]interface{}{
-		"publicKey":     publicKey,
-		"publicKeyHash": publicKeyHash,
-		"algorithm":     "SHA-256",
-		"agentId":       jacsID,
-	}, nil
+	return document, nil
 }
 
 // ReencryptKey re-encrypts the agent's private key with a new password.

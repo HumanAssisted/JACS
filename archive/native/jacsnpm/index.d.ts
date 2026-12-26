@@ -156,6 +156,8 @@ export declare class JacsAgent {
   exportAgent(): string
   /** Get the public key as a PEM string (sync). */
   getPublicKeyPem(): string
+  /** Get the public key document to serve at `/.well-known/jacs-pubkey.json` (sync). */
+  getWellKnownJson(): string
   /** Create an ephemeral in-memory agent (sync, blocks event loop). */
   ephemeralSync(algorithm?: string | undefined | null): string
   /** Sign an external agent's document (sync, blocks event loop). */

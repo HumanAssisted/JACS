@@ -345,9 +345,9 @@ jacs-compat agent create --create-keys false -f my-agent.json
 # Generate TXT record for your domain
 jacs-compat agent dns --domain myagent.example.com
 
-# Output (example):
-# Add the following DNS TXT record:
-# _v1.agent.jacs.myagent.example.com TXT "pk=<base64-public-key-hash>"
+# Output (shortened):
+# Name:  _v1.agent.jacs.myagent.example.com
+# Value: v=jacs; jacs_agent_id=<agent-uuid>; alg=SHA-256; enc=base64; jac_public_key_hash=<raw-key-digest>
 
 # Different providers
 jacs-compat agent dns --domain myagent.example.com --provider aws
