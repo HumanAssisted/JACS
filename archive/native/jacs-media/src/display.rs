@@ -95,6 +95,7 @@ pub fn png_display_data(bytes: &[u8]) -> Result<DisplayData, MediaError> {
     // What only some viewers use.
     let mut some = DisplayData::default();
     let mut in_header = true;
+    let is_grey = is_grey(&chunks);
     for (index, &(kind, body, chunk)) in chunks.iter().enumerate() {
         if !chunk.ends_with(&png_crc32(kind, body).to_be_bytes()) || !is_clear(&chunks, index) {
             return Err(MediaError::Unsupported(format!(
@@ -111,12 +112,16 @@ pub fn png_display_data(bytes: &[u8]) -> Result<DisplayData, MediaError> {
             b"PLTE" | b"tRNS" | b"IEND" => {}
             b"IDAT" => in_header = false,
             b"bKGD" | b"hIST" | b"sBIT" | b"sPLT" | b"tIME" => {}
-            b"iCCP" => data.show(COLOR, profile_color(body, chunk)),
-            b"cICP" => match body {
-                [1, 13, 0, 1] => data.show(COLOR, SRGB),
-                [12, 13, 0, 1] => data.show(COLOR, DISPLAY_P3),
-                _ => data.show(COLOR, digest("cICP", body)),
-            },
+            b"iCCP" | b"cICP" => {
+                // Many viewers leave out colours for a picture in grey.
+                let target = if is_grey { &mut some } else { &mut data };
+                match (kind, body) {
+                    (b"iCCP", _) => target.show(COLOR, profile_color(body, chunk)),
+                    (_, [1, 13, 0, 1]) => target.show(COLOR, SRGB),
+                    (_, [12, 13, 0, 1]) => target.show(COLOR, DISPLAY_P3),
+                    _ => target.show(COLOR, digest("cICP", body)),
+                }
+            }
             b"sRGB" => data.show(COLOR, SRGB),
             // Every other colour chunk goes before these two, so the values of
             // sRGB never change a picture.
@@ -170,6 +175,11 @@ pub fn png_display_data(bytes: &[u8]) -> Result<DisplayData, MediaError> {
     Ok(data)
 }
 
+/// Whether the pixels are stored in grey, with or without transparency.
+fn is_grey(chunks: &ChunkList<'_>) -> bool {
+    matches!(png_color_type(chunks), Some(0 | 4))
+}
+
 /// Whether a chunk of this type says how to show the colours.
 fn gives_colors(kind: &[u8]) -> bool {
     matches!(kind, b"cICP" | b"iCCP" | b"sRGB" | b"gAMA")
@@ -216,7 +226,7 @@ fn is_clear(chunks: &ChunkList<'_>, index: usize) -> bool {
 pub(crate) fn kept_chunks(bytes: &[u8]) -> Result<Vec<u8>, MediaError> {
     let chunks = parse_chunks(bytes)?;
     // The signed picture is stored in colour, where a profile for grey is wrong.
-    let is_grey = matches!(png_color_type(&chunks), Some(0 | 4));
+    let is_grey = is_grey(&chunks);
     let intact = |&&(kind, body, chunk): &&(&[u8], &[u8], &[u8])| {
         chunk.ends_with(&png_crc32(kind, body).to_be_bytes())
     };
@@ -1023,6 +1033,15 @@ mod tests {
         ] {
             assert!(value(chunks, name).is_some(), "{chunks:02x?}");
             assert_eq!(is_uncertain(chunks, name), uncertain, "{chunks:02x?}");
+        }
+        // A profile for colours in a picture that is stored in grey.
+        let wide = iccp("P3", &profile(&P3_XYZ, Curve::Formula, None));
+        for color in [(b"iCCP", &wide[..]), (b"cICP", &[9, 16, 0, 1])] {
+            for (color_type, uncertain) in [(0, true), (4, true), (2, false), (6, false)] {
+                let data = png_display_data(&small_png(color_type, &[color, DATA])).unwrap();
+                assert!(data.shown.contains_key(COLOR));
+                assert_eq!(data.uncertain.contains(COLOR), uncertain, "{color_type}");
+            }
         }
         // Nothing to show, wherever it is.
         let upright = read(&[DATA, (b"eXIf", &rotated(1))]);

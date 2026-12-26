@@ -87,7 +87,7 @@ This needs about 600 pixels more than the signature alone, and more for display 
 | Data that viewers ignore: chunks that are not known (`chunk:XXXX`) or bytes after the end (`trailing_data`) | `valid`; `unsigned_display_data` has the names |
 | Animation, a colour chunk after the palette or the image data, or a damaged structure: viewers show such a file in different ways | `malformed` |
 
-Display data counts as present only in a form that all viewers read. A rotation that is only in XMP, or in EXIF after the image data, is named in `missing_display_data` if it was signed, and in `unsigned_display_data` if it was not.
+Display data counts as present only in a form that all viewers read. A rotation that is only in XMP, or in EXIF after the image data, is named in `missing_display_data` if it was signed, and in `unsigned_display_data` if it was not. The same holds for a colour profile in a picture that was saved again in grey.
 
 Harmless data that tools add when they save a picture again has no effect: text, sRGB information, square pixels, EXIF without a rotation.
 
