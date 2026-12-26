@@ -148,7 +148,9 @@ Files that you keep in the data directory of the agent can be read, signed with
 `JACS_MCP_ALLOW_DATA_DIR=true`.
 
 The verify tools accept a `key_dir` from the caller only with
-`JACS_MCP_ALLOW_KEY_DIR`. They read one file in it, `<signer>.public.pem`. The folder
+`JACS_MCP_ALLOW_KEY_DIR`. They look up external signers' `<signer>.public.pem`
+files in that folder (zero lookups for self-signed content, or one per distinct
+external signer in a multi-signature document). The folder
 is never one of JACS's own, such as `jacs_keys` or `jacs_data/public_keys`. Attachments
 that JACS extracts lie in the data directory, too, so a key that you find there may
 come from someone else.

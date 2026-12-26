@@ -105,7 +105,9 @@ export function carriesBody(method: string): boolean {
 export function isMissingBody(body: unknown): boolean {
   if (body === undefined || body === null || body === '') return true;
   if (Buffer.isBuffer(body)) return body.length === 0;
-  return typeof body === 'object' && !Array.isArray(body) && Object.keys(body).length === 0;
+  if (typeof body !== 'object' || Array.isArray(body)) return false;
+  if (typeof (body as { toJSON?: unknown }).toJSON === 'function') return false;
+  return Object.keys(body).length === 0;
 }
 
 /** Why a request without a verifiable body is refused, and what allows it. */

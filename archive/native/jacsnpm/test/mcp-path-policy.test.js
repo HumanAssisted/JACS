@@ -459,11 +459,12 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
         name: 'mcp-server-agent', domain: 'mcp-files.example.com', algorithm: 'ring-Ed25519',
         configPath: path.join(project, 'jacs.config.json'),
       });
-      // A signer whose key only the caller has.
+      // A signer whose key only the caller has. Also place a copy in `jacs_keys`
+      // so rejecting `key_dir: 'jacs_keys'` proves policy enforcement, not a missing key.
       const signer = await JacsSimpleAgent.ephemeral('ed25519');
       await signer.signText(path.join(project, 'peers/x.txt'), true);
       const { signatures: [{ signer_id: id }] } = await signer.verifyText(path.join(project, 'peers/x.txt'), {});
-      for (const folder of ['.', 'peers', 'jacs_data/peers', path.join(far, 'keys')]) {
+      for (const folder of ['.', 'peers', 'jacs_data/peers', 'jacs_keys', path.join(far, 'keys')]) {
         fs.writeFileSync(path.resolve(project, folder, `${id.replace(/:/g, '%3A')}.public.pem`), signer.getPublicKeyPem());
       }
 
@@ -481,17 +482,29 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
         ['jacs_extract_media_signature', { file_path: 'signed.png' }],
         ['jacs_sign_file', { file_path: path.join(project, 'jacs_data/user.txt'), embed: false }],
       ];
-      const inData = [
+      // Writing into jacs_data requires JACS_MCP_ALLOW_DATA_DIR=true; verifying an
+      // already-signed user file in jacs_data is tested after signing succeeds.
+      const inDataWrites = [
         ['jacs_sign_text', { file_path: 'jacs_data/d.md' }],
         ['jacs_sign_image', { input_path: 'photos/a.png', output_path: 'jacs_data/signed.png' }],
-        ['jacs_verify_image', { file_path: 'jacs_data/signed.png' }],
       ];
+      const POLICY_ERROR = /MCP path policy|protected|key_dir override|JACS_MCP_/i;
       const expectAll = async (calls, expected) => {
         for (const [tool, args] of calls) {
           const result = await call(tool, args);
-          const ok = result.success === true && (!args.key_dir || result.valid === true);
-          expect(ok, `${tool} ${JSON.stringify(args)}: ${result.error}`).to.equal(expected);
-          if (result.raw) expect(await client.verify(result.raw), args.file_path).to.have.property('valid', true);
+          if (expected) {
+            expect(result.success, `${tool} ${JSON.stringify(args)}: ${result.error}`).to.equal(true);
+            if (tool === 'jacs_verify_text') {
+              expect(result.valid, `${tool} ${JSON.stringify(args)}`).to.equal(true);
+            }
+            if (tool === 'jacs_verify_image') {
+              expect(result.status, `${tool} ${JSON.stringify(args)}`).to.equal('valid');
+            }
+            if (result.raw) expect(await client.verify(result.raw), args.file_path).to.have.property('valid', true);
+          } else {
+            expect(result.success, `${tool} ${JSON.stringify(args)} should fail`).to.equal(false);
+            expect(result.error, `${tool} ${JSON.stringify(args)}`).to.match(POLICY_ERROR);
+          }
         }
       };
       // What no setting opens: the agent's own files, and the other tools elsewhere.
@@ -508,7 +521,7 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
 
       const settings = {
         JACS_MCP_SIGN_FILE_DIR: ['/', signFile.slice(-4)],
-        JACS_MCP_ALLOW_DATA_DIR: ['true', inData],
+        JACS_MCP_ALLOW_DATA_DIR: ['true', inDataWrites],
         JACS_MCP_ALLOW_KEY_DIR: ['/', keyDirs.slice(0, -1)],
       };
       // Without them, and with each one alone, only the calls behind it work.
@@ -518,11 +531,20 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
         fs.rmSync(path.join(project, 'jacs_data/signed.png'), { force: true });
         await expectAll(closed, false);
         for (const [name, [, calls]] of Object.entries(settings)) await expectAll(calls, name === chosen);
+        if (chosen === 'JACS_MCP_ALLOW_DATA_DIR') {
+          await expectAll([['jacs_verify_image', { file_path: 'jacs_data/signed.png' }]], true);
+        }
       }
       // One server with all of them.
       for (const [name, [value]] of Object.entries(settings)) setEnv(name, value);
       for (const name of ['signed.png', 'jacs_data/signed.png']) fs.rmSync(path.join(project, name), { force: true });
-      await expectAll([...working, ...signFile, ...inData, ...keyDirs], true);
+      await expectAll([
+        ...working,
+        ...signFile,
+        ...inDataWrites,
+        ['jacs_verify_image', { file_path: 'jacs_data/signed.png' }],
+        ...keyDirs,
+      ], true);
       await expectAll(closed, false);
     } finally {
       process.chdir(before);

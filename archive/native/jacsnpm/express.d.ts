@@ -30,6 +30,7 @@ import { type UnsignedPaths } from './unsigned-paths.js';
 /** Minimal Express-like request shape. */
 export interface ExpressRequest {
     method: string;
+    path?: string;
     body?: any;
     headers: Record<string, any>;
     [key: string]: any;

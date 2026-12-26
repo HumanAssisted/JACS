@@ -546,6 +546,8 @@ def _make_sign_text(mcp, cl, *, strict=False):
 
 
 def _make_verify_text(mcp, cl, *, strict=False):
+    factory_strict = strict
+
     @mcp.tool(
         name="jacs_verify_text",
         description=(
@@ -584,7 +586,7 @@ def _make_verify_text(mcp, cl, *, strict=False):
             logger.warning("jacs_verify_text failed: %s", e)
             return _err(
                 str(e),
-                strict=strict,
+                strict=factory_strict,
                 exception=e,
                 file_path=file_path,
             )
@@ -640,6 +642,8 @@ def _make_sign_image(mcp, cl, *, strict=False):
 
 
 def _make_verify_image(mcp, cl, *, strict=False):
+    factory_strict = strict
+
     @mcp.tool(
         name="jacs_verify_image",
         description=(
@@ -678,7 +682,7 @@ def _make_verify_image(mcp, cl, *, strict=False):
             logger.warning("jacs_verify_image failed: %s", e)
             return _err(
                 str(e),
-                strict=strict,
+                strict=factory_strict,
                 exception=e,
                 file_path=file_path,
             )

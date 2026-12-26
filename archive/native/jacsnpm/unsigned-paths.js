@@ -89,7 +89,11 @@ function isMissingBody(body) {
         return true;
     if (Buffer.isBuffer(body))
         return body.length === 0;
-    return typeof body === 'object' && !Array.isArray(body) && Object.keys(body).length === 0;
+    if (typeof body !== 'object' || Array.isArray(body))
+        return false;
+    if (typeof body.toJSON === 'function')
+        return false;
+    return Object.keys(body).length === 0;
 }
 /** Why a request without a verifiable body is refused, and what allows it. */
 function unverifiableBodyDetails(body) {

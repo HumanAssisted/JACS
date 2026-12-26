@@ -990,18 +990,30 @@ class TestFileToolsAndTheAgentsOwnFiles:
         for name in ("..", outside, "peers"):
             assert "MCP path policy" not in verify("docs/report.txt", key_dir=name), name
 
-    def test_one_server_can_do_everything_that_0_17_0_could(
+    def test_opt_in_settings_restore_0_17_0_file_policy(
         self, folder, tools, monkeypatch
     ):
-        """The settings that the changelog names for the earlier use."""
+        """Verify the opt-in env settings across document tools (JacsClient) and
+        text/image tools (SimpleAgent loaded from the same config)."""
         png = base64.b64decode(
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAC"
             "hwGA60e6kgAAAABJRU5ErkJggg=="
         )
         (folder / "in.png").write_bytes(png)
         (folder / "docs/peers").mkdir()
-        # The native agent of a client on disk cannot sign text and images, so the
-        # client for these tools gets one that can, from the same configuration.
+        # Sign a peer file with a separate ephemeral signer and place its public key
+        # in docs/peers so external key_dir verification exercises a real key lookup.
+        peer_agent, _peer_info = SimpleAgent.ephemeral("ed25519")
+        peer_file = folder / "docs/peer_signed.txt"
+        peer_file.write_text("signed by external peer\n")
+        peer_agent.sign_text(str(peer_file), no_backup=True)
+        peer_verify = peer_agent.verify_text(str(peer_file))
+        peer_id = peer_verify.signatures[0]["signer_id"]
+        (folder / "docs/peers" / f"{peer_id.replace(':', '%3A')}.public.pem").write_text(
+            peer_agent.get_public_key_pem()
+        )
+
+        # Disk JacsClient handles document/file tools; SimpleAgent handles text/image tools.
         config = str(folder / "jacs.config.json")
         media = JacsClient(config_path=config)
         media._agent = SimpleAgent.load(config)
@@ -1030,7 +1042,7 @@ class TestFileToolsAndTheAgentsOwnFiles:
             ("jacs_verify_text", {"file_path": "jacs_data/notes.txt"}),
             (
                 "jacs_verify_text",
-                {"file_path": "jacs_data/notes.txt", "key_dir": "docs/peers"},
+                {"file_path": "docs/peer_signed.txt", "key_dir": "docs/peers"},
             ),
             ("jacs_verify_image", {"file_path": "jacs_data/out.png"}),
             ("jacs_sign_text", {"file_path": "docs/report.txt"}),
@@ -1038,6 +1050,10 @@ class TestFileToolsAndTheAgentsOwnFiles:
         ):
             result = json.loads(tools[tool](**arguments))
             assert result["success"] is True, (tool, arguments, result)
+            if tool == "jacs_verify_text":
+                assert result["valid"] is True, (tool, arguments, result)
+            if tool == "jacs_verify_image":
+                assert result["status"] == "valid", (tool, arguments, result)
         assert self.signed_files(tools, "documents/contract.txt")
         for name in ("jacs.config.json", "jacs_keys/jacs.private.pem.enc"):
             refused = json.loads(tools["jacs_sign_file"](name))
