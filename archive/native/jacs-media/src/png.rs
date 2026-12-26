@@ -5,13 +5,13 @@
 
 use crate::{MAX_PAYLOAD_BYTES_PNG, MediaError, PNG_KEYWORD};
 
-const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+pub(crate) const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 const IEND_TYPE: &[u8; 4] = b"IEND";
 const ITXT_TYPE: &[u8; 4] = b"iTXt";
 
-type ChunkList<'a> = Vec<(&'a [u8], &'a [u8], &'a [u8])>;
+pub(crate) type ChunkList<'a> = Vec<(&'a [u8], &'a [u8], &'a [u8])>;
 
-fn parse_chunks(bytes: &[u8]) -> Result<ChunkList<'_>, MediaError> {
+pub(crate) fn parse_chunks(bytes: &[u8]) -> Result<ChunkList<'_>, MediaError> {
     // Each entry: (type_bytes, body_bytes, full_chunk_range for rebuild).
     if !bytes.starts_with(PNG_SIGNATURE) {
         return Err(MediaError::Parse(
@@ -25,12 +25,13 @@ fn parse_chunks(bytes: &[u8]) -> Result<ChunkList<'_>, MediaError> {
             as usize;
         let type_start = pos + 4;
         let type_end = type_start + 4;
-        if type_end + len + 4 > bytes.len() {
+        // The length can be too large for the 32-bit `usize` of some platforms.
+        let crc_end = type_end.checked_add(len).and_then(|end| end.checked_add(4));
+        let Some(crc_end) = crc_end.filter(|&end| end <= bytes.len()) else {
             return Err(MediaError::Parse("truncated PNG chunk".to_string()));
-        }
+        };
         let body_start = type_end;
         let body_end = body_start + len;
-        let crc_end = body_end + 4;
         let chunk_type = &bytes[type_start..type_end];
         let body = &bytes[body_start..body_end];
         let full = &bytes[pos..crc_end];
@@ -43,16 +44,30 @@ fn parse_chunks(bytes: &[u8]) -> Result<ChunkList<'_>, MediaError> {
     Err(MediaError::Parse("PNG without IEND chunk".to_string()))
 }
 
+/// Colour type in the header of a PNG. 3 is a picture with a palette.
+pub(crate) fn png_color_type(chunks: &[(&[u8], &[u8], &[u8])]) -> Option<u8> {
+    match chunks.first() {
+        Some((b"IHDR", header, _)) => header.get(9).copied(),
+        _ => None,
+    }
+}
+
 /// Parse an iTXt chunk body into (keyword, text_bytes) pairs, returning the
 /// text only when we recognise it as a JACS signature (keyword == JACS-Signature,
 /// compression flag 0).
 fn parse_itxt_body(body: &[u8]) -> Option<String> {
-    // keyword\0compression_flag(1)compression_method(1)language_tag\0translated_keyword\0text
-    let keyword_end = body.iter().position(|&b| b == 0)?;
-    let keyword = &body[..keyword_end];
+    let keyword = body.split(|&b| b == 0).next()?;
     if keyword != PNG_KEYWORD.as_bytes() {
         return None;
     }
+    let text = itxt_text(body)?;
+    std::str::from_utf8(text).ok().map(|s| s.to_string())
+}
+
+/// The text of an iTXt chunk body, `None` if it is compressed or broken.
+pub(crate) fn itxt_text(body: &[u8]) -> Option<&[u8]> {
+    // keyword\0compression_flag(1)compression_method(1)language_tag\0translated_keyword\0text
+    let keyword_end = body.iter().position(|&b| b == 0)?;
     let after_keyword_nul = keyword_end + 1;
     if after_keyword_nul + 2 > body.len() {
         return None;
@@ -70,8 +85,7 @@ fn parse_itxt_body(body: &[u8]) -> Option<String> {
     let after_lang_nul = lang_end + 1;
     let tk_end = body[after_lang_nul..].iter().position(|&b| b == 0)? + after_lang_nul;
     let text_start = tk_end + 1;
-    let text = &body[text_start..];
-    std::str::from_utf8(text).ok().map(|s| s.to_string())
+    Some(&body[text_start..])
 }
 
 /// Build an iTXt chunk body for a `JACS-Signature` payload.
@@ -91,7 +105,7 @@ fn build_itxt_body(payload: &str) -> Vec<u8> {
 /// CRC-32 of PNG chunks. Implements the CRC-32-IEEE polynomial with the PNG
 /// reference table. Implemented from the PNG 1.2 spec Annex D to avoid pulling
 /// a crc32 crate.
-fn png_crc32(type_bytes: &[u8], body: &[u8]) -> u32 {
+pub(crate) fn png_crc32(type_bytes: &[u8], body: &[u8]) -> u32 {
     // Precompute the table once.
     static TABLE: std::sync::OnceLock<[u32; 256]> = std::sync::OnceLock::new();
     let table = TABLE.get_or_init(|| {
@@ -117,7 +131,7 @@ fn png_crc32(type_bytes: &[u8], body: &[u8]) -> u32 {
     crc ^ 0xffffffff
 }
 
-fn build_chunk(type_bytes: &[u8; 4], body: &[u8]) -> Vec<u8> {
+pub(crate) fn build_chunk(type_bytes: &[u8; 4], body: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(12 + body.len());
     out.extend_from_slice(&(body.len() as u32).to_be_bytes());
     out.extend_from_slice(type_bytes);
@@ -211,9 +225,9 @@ pub fn extract(bytes: &[u8], scan_robust: bool) -> Result<Option<String>, MediaE
     Ok(None)
 }
 
-/// Return PNG bytes with any `JACS-Signature` iTXt chunk removed. Used by
-/// `canonical_hash`. Preserves every other chunk byte-for-byte.
-pub fn bytes_without_jacs_chunk(bytes: &[u8]) -> Result<Vec<u8>, MediaError> {
+/// The image as [`embed`] writes it around the signature: every chunk up to
+/// IEND byte-for-byte, without any `JACS-Signature` iTXt chunk.
+pub fn unsigned_image(bytes: &[u8]) -> Result<Vec<u8>, MediaError> {
     let chunks = parse_chunks(bytes)?;
     let mut out = Vec::with_capacity(bytes.len());
     out.extend_from_slice(PNG_SIGNATURE);
@@ -224,6 +238,27 @@ pub fn bytes_without_jacs_chunk(bytes: &[u8]) -> Result<Vec<u8>, MediaError> {
         out.extend_from_slice(full);
     }
     Ok(out)
+}
+
+/// The bytes the content hash covers. In a signed file that is every byte
+/// except the signature chunk exactly as [`embed`] writes it, directly before
+/// IEND: there it cannot split the image data. A `JACS-Signature` chunk in any
+/// other form or place is covered like the rest of the file. For an unsigned
+/// file it is [`unsigned_image`].
+pub fn bytes_without_jacs_chunk(bytes: &[u8]) -> Result<Vec<u8>, MediaError> {
+    let Some(payload) = extract(bytes, false)? else {
+        return unsigned_image(bytes);
+    };
+    let signature = build_chunk(ITXT_TYPE, &build_itxt_body(&payload));
+    let chunks = parse_chunks(bytes)?;
+    let mut covered = bytes.to_vec();
+    if let [head @ .., (_, _, last), _iend] = chunks.as_slice()
+        && *last == signature
+    {
+        let start = PNG_SIGNATURE.len() + head.iter().map(|chunk| chunk.2.len()).sum::<usize>();
+        covered.drain(start..start + last.len());
+    }
+    Ok(covered)
 }
 
 #[cfg(test)]
@@ -331,6 +366,72 @@ mod tests {
             .expect("extract ok")
             .expect("payload present");
         assert_eq!(extracted, payload);
+    }
+
+    /// `png` with its last `n` chunks replaced by `chunks`.
+    fn with_tail(png: &[u8], n: usize, tail: &[&[u8]]) -> Vec<u8> {
+        let chunks = parse_chunks(png).unwrap();
+        let end: usize = chunks[chunks.len() - n..].iter().map(|c| c.2.len()).sum();
+        [&png[..png.len() - end], &tail.concat()].concat()
+    }
+
+    /// Only the chunk that `embed` writes is outside the content hash. It holds
+    /// the payload and nothing else.
+    #[test]
+    fn png_hash_leaves_out_only_the_chunk_as_written() {
+        let signed = embed(&minimal_png(), "payload", false, false).expect("embed");
+        let hash = crate::canonical_hash(&signed).unwrap();
+        let iend = build_chunk(IEND_TYPE, b"");
+        let genuine = build_chunk(ITXT_TYPE, &build_itxt_body("payload"));
+        assert_eq!(with_tail(&signed, 2, &[&genuine, &iend]), signed);
+
+        let mut wrong_crc = genuine.clone();
+        *wrong_crc.last_mut().unwrap() ^= 1;
+        for chunk in [
+            wrong_crc,
+            build_chunk(ITXT_TYPE, b"JACS-Signature\0\0\0de\0\0payload"),
+            build_chunk(ITXT_TYPE, b"JACS-Signature\0\0\0en\0text\0payload"),
+            build_chunk(ITXT_TYPE, b"JACS-Signature\0\0\x01en\0\0payload"),
+        ] {
+            let altered = with_tail(&signed, 2, &[&chunk, &iend]);
+            assert_eq!(
+                extract(&altered, false).unwrap().as_deref(),
+                Some("payload")
+            );
+            assert_ne!(
+                crate::canonical_hash(&altered).unwrap(),
+                hash,
+                "{chunk:02x?}"
+            );
+            // Signing the image again replaces such a chunk.
+            assert_eq!(embed(&altered, "payload", false, false).unwrap(), signed);
+        }
+    }
+
+    /// The signature is the last chunk before IEND. Between two IDAT chunks it
+    /// would end the image data early.
+    #[test]
+    fn png_hash_covers_a_signature_chunk_that_was_moved() {
+        let input = minimal_png();
+        let chunks = parse_chunks(&input).unwrap();
+        let (data, iend) = (chunks[1], chunks[2]);
+        assert_eq!((data.0, iend.0), (&b"IDAT"[..], &IEND_TYPE[..]));
+        let (first, second) = data.1.split_at(data.1.len() / 2);
+        let [first, second] = [first, second].map(|part| build_chunk(b"IDAT", part));
+        let two_parts = with_tail(&input, 2, &[&first, &second, iend.2]);
+
+        let signed = embed(&two_parts, "payload", false, false).expect("embed");
+        let hash = crate::canonical_hash(&two_parts).unwrap();
+        assert_eq!(crate::canonical_hash(&signed).unwrap(), hash);
+        let signature = build_chunk(ITXT_TYPE, &build_itxt_body("payload"));
+        for tail in [
+            [&first, &signature, &second, iend.2],
+            [&signature, &first, &second, iend.2],
+        ] {
+            let moved = with_tail(&input, 2, &tail.map(|chunk| &chunk[..]));
+            assert_eq!(extract(&moved, false).unwrap().as_deref(), Some("payload"));
+            assert_ne!(crate::canonical_hash(&moved).unwrap(), hash);
+        }
     }
 
     /// Issue 006: duplicate-chunk rejection MUST surface as `MediaError::Parse`.

@@ -67,7 +67,7 @@ use futures_util::StreamExt;
 #[cfg(feature = "s3")]
 use object_store::aws::{AmazonS3, AmazonS3Builder};
 use object_store::{
-    Error as ObjectStoreError, ObjectStore, ObjectStoreExt as _, PutPayload,
+    Error as ObjectStoreError, ObjectStore, ObjectStoreExt as _, PutMode, PutOptions, PutPayload,
     local::LocalFileSystem, memory::InMemory, path::Path as ObjectPath,
 };
 use std::path::PathBuf;
@@ -329,6 +329,11 @@ impl MultiStorage {
         self.filesystem_base_dir.as_deref()
     }
 
+    /// True when this storage keeps everything in memory.
+    pub(crate) fn is_memory(&self) -> bool {
+        self.default_storage == StorageType::Memory
+    }
+
     /// Create a new `MultiStorage` with the default filesystem backend.
     pub fn default_new() -> Result<Self, ObjectStoreError> {
         let storage_type = "fs".to_string();
@@ -477,6 +482,42 @@ impl MultiStorage {
     #[cfg(target_arch = "wasm32")]
     fn object_path(&self, path: &str) -> Result<ObjectPath, ObjectStoreError> {
         ObjectPath::parse(Self::clean_path(path)).map_err(ObjectStoreError::from)
+    }
+
+    /// Atomically write `contents` to `path` only if it does not already exist.
+    /// Returns `Ok(true)` if newly created across all backends, or `Ok(false)` if
+    /// the object already existed in at least one backend.
+    pub fn create_file_if_absent(
+        &self,
+        path: &str,
+        contents: &[u8],
+    ) -> Result<bool, ObjectStoreError> {
+        let object_path = self.object_path(path)?;
+        let contents_payload = PutPayload::from(contents.to_vec());
+        let opts = PutOptions::from(PutMode::Create);
+        let mut created_any = false;
+        let mut already_exists_any = false;
+        let mut errors = Vec::new();
+
+        for storage in &self.storages {
+            match block_on(storage.put_opts(&object_path, contents_payload.clone(), opts.clone())) {
+                Ok(_) => created_any = true,
+                Err(ObjectStoreError::AlreadyExists { .. }) => already_exists_any = true,
+                Err(e) => errors.push(e),
+            }
+        }
+
+        if !errors.is_empty() {
+            Err(ObjectStoreError::Generic {
+                store: "MultiStorage",
+                source: Box::new(std::io::Error::other(format!(
+                    "Failed to create in some storages: {:?}",
+                    errors
+                ))),
+            })
+        } else {
+            Ok(created_any && !already_exists_any)
+        }
     }
 
     /// Write `contents` to `path` in all configured storage backends.
@@ -630,6 +671,122 @@ impl MultiStorage {
         }
     }
 
+    /// Delete a file from all configured storage backends. A missing file is no error.
+    fn delete_file(&self, path: &str) -> Result<(), ObjectStoreError> {
+        let object_path = self.object_path(path)?;
+        for storage in &self.storages {
+            match block_on(storage.delete(&object_path)) {
+                Ok(()) | Err(ObjectStoreError::NotFound { .. }) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+
+    /// Atomically store `doc` in primary storage only if no document already exists
+    /// under its key. Returns `Ok(true)` when newly inserted, `Ok(false)` when a
+    /// document already existed.
+    pub(crate) fn store_document_if_absent(&self, doc: &JACSDocument) -> Result<bool, JacsError> {
+        validate_document_key_component("id", &doc.id)?;
+        validate_document_key_component("version", &doc.version)?;
+        let key = doc.getkey();
+        let path = format!("documents/{}.json", key);
+        let json_string = serde_json::to_string_pretty(&doc.value)?;
+        self.create_file_if_absent(&path, json_string.as_bytes())
+            .map_err(|e| JacsError::StorageError(e.to_string()))
+    }
+
+    /// Read a document together with whether it was served from primary storage (`true`)
+    /// or the unverified area (`false`), eliminating primary-vs-unverified TOCTOU.
+    pub(crate) fn get_document_with_source(
+        &self,
+        key: &str,
+    ) -> Result<(JACSDocument, bool), JacsError> {
+        let path = format!("documents/{}.json", key);
+        let (contents, is_primary) = match self.get_file(&path, None) {
+            Ok(bytes) => (bytes, true),
+            Err(error @ ObjectStoreError::NotFound { .. }) => {
+                let bytes = self
+                    .get_file(&unverified_document_path(key), None)
+                    .map_err(|_| JacsError::StorageError(error.to_string()))?;
+                (bytes, false)
+            }
+            Err(error) => return Err(JacsError::StorageError(error.to_string())),
+        };
+        let json_string = String::from_utf8(contents)
+            .map_err(|e| JacsError::StorageError(format!("Invalid UTF-8 in document: {}", e)))?;
+        let doc = common::document_from_raw_json(&json_string)?;
+        Ok((doc, is_primary))
+    }
+
+    /// Archive `archived_primary` and atomically overwrite primary storage with `replacement`.
+    /// Because primary storage is overwritten in place rather than removed first, readers never
+    /// observe an absent primary and a failed write leaves the existing primary intact.
+    pub(crate) fn replace_primary_document(
+        &self,
+        key: &str,
+        archived_primary: &serde_json::Value,
+        replacement: &JACSDocument,
+    ) -> Result<(), JacsError> {
+        validate_document_key_component("id", &replacement.id)?;
+        validate_document_key_component("version", &replacement.version)?;
+        let archive_path = format!("documents/archive/{}.json", key);
+        let archive_json = serde_json::to_string_pretty(archived_primary)?;
+        self.save_file(&archive_path, archive_json.as_bytes())
+            .map_err(|e| JacsError::StorageError(e.to_string()))?;
+        let primary_path = format!("documents/{}.json", key);
+        let replacement_json = serde_json::to_string_pretty(&replacement.value)?;
+        self.save_file(&primary_path, replacement_json.as_bytes())
+            .map_err(|e| JacsError::StorageError(e.to_string()))
+    }
+
+    /// Keep a document whose signature is not verified, outside of the stored documents.
+    ///
+    /// A stored version never changes, so an unverified document must not take the place of a
+    /// genuine one. [`StorageDocumentTraits::get_document`] returns the unverified document only
+    /// while no document is stored under its key, and no list names it. The last document that is
+    /// kept under a key replaces the one before.
+    pub(crate) fn keep_unverified_document(&self, doc: &JACSDocument) -> Result<(), JacsError> {
+        validate_document_key_component("id", &doc.id)?;
+        validate_document_key_component("version", &doc.version)?;
+        let json_string = serde_json::to_string_pretty(&doc.value)?;
+        self.save_file(
+            &unverified_document_path(&doc.getkey()),
+            json_string.as_bytes(),
+        )
+        .map_err(|e| JacsError::StorageError(e.to_string()))
+    }
+
+    /// Take away the unverified document with this key, because `stored` is stored or removed.
+    ///
+    /// Another document goes to the archive: it can be genuine, too.
+    pub(crate) fn drop_unverified_document(
+        &self,
+        key: &str,
+        stored: &serde_json::Value,
+    ) -> Result<(), JacsError> {
+        let path = unverified_document_path(key);
+        let is_same = match self.get_file(&path, None) {
+            Ok(kept) => {
+                serde_json::from_slice::<serde_json::Value>(&kept).is_ok_and(|kept| kept == *stored)
+            }
+            Err(ObjectStoreError::NotFound { .. }) => return Ok(()),
+            Err(error) => return Err(JacsError::StorageError(error.to_string())),
+        };
+        let result = if is_same {
+            self.delete_file(&path)
+        } else {
+            self.rename_file(&path, &archived_unverified_document_path(key))
+        };
+        match result {
+            // Another agent can use the same storage and have taken it away.
+            Err(error) if self.file_exists(&path, None).unwrap_or(true) => {
+                Err(JacsError::StorageError(error.to_string()))
+            }
+            _ => Ok(()),
+        }
+    }
+
     fn get_read_storage(
         &self,
         preference: Option<StorageType>,
@@ -729,6 +886,16 @@ fn validate_document_key_component(label: &str, component: &str) -> Result<(), J
         )));
     }
     Ok(())
+}
+
+/// Where [`MultiStorage`] keeps a document whose signature is not verified.
+fn unverified_document_path(key: &str) -> String {
+    format!("documents/unverified/{key}.json")
+}
+
+/// Where such a document goes when it is removed.
+fn archived_unverified_document_path(key: &str) -> String {
+    format!("documents/archive/unverified/{key}.json")
 }
 
 /// Base trait for document storage operations (Level 1 in the trait hierarchy).
@@ -832,38 +999,35 @@ impl CachedMultiStorage {
 
 impl StorageDocumentTraits for MultiStorage {
     fn store_document(&self, doc: &JACSDocument) -> Result<(), JacsError> {
-        validate_document_key_component("id", &doc.id)?;
-        validate_document_key_component("version", &doc.version)?;
-        let key = doc.getkey();
         // Document versions are immutable: do not clobber an existing
         // documents/{id}:{version}.json. Mirror the SQLite backends'
         // INSERT OR IGNORE / ON CONFLICT DO NOTHING no-op-on-duplicate behavior.
-        if self.document_exists(&key)? {
-            return Ok(());
-        }
-        let path = format!("documents/{}.json", key);
-        let json_string = serde_json::to_string_pretty(&doc.value)?;
-        self.save_file(&path, json_string.as_bytes())
-            .map_err(|e| JacsError::StorageError(e.to_string()))
+        self.store_document_if_absent(doc).map(|_| ())
     }
 
     fn get_document(&self, key: &str) -> Result<JACSDocument, JacsError> {
-        let path = format!("documents/{}.json", key);
-        let contents = self
-            .get_file(&path, None)
-            .map_err(|e| JacsError::StorageError(e.to_string()))?;
-        let json_string = String::from_utf8(contents)
-            .map_err(|e| JacsError::StorageError(format!("Invalid UTF-8 in document: {}", e)))?;
-        common::document_from_raw_json(&json_string)
+        self.get_document_with_source(key).map(|(doc, _)| doc)
     }
 
     fn remove_document(&self, key: &str) -> Result<JACSDocument, JacsError> {
-        // First get the document before removing
-        let doc = self.get_document(key)?;
+        // Read the document and its actual source together so we archive the
+        // exact location (primary vs unverified) that supplied `doc`.
+        let (doc, is_primary) = self.get_document_with_source(key)?;
 
         // Archive the document
-        let old_path = format!("documents/{}.json", key);
-        let archive_path = format!("documents/archive/{}.json", key);
+        let (old_path, archive_path) = if is_primary {
+            // An unverified document must not appear in the place of the removed one.
+            self.drop_unverified_document(key, &doc.value)?;
+            (
+                format!("documents/{}.json", key),
+                format!("documents/archive/{}.json", key),
+            )
+        } else {
+            (
+                unverified_document_path(key),
+                archived_unverified_document_path(key),
+            )
+        };
 
         // Move the object so the primary key no longer resolves after removal.
         self.rename_file(&old_path, &archive_path)
@@ -998,11 +1162,12 @@ impl StorageDocumentTraits for CachedMultiStorage {
         // Store in underlying storage
         self.storage.store_document(doc)?;
 
-        // Update cache if enabled
+        // The storage keeps the first document with a key, which can be another one. The next read
+        // takes what is stored.
         if self.cache_enabled
             && let Ok(mut cache) = self.cache.lock()
         {
-            cache.insert(doc.getkey(), doc.clone());
+            cache.remove(&doc.getkey());
         }
 
         Ok(())
@@ -1017,11 +1182,13 @@ impl StorageDocumentTraits for CachedMultiStorage {
             return Ok(doc.clone());
         }
 
-        // Not in cache, get from storage
-        let doc = self.storage.get_document(key)?;
+        // Not in cache, get from storage together with its actual source
+        let (doc, is_primary) = self.storage.get_document_with_source(key)?;
 
-        // Update cache if enabled
+        // Update cache only when the read actually came from primary storage.
+        // An unverified document can still be replaced.
         if self.cache_enabled
+            && is_primary
             && let Ok(mut cache) = self.cache.lock()
         {
             cache.insert(key.to_string(), doc.clone());

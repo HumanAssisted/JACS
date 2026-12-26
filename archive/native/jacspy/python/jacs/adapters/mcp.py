@@ -46,7 +46,9 @@ def _is_untrust_allowed() -> bool:
     return os.environ.get("JACS_MCP_ALLOW_UNTRUST", "").lower() in ("true", "1")
 
 
-def _validate_mcp_file_path(file_path: str, kind: str = "input") -> str:
+def _validate_mcp_file_path(
+    file_path: str, kind: str = "input", client: Optional[Any] = None
+) -> str:
     """Validate that a file path is safe for MCP tool use and return the resolved path.
 
     Delegates to the Rust ``jacs_mcp_resolve_input_path`` PyO3 export so that
@@ -58,8 +60,11 @@ def _validate_mcp_file_path(file_path: str, kind: str = "input") -> str:
 
     Args:
         file_path: caller-supplied path.
-        kind: ``"input"`` (default) or ``"output"``. ``"output"`` triggers
-            the overwrite-policy gate.
+        kind: ``"input"`` (default), ``"output"``, which triggers the
+            overwrite-policy gate, or ``"in_place"`` for a file that JACS
+            rewrites after it wrote the old content to ``<file>.bak``.
+        client: the client that will use the file. Its configuration and keys,
+            its stored agents and documents and the trust store are refused.
 
     Returns:
         The authorized, base-directory-resolved filesystem path returned by Rust.
@@ -79,7 +84,9 @@ def _validate_mcp_file_path(file_path: str, kind: str = "input") -> str:
         ) from e
 
     try:
-        resolved = jacs_mcp_resolve_input_path(file_path, kind)
+        resolved = jacs_mcp_resolve_input_path(
+            file_path, kind, getattr(client, "_agent_info", None)
+        )
         return str(resolved)
     except ValueError:
         raise
@@ -228,20 +235,26 @@ def _make_sign_document(mcp, cl, *, strict=False):
 def _make_verify_document(mcp, cl, *, strict=False):
     @mcp.tool(
         name="jacs_verify_document",
-        description="Verify a signed JACS document's hash and cryptographic signature.",
+        description=(
+            "Verify a signed JACS document's hash and cryptographic signature. "
+            "`unsigned_sections`, when present, names top-level sections that the "
+            "signature does not cover: others can add or change them."
+        ),
     )
     def jacs_verify_document(signed_json: str) -> str:
         """Verify a signed JACS document. Returns verification result as JSON."""
         try:
             result = cl.verify(signed_json)
-            return json.dumps(
-                {
-                    "success": True,
-                    "valid": result.valid,
-                    "signer_id": result.signer_id,
-                    "errors": result.errors,
-                }
-            )
+            answer = {
+                "success": True,
+                "valid": result.valid,
+                "signer_id": result.signer_id,
+                "errors": result.errors,
+            }
+            sections = getattr(result, "unsigned_sections", None)
+            if isinstance(sections, list) and sections:
+                answer["unsigned_sections"] = sections
+            return json.dumps(answer)
         except Exception as e:
             logger.warning("jacs_verify_document failed: %s", e)
             return _err(str(e), strict=strict, exception=e)
@@ -257,7 +270,7 @@ def _make_sign_file(mcp, cl, *, strict=False):
     def jacs_sign_file(file_path: str, embed: bool = False) -> str:
         """Sign a file. Returns signed JACS document."""
         try:
-            resolved_path = _validate_mcp_file_path(file_path)
+            resolved_path = _validate_mcp_file_path(file_path, client=cl)
             st = os.lstat(resolved_path)
             if not stat.S_ISREG(st.st_mode):
                 raise ValueError(
@@ -485,7 +498,9 @@ def _make_sign_text(mcp, cl, *, strict=False):
     )
     def jacs_sign_text(file_path: str, no_backup: bool = False) -> str:
         try:
-            resolved_path = _validate_mcp_file_path(file_path)
+            resolved_path = _validate_mcp_file_path(
+                file_path, "input" if no_backup else "in_place", cl
+            )
             outcome = cl.sign_text(resolved_path, no_backup=no_backup)
             return json.dumps(
                 {
@@ -512,6 +527,8 @@ def _make_verify_text(mcp, cl, *, strict=False):
         name="jacs_verify_text",
         description=(
             "Verify inline JACS signatures in a text/markdown file. "
+            "Check `valid` and who signed: `valid` is true when every signature is "
+            "valid for the current text. "
             "Permissive by default; strict=True turns missing-signature into an error."
         ),
     )
@@ -521,16 +538,21 @@ def _make_verify_text(mcp, cl, *, strict=False):
         key_dir: Optional[str] = None,
     ) -> str:
         try:
-            resolved_path = _validate_mcp_file_path(file_path)
+            resolved_path = _validate_mcp_file_path(file_path, client=cl)
             resolved_key_dir = _validate_mcp_key_dir(key_dir)
             result = cl.verify_text(
                 resolved_path, strict=strict, key_dir=resolved_key_dir
             )
+            status = getattr(result, "status", str(result))
+            valid = getattr(result, "valid", False)
             return json.dumps(
                 {
-                    "success": True,
+                    # A changed file is no success. Without strict, a file that
+                    # has no signature is.
+                    "success": valid or status == "missing_signature",
+                    "valid": valid,
                     "file_path": file_path,
-                    "result": getattr(result, "status", str(result)),
+                    "result": status,
                     "signatures": getattr(result, "signatures", []),
                 },
                 default=str,
@@ -552,7 +574,8 @@ def _make_sign_image(mcp, cl, *, strict=False):
         name="jacs_sign_image",
         description=(
             "Sign a PNG/JPEG/WebP image by embedding a JACS signature in metadata. "
-            "Optional robust=True adds LSB fallback (PNG/JPEG only)."
+            "Optional robust=True hides it in the pixels of a PNG instead; a JPEG "
+            "gets a standard signature."
         ),
     )
     def jacs_sign_image(
@@ -562,23 +585,25 @@ def _make_sign_image(mcp, cl, *, strict=False):
         refuse_overwrite: bool = False,
     ) -> str:
         try:
-            resolved_input = _validate_mcp_file_path(input_path, "input")
-            resolved_output = _validate_mcp_file_path(output_path, "output")
+            resolved_input = _validate_mcp_file_path(input_path, "input", cl)
+            resolved_output = _validate_mcp_file_path(output_path, "output", cl)
             outcome = cl.sign_image(
                 resolved_input,
                 resolved_output,
                 robust=robust,
                 refuse_overwrite=refuse_overwrite,
             )
-            return json.dumps(
-                {
-                    "success": True,
-                    "out_path": getattr(outcome, "out_path", output_path),
-                    "signer_id": getattr(outcome, "signer_id", ""),
-                    "format": getattr(outcome, "format", ""),
-                    "robust": getattr(outcome, "robust", robust),
-                }
-            )
+            result = {
+                "success": True,
+                "out_path": getattr(outcome, "out_path", output_path),
+                "signer_id": getattr(outcome, "signer_id", ""),
+                "format": getattr(outcome, "format", ""),
+                "robust": getattr(outcome, "robust", robust),
+            }
+            unsigned = getattr(outcome, "unsigned_display_data", None)
+            if unsigned:
+                result["unsigned_display_data"] = unsigned
+            return json.dumps(result)
         except Exception as e:
             logger.warning("jacs_sign_image failed: %s", e)
             return _err(
@@ -594,29 +619,42 @@ def _make_sign_image(mcp, cl, *, strict=False):
 def _make_verify_image(mcp, cl, *, strict=False):
     @mcp.tool(
         name="jacs_verify_image",
-        description="Verify the JACS signature embedded in a PNG/JPEG/WebP image.",
+        description=(
+            "Verify the JACS signature embedded in a PNG/JPEG/WebP image. "
+            "`unsigned_display_data`, when present, names data of the file that a "
+            "robust signature does not cover; strict=True refuses it."
+        ),
     )
     def jacs_verify_image(
         file_path: str,
         strict: bool = False,
         key_dir: Optional[str] = None,
+        robust: bool = False,
     ) -> str:
         try:
-            resolved_path = _validate_mcp_file_path(file_path)
+            resolved_path = _validate_mcp_file_path(file_path, client=cl)
             resolved_key_dir = _validate_mcp_key_dir(key_dir)
             result = cl.verify_image(
-                resolved_path, strict=strict, key_dir=resolved_key_dir
+                resolved_path,
+                strict=strict,
+                key_dir=resolved_key_dir,
+                robust=robust,
             )
-            return json.dumps(
-                {
-                    "success": True,
-                    "file_path": file_path,
-                    "status": getattr(result, "status", str(result)),
-                    "signer_id": getattr(result, "signer_id", None),
-                    "format": getattr(result, "format", None),
-                },
-                default=str,
-            )
+            status = getattr(result, "status", str(result))
+            answer = {
+                # A changed image is no success. Without strict, an image
+                # that has no signature is.
+                "success": status in ("valid", "missing_signature"),
+                "file_path": file_path,
+                "status": status,
+                "signer_id": getattr(result, "signer_id", None),
+                "format": getattr(result, "format", None),
+            }
+            for name in ("unsigned_display_data", "missing_display_data"):
+                names = getattr(result, name, None)
+                if names:
+                    answer[name] = names
+            return json.dumps(answer, default=str)
         except Exception as e:
             logger.warning("jacs_verify_image failed: %s", e)
             return _err(
@@ -639,7 +677,7 @@ def _make_extract_media_signature(mcp, cl, *, strict=False):
     )
     def jacs_extract_media_signature(file_path: str, raw_payload: bool = False) -> str:
         try:
-            resolved_path = _validate_mcp_file_path(file_path)
+            resolved_path = _validate_mcp_file_path(file_path, client=cl)
             payload = cl.extract_media_signature(resolved_path, raw_payload=raw_payload)
             return json.dumps(
                 {

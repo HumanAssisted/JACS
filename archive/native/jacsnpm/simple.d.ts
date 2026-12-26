@@ -64,6 +64,12 @@ export interface VerificationResult {
     timestamp: string;
     attachments: Attachment[];
     errors: string[];
+    /**
+     * Top-level sections of a valid document that its signature does not cover,
+     * such as `jacsAgreement` and `jacsRegistration`: others can add or change
+     * them. An agreement has its own signatures: see `checkAgreement`.
+     */
+    unsignedSections?: string[];
 }
 export type SignedEventReplayErrorCode = 'replay_duplicate' | 'replay_store_unavailable' | 'replay_store_timeout' | 'replay_store_invalid_result' | 'replay_store_not_shared' | 'signed_event_expired';
 export type SignedEventReplayPreparer = JacsAgent | JacsSimpleAgent;
@@ -285,18 +291,73 @@ export interface VerifyTextOpts {
     /** PRD §4.1.5. */
     keyDir?: string;
 }
+/**
+ * What `verifyText` answers. Check `valid`, and the `signer_id` of the entries
+ * in `signatures`: see `JacsClient.verifyText`.
+ */
+export interface VerifyTextResult {
+    /** True when every signature is valid for the text as it is now. */
+    valid: boolean;
+    status: 'signed' | 'hash_mismatch' | 'invalid_signature' | 'missing_signature' | 'malformed';
+    /** One entry for each signature block. Absent when there is none to report. */
+    signatures?: Array<{
+        signer_id: string;
+        algorithm: string;
+        timestamp: string;
+        status: 'valid' | 'invalid_signature' | 'hash_mismatch' | 'key_not_found' | 'unsupported_algorithm' | 'malformed';
+        error?: string;
+    }>;
+    /** Why the file is malformed. */
+    error?: string;
+}
 export interface SignImageOpts {
-    /** PRD §4.2.4 LSB embedding. Default false (Q4). */
+    /**
+     * Hide the signature in the pixels of a PNG, where it survives a metadata
+     * strip. A JPEG gets a standard signature, and the result says
+     * `robust: false`. Default false.
+     */
     robust?: boolean;
     format?: string;
     /** PRD §4.2.2 single-signer guard. */
     refuseOverwrite?: boolean;
 }
 export interface VerifyImageOpts {
+    /**
+     * A missing signature is an error, and data that a robust signature does not
+     * cover is refused.
+     */
     strict?: boolean;
     keyDir?: string;
     /** PRD §4.2.4 LSB scan fallback. */
     robust?: boolean;
+}
+/** Result of [verifyImage]. */
+export interface VerifyImageResult {
+    /**
+     * `valid`, `invalid_signature`, `hash_mismatch`, `missing_signature`,
+     * `key_not_found` or `unsupported_format`. For a malformed signature an
+     * object with the reason.
+     */
+    status: string | {
+        malformed: string;
+    };
+    signer_id?: string | null;
+    algorithm?: string | null;
+    format?: string | null;
+    embedding_channels?: string | null;
+    /**
+     * Names of what the file shows or holds and a robust signature does not
+     * cover: `color`, `orientation`, `pixel_shape`, `chunk:` with the type of a
+     * PNG chunk, or `trailing_data`. With the status `valid` the pixels are the
+     * signed ones, and others can have added this data. With `hash_mismatch` it
+     * can be the reason: it was added or changed after signing.
+     */
+    unsigned_display_data?: string[];
+    /**
+     * Names of signed data that the file does not have any more. Services that
+     * strip metadata remove it.
+     */
+    missing_display_data?: string[];
 }
 export interface ExtractMediaOpts {
     /** PRD §3.2 wire form. */
@@ -382,6 +443,11 @@ export declare function resolveAgreementV2BranchConflict(base: any, previous: an
 export declare function resolveAgreementV2BranchConflictSync(base: any, previous: any, side: any, mutation: any): string;
 export declare function signText(filePath: string, opts?: SignTextOpts): Promise<any>;
 export declare function signTextSync(filePath: string, opts?: SignTextOpts): any;
+/**
+ * Verify inline JACS signatures in a text/markdown file. Check `valid` on the
+ * result, a `VerifyTextResult`, and who signed, not only `status`: see
+ * `JacsClient.verifyText`.
+ */
 export declare function verifyText(filePath: string, opts?: VerifyTextOpts): Promise<any>;
 export declare function verifyTextSync(filePath: string, opts?: VerifyTextOpts): any;
 export declare function signImage(inputPath: string, outputPath: string, opts?: SignImageOpts): Promise<any>;
@@ -577,7 +643,9 @@ export declare function createAttestationSync(params: {
  * The returned object preserves the canonical wire-format field names from the
  * attestation/DSSE JSON contracts, which use camelCase.
  *
- * @param attestationJson - Raw JSON string of the attestation document.
+ * @param attestationJson - Raw JSON string of the attestation document. The given document itself
+ *   is checked, whether or not it is stored. An object with only `jacsId` and `jacsVersion` names
+ *   an attestation that is stored by this agent.
  * @param opts - Optional. Set full: true for full-tier verification.
  * @returns Verification result object.
  */
@@ -590,7 +658,9 @@ export declare function verifyAttestation(attestationJson: string, opts?: {
  * The returned object preserves the canonical wire-format field names from the
  * attestation/DSSE JSON contracts, which use camelCase.
  *
- * @param attestationJson - Raw JSON string of the attestation document.
+ * @param attestationJson - Raw JSON string of the attestation document. The given document itself
+ *   is checked, whether or not it is stored. An object with only `jacsId` and `jacsVersion` names
+ *   an attestation that is stored by this agent.
  * @param opts - Optional. Set full: true for full-tier verification.
  * @returns Verification result object.
  */

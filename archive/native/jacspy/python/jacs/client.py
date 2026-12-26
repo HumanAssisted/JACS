@@ -38,6 +38,7 @@ from ._runtime import EphemeralAgentAdapter
 from ._verification import (
     authenticated_signature_metadata,
     normalize_attestation_verification_result,
+    unsigned_sections,
 )
 
 logger = logging.getLogger("jacs.client")
@@ -495,6 +496,9 @@ class JacsClient:
     ):
         """Verify inline JACS signatures in a text/markdown file (PRD §4.1, C1).
 
+        Check ``valid`` on the result, and who signed, before relying on the
+        file: ``status == 'signed'`` alone does not mean that a signature is valid.
+
         In permissive mode (default), files without a signature return a
         :class:`VerifyTextResult` with ``status='missing_signature'`` rather than
         raising. In strict mode (``strict=True``), the same case raises
@@ -519,6 +523,7 @@ class JacsClient:
         return VerifyTextResult(
             status=result.get("status", "malformed"),
             signatures=signatures,
+            valid=result.get("valid", False),
         )
 
     def verify_text_file(
@@ -559,6 +564,7 @@ class JacsClient:
             signer_id=outcome.get("signer_id", self.agent_id),
             format=outcome.get("format", ""),
             robust=outcome.get("robust", robust),
+            unsigned_display_data=outcome.get("unsigned_display_data") or [],
         )
 
     def verify_image(
@@ -569,7 +575,12 @@ class JacsClient:
         key_dir: Optional[str] = None,
         robust: bool = False,
     ):
-        """Verify an embedded JACS signature in an image (PRD §4.2, C1)."""
+        """Verify an embedded JACS signature in an image (PRD §4.2, C1).
+
+        ``strict`` raises for a file without a signature, and does not accept
+        data that a robust signature does not cover. See
+        :class:`jacs.types.VerifyImageResult`.
+        """
         from .types import VerifyImageResult
 
         agent = self._require_agent()
@@ -581,6 +592,8 @@ class JacsClient:
             status=result.get("status", "malformed"),
             signer_id=result.get("signer_id"),
             format=result.get("format"),
+            unsigned_display_data=result.get("unsigned_display_data") or [],
+            missing_display_data=result.get("missing_display_data") or [],
         )
 
     def extract_media_signature(
@@ -628,6 +641,7 @@ class JacsClient:
                 content_hash_valid=is_valid is True,
                 signature_valid=is_valid is True,
                 timestamp=timestamp,
+                unsigned_sections=unsigned_sections(doc_data, verified=is_valid is True),
             )
         except Exception as e:
             if self._strict:
@@ -661,8 +675,9 @@ class JacsClient:
                 f"Document ID must be in 'uuid:version' format, got '{doc_id}'."
             )
         try:
-            is_valid = agent.verify_document_by_id(doc_id)
+            # Read it once, so that the result is about the document that was verified.
             doc_json = agent.get_document_by_id(doc_id)
+            is_valid = agent.verify_document(doc_json)
             doc_data = json.loads(doc_json) if doc_json else None
             if not isinstance(doc_data, dict):
                 doc_data = None
@@ -679,6 +694,7 @@ class JacsClient:
                 content_hash_valid=is_valid is True,
                 signature_valid=is_valid is True,
                 timestamp=timestamp,
+                unsigned_sections=unsigned_sections(doc_data, verified=is_valid is True),
             )
         except Exception as e:
             if self._strict:
@@ -1033,11 +1049,14 @@ class JacsClient:
     ) -> dict:
         """Verify an attestation document.
 
-        The attestation must have been previously created (and stored) by this
-        agent. The ``attestation_json`` is parsed to extract the document key.
+        The given document itself is checked. It does not have to be stored by
+        this agent, and a stored document with the same id and version is never
+        checked in its place.
 
         Args:
-            attestation_json: Raw JSON string of the attestation document.
+            attestation_json: Raw JSON string of the attestation document. A
+                JSON object with only ``jacsId`` and ``jacsVersion`` names an
+                attestation that is stored by this agent.
             full: If True, run full verification (evidence + chain).
 
         Returns:
@@ -1046,13 +1065,14 @@ class JacsClient:
             field names (for example ``signatureValid`` and ``hashValid``).
         """
         agent = self._require_agent()
-        data = json.loads(attestation_json)
-        doc_key = f"{data.get('jacsId', '')}:{data.get('jacsVersion', '')}"
+        if not isinstance(attestation_json, str):
+            attestation_json = bytes(attestation_json).decode("utf-8")
+        json.loads(attestation_json)  # malformed JSON raises in every mode
         try:
             if full:
-                result_json = agent.verify_attestation_full(doc_key)
+                result_json = agent.verify_attestation_full(attestation_json)
             else:
-                result_json = agent.verify_attestation(doc_key)
+                result_json = agent.verify_attestation(attestation_json)
             return normalize_attestation_verification_result(
                 json.loads(result_json)
             )

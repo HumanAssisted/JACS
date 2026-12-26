@@ -196,6 +196,11 @@ pub fn verify_string_with_algorithm(
     }
 }
 
+/// Whether [`verify_string_with_algorithm`] can check signatures of this algorithm.
+pub(crate) fn can_verify_algorithm(algorithm: &str) -> bool {
+    matches!(algorithm, "es256" | "ES256") || CryptoSigningAlgorithm::from_str(algorithm).is_ok()
+}
+
 /// Returns true when `algorithm` names any removed RSA or RSA-PSS variant.
 pub fn is_rsa_algorithm(algorithm: &str) -> bool {
     jacs_core::algorithm_policy::is_rsa_algorithm(algorithm)

@@ -289,7 +289,8 @@ pub fn verify_request_auth_header(
     )
     .and_then(|claims| {
         let replay_ttl = request_auth_replay_ttl(&claims, max_age_seconds)?;
-        crate::replay::check_and_store_nonce_with_ttl(
+        crate::replay::check_and_store_nonce_of_signer(
+            &crate::crypt::hash::hash_bytes(&response_verification_key(public_key)),
             &format!("request-auth:{}", claims.key_id),
             &claims.nonce,
             replay_ttl,

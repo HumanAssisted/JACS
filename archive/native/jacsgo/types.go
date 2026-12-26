@@ -72,6 +72,10 @@ type VerificationResult struct {
 	Attachments []Attachment `json:"attachments,omitempty"`
 	// Errors contains error messages if verification failed.
 	Errors []string `json:"errors,omitempty"`
+	// UnsignedSections names the top-level sections of a valid document that its
+	// signature does not cover, such as "jacsAgreement" and "jacsRegistration":
+	// others can add or change them. An agreement has its own signatures.
+	UnsignedSections []string `json:"unsigned_sections,omitempty"`
 }
 
 // UnmarshalJSON derives binding from its captured status; older results without
@@ -309,17 +313,27 @@ type SignatureEntry struct {
 
 // VerifyTextResult is returned by VerifyText / VerifyTextFile in permissive
 // mode. In strict mode missing-signature returns an error instead.
+//
+// Check Valid, and the SignerID of the entries, before relying on a file.
 type VerifyTextResult struct {
-	// Status is one of "signed" | "missing_signature" | "malformed".
+	// Status is one of "signed" | "hash_mismatch" | "invalid_signature" |
+	// "missing_signature" | "malformed" (a block cannot be read). "signed" alone
+	// is no proof: the signer's key can be unknown. A file with text that no
+	// signature covers is returned as an error.
 	Status     string           `json:"status"`
 	Signatures []SignatureEntry `json:"signatures"`
+	// Valid is true when every signature is valid for the text as it is now. If a
+	// later signer changed the text, look for the entries whose own Status is
+	// "valid".
+	Valid bool `json:"valid"`
 }
 
 // SignImageOpts controls the behaviour of [JacsSimpleAgent.SignImage].
 // Pass nil for defaults.
 type SignImageOpts struct {
-	// Robust (PRD §4.2.4): enable LSB embedding for re-encode survivability.
-	// PNG/JPEG only. Default false (Q4).
+	// Robust hides the signature in the pixels of a PNG, where it survives a
+	// metadata strip. A JPEG gets a standard signature, and the result has
+	// Robust false. Default false.
 	Robust bool
 	// Format is an optional explicit format override ("png" | "jpeg" | "webp").
 	Format string
@@ -335,11 +349,18 @@ type SignImageResult struct {
 	Format     string `json:"format"`
 	Robust     bool   `json:"robust"`
 	BackupPath string `json:"backup_path,omitempty"`
+	// UnsignedDisplayData is empty, except for a robust signature of a very
+	// small picture. Then it names what the signature has no room to cover, so
+	// that others can change it: "size" (width and height), and "color",
+	// "orientation" and "pixel_shape" if the file has them.
+	UnsignedDisplayData []string `json:"unsigned_display_data,omitempty"`
 }
 
 // VerifyImageOpts controls the behaviour of [JacsSimpleAgent.VerifyImage].
 // Pass nil for defaults.
 type VerifyImageOpts struct {
+	// Strict makes a missing signature an error, and also data that a robust
+	// signature does not cover.
 	Strict bool
 	KeyDir string
 	// Robust (PRD §4.2.4): when true, scan the LSB channel as a fallback when
@@ -349,8 +370,9 @@ type VerifyImageOpts struct {
 
 // VerifyImageResult is returned by VerifyImage.
 type VerifyImageResult struct {
-	// Status is one of "valid" | "missing_signature" | "malformed" |
-	// "invalid_signature" | "hash_mismatch" | "key_not_found" | "unsupported_algorithm".
+	// Status is one of "valid" | "missing_signature" | "invalid_signature" |
+	// "hash_mismatch" | "key_not_found" | "unsupported_format". A malformed
+	// signature is an error of VerifyImage, not a status.
 	Status    string `json:"status"`
 	SignerID  string `json:"signer_id,omitempty"`
 	Algorithm string `json:"algorithm,omitempty"`
@@ -359,6 +381,15 @@ type VerifyImageResult struct {
 	// signature was found (e.g. "metadata"). Optional; serialized as a string
 	// to match the Rust core's `Option<String>`.
 	EmbeddingChannels string `json:"embedding_channels,omitempty"`
+	// UnsignedDisplayData names what the file shows or holds and a robust
+	// signature does not cover: "color", "orientation", "pixel_shape", "chunk:"
+	// with the type of a PNG chunk, or "trailing_data". With the status "valid"
+	// the pixels are the signed ones, and others can have added this data. With
+	// "hash_mismatch" it can be the reason: it was added or changed after signing.
+	UnsignedDisplayData []string `json:"unsigned_display_data,omitempty"`
+	// MissingDisplayData names signed data that the file does not have any more.
+	// Services that strip metadata remove it.
+	MissingDisplayData []string `json:"missing_display_data,omitempty"`
 }
 
 // ExtractMediaOpts controls the behaviour of [JacsSimpleAgent.ExtractMediaSignature].

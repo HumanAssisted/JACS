@@ -1544,7 +1544,7 @@ impl JacsMcpServer {
     /// Verify a signed JACS document given its full JSON string.
     #[tool(
         name = "jacs_verify_document",
-        description = "Verify exact submitted JACS document bytes with a caller-selected raw public key and algorithm. Integrity only; does not establish identity or authorization."
+        description = "Verify exact submitted JACS document bytes with a caller-selected raw public key and algorithm. Integrity only; does not establish identity or authorization. `unsigned_sections` names top-level sections that the signature does not cover."
     )]
     pub async fn jacs_verify_document(
         &self,
@@ -1590,14 +1590,17 @@ impl JacsMcpServer {
                     );
                 }
                 // Try to extract signer ID from the document
-                let signer_id = jacs::strict_json::parse_strict_json(&params.document)
-                    .ok()
-                    .and_then(|v| {
-                        v.get("jacsSignature")
-                            .and_then(|sig| sig.get("agentId").or_else(|| sig.get("agentID")))
-                            .and_then(|id| id.as_str())
-                            .map(String::from)
-                    });
+                let document = jacs::strict_json::parse_strict_json(&params.document).ok();
+                let signer_id = document.as_ref().and_then(|v| {
+                    v.get("jacsSignature")
+                        .and_then(|sig| sig.get("agentId").or_else(|| sig.get("agentID")))
+                        .and_then(|id| id.as_str())
+                        .map(String::from)
+                });
+                let unsigned = document
+                    .filter(|_| report.integrity_valid)
+                    .map(|v| jacs::verification::unsigned_sections(&v))
+                    .unwrap_or_default();
 
                 let result = VerifyDocumentResult {
                     success: true,
@@ -1610,7 +1613,14 @@ impl JacsMcpServer {
                     },
                     error: (!report.errors.is_empty()).then(|| report.errors.join("; ")),
                 };
-                serde_json::to_string_pretty(&result).unwrap_or_else(|e| format!("Error: {}", e))
+                if unsigned.is_empty() {
+                    return serde_json::to_string_pretty(&result)
+                        .unwrap_or_else(|e| format!("Error: {}", e));
+                }
+                // Added to the JSON only: outside code can build the struct.
+                let mut value = serde_json::to_value(&result).unwrap_or_default();
+                value["unsigned_sections"] = serde_json::json!(unsigned);
+                serde_json::to_string_pretty(&value).unwrap_or_else(|e| format!("Error: {}", e))
             }
             Err(e) => {
                 tracing::warn!(
@@ -2707,7 +2717,7 @@ impl JacsMcpServer {
     /// Verify inline JACS signatures in a text/markdown file (PRD §4.1, C1).
     #[tool(
         name = "jacs_verify_text",
-        description = "Verify inline JACS signatures in a text/markdown file. Permissive by default; pass strict:true for hard-fail on missing signature."
+        description = "Verify inline JACS signatures in a text/markdown file. Check `valid` and who signed, not `status`: `valid` is true when every signature is valid for the current text. Permissive by default; pass strict:true for hard-fail on missing signature."
     )]
     pub async fn jacs_verify_text(
         &self,
@@ -2763,46 +2773,7 @@ impl JacsMcpServer {
         .await;
 
         match result {
-            Ok(Ok(jacs::inline::VerifyTextResult::Signed { signatures })) => {
-                let entries: Vec<SignatureEntry> = signatures
-                    .into_iter()
-                    .map(|s| SignatureEntry {
-                        signer_id: s.signer_id,
-                        algorithm: s.algorithm,
-                        timestamp: s.timestamp,
-                        status: signature_status_string(&s.status),
-                    })
-                    .collect();
-                let envelope = VerifyTextResult {
-                    success: true,
-                    status: "signed".to_string(),
-                    message: format!("Verified {} signature block(s)", entries.len()),
-                    signatures: entries,
-                    error: None,
-                };
-                serde_json::to_string_pretty(&envelope).unwrap_or_else(|e| format!("Error: {}", e))
-            }
-            Ok(Ok(jacs::inline::VerifyTextResult::MissingSignature)) => {
-                // Permissive mode (strict=false) only — strict mode returns Err below.
-                let envelope = VerifyTextResult {
-                    success: true,
-                    status: "missing_signature".to_string(),
-                    signatures: vec![],
-                    message: "No JACS signature block found in file".to_string(),
-                    error: None,
-                };
-                serde_json::to_string_pretty(&envelope).unwrap_or_else(|e| format!("Error: {}", e))
-            }
-            Ok(Ok(jacs::inline::VerifyTextResult::Malformed(reason))) => {
-                let envelope = VerifyTextResult {
-                    success: false,
-                    status: "malformed".to_string(),
-                    signatures: vec![],
-                    message: "Signature block is malformed".to_string(),
-                    error: Some(reason),
-                };
-                serde_json::to_string_pretty(&envelope).unwrap_or_else(|e| format!("Error: {}", e))
-            }
+            Ok(Ok(result)) => verify_text_envelope(&result),
             Ok(Err(jacs::error::JacsError::MissingSignature(p))) if strict => {
                 let envelope = VerifyTextResult {
                     success: false,
@@ -2811,7 +2782,7 @@ impl JacsMcpServer {
                     message: "Strict verification: no JACS signature block found".to_string(),
                     error: Some(format!("no JACS signature found in {}", p)),
                 };
-                serde_json::to_string_pretty(&envelope).unwrap_or_else(|e| format!("Error: {}", e))
+                verify_text_json(&envelope, false)
             }
             Ok(Err(e)) => {
                 verify_text_error_envelope(&params.file_path, "Verification failed", e.to_string())
@@ -2828,7 +2799,7 @@ impl JacsMcpServer {
     /// (PRD §4.2).
     #[tool(
         name = "jacs_sign_image",
-        description = "Sign a PNG/JPEG/WebP image by embedding a JACS signature in format-native metadata. Robust mode (PNG/JPEG only) additionally embeds into the LSB channel."
+        description = "Sign a PNG/JPEG/WebP image by embedding a JACS signature in format-native metadata. Robust mode hides it in the pixels of a PNG instead; a JPEG gets a standard signature."
     )]
     pub async fn jacs_sign_image(&self, Parameters(params): Parameters<SignImageParams>) -> String {
         if let Some(denied) = self.local_signing_denial("jacs_sign_image", &params) {
@@ -2913,6 +2884,7 @@ impl JacsMcpServer {
                     signer_id: Some(signed.signer_id),
                     format: Some(signed.format),
                     robust: signed.robust,
+                    unsigned_display_data: signed.unsigned_display_data,
                     message: "Image signed".to_string(),
                     error: None,
                 };
@@ -2934,7 +2906,7 @@ impl JacsMcpServer {
     /// Verify an embedded JACS signature in an image (PRD §4.2, C1).
     #[tool(
         name = "jacs_verify_image",
-        description = "Verify an embedded JACS signature in a PNG/JPEG/WebP image. Permissive by default; pass strict:true for hard-fail on missing signature."
+        description = "Verify an embedded JACS signature in a PNG/JPEG/WebP image. Permissive by default; pass strict:true for hard-fail on missing signature or on data that a robust signature does not cover (unsigned_display_data)."
     )]
     pub async fn jacs_verify_image(
         &self,
@@ -3000,6 +2972,14 @@ impl JacsMcpServer {
                         | jacs::simple::MediaVerifyStatus::MissingSignature
                 );
                 let message = match &media.status {
+                    jacs::simple::MediaVerifyStatus::Valid
+                        if !media.unsigned_display_data.is_empty() =>
+                    {
+                        format!(
+                            "Image signature valid, but it does not cover this data of the file: {}",
+                            media.unsigned_display_data.join(", ")
+                        )
+                    }
                     jacs::simple::MediaVerifyStatus::Valid => "Image signature valid".to_string(),
                     jacs::simple::MediaVerifyStatus::InvalidSignature => {
                         "Image signature is invalid".to_string()
@@ -3031,6 +3011,8 @@ impl JacsMcpServer {
                     algorithm: media.algorithm,
                     format: media.format,
                     embedding_channels: media.embedding_channels,
+                    unsigned_display_data: media.unsigned_display_data,
+                    missing_display_data: media.missing_display_data,
                     message,
                     error,
                 };
@@ -3044,6 +3026,8 @@ impl JacsMcpServer {
                     algorithm: None,
                     format: None,
                     embedding_channels: None,
+                    unsigned_display_data: vec![],
+                    missing_display_data: vec![],
                     message: "Strict verification: no JACS signature found in image".to_string(),
                     error: Some(format!("no JACS signature found in {}", p)),
                 };
@@ -3167,6 +3151,60 @@ fn inline_text_error_envelope(file_path: &str, message: &str, error: String) -> 
     serde_json::to_string_pretty(&result).unwrap_or_else(|e| format!("Error: {}", e))
 }
 
+/// Answer of a completed text verification. As for images, `success` needs valid
+/// signatures, or no signature at all (which `strict` turns into an error).
+fn verify_text_envelope(result: &jacs::inline::VerifyTextResult) -> String {
+    use jacs::inline::{SignatureStatus, VerifyTextResult as Outcome};
+    let valid = result.is_valid();
+    let (signatures, error) = match result {
+        Outcome::Signed { signatures } => (signatures.as_slice(), None),
+        Outcome::MissingSignature => (&[][..], None),
+        Outcome::Malformed(reason) => (&[][..], Some(reason.clone())),
+    };
+    let valid_count = signatures
+        .iter()
+        .filter(|s| s.status == SignatureStatus::Valid)
+        .count();
+    let message = match result.status() {
+        "missing_signature" => "No JACS signature block found in file".to_string(),
+        "malformed" => "Signature block is malformed".to_string(),
+        "hash_mismatch" => "Text hash mismatch (content was modified)".to_string(),
+        "invalid_signature" => "Text signature is invalid".to_string(),
+        _ if valid_count == signatures.len() => {
+            format!("Verified {valid_count} signature block(s)")
+        }
+        _ if valid_count > 0 => format!(
+            "{valid_count} of {} signature blocks valid for the current text",
+            signatures.len()
+        ),
+        _ => "No signature could be checked: unknown signer key or algorithm".to_string(),
+    };
+    let envelope = VerifyTextResult {
+        success: valid || matches!(result, Outcome::MissingSignature),
+        status: result.status().to_string(),
+        signatures: signatures
+            .iter()
+            .map(|s| SignatureEntry {
+                signer_id: s.signer_id.clone(),
+                algorithm: s.algorithm.clone(),
+                timestamp: s.timestamp.clone(),
+                status: signature_status_string(&s.status),
+            })
+            .collect(),
+        message,
+        error,
+    };
+    verify_text_json(&envelope, valid)
+}
+
+/// Adds `valid` to the JSON: outside code can build `VerifyTextResult`, so the
+/// struct keeps its fields.
+fn verify_text_json(result: &VerifyTextResult, valid: bool) -> String {
+    let mut value = serde_json::to_value(result).unwrap_or_else(|_| serde_json::json!({}));
+    value["valid"] = serde_json::Value::Bool(valid);
+    serde_json::to_string_pretty(&value).unwrap_or_else(|e| format!("Error: {}", e))
+}
+
 fn verify_text_error_envelope(_file_path: &str, message: &str, error: String) -> String {
     let result = VerifyTextResult {
         success: false,
@@ -3175,7 +3213,7 @@ fn verify_text_error_envelope(_file_path: &str, message: &str, error: String) ->
         message: message.to_string(),
         error: Some(error),
     };
-    serde_json::to_string_pretty(&result).unwrap_or_else(|e| format!("Error: {}", e))
+    verify_text_json(&result, false)
 }
 
 fn sign_image_error_envelope(out_path: &str, message: &str, error: String) -> String {
@@ -3185,6 +3223,7 @@ fn sign_image_error_envelope(out_path: &str, message: &str, error: String) -> St
         signer_id: None,
         format: None,
         robust: false,
+        unsigned_display_data: vec![],
         message: message.to_string(),
         error: Some(error),
     };
@@ -3199,6 +3238,8 @@ fn verify_image_error_envelope(_file_path: &str, message: &str, error: String) -
         algorithm: None,
         format: None,
         embedding_channels: None,
+        unsigned_display_data: vec![],
+        missing_display_data: vec![],
         message: message.to_string(),
         error: Some(error),
     };

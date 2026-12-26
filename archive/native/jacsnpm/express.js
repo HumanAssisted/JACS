@@ -82,8 +82,10 @@ function jacsMiddleware(options = {}) {
     if (options.client) {
         clientPromise = Promise.resolve(options.client);
     }
-    // A2A well-known documents are built once and cached.
+    // A2A well-known documents are built once and cached. A failed build must not
+    // stop the server or its other routes; it is tried again after a minute.
     let a2aDocuments = null;
+    let a2aRetryAt = 0;
     const A2A_CORS = {
         'Access-Control-Allow-Origin': '*',
         'Access-Control-Allow-Methods': 'GET, OPTIONS',
@@ -91,12 +93,18 @@ function jacsMiddleware(options = {}) {
         'Access-Control-Max-Age': '86400',
     };
     function getA2ADocuments(client) {
-        if (!a2aDocuments) {
+        if (!a2aDocuments && Date.now() >= a2aRetryAt) {
             const { buildWellKnownDocuments } = require('./src/a2a-server');
-            a2aDocuments = buildWellKnownDocuments(client, {
-                skills: options.a2aSkills,
-                url: options.a2aUrl,
-            });
+            try {
+                a2aDocuments = buildWellKnownDocuments(client, {
+                    skills: options.a2aSkills,
+                    url: options.a2aUrl,
+                });
+            }
+            catch (error) {
+                a2aRetryAt = Date.now() + 60000;
+                console.error(`[jacs/express] A2A discovery is unavailable: ${error instanceof Error ? error.message : error}`);
+            }
         }
         return a2aDocuments;
     }
@@ -114,18 +122,24 @@ function jacsMiddleware(options = {}) {
         // ----- A2A well-known endpoints -----
         if (enableA2A && req.path && req.path.startsWith('/.well-known/')) {
             const documents = getA2ADocuments(client);
-            if (req.method === 'OPTIONS' && documents[req.path]) {
+            const document = documents?.[req.path];
+            if (!documents && (req.method === 'GET' || req.method === 'OPTIONS')
+                && require('./src/a2a-server').WELL_KNOWN_PATHS.includes(req.path)) {
+                res.status(500).json({ error: 'A2A discovery unavailable' });
+                return;
+            }
+            if (req.method === 'OPTIONS' && document) {
                 for (const [key, value] of Object.entries(A2A_CORS)) {
                     res.set(key, value);
                 }
                 res.status(204).send('');
                 return;
             }
-            if (req.method === 'GET' && documents[req.path]) {
+            if (req.method === 'GET' && document) {
                 for (const [key, value] of Object.entries(A2A_CORS)) {
                     res.set(key, value);
                 }
-                res.json(documents[req.path]);
+                res.json(document);
                 return;
             }
         }

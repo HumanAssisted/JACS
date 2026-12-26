@@ -72,7 +72,9 @@ pub struct VerifyDocumentParams {
     pub algorithm: String,
 }
 
-/// Result of verifying a signed document.
+/// Result of verifying a signed document. The tool also answers
+/// `unsigned_sections` when the document holds top-level sections that the
+/// signature does not cover.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct VerifyDocumentResult {
     /// Whether the operation completed without error.
@@ -169,7 +171,9 @@ pub fn tools() -> Vec<Tool> {
             "jacs_verify_document",
             "Verify exact submitted JACS document bytes with an explicit caller-selected \
              raw public key and algorithm. This checks integrity only; it does not establish \
-             signer identity, trust, authorization, freshness, or revocation status.",
+             signer identity, trust, authorization, freshness, or revocation status. \
+             `unsigned_sections`, when present, names top-level sections that the signature does \
+             not cover, such as an agreement added later: others can add or change them.",
             schema_map::<VerifyDocumentParams>(),
         ),
         Tool::new(

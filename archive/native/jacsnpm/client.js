@@ -619,7 +619,7 @@ class JacsClient {
             (0, verification_1.requireLiteralTrueVerification)(verified, 'Native document verification');
             const attachments = extractAttachmentsFromDocument(doc);
             const metadata = (0, verification_1.authenticatedSignatureMetadata)(doc);
-            return { valid: true, data: doc.content, signerId: metadata.signerId, timestamp: metadata.timestamp, attachments, errors: [] };
+            return { valid: true, data: doc.content, signerId: metadata.signerId, timestamp: metadata.timestamp, attachments, errors: [], ...(0, verification_1.unsignedSections)(doc) };
         }
         catch (e) {
             if (this._strict)
@@ -645,7 +645,7 @@ class JacsClient {
             (0, verification_1.requireLiteralTrueVerification)(verified, 'Native document verification');
             const attachments = extractAttachmentsFromDocument(doc);
             const metadata = (0, verification_1.authenticatedSignatureMetadata)(doc);
-            return { valid: true, data: doc.content, signerId: metadata.signerId, timestamp: metadata.timestamp, attachments, errors: [] };
+            return { valid: true, data: doc.content, signerId: metadata.signerId, timestamp: metadata.timestamp, attachments, errors: [], ...(0, verification_1.unsignedSections)(doc) };
         }
         catch (e) {
             if (this._strict)
@@ -685,9 +685,10 @@ class JacsClient {
             return { valid: false, signerId: '', timestamp: '', attachments: [], errors: [`Document ID must be in 'uuid:version' format, got '${documentId}'.`] };
         }
         try {
-            const verified = await agent.verifyDocumentById(documentId);
-            (0, verification_1.requireLiteralTrueVerification)(verified, 'Native stored-document verification');
+            // Read it once, so that the result is about the document that was verified.
             const storedJson = await agent.getDocumentById(documentId);
+            const verified = await agent.verifyDocument(storedJson);
+            (0, verification_1.requireLiteralTrueVerification)(verified, 'Native stored-document verification');
             const stored = JSON.parse(storedJson);
             const metadata = (0, verification_1.authenticatedSignatureMetadata)(stored);
             return {
@@ -696,6 +697,7 @@ class JacsClient {
                 timestamp: metadata.timestamp,
                 attachments: extractAttachmentsFromDocument(stored || {}),
                 errors: [],
+                ...(0, verification_1.unsignedSections)(stored),
             };
         }
         catch (e) {
@@ -710,9 +712,10 @@ class JacsClient {
             return { valid: false, signerId: '', timestamp: '', attachments: [], errors: [`Document ID must be in 'uuid:version' format, got '${documentId}'.`] };
         }
         try {
-            const verified = agent.verifyDocumentByIdSync(documentId);
-            (0, verification_1.requireLiteralTrueVerification)(verified, 'Native stored-document verification');
+            // Read it once, so that the result is about the document that was verified.
             const storedJson = agent.getDocumentByIdSync(documentId);
+            const verified = agent.verifyDocumentSync(storedJson);
+            (0, verification_1.requireLiteralTrueVerification)(verified, 'Native stored-document verification');
             const stored = JSON.parse(storedJson);
             const metadata = (0, verification_1.authenticatedSignatureMetadata)(stored);
             return {
@@ -721,6 +724,7 @@ class JacsClient {
                 timestamp: metadata.timestamp,
                 attachments: extractAttachmentsFromDocument(stored || {}),
                 errors: [],
+                ...(0, verification_1.unsignedSections)(stored),
             };
         }
         catch (e) {
@@ -769,9 +773,17 @@ class JacsClient {
     }
     /**
      * Verify inline JACS signatures in a text/markdown file (PRD §4.1, C1).
+     *
+     * Check `valid` on the `VerifyTextResult`, and the `signer_id` of the entries in
+     * `signatures`. `valid` is true when every signature is valid for the text as it
+     * is now. If a later signer changed the text, look for the entries whose own
+     * status is `valid`. `status` is `signed`, `hash_mismatch`,
+     * `invalid_signature`, `missing_signature` or `malformed`; `signed` alone is no
+     * proof, because the signer's key can be unknown.
+     *
      * In permissive mode (default), missing-signature returns
-     * `{ status: 'missing_signature' }`. In strict mode the Promise rejects
-     * with `/no JACS signature found/`.
+     * `{ status: 'missing_signature', valid: false }`. In strict mode the Promise
+     * rejects with `/no JACS signature found/`.
      */
     async verifyText(filePath, options) {
         return this.requireSimpleAgent().verifyText(filePath, {
@@ -804,7 +816,8 @@ class JacsClient {
         });
     }
     /**
-     * Verify an embedded JACS signature in an image (PRD §4.2, C1).
+     * Verify an embedded JACS signature in an image (PRD §4.2, C1). The result has
+     * the fields of `VerifyImageResult` in `simple`.
      */
     async verifyImage(filePath, options) {
         return this.requireSimpleAgent().verifyImage(filePath, {
@@ -1093,20 +1106,22 @@ class JacsClient {
      * The returned object preserves the canonical wire-format field names from the
      * attestation/DSSE JSON contracts, which use camelCase.
      *
-     * @param attestationJson - Raw JSON string of the attestation document.
+     * @param attestationJson - Raw JSON string of the attestation document. The given document itself
+     *   is checked, whether or not it is stored. An object with only `jacsId` and `jacsVersion` names
+     *   an attestation that is stored by this agent.
      * @param opts - Optional. Set full: true for full-tier verification.
      * @returns Verification result with valid, crypto, evidence, chain, errors.
      */
     async verifyAttestation(attestationJson, opts) {
         const agent = this.requireAgent();
-        const doc = JSON.parse(attestationJson);
-        const docKey = `${doc.jacsId}:${doc.jacsVersion}`;
+        const attestation = String(attestationJson);
+        JSON.parse(attestation); // malformed JSON is a SyntaxError
         let resultJson;
         if (opts?.full) {
-            resultJson = await agent.verifyAttestationFull(docKey);
+            resultJson = await agent.verifyAttestationFull(attestation);
         }
         else {
-            resultJson = await agent.verifyAttestation(docKey);
+            resultJson = await agent.verifyAttestation(attestation);
         }
         return (0, verification_1.normalizeAttestationVerificationResult)(JSON.parse(resultJson));
     }

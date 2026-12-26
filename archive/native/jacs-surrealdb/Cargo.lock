@@ -2455,7 +2455,6 @@ dependencies = [
  "log",
  "mail-parser",
  "mime_guess",
- "moka",
  "object_store",
  "p256",
  "pbkdf2 0.13.0",

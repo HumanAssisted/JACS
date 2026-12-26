@@ -45,7 +45,8 @@ pub fn create(
 ///
 /// # Arguments
 /// * `agent` - The SimpleAgent to use for verification
-/// * `document_key` - The document key in "id:version" format
+/// * `document_key` - The JSON of the attestation, which is checked as given, or the key of a
+///   stored one in "id:version" format
 pub fn verify(
     agent: &SimpleAgent,
     document_key: &str,
@@ -66,7 +67,8 @@ pub fn verify(
 ///
 /// # Arguments
 /// * `agent` - The SimpleAgent to use for verification
-/// * `document_key` - The document key in "id:version" format
+/// * `document_key` - The JSON of the attestation, which is checked as given, or the key of a
+///   stored one in "id:version" format
 pub fn verify_full(
     agent: &SimpleAgent,
     document_key: &str,

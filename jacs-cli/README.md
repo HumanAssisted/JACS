@@ -76,6 +76,14 @@ version output are text, and so is `dns` without `--json`; other operation
 results are JSON. `RUST_LOG` (or `LOG_LEVEL`)
 controls structured stderr logging without contaminating signed JSON or MCP frames.
 
+A signature covers every top-level field except sections that are added after
+signing, such as `jacsAgreement` and `jacsRegistration`. Anyone can add or change
+those, and the document stays valid. After 0.17.0, `verify` names them in
+`unsigned_sections` when a valid document has any, and writes one line on stderr.
+That is normal for an agreement, which carries its own signatures: check those
+separately, and do not take what such a section says as signed. A `jacsSha256`
+that does not match the document is listed, too.
+
 `mcp` defaults to verification only. In `local-sign`, rotation keeps the current
 password unless the host supplies `JACS_NEW_PRIVATE_KEY_PASSWORD` at startup;
 re-encryption requires that replacement password. Passwords are unavailable to tools. The server can only

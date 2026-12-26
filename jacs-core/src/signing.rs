@@ -876,7 +876,7 @@ impl NativeMessageHeaderV1 {
         document.insert("jacsLevel".into(), Value::String(jacs_level.into()));
     }
 
-    fn into_document(self, content: &Value) -> Value {
+    fn into_message(self, content: &Value) -> Value {
         let mut document = Map::new();
         self.insert_common_fields(&mut document, "message", "raw");
         document.insert("content".into(), content.clone());
@@ -946,6 +946,31 @@ pub enum MediaCanonicalizationV1 {
 pub enum MediaEmbeddingChannelV1 {
     Metadata,
     Lsb,
+}
+
+/// Signed top-level field that says whether a document with a media claim is the
+/// signature of an image. A message can hold any content, so every other way to
+/// sign a media claim writes `false`. Image signing writes `true` for a standard
+/// signature, which covers the whole file. The hashes of a robust claim cover
+/// the pixel values alone, so there it writes an object with what else a viewer
+/// shows: `width`, which gives the height too, and a list of values for each of
+/// `color`, `orientation` and `pixel_shape` that the file has.
+///
+/// The facts are here and not in [`MediaClaimV1`], because that type is closed:
+/// a program with version 0.17.0 could not read a claim with more fields.
+///
+/// Signatures made by version 0.17.0 and older do not have the field, and neither
+/// do robust signatures of pictures that have no room for it. Prepared
+/// standard claims leave it out too, because a stage that is rebuilt from stored
+/// values must keep its signature input.
+pub const MEDIA_SIGNATURE_FIELDNAME: &str = "jacsMediaSignature";
+
+/// Set [`MEDIA_SIGNATURE_FIELDNAME`] in a document that is about to be signed.
+/// Documents without a media claim stay as they are.
+pub fn state_media_signature(document: &mut Value, signs_image: bool) {
+    if document.pointer("/content/mediaSignatureVersion").is_some() {
+        document[MEDIA_SIGNATURE_FIELDNAME] = Value::Bool(signs_image);
+    }
 }
 
 /// Closed, wire-compatible media claim signed by the current JACS image flow.
@@ -1585,9 +1610,24 @@ pub fn prepare_document_v2(
 
 /// Freeze document-v2 bytes under an authenticated semantic profile and the
 /// caller-owned, typed TP-29 operation context.
+///
+/// A document with a media claim states that it signs no image, see
+/// [`state_media_signature`]. Only [`prepare_media_claim_v2`] signs images.
 pub fn prepare_document_v2_for_context(
     scope: &SigningKeyScope,
     document: &Value,
+    metadata: SignatureMetadataV2,
+    selection: SigningContextSelectionV1,
+) -> Result<PreparedDocumentV2, CoreError> {
+    let mut document = document.clone();
+    state_media_signature(&mut document, false);
+    prepare_stated_document_v2(scope, document, metadata, selection)
+}
+
+/// Freeze a document that already says whether it signs an image, or that must not say it.
+fn prepare_stated_document_v2(
+    scope: &SigningKeyScope,
+    mut envelope: Value,
     metadata: SignatureMetadataV2,
     selection: SigningContextSelectionV1,
 ) -> Result<PreparedDocumentV2, CoreError> {
@@ -1596,7 +1636,6 @@ pub fn prepare_document_v2_for_context(
     scope.validate_assurance()?;
     metadata.validate()?;
 
-    let mut envelope = document.clone();
     let envelope_object = envelope.as_object().ok_or_else(|| {
         CoreError::MalformedDocument("document-v2 input must be a JSON object".into())
     })?;
@@ -1695,7 +1734,7 @@ pub fn prepare_native_message_v2(
     metadata: SignatureMetadataV2,
 ) -> Result<PreparedDocumentV2, CoreError> {
     header.validate()?;
-    prepare_document_v2(scope, &header.into_document(content), metadata)
+    prepare_document_v2(scope, &header.into_message(content), metadata)
 }
 
 /// Freeze an unchanged native message signature and attach its separate
@@ -1742,7 +1781,7 @@ pub fn prepare_native_message_v2_for_context(
     selection: SigningContextSelectionV1,
 ) -> Result<PreparedDocumentV2, CoreError> {
     header.validate()?;
-    prepare_document_v2_for_context(scope, &header.into_document(content), metadata, selection)
+    prepare_document_v2_for_context(scope, &header.into_message(content), metadata, selection)
 }
 
 /// Context-aware message constructor using an authoritative operation UUID.
@@ -1848,7 +1887,31 @@ pub fn prepare_media_claim_v2(
 ) -> Result<PreparedDocumentV2, CoreError> {
     claim.validate()?;
     header.validate()?;
-    prepare_document_v2(scope, &header.into_document(&claim.to_value()?), metadata)
+    let selection = local_document_v2_selection(scope.algorithm())?;
+    let document = header.into_message(&claim.to_value()?);
+    prepare_stated_document_v2(scope, document, metadata, selection)
+}
+
+/// [`prepare_media_claim_v2`] for a robust claim. `display` is signed as
+/// [`MEDIA_SIGNATURE_FIELDNAME`]; `jacs-media` reads it from the image.
+pub fn prepare_robust_media_claim_v2(
+    scope: &SigningKeyScope,
+    claim: &MediaClaimV1,
+    display: Map<String, Value>,
+    header: NativeMessageHeaderV1,
+    metadata: SignatureMetadataV2,
+) -> Result<PreparedDocumentV2, CoreError> {
+    claim.validate()?;
+    header.validate()?;
+    if claim.canonicalization() != MediaCanonicalizationV1::Robust {
+        return Err(CoreError::MalformedDocument(
+            "display data belongs to a robust media claim".into(),
+        ));
+    }
+    let selection = local_document_v2_selection(scope.algorithm())?;
+    let mut document = header.into_message(&claim.to_value()?);
+    document[MEDIA_SIGNATURE_FIELDNAME] = Value::Object(display);
+    prepare_stated_document_v2(scope, document, metadata, selection)
 }
 
 /// One-operation signer whose private key never leaves the facade.
@@ -2205,6 +2268,94 @@ mod tests {
     use super::*;
     use crate::sign::{DetachedSigner, Ed25519DalekSigner};
     use secrecy::SecretBox;
+
+    /// The content of a message can be a media claim that someone else wrote.
+    #[test]
+    fn prepared_documents_say_that_they_sign_no_image() {
+        let (_, scope, _) = material_and_scope(
+            [SigningPurpose::Document],
+            PurposeIsolationAssurance::SeparatePurposeKey,
+        );
+        let digest = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([7_u8; 32]);
+        let key_hash = format!("sha256-b64url:{digest}");
+        let claim = MediaClaimV1::standard(MediaClaimFormatV1::Png, &digest, &key_hash).unwrap();
+        let content = claim.to_value().unwrap();
+        let field = |prepared: &PreparedDocumentV2| {
+            prepared
+                .unsigned_envelope()
+                .get(MEDIA_SIGNATURE_FIELDNAME)
+                .cloned()
+        };
+
+        let header = NativeMessageHeaderV1::now();
+        let selection = local_document_v2_selection(scope.algorithm()).unwrap();
+        // A caller can also bring the whole document, with any value in the field.
+        let mut document = header.clone().into_message(&content);
+        document[MEDIA_SIGNATURE_FIELDNAME] = json!(true);
+        for message in [
+            prepare_document_v2(&scope, &document, SignatureMetadataV2::now()),
+            prepare_message_v2(&scope, &content, SignatureMetadataV2::now()),
+            prepare_native_message_v2_for_context(
+                &scope,
+                &content,
+                header.clone(),
+                SignatureMetadataV2::now(),
+                selection,
+            ),
+        ] {
+            assert_eq!(field(&message.unwrap()), Some(json!(false)));
+        }
+        let other = json!({"note": "mediaSignatureVersion"});
+        let message = prepare_message_v2(&scope, &other, SignatureMetadataV2::now()).unwrap();
+        assert_eq!(field(&message), None);
+        let media =
+            prepare_media_claim_v2(&scope, &claim, header, SignatureMetadataV2::now()).unwrap();
+        assert_eq!(field(&media), None);
+    }
+
+    /// Version 0.17.0 refuses a claim with other fields than these.
+    #[test]
+    fn robust_claims_keep_their_fields_and_display_data_is_signed_next_to_them() {
+        let (_, scope, _) = material_and_scope(
+            [SigningPurpose::Document],
+            PurposeIsolationAssurance::SeparatePurposeKey,
+        );
+        let digest = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([7_u8; 32]);
+        let key_hash = format!("sha256-b64url:{digest}");
+        let robust =
+            MediaClaimV1::robust(MediaClaimFormatV1::Png, &digest, &key_hash, &key_hash).unwrap();
+        let fields = robust.to_value().unwrap();
+        let fields: Vec<_> = fields.as_object().unwrap().keys().cloned().collect();
+        assert_eq!(
+            fields.join(" "),
+            "canonicalization contentHash embeddingChannels format hashAlgorithm \
+             mediaSignatureVersion pixelHash publicKeyHash robust"
+        );
+
+        let display = json!({"width": 300, "orientation": ["6"]});
+        let prepare = |claim| {
+            prepare_robust_media_claim_v2(
+                &scope,
+                claim,
+                display.as_object().unwrap().clone(),
+                NativeMessageHeaderV1::now(),
+                SignatureMetadataV2::now(),
+            )
+        };
+        let prepared = prepare(&robust).unwrap();
+        let envelope = prepared.unsigned_envelope();
+        assert_eq!(envelope[MEDIA_SIGNATURE_FIELDNAME], display);
+        let signed = &envelope["jacsSignature"]["fields"];
+        assert!(
+            signed
+                .as_array()
+                .unwrap()
+                .contains(&json!(MEDIA_SIGNATURE_FIELDNAME))
+        );
+
+        let standard = MediaClaimV1::standard(MediaClaimFormatV1::Png, &digest, &key_hash).unwrap();
+        assert!(prepare(&standard).is_err());
+    }
 
     fn material_and_scope(
         purposes: impl IntoIterator<Item = SigningPurpose>,

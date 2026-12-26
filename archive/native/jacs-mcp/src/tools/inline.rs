@@ -84,14 +84,17 @@ pub struct SignatureEntry {
     pub status: String,
 }
 
-/// Result of `jacs_verify_text`.
+/// Result of `jacs_verify_text`. The tool also answers a boolean `valid`: true
+/// when every signature is valid for the text as it is now.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct VerifyTextResult {
-    /// Whether the operation completed without a hard error.
-    /// In strict mode, missing signature flips this to `false`.
+    /// True when the text is validly signed, or when it has no signature and
+    /// `strict` is off.
     pub success: bool,
 
-    /// "signed" | "missing_signature" | "malformed".
+    /// "signed" | "hash_mismatch" | "invalid_signature" | "missing_signature" |
+    /// "malformed" | "error". "signed" alone does not mean valid: the signer's
+    /// key can be unknown.
     pub status: String,
 
     /// One entry per signature block found in the file.
@@ -123,11 +126,14 @@ pub fn tools() -> Vec<Tool> {
         ),
         Tool::new(
             "jacs_verify_text",
-            "Verify inline JACS signatures embedded in a text/markdown file. By default \
-             (permissive mode, C1), a file with no signature returns `status: \"missing_signature\"` \
-             with `success: true`. With `strict: true`, missing signatures cause `success: false` \
-             with an explicit error. Pass `key_dir` (PRD §4.1.5) for offline verification using \
-             pre-shared `<signer_id>.public.pem` files.",
+            "Verify inline JACS signatures embedded in a text/markdown file. Check `valid` and \
+             the `signer_id` of the entries, not `status`: `valid` is true when every signature \
+             is valid for the text as it is now. A file that was changed after signing \
+             returns `success: false` with `status: \"hash_mismatch\"`, `\"invalid_signature\"` or \
+             `\"malformed\"`. By default (permissive mode, C1), a file with no signature returns \
+             `status: \"missing_signature\"` with `success: true`. With `strict: true`, missing \
+             signatures cause `success: false` with an explicit error. Pass `key_dir` (PRD §4.1.5) \
+             for offline verification using pre-shared `<signer_id>.public.pem` files.",
             schema_map::<VerifyTextParams>(),
         ),
     ]

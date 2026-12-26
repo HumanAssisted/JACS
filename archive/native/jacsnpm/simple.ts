@@ -54,6 +54,7 @@ import {
   normalizeAgreementStatus,
   normalizeAttestationVerificationResult,
   requireLiteralTrueVerification,
+  unsignedSections,
 } from './verification';
 
 // =============================================================================
@@ -107,6 +108,12 @@ export interface VerificationResult {
   timestamp: string;
   attachments: Attachment[];
   errors: string[];
+  /**
+   * Top-level sections of a valid document that its signature does not cover,
+   * such as `jacsAgreement` and `jacsRegistration`: others can add or change
+   * them. An agreement has its own signatures: see `checkAgreement`.
+   */
+  unsignedSections?: string[];
 }
 
 export type SignedEventReplayErrorCode =
@@ -1056,6 +1063,7 @@ function verifyImpl(signedDocument: string, agent: JacsAgent, isSync: boolean): 
     timestamp: signatureMetadata.timestamp,
     attachments: extractAttachments(),
     errors: [],
+    ...unsignedSections(doc),
   });
 
   const makeFailure = (e: any): VerificationResult => {
@@ -1398,8 +1406,33 @@ export interface VerifyTextOpts {
   keyDir?: string;
 }
 
+/**
+ * What `verifyText` answers. Check `valid`, and the `signer_id` of the entries
+ * in `signatures`: see `JacsClient.verifyText`.
+ */
+export interface VerifyTextResult {
+  /** True when every signature is valid for the text as it is now. */
+  valid: boolean;
+  status: 'signed' | 'hash_mismatch' | 'invalid_signature' | 'missing_signature' | 'malformed';
+  /** One entry for each signature block. Absent when there is none to report. */
+  signatures?: Array<{
+    signer_id: string;
+    algorithm: string;
+    timestamp: string;
+    status: 'valid' | 'invalid_signature' | 'hash_mismatch' | 'key_not_found'
+      | 'unsupported_algorithm' | 'malformed';
+    error?: string;
+  }>;
+  /** Why the file is malformed. */
+  error?: string;
+}
+
 export interface SignImageOpts {
-  /** PRD §4.2.4 LSB embedding. Default false (Q4). */
+  /**
+   * Hide the signature in the pixels of a PNG, where it survives a metadata
+   * strip. A JPEG gets a standard signature, and the result says
+   * `robust: false`. Default false.
+   */
   robust?: boolean;
   format?: string;
   /** PRD §4.2.2 single-signer guard. */
@@ -1407,10 +1440,41 @@ export interface SignImageOpts {
 }
 
 export interface VerifyImageOpts {
+  /**
+   * A missing signature is an error, and data that a robust signature does not
+   * cover is refused.
+   */
   strict?: boolean;
   keyDir?: string;
   /** PRD §4.2.4 LSB scan fallback. */
   robust?: boolean;
+}
+
+/** Result of [verifyImage]. */
+export interface VerifyImageResult {
+  /**
+   * `valid`, `invalid_signature`, `hash_mismatch`, `missing_signature`,
+   * `key_not_found` or `unsupported_format`. For a malformed signature an
+   * object with the reason.
+   */
+  status: string | { malformed: string };
+  signer_id?: string | null;
+  algorithm?: string | null;
+  format?: string | null;
+  embedding_channels?: string | null;
+  /**
+   * Names of what the file shows or holds and a robust signature does not
+   * cover: `color`, `orientation`, `pixel_shape`, `chunk:` with the type of a
+   * PNG chunk, or `trailing_data`. With the status `valid` the pixels are the
+   * signed ones, and others can have added this data. With `hash_mismatch` it
+   * can be the reason: it was added or changed after signing.
+   */
+  unsigned_display_data?: string[];
+  /**
+   * Names of signed data that the file does not have any more. Services that
+   * strip metadata remove it.
+   */
+  missing_display_data?: string[];
 }
 
 export interface ExtractMediaOpts {
@@ -1630,6 +1694,11 @@ export function signTextSync(filePath: string, opts?: SignTextOpts): any {
   return requireSimpleAgent().signTextSync(filePath, opts?.noBackup ?? false);
 }
 
+/**
+ * Verify inline JACS signatures in a text/markdown file. Check `valid` on the
+ * result, a `VerifyTextResult`, and who signed, not only `status`: see
+ * `JacsClient.verifyText`.
+ */
 export async function verifyText(filePath: string, opts?: VerifyTextOpts): Promise<any> {
   return requireSimpleAgent().verifyText(filePath, {
     strict: opts?.strict ?? false,
@@ -1870,6 +1939,7 @@ export function verifyStandalone(
     timestamp: valid && typeof r.timestamp === 'string' ? r.timestamp : '',
     attachments: [],
     errors: valid ? [] : ['Native standalone verification did not return literal true'],
+    ...(valid && r.unsignedSections ? { unsignedSections: r.unsignedSections } : {}),
   };
 }
 
@@ -1884,15 +1954,17 @@ export async function verifyById(documentId: string): Promise<VerificationResult
   }
 
   try {
-    const verified = await agent.verifyDocumentById(documentId);
-    requireLiteralTrueVerification(verified, 'Native stored-document verification');
+    // Read it once, so that the result is about the document that was verified.
     const storedJson = await agent.getDocumentById(documentId);
+    const verified = await agent.verifyDocument(storedJson);
+    requireLiteralTrueVerification(verified, 'Native stored-document verification');
     const stored = JSON.parse(storedJson);
     const metadata = authenticatedSignatureMetadata(stored);
     return {
       ...makeVerificationSuccess(metadata.signerId),
       timestamp: metadata.timestamp,
       attachments: extractAttachmentsFromDocument(stored || {}),
+      ...unsignedSections(stored),
     };
   } catch (e) {
     return makeVerificationFailure(e, 'Verification failed');
@@ -1910,15 +1982,17 @@ export function verifyByIdSync(documentId: string): VerificationResult {
   }
 
   try {
-    const verified = agent.verifyDocumentByIdSync(documentId);
-    requireLiteralTrueVerification(verified, 'Native stored-document verification');
+    // Read it once, so that the result is about the document that was verified.
     const storedJson = agent.getDocumentByIdSync(documentId);
+    const verified = agent.verifyDocumentSync(storedJson);
+    requireLiteralTrueVerification(verified, 'Native stored-document verification');
     const stored = JSON.parse(storedJson);
     const metadata = authenticatedSignatureMetadata(stored);
     return {
       ...makeVerificationSuccess(metadata.signerId),
       timestamp: metadata.timestamp,
       attachments: extractAttachmentsFromDocument(stored || {}),
+      ...unsignedSections(stored),
     };
   } catch (e) {
     return makeVerificationFailure(e, 'Verification failed');
@@ -2354,7 +2428,9 @@ export function createAttestationSync(params: {
  * The returned object preserves the canonical wire-format field names from the
  * attestation/DSSE JSON contracts, which use camelCase.
  *
- * @param attestationJson - Raw JSON string of the attestation document.
+ * @param attestationJson - Raw JSON string of the attestation document. The given document itself
+ *   is checked, whether or not it is stored. An object with only `jacsId` and `jacsVersion` names
+ *   an attestation that is stored by this agent.
  * @param opts - Optional. Set full: true for full-tier verification.
  * @returns Verification result object.
  */
@@ -2363,13 +2439,13 @@ export async function verifyAttestation(
   opts?: { full?: boolean },
 ): Promise<AttestationVerificationResult> {
   const agent = requireAgent();
-  const doc = JSON.parse(attestationJson);
-  const docKey = `${doc.jacsId}:${doc.jacsVersion}`;
+  const attestation = String(attestationJson);
+  JSON.parse(attestation); // malformed JSON is a SyntaxError
   let resultJson: string;
   if (opts?.full) {
-    resultJson = await (agent as any).verifyAttestationFull(docKey);
+    resultJson = await (agent as any).verifyAttestationFull(attestation);
   } else {
-    resultJson = await (agent as any).verifyAttestation(docKey);
+    resultJson = await (agent as any).verifyAttestation(attestation);
   }
   return normalizeAttestationVerificationResult(
     JSON.parse(resultJson),
@@ -2382,7 +2458,9 @@ export async function verifyAttestation(
  * The returned object preserves the canonical wire-format field names from the
  * attestation/DSSE JSON contracts, which use camelCase.
  *
- * @param attestationJson - Raw JSON string of the attestation document.
+ * @param attestationJson - Raw JSON string of the attestation document. The given document itself
+ *   is checked, whether or not it is stored. An object with only `jacsId` and `jacsVersion` names
+ *   an attestation that is stored by this agent.
  * @param opts - Optional. Set full: true for full-tier verification.
  * @returns Verification result object.
  */
@@ -2391,13 +2469,13 @@ export function verifyAttestationSync(
   opts?: { full?: boolean },
 ): AttestationVerificationResult {
   const agent = requireAgent();
-  const doc = JSON.parse(attestationJson);
-  const docKey = `${doc.jacsId}:${doc.jacsVersion}`;
+  const attestation = String(attestationJson);
+  JSON.parse(attestation); // malformed JSON is a SyntaxError
   let resultJson: string;
   if (opts?.full) {
-    resultJson = (agent as any).verifyAttestationFullSync(docKey);
+    resultJson = (agent as any).verifyAttestationFullSync(attestation);
   } else {
-    resultJson = (agent as any).verifyAttestationSync(docKey);
+    resultJson = (agent as any).verifyAttestationSync(attestation);
   }
   return normalizeAttestationVerificationResult(
     JSON.parse(resultJson),

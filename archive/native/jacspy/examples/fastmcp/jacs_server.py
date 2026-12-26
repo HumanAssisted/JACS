@@ -14,6 +14,7 @@ from fastmcp import FastMCP
 # Import simplified JACS API
 import jacs
 from jacs import simple
+from jacs.jacs import jacs_mcp_resolve_anywhere
 from jacs.mcp import sign_mcp_message, verify_mcp_message
 
 # Configuration
@@ -72,16 +73,18 @@ def verify_document(signed_document: str) -> dict:
 
 @mcp.tool()
 def sign_file(file_path: str, embed: bool = False) -> dict:
-    """Sign a file with JACS
+    """Sign a file, or every file in a folder, with JACS
 
     Args:
-        file_path: Path to the file to sign
+        file_path: Path to the file or folder to sign
         embed: Whether to embed file content in the document
 
     Returns:
         Signed document with file attachment
     """
-    signed = simple.sign_file(file_path, embed)
+    # A caller may never name the agent's own configuration, keys or records.
+    path = jacs_mcp_resolve_anywhere(file_path, simple.get_agent_info())
+    signed = simple.sign_file(path, embed)
     return {
         "document_id": signed.document_id,
         "agent_id": signed.agent_id,

@@ -1,6 +1,7 @@
 use crate::agent::Agent;
 use crate::agent::DOCUMENT_AGENT_SIGNATURE_FIELDNAME;
-use crate::agent::document::DocumentTraits;
+use crate::agent::document::{DocumentTraits, JACSDocument};
+use crate::crypt::hash::hash_bytes;
 use crate::error::JacsError;
 use crate::replay;
 use serde_json::Value;
@@ -94,19 +95,35 @@ impl PayloadTraits for Agent {
         document_string: String,
         max_replay_time_delta_seconds: Option<u64>,
     ) -> Result<(Value, String), JacsError> {
-        let doc = self.load_document(&document_string)?;
-        let document_key = doc.getkey();
-        let value = doc.getvalue();
-        self.verify_hash(value)?;
-        self.verify_external_document_signature(&document_key)?;
+        // Check the exact value that was received, and store nothing before it
+        // passes. Stored versions are immutable, so reading back by key returns
+        // any earlier copy with the same ID and version instead of this input.
+        let value = self.validate_header(&document_string)?;
+        self.verify_hash(&value)?;
+        let key = crate::key_resolution::resolve_document_key(self, &value)?;
+        // A document can name one key by either of two hashes, so the key itself says who signed.
+        let signer = hash_bytes(&key.public_key);
+        self.verify_document_signature_value(
+            &value,
+            None,
+            None,
+            Some(key.public_key),
+            Some(key.algorithm),
+        )?;
 
         let payload = value
             .get("jacs_payload")
             .ok_or_else(|| JacsError::Internal {
                 message: "'jacs_payload' field not found".to_string(),
             })?;
-        let date = self.get_document_signature_date(&document_key)?;
-        let agent_id = self.get_document_signature_agent_id(&document_key)?;
+        let signature = &value[DOCUMENT_AGENT_SIGNATURE_FIELDNAME];
+        let signed_field = |name: &str| signature[name].as_str().unwrap_or_default().to_string();
+        let date = signed_field("date");
+        let agent_id = format!(
+            "{}:{}",
+            signed_field("agentID"),
+            signed_field("agentVersion")
+        );
 
         // Default payload freshness window: 5 minutes.
         // Can be overridden per call, or globally with JACS_PAYLOAD_MAX_REPLAY_SECONDS.
@@ -129,10 +146,14 @@ impl PayloadTraits for Agent {
             // `max_replay_seconds` TTL could expire while the payload remains
             // fresh and permit the same JTI again.
             let replay_ttl = payload_replay_ttl(&date, max_replay_seconds)?;
-            replay::check_and_store_nonce_with_ttl(&agent_id, jti, replay_ttl)?;
+            // The verified key limits the room in the replay store: without enrollment, nothing
+            // proves that the agent ID in the message belongs to that key.
+            replay::check_and_store_nonce_of_signer(&signer, &agent_id, jti, replay_ttl)?;
         }
 
-        Ok((payload.clone(), agent_id))
+        let payload = payload.clone();
+        self.keep_checked_document(&JACSDocument::from_value(value)?, Ok(()))?;
+        Ok((payload, agent_id))
     }
 }
 

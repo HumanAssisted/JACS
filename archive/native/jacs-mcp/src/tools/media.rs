@@ -1,8 +1,8 @@
 //! Image / media signing and verification tools (PRD §3.2, §4.2).
 //!
 //! These tools embed JACS signatures into image metadata (PNG iTXt, JPEG APP11,
-//! WebP XMP) so the signature travels with the image. Robust mode (PNG/JPEG)
-//! additionally encodes the signature into the LSB channel for survivability.
+//! WebP XMP) so the signature travels with the image. Robust mode (PNG) hides
+//! the signature in the pixels instead, where it survives a metadata strip.
 
 use rmcp::model::Tool;
 use schemars::JsonSchema;
@@ -26,10 +26,10 @@ pub struct SignImageParams {
     #[schemars(description = "Path to write the signed output image")]
     pub output_path: String,
 
-    /// PRD §4.2.3: enable LSB channel embedding alongside metadata.
-    /// Default false (metadata-only).
+    /// PRD §4.2.3: hide the signature in the pixels of a PNG. Default false
+    /// (metadata).
     #[schemars(
-        description = "Embed signature into the LSB channel as well as metadata for re-encode survivability (default: false)"
+        description = "Hide the signature in the pixels of a PNG, where it survives a metadata strip; a JPEG gets a standard signature (default: false)"
     )]
     pub robust: Option<bool>,
 
@@ -61,8 +61,13 @@ pub struct SignImageResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
 
-    /// Whether robust LSB embedding was applied.
+    /// Whether the signature is robust. False for a JPEG.
     pub robust: bool,
+
+    /// Data that the robust signature does not cover, because the picture is too
+    /// small: `size`, `color`, `orientation`, `pixel_shape`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unsigned_display_data: Vec<String>,
 
     pub message: String,
 
@@ -78,7 +83,7 @@ pub struct VerifyImageParams {
 
     /// C1: missing signature -> hard error when true. Default false.
     #[schemars(
-        description = "Treat 'no signature found' as a real error instead of a typed status (default: false)"
+        description = "Treat 'no signature found' as a real error instead of a typed status, and refuse display data that a robust signature does not cover (default: false)"
     )]
     pub strict: Option<bool>,
 
@@ -117,6 +122,15 @@ pub struct VerifyImageResult {
     /// "metadata" | "metadata+lsb" — populated when status is `valid`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub embedding_channels: Option<String>,
+
+    /// What the file shows or holds and a robust signature does not cover:
+    /// `color`, `orientation`, `pixel_shape`, `chunk:XXXX` or `trailing_data`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unsigned_display_data: Vec<String>,
+
+    /// Signed display data that the file does not have any more.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing_display_data: Vec<String>,
 
     pub message: String,
 
@@ -175,8 +189,9 @@ pub fn tools() -> Vec<Tool> {
             "jacs_sign_image",
             "Sign a PNG, JPEG, or WebP image by embedding a JACS signature into format-native \
              metadata (PNG iTXt, JPEG APP11, WebP XMP). Default mode is metadata-only and does \
-             NOT modify pixel data. Robust mode (PNG/JPEG only) additionally embeds into the LSB \
-             channel for re-encode survivability — pass `robust: true` to enable. \
+             NOT modify pixel data. Robust mode (`robust: true`) hides the signature in the \
+             pixels of a PNG instead, where it survives a metadata strip; a JPEG gets a standard \
+             signature and the result says `robust: false`. \
              Use `refuse_overwrite: true` to refuse an input that already carries a JACS signature \
              (PRD §4.2.2 single-signer guard).",
             schema_map::<SignImageParams>(),
@@ -187,7 +202,10 @@ pub fn tools() -> Vec<Tool> {
              (C1): missing signature returns `status: \"missing_signature\"` with `success: true`. \
              With `strict: true`, missing signatures cause `success: false`. Pass `key_dir` for \
              offline verification (PRD §4.1.5). Pass `robust: true` to also scan the LSB channel \
-             for a robust-mode payload (PRD §4.2.4) when no metadata payload is found.",
+             for a robust-mode payload (PRD §4.2.4) when no metadata payload is found. For a \
+             robust signature, `unsigned_display_data` names colour, rotation or other data of \
+             the file that the signature does not cover (`strict: true` refuses it), and \
+             `missing_display_data` names signed data that was removed.",
             schema_map::<VerifyImageParams>(),
         ),
         Tool::new(

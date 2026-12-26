@@ -692,6 +692,7 @@ function verifyImpl(signedDocument, agent, isSync) {
         timestamp: signatureMetadata.timestamp,
         attachments: extractAttachments(),
         errors: [],
+        ...(0, verification_1.unsignedSections)(doc),
     });
     const makeFailure = (e) => {
         if (strictMode) {
@@ -1046,6 +1047,11 @@ function signTextSync(filePath, opts) {
     return requireSimpleAgent().signTextSync(filePath, opts?.noBackup ?? false);
 }
 exports.signTextSync = signTextSync;
+/**
+ * Verify inline JACS signatures in a text/markdown file. Check `valid` on the
+ * result, a `VerifyTextResult`, and who signed, not only `status`: see
+ * `JacsClient.verifyText`.
+ */
 async function verifyText(filePath, opts) {
     return requireSimpleAgent().verifyText(filePath, {
         strict: opts?.strict ?? false,
@@ -1207,6 +1213,7 @@ function verifyStandalone(signedDocument, options) {
         timestamp: valid && typeof r.timestamp === 'string' ? r.timestamp : '',
         attachments: [],
         errors: valid ? [] : ['Native standalone verification did not return literal true'],
+        ...(valid && r.unsignedSections ? { unsignedSections: r.unsignedSections } : {}),
     };
 }
 exports.verifyStandalone = verifyStandalone;
@@ -1219,15 +1226,17 @@ async function verifyById(documentId) {
         return invalidDocumentIdResult(documentId);
     }
     try {
-        const verified = await agent.verifyDocumentById(documentId);
-        (0, verification_1.requireLiteralTrueVerification)(verified, 'Native stored-document verification');
+        // Read it once, so that the result is about the document that was verified.
         const storedJson = await agent.getDocumentById(documentId);
+        const verified = await agent.verifyDocument(storedJson);
+        (0, verification_1.requireLiteralTrueVerification)(verified, 'Native stored-document verification');
         const stored = JSON.parse(storedJson);
         const metadata = (0, verification_1.authenticatedSignatureMetadata)(stored);
         return {
             ...makeVerificationSuccess(metadata.signerId),
             timestamp: metadata.timestamp,
             attachments: extractAttachmentsFromDocument(stored || {}),
+            ...(0, verification_1.unsignedSections)(stored),
         };
     }
     catch (e) {
@@ -1244,15 +1253,17 @@ function verifyByIdSync(documentId) {
         return invalidDocumentIdResult(documentId);
     }
     try {
-        const verified = agent.verifyDocumentByIdSync(documentId);
-        (0, verification_1.requireLiteralTrueVerification)(verified, 'Native stored-document verification');
+        // Read it once, so that the result is about the document that was verified.
         const storedJson = agent.getDocumentByIdSync(documentId);
+        const verified = agent.verifyDocumentSync(storedJson);
+        (0, verification_1.requireLiteralTrueVerification)(verified, 'Native stored-document verification');
         const stored = JSON.parse(storedJson);
         const metadata = (0, verification_1.authenticatedSignatureMetadata)(stored);
         return {
             ...makeVerificationSuccess(metadata.signerId),
             timestamp: metadata.timestamp,
             attachments: extractAttachmentsFromDocument(stored || {}),
+            ...(0, verification_1.unsignedSections)(stored),
         };
     }
     catch (e) {
@@ -1614,20 +1625,22 @@ exports.createAttestationSync = createAttestationSync;
  * The returned object preserves the canonical wire-format field names from the
  * attestation/DSSE JSON contracts, which use camelCase.
  *
- * @param attestationJson - Raw JSON string of the attestation document.
+ * @param attestationJson - Raw JSON string of the attestation document. The given document itself
+ *   is checked, whether or not it is stored. An object with only `jacsId` and `jacsVersion` names
+ *   an attestation that is stored by this agent.
  * @param opts - Optional. Set full: true for full-tier verification.
  * @returns Verification result object.
  */
 async function verifyAttestation(attestationJson, opts) {
     const agent = requireAgent();
-    const doc = JSON.parse(attestationJson);
-    const docKey = `${doc.jacsId}:${doc.jacsVersion}`;
+    const attestation = String(attestationJson);
+    JSON.parse(attestation); // malformed JSON is a SyntaxError
     let resultJson;
     if (opts?.full) {
-        resultJson = await agent.verifyAttestationFull(docKey);
+        resultJson = await agent.verifyAttestationFull(attestation);
     }
     else {
-        resultJson = await agent.verifyAttestation(docKey);
+        resultJson = await agent.verifyAttestation(attestation);
     }
     return (0, verification_1.normalizeAttestationVerificationResult)(JSON.parse(resultJson));
 }
@@ -1638,20 +1651,22 @@ exports.verifyAttestation = verifyAttestation;
  * The returned object preserves the canonical wire-format field names from the
  * attestation/DSSE JSON contracts, which use camelCase.
  *
- * @param attestationJson - Raw JSON string of the attestation document.
+ * @param attestationJson - Raw JSON string of the attestation document. The given document itself
+ *   is checked, whether or not it is stored. An object with only `jacsId` and `jacsVersion` names
+ *   an attestation that is stored by this agent.
  * @param opts - Optional. Set full: true for full-tier verification.
  * @returns Verification result object.
  */
 function verifyAttestationSync(attestationJson, opts) {
     const agent = requireAgent();
-    const doc = JSON.parse(attestationJson);
-    const docKey = `${doc.jacsId}:${doc.jacsVersion}`;
+    const attestation = String(attestationJson);
+    JSON.parse(attestation); // malformed JSON is a SyntaxError
     let resultJson;
     if (opts?.full) {
-        resultJson = agent.verifyAttestationFullSync(docKey);
+        resultJson = agent.verifyAttestationFullSync(attestation);
     }
     else {
-        resultJson = agent.verifyAttestationSync(docKey);
+        resultJson = agent.verifyAttestationSync(attestation);
     }
     return (0, verification_1.normalizeAttestationVerificationResult)(JSON.parse(resultJson));
 }

@@ -159,7 +159,8 @@ jacs.load("./jacs.config.json")
 # Markdown/text: append and verify an inline signature block.
 jacs.sign_text("README.md")
 text = jacs.verify_text("README.md")
-print(text.status)  # 'signed' | 'missing_signature' | 'malformed'
+print(text.valid)  # True: every signature is valid for the text as it is now
+print([s.signer_id for s in text.signatures if s.status == "valid"])  # who signed it
 
 try:
     jacs.verify_text("README.md", strict=True)
@@ -175,6 +176,10 @@ print(image.status)  # 'valid'
 
 payload = jacs.extract_media_signature("signed.png")
 ```
+
+For text files, check `valid` and who signed, not `status`. `valid` is new after 0.17.0. In
+0.17.0 and earlier, `status` stays `signed` when the text was changed after signing: look for a
+signature entry whose own status is `valid`.
 
 The same methods are available on the instance-based `JacsClient` for multi-agent processes. These signatures prove that an agent signed specific canonical bytes at its claimed time; they do not prove first creation or legal ownership.
 

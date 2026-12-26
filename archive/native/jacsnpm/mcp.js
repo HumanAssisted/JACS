@@ -13,9 +13,17 @@ const output_policy_js_1 = require("./output-policy.js");
 // PRD §4.2.6 / Issue 022 — single source of truth for MCP file-path
 // validation across Rust + Python + Node. Every Wave-3 MCP tool below
 // delegates to the Rust `jacs_mcp::path_policy::resolve` via this NAPI
-// helper so policy enforcement stays byte-identical across languages.
-function resolveMcpPath(raw, kind = 'input') {
-    return (0, index_js_1.jacsMcpResolveInputPath)(raw, kind);
+// helper so policy enforcement stays byte-identical across languages. The
+// client's info names the agent's own files, which no tool may touch.
+function resolveMcpPath(client, raw, kind = 'input') {
+    return (0, index_js_1.jacsMcpResolveInputPath)(raw, kind, client.info ?? {});
+}
+/**
+ * `success` of a verify tool: a valid signature, or no signature at all, which
+ * `strict` turns into an error. A changed file is no success.
+ */
+function verifySucceeded(valid, status) {
+    return valid || status === 'missing_signature';
 }
 // ---------------------------------------------------------------------------
 // Helpers
@@ -549,7 +557,7 @@ function getJacsMcpToolDefinitions() {
         },
         {
             name: 'jacs_verify_document',
-            description: 'Verify exact submitted JACS document bytes with a caller-selected raw public key and algorithm. Integrity only; does not establish identity or authorization.',
+            description: 'Verify exact submitted JACS document bytes with a caller-selected raw public key and algorithm. Integrity only; does not establish identity or authorization. `unsigned_sections` names top-level sections that the signature does not cover.',
             inputSchema: {
                 type: 'object',
                 properties: {
@@ -623,11 +631,11 @@ function getJacsMcpToolDefinitions() {
         },
         {
             name: 'jacs_sign_file',
-            description: 'Sign a file with JACS. Optionally embed the file content.',
+            description: 'Sign a file, or every file in a folder, with JACS. Optionally embed the file content.',
             inputSchema: {
                 type: 'object',
                 properties: {
-                    file_path: { type: 'string', description: 'Path to the file to sign' },
+                    file_path: { type: 'string', description: 'Path to the file or folder to sign' },
                     embed: { type: 'boolean', description: 'Embed file content in the document (default false)' },
                 },
                 required: ['file_path'],
@@ -831,7 +839,7 @@ function getJacsMcpToolDefinitions() {
         },
         {
             name: 'jacs_verify_text',
-            description: 'Verify inline JACS signatures in a text/markdown file.',
+            description: 'Verify inline JACS signatures in a text/markdown file. Check `valid` and who signed: `valid` is true when every signature is valid for the current text.',
             inputSchema: {
                 type: 'object',
                 properties: {
@@ -851,7 +859,7 @@ function getJacsMcpToolDefinitions() {
                     input_path: { type: 'string', description: 'Source image path' },
                     output_path: { type: 'string', description: 'Destination image path' },
                     format: { type: 'string', description: "Explicit format hint: 'png' | 'jpeg' | 'webp' (default: auto-detect)" },
-                    robust: { type: 'boolean', description: 'Add LSB fallback (PNG/JPEG only)' },
+                    robust: { type: 'boolean', description: 'Hide the signature in the pixels of a PNG, where it survives a metadata strip; a JPEG gets a standard signature' },
                     refuse_overwrite: { type: 'boolean', description: 'Refuse to re-sign already-signed input' },
                 },
                 required: ['input_path', 'output_path'],
@@ -859,7 +867,7 @@ function getJacsMcpToolDefinitions() {
         },
         {
             name: 'jacs_verify_image',
-            description: 'Verify the JACS signature embedded in a PNG/JPEG/WebP image.',
+            description: 'Verify the JACS signature embedded in a PNG/JPEG/WebP image. `unsigned_display_data`, when present, names data of the file that a robust signature does not cover; strict refuses it.',
             inputSchema: {
                 type: 'object',
                 properties: {
@@ -951,6 +959,7 @@ function verifyDocumentWithExactKey(args) {
             signer_id: signerId,
             message: valid ? 'Document verified successfully' : 'Document signature verification failed',
             error: errors.length > 0 ? errors.join('; ') : null,
+            ...(valid && report.unsigned_sections?.length > 0 ? { unsigned_sections: report.unsigned_sections } : {}),
         };
     }
     catch (e) {
@@ -1019,7 +1028,10 @@ async function handleJacsMcpToolCall(client, toolName, args) {
                 return text(JSON.stringify({ success: true, ...status }));
             }
             case 'jacs_sign_file': {
-                const signed = await client.signFile(args.file_path, args.embed || false);
+                // Unlike the other tools, this one also signs files and folders outside
+                // the base directory, but none of the agent's own.
+                const filePath = (0, index_js_1.jacsMcpResolveAnywhere)(args.file_path, client.info ?? {});
+                const signed = await client.signFile(filePath, args.embed || false);
                 return text(JSON.stringify({
                     success: true, documentId: signed.documentId,
                     agentId: signed.agentId, raw: signed.raw,
@@ -1158,37 +1170,40 @@ async function handleJacsMcpToolCall(client, toolName, args) {
             // The five inline-text/media verbs do NOT live on the broader
             // `JacsAgent` class; routing through the client is the supported path.
             case 'jacs_sign_text': {
-                // sign_text writes the existing file in place; treat as Input
-                // (the Output kind would block existing files).
-                const filePath = resolveMcpPath(args.file_path, 'input');
+                // The Output kind would block existing files.
+                const filePath = resolveMcpPath(client, args.file_path, args.no_backup ? 'input' : 'in_place');
                 const outcome = await client.signText(filePath, {
                     noBackup: Boolean(args.no_backup),
                 });
                 return text(JSON.stringify({
                     success: true,
                     file_path: outcome?.path ?? filePath,
-                    signers_added: outcome?.signersAdded ?? 1,
-                    backup_path: outcome?.backupPath ?? null,
+                    signers_added: outcome?.signers_added ?? 1,
+                    backup_path: outcome?.backup_path ?? null,
                 }));
             }
             case 'jacs_verify_text': {
-                const filePath = resolveMcpPath(args.file_path, 'input');
+                const filePath = resolveMcpPath(client, args.file_path, 'input');
                 const opts = {};
                 if (typeof args.strict === 'boolean')
                     opts.strict = args.strict;
                 if (typeof args.key_dir === 'string')
                     opts.keyDir = args.key_dir;
                 const result = await client.verifyText(filePath, opts);
+                const signatures = result?.signatures ?? [];
+                const valid = result?.valid
+                    ?? (signatures.length > 0 && signatures.every((entry) => entry?.status === 'valid'));
                 return text(JSON.stringify({
-                    success: true,
+                    success: verifySucceeded(valid, result?.status),
+                    valid,
                     file_path: filePath,
                     result: result?.status ?? result,
-                    signatures: result?.signatures ?? [],
+                    signatures,
                 }));
             }
             case 'jacs_sign_image': {
-                const inputPath = resolveMcpPath(args.input_path, 'input');
-                const outputPath = resolveMcpPath(args.output_path, 'output');
+                const inputPath = resolveMcpPath(client, args.input_path, 'input');
+                const outputPath = resolveMcpPath(client, args.output_path, 'output');
                 const opts = {};
                 if (typeof args.robust === 'boolean')
                     opts.robust = args.robust;
@@ -1199,14 +1214,15 @@ async function handleJacsMcpToolCall(client, toolName, args) {
                 const outcome = await client.signImage(inputPath, outputPath, opts);
                 return text(JSON.stringify({
                     success: true,
-                    out_path: outcome?.outPath ?? outputPath,
-                    signer_id: outcome?.signerId ?? '',
+                    out_path: outcome?.out_path ?? outputPath,
+                    signer_id: outcome?.signer_id ?? '',
                     format: outcome?.format ?? '',
                     robust: outcome?.robust ?? Boolean(args.robust),
+                    unsigned_display_data: outcome?.unsigned_display_data,
                 }));
             }
             case 'jacs_verify_image': {
-                const filePath = resolveMcpPath(args.file_path, 'input');
+                const filePath = resolveMcpPath(client, args.file_path, 'input');
                 const opts = {};
                 if (typeof args.strict === 'boolean')
                     opts.strict = args.strict;
@@ -1216,15 +1232,18 @@ async function handleJacsMcpToolCall(client, toolName, args) {
                     opts.robust = args.robust;
                 const result = await client.verifyImage(filePath, opts);
                 return text(JSON.stringify({
-                    success: true,
+                    success: verifySucceeded(result?.status === 'valid', result?.status),
                     file_path: filePath,
                     status: result?.status ?? null,
-                    signer_id: result?.signerId ?? null,
+                    signer_id: result?.signer_id ?? null,
                     format: result?.format ?? null,
+                    // Present only when they name something.
+                    unsigned_display_data: result?.unsigned_display_data,
+                    missing_display_data: result?.missing_display_data,
                 }));
             }
             case 'jacs_extract_media_signature': {
-                const filePath = resolveMcpPath(args.file_path, 'input');
+                const filePath = resolveMcpPath(client, args.file_path, 'input');
                 const opts = {};
                 if (typeof args.raw_payload === 'boolean')
                     opts.rawPayload = args.raw_payload;

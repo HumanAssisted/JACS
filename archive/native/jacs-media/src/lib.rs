@@ -14,6 +14,9 @@
 //! - [`canonical_hash`] / [`canonical_hash_robust`] — deterministic content
 //!   hashing that excludes the JACS chunk (and, for the robust variant, zeroes
 //!   the target-channel LSB so pre-embed and post-embed hashes match).
+//! - [`display_data`] / [`robust_display_data`] — what viewers show besides the
+//!   pixels that the robust hash covers.
+//! - [`robust_capacity`] — how long a robust payload can be.
 //!
 //! # Asymmetry with markdown (intentional)
 //!
@@ -23,13 +26,16 @@
 //! embedded payload has no user value, and JSON is what the rest of the JACS
 //! stack already speaks.
 
+pub mod display;
 pub mod format;
 pub mod jpeg;
 pub mod png;
 pub mod robust;
 pub mod webp;
 
+pub use display::DisplayData;
 pub use format::{MediaFormat, detect_format};
+pub use robust::robust_capacity;
 
 use sha2::{Digest, Sha256};
 
@@ -68,9 +74,10 @@ pub enum MediaError {
 }
 
 /// Embed the JACS signature payload (base64url JSON) into the format-specific
-/// metadata chunk. `robust: true` additionally writes the same payload into
-/// the visual-channel LSB stream (PNG/JPEG only; WebP + robust returns
-/// `MediaError::Unsupported("webp robust mode deferred")`).
+/// metadata chunk. `robust: true` writes the payload into the lowest bits of the
+/// pixels of a PNG instead. For a JPEG it changes nothing, see
+/// [`robust_applies`]. WebP + robust returns
+/// `MediaError::Unsupported("webp robust mode deferred")`.
 ///
 /// `refuse_overwrite: true` returns `MediaError::Parse("input already carries
 /// JACS signature")` if a JACS chunk is already present — useful for
@@ -88,6 +95,16 @@ pub fn embed_signature(
 ) -> Result<Vec<u8>, MediaError> {
     let fmt = detect_format(bytes)?;
     embed_signature_with_format(fmt, bytes, signature_json, robust, refuse_overwrite)
+}
+
+/// Whether signing `fmt` with this `robust` option makes a robust signature.
+///
+/// Compression changes the lowest bits of the pixels in a JPEG, so a signature
+/// hidden there can never be read back. A JPEG gets the standard signature,
+/// which covers every byte of the file and verifies, but does not survive a
+/// service that strips metadata.
+pub fn robust_applies(fmt: MediaFormat, robust: bool) -> bool {
+    robust && fmt != MediaFormat::Jpeg
 }
 
 /// Variant of [`embed_signature`] that takes an explicit [`MediaFormat`]
@@ -141,9 +158,22 @@ pub fn extract_signature_with_format(
     }
 }
 
-/// Non-robust canonicalisation: metadata-stripped image bytes. Matches claims
-/// tagged `"jacs-media-v1"`. Verifiers MUST pick between this and
-/// [`canonical_hash_robust`] by reading the claim's `canonicalization` tag.
+/// The image that [`embed_signature_with_format`] writes around the signature,
+/// without an existing signature. Signers hash this, not the input file: the
+/// input can hold bytes that embedding drops.
+pub fn unsigned_image(fmt: MediaFormat, bytes: &[u8]) -> Result<Vec<u8>, MediaError> {
+    match fmt {
+        MediaFormat::Png => png::unsigned_image(bytes),
+        MediaFormat::Jpeg => jpeg::unsigned_image(bytes),
+        MediaFormat::WebP => webp::unsigned_image(bytes),
+    }
+}
+
+/// Non-robust canonicalisation: every byte of a signed file except its
+/// signature. Matches claims tagged `"jacs-media-v1"`. Verifiers MUST pick
+/// between this and [`canonical_hash_robust`] by reading the claim's
+/// `canonicalization` tag. For an unsigned file this is the hash of
+/// [`unsigned_image`].
 pub fn canonical_hash(bytes: &[u8]) -> Result<[u8; 32], MediaError> {
     let fmt = detect_format(bytes)?;
     canonical_hash_with_format(fmt, bytes)
@@ -185,6 +215,31 @@ pub fn canonical_hash_robust_with_format(
         MediaFormat::WebP => Err(MediaError::Unsupported(
             "webp robust mode deferred".to_string(),
         )),
+    }
+}
+
+/// What viewers show of `bytes` besides the pixel values, which are all that
+/// [`canonical_hash_robust`] covers. Verifiers of a robust claim MUST compare
+/// this with what the signature states. It fails for a file that decoders show in
+/// different ways, and for formats without a robust mode.
+pub fn display_data(fmt: MediaFormat, bytes: &[u8]) -> Result<DisplayData, MediaError> {
+    match fmt {
+        MediaFormat::Png => display::png_display_data(bytes),
+        MediaFormat::Jpeg => Err(MediaError::Unsupported(
+            "a JPEG cannot hold a robust signature".to_string(),
+        )),
+        MediaFormat::WebP => Err(MediaError::Unsupported(
+            "webp robust mode deferred".to_string(),
+        )),
+    }
+}
+
+/// The [`display_data`] of the file that robust signing writes for `bytes`.
+/// Signers state it next to the claim.
+pub fn robust_display_data(fmt: MediaFormat, bytes: &[u8]) -> Result<DisplayData, MediaError> {
+    match fmt {
+        MediaFormat::Png => display::robust_png_display_data(bytes),
+        _ => display_data(fmt, bytes),
     }
 }
 

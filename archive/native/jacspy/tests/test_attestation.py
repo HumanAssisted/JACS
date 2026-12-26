@@ -175,6 +175,27 @@ class TestJacsClientAttestation:
         assert result["valid"] is True
         assert isinstance(result.get("evidence"), list)
 
+    @pytest.mark.parametrize("full", [False, True])
+    def test_client_verify_attestation_checks_the_given_text(self, full):
+        """The answer is about the JSON that is passed, not about the stored copy."""
+        client = JacsClient.ephemeral(algorithm=TEST_ALGORITHM)
+        signed = client.create_attestation(
+            subject=_make_subject(),
+            claims=_make_claims(),
+        )
+        altered = json.loads(signed.raw_json)
+        altered["attestation"]["claims"][0]["value"] = "changed"
+        result = client.verify_attestation(json.dumps(altered), full=full)
+        assert result["valid"] is False
+
+        for genuine in (
+            signed.raw_json,
+            signed.raw_json.encode("utf-8"),
+            json.dumps(json.loads(signed.raw_json), indent=2),
+            json.dumps({key: altered[key] for key in ("jacsId", "jacsVersion")}),
+        ):
+            assert client.verify_attestation(genuine, full=full)["valid"] is True
+
     def test_client_lift_to_attestation(self):
         """Lift a signed document to attestation via JacsClient."""
         client = JacsClient.ephemeral(algorithm=TEST_ALGORITHM)

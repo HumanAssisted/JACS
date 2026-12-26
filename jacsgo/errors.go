@@ -50,6 +50,9 @@ var (
 	// Close(). The message string is part of the observable behavior and must
 	// not change.
 	errSimpleAgentClosed = errors.New("JacsSimpleAgent is closed")
+
+	// errNulByte is returned for a text argument that a C string cannot hold.
+	errNulByte = errors.New("JACS_ERROR_KIND=InvalidArgument: text arguments must not contain NUL bytes")
 )
 
 // SimpleError wraps an error with additional context.

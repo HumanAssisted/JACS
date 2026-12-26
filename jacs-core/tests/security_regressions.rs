@@ -8,7 +8,7 @@ use jacs_core::envelope::{
 };
 use jacs_core::sign::{DetachedSigner, Ed25519DalekSigner, Pq2025Signer, SigningAlgorithm};
 use jacs_core::strict_json::parse_strict_json;
-use jacs_core::verify::{verify_detached, verify_document};
+use jacs_core::verify::{unsigned_sections, verify_detached, verify_document};
 use jacs_core::{CoreAgent, CoreError};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -388,6 +388,53 @@ fn core_h2_agreements_v2_empty_signer_quorum_cannot_reach_final() {
 }
 
 // =========================================================================
+// A message or document that holds a media claim is not the signature of an image
+// =========================================================================
+
+#[test]
+fn signed_messages_and_documents_say_that_they_sign_no_image() {
+    let mut agent = CoreAgent::ephemeral(SigningAlgorithm::Ed25519).unwrap();
+    let claim = json!({ "mediaSignatureVersion": 1, "contentHash": "chosen by others" });
+
+    let message = agent.sign_message(&claim).unwrap();
+    let mut document = json!({ "content": claim, "jacsMediaSignature": true });
+    agent
+        .sign_document_inplace(&mut document, "jacsSignature")
+        .unwrap();
+    for signed in [message, document] {
+        assert_eq!(signed["jacsMediaSignature"], false);
+        let outcome = verify_document(
+            &signed,
+            agent.public_key(),
+            SigningAlgorithm::Ed25519,
+            "jacsSignature",
+        )
+        .unwrap();
+        assert!(outcome.valid);
+        assert!(
+            signed["jacsSignature"]["fields"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("jacsMediaSignature"))
+        );
+    }
+
+    let other = agent.sign_message(&json!({ "note": "no claim" })).unwrap();
+    assert!(other.get("jacsMediaSignature").is_none());
+
+    // A document that cannot be signed stays as it was.
+    agent.clear_secrets();
+    let mut document = json!({ "content": claim });
+    let before = document.clone();
+    assert!(
+        agent
+            .sign_document_inplace(&mut document, "jacsSignature")
+            .is_err()
+    );
+    assert_eq!(document, before);
+}
+
+// =========================================================================
 // CORE-H4: verify_document must not expose unsigned JACS_IGNORE_FIELDS in data
 // =========================================================================
 
@@ -429,6 +476,36 @@ fn core_h4_verify_document_strips_unsigned_sibling_fields_from_outcome_data() {
         outcome.data.get("jacsSha256").is_none(),
         "unsigned jacsSha256 must not be echoed in authenticated outcome.data"
     );
+}
+
+#[test]
+fn unsigned_sections_names_what_the_document_signature_leaves_out() {
+    let mut agent = CoreAgent::ephemeral(SigningAlgorithm::Pq2025).unwrap();
+    let signed = agent.sign_message(&json!({ "amount": 100 })).unwrap();
+    assert!(unsigned_sections(&signed).is_empty(), "{signed}");
+
+    // A correct checksum is no news; a wrong one is.
+    let mut document = signed.clone();
+    document["jacsSha256"] = json!(jacs_core::document_hash_v1(&document).unwrap());
+    assert!(unsigned_sections(&document).is_empty());
+    document["jacsSha256"] = json!("0".repeat(64));
+    assert_eq!(unsigned_sections(&document), ["jacsSha256"]);
+
+    // Every section that signing skips is named when somebody adds it.
+    for name in jacs_core::verify::JACS_IGNORE_FIELDS {
+        if ["jacsSignature", "jacsSha256"].contains(name) {
+            continue;
+        }
+        let mut document = signed.clone();
+        document[*name] = json!({ "note": "approved" });
+        let outcome =
+            CoreAgent::verify_with_key(&document, agent.public_key(), agent.algorithm()).unwrap();
+        assert!(outcome.valid, "{name}: added after signing by design");
+        assert_eq!(unsigned_sections(&document), [*name]);
+    }
+
+    assert!(unsigned_sections(&json!({ "jacsRegistration": {} })).is_empty());
+    assert!(unsigned_sections(&json!("text")).is_empty());
 }
 
 // =========================================================================

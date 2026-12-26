@@ -116,3 +116,106 @@ fn repair_resolves_relative_journal_from_config_location() {
         "repair should remove the config-relative journal"
     );
 }
+
+/// Without a local configuration, `JACS_CONFIG` names the agent for commands
+/// that check something in the same way as for commands that sign.
+#[test]
+#[serial]
+fn commands_without_a_config_option_use_the_agent_that_jacs_config_names() {
+    let root = temp_root();
+    let project = bootstrap_project(&root);
+    let config = std::fs::read_to_string(project.join("jacs.config.json")).expect("read config");
+    let config: serde_json::Value = serde_json::from_str(&config).expect("config JSON");
+    let agent = config["jacs_agent_id_and_version"].as_str().expect("agent");
+    let elsewhere = root.path().join("elsewhere");
+    std::fs::create_dir(&elsewhere).expect("create folder");
+    std::fs::write(elsewhere.join("note.md"), "Reviewed.\n").expect("write note");
+
+    let claims = r#"[{"name":"reviewed","value":true}]"#;
+    let subject = "--subject-type artifact --subject-id note --subject-digest abc";
+    for (command, extra, expected) in [
+        ("config read", None, agent),
+        ("agent keys-list", None, "Active:"),
+        ("agent export-jwks", None, "\"keys\""),
+        ("agent repair", None, ""),
+        ("sign-text note.md", None, ""),
+        ("verify-text note.md --json", None, "\"valid\": true"),
+        (
+            &format!("attest create {subject} -o note.json --claims"),
+            Some(claims),
+            "",
+        ),
+        ("attest verify note.json", None, "Status:    VALID"),
+        ("verify note.json", None, "Status:    VALID"),
+    ] {
+        cmd()
+            .current_dir(&elsewhere)
+            .env("JACS_CONFIG", "../project/jacs.config.json")
+            .args(command.split(' ').chain(extra))
+            .assert()
+            .success()
+            .stdout(predicate::str::contains(expected))
+            .stderr(predicate::str::contains("temporary").not());
+    }
+
+    // A local configuration goes first, with a warning about the other one.
+    for command in ["verify-text ../elsewhere/note.md", "config read"] {
+        cmd()
+            .current_dir(&project)
+            .env("JACS_CONFIG", "missing.json")
+            .args(command.split(' '))
+            .assert()
+            .success()
+            .stderr(predicate::str::contains("JACS_CONFIG=missing.json"));
+    }
+}
+
+/// Checking a signature needs no key of its own, so it goes on without the
+/// configured agent. It says so, because that agent's own key is then unknown.
+#[test]
+#[serial]
+fn verifying_goes_on_with_a_warning_if_the_configured_agent_cannot_be_loaded() {
+    let root = temp_root();
+    let project = bootstrap_project(&root);
+    let note = root.path().join("note.md");
+    std::fs::write(&note, "Reviewed.\n").expect("write note");
+    let signed = cmd()
+        .current_dir(&project)
+        .args(["sign-text", "../note.md", "--json"])
+        .assert()
+        .success();
+    let signed: serde_json::Value =
+        serde_json::from_slice(&signed.get_output().stdout).expect("JSON");
+    assert_eq!(signed["signers_added"], 1);
+    let text = std::fs::read_to_string(&note).expect("read note");
+    let signer = text
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("agentID: "))
+        .expect("signer ID")
+        .trim_matches('"');
+    let keys = root.path().join("keys");
+    std::fs::create_dir(&keys).expect("create key folder");
+    std::fs::copy(
+        project.join("jacs_keys/jacs.public.pem"),
+        keys.join(format!("{signer}.public.pem")),
+    )
+    .expect("copy public key");
+
+    let verify = |arguments: &[&str]| {
+        cmd()
+            .current_dir(root.path())
+            .env("JACS_CONFIG", "missing.json")
+            .args(["verify-text", "note.md"])
+            .args(arguments)
+            .assert()
+            .stderr(predicate::str::contains(
+                "Could not load the agent from missing.json",
+            ))
+    };
+    verify(&["--key-dir", "keys"])
+        .success()
+        .stdout(predicate::str::contains("Status:    VALID"));
+    verify(&[])
+        .code(1)
+        .stdout(predicate::str::contains("KEY NOT FOUND"));
+}

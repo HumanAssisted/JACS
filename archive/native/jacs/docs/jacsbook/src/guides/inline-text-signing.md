@@ -75,18 +75,33 @@ The bytes hashed by `content.signedContentHash` are derived from the file conten
 
 The file *on disk* is NOT modified by canonicalization — the original bytes are preserved. Canonicalization only affects the hash input.
 
+Only white space may follow the first signature marker outside the blocks. Any other text there, or in a block outside its signed YAML values, is covered by no signature: the file is `malformed`, and `sign-text` refuses it. Move such text above the first marker and sign again.
+
 ## Permissive vs strict verification
 
 By default, verification is **permissive**: a missing signature is a typed status, not an error. Strict mode opts in to treating missing signatures as a real failure.
 
 | Outcome | CLI exit | Library result |
 |---------|----------|----------------|
-| All blocks valid | `0` | Signed result; every signature entry is valid |
-| A block is invalid or its key is unavailable | `1` | Per-block status in `signatures`; not necessarily an exception |
+| All blocks valid | `0` | `valid: true`; every signature entry is valid |
+| A block is out of date or invalid, or its key is unavailable | `1` | `valid: false`; per-block status in `signatures`; not necessarily an exception |
 | No signature, permissive mode | `2` | Missing-signature status |
 | No signature, strict mode | `1` | Missing-signature error |
 
-A `signed` result only means blocks were found. Inspect **every** signature entry and require the expected signer set; otherwise a valid block can hide a failed or missing required signer. Rust returns `VerifyTextResult::Signed { signatures }` with `SignatureStatus` entries. File-level malformed input and I/O can fail separately. Strict mode does not convert every per-block failure into an exception.
+### File status
+
+Check `valid`, and the `signer_id` of the entries. `valid` means that every signature is valid for the text as it is now, so it is true exactly when `jacs-compat verify-text` exits with `0`. Do not rely on the file's `status`. `valid` is new after 0.17.0; in 0.17.0 and earlier, `status` stays `signed` when the text was changed after signing, so look only at the entries.
+
+| `status` | `valid` | Meaning |
+|----------|---------|---------|
+| `signed` | `true` | Every signature is valid for the text as it is now. |
+| `signed` | `false` | Some signatures are valid and others are not: one can be out of date (`hash_mismatch`) because a later signer changed the text, or its key is unknown. Or none could be checked, because every key or algorithm is unknown. |
+| `hash_mismatch` | `false` | No signature is valid, and at least one was made for a different text. |
+| `invalid_signature` | `false` | No signature is valid, and at least one failed its check. |
+| `malformed` | `false` | A block cannot be read, or the file holds text that no signature covers. |
+| `missing_signature` | `false` | The file has no signature block. |
+
+If you need certain signers, look for a `valid` entry of each one: a file that is `valid` can still lack a signer that you require. The entries are also the place to look if a later signer may change the text: then `valid` is false because of the earlier signature, and the entry of the later signer is `valid`. Rust returns `VerifyTextResult`, with `is_valid()` and `status()` for the two values above and `SignatureStatus` entries in `Signed { signatures }`. Go returns file-level malformed input as an error. File-level malformed input and I/O can fail separately. Strict mode does not convert every per-block failure into an exception.
 
 ## Worked example — countersigned README
 
@@ -139,7 +154,7 @@ Use independently authenticated keys in `--key-dir` for remote signers. A matchi
 
 ## Marker collision — what happens if your file mentions the marker
 
-`sign-text` refuses (hard error) to sign input that already contains a column-zero `-----BEGIN JACS SIGNATURE-----` line outside a valid block. Authors writing about the format in a markdown file have three workarounds:
+`sign-text` refuses (hard error) to sign input that already contains a column-zero `-----BEGIN JACS SIGNATURE-----` line outside a valid block, or text below its first signature block. Authors writing about the format in a markdown file have three workarounds:
 
 1. **Indent the marker** by two spaces — the parser only matches column-zero markers.
 2. **Use a zero-width space prefix** — the literal string differs by one byte.

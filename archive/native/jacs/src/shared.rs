@@ -1,6 +1,6 @@
 use crate::Agent;
 use crate::agent::AGENT_AGREEMENT_FIELDNAME;
-use crate::agent::agreement::Agreement;
+use crate::agent::agreement::AgreementOptions;
 use crate::agent::document::DocumentTraits;
 use crate::agent::document::JACSDocument;
 use crate::error::JacsError;
@@ -57,8 +57,8 @@ pub fn document_load_and_save(
         let schemas = [schema_file.clone()];
         agent.load_custom_schemas(&schemas)?;
     }
-    let docresult = agent.load_document(document_string);
     if !load_only {
+        let docresult = agent.load_given_document(document_string);
         save_document(
             agent,
             docresult,
@@ -68,7 +68,7 @@ pub fn document_load_and_save(
             extract_only,
         )
     } else {
-        Ok(docresult?.to_string())
+        Ok(agent.load_given_document(document_string)?.to_string())
     }
 }
 
@@ -87,15 +87,17 @@ pub fn document_check_agreement(
         _ => AGENT_AGREEMENT_FIELDNAME.to_string(),
     };
 
-    let docresult = agent.load_document(document_string)?;
-    let document_key = docresult.getkey();
+    let document = agent.read_document(document_string)?;
+    agent.validate_agreement_v1_input(&document, Some(&agreement_fieldname_key))?;
+    agent.keep_taken_document(&document)?;
     // Forward the closed native v1 inspection report unchanged. Rebuilding a
     // status from the unauthenticated `agentIDs`/quorum sidecar used to let the
     // CLI and FFI surfaces turn successful signature mathematics back into an
     // actionable-looking completion result.
-    agent
-        .check_agreement(&document_key, Some(agreement_fieldname_key))
-        .map_err(|err| JacsError::DocumentError(format!("Agreement check failed: {}", err)))
+    let report = agent
+        .check_agreement_document(&document, Some(agreement_fieldname_key))
+        .map_err(|err| JacsError::DocumentError(format!("Agreement check failed: {}", err)))?;
+    Ok(report)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -117,10 +119,12 @@ pub fn document_sign_agreement(
         let schemas = [schema_file.clone()];
         agent.load_custom_schemas(&schemas)?;
     }
-    let docresult = agent.load_document(document_string)?;
-    let document_key = docresult.getkey();
+    let document = agent.read_document(document_string)?;
+    agent.validate_agreement_v1_input(&document, Some(&agreement_fieldname_key))?;
+    agent.keep_taken_document(&document)?;
 
-    let signed_document = agent.sign_agreement(&document_key, Some(agreement_fieldname_key))?;
+    let signed_document =
+        agent.sign_agreement_document(&document, Some(agreement_fieldname_key))?;
     let _signed_document_key = signed_document.getkey();
     if !load_only {
         save_document(
@@ -158,15 +162,15 @@ pub fn document_add_agreement(
         let schemas = [schema_file.clone()];
         agent.load_custom_schemas(&schemas)?;
     }
-    let docresult = agent.load_document(document_string)?;
-    let document_key = docresult.getkey();
+    let document = agent.load_given_document(document_string)?;
     // agent one creates agreement document
-    let unsigned_doc = agent.create_agreement(
-        &document_key,
+    let unsigned_doc = agent.create_agreement_on_document(
+        &document,
         &agentids,
         question.as_deref(),
         context.as_deref(),
         agreement_fieldname,
+        &AgreementOptions::default(),
     )?;
 
     let _unsigned_doc_key = unsigned_doc.getkey();
@@ -218,7 +222,7 @@ pub fn save_document(
                 }
             }
             //after validation do export of contents
-            agent.save_document(&document_key, save_filename, export_embedded, extract_only)?;
+            agent.save_given_document(document, save_filename, export_embedded, extract_only)?;
             Ok(format!("saved  {}", document_key))
         }
         Err(ref e) => Err(JacsError::ValidationError(format!(

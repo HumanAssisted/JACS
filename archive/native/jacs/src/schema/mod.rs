@@ -2,6 +2,7 @@ use crate::error::JacsError;
 use crate::schema::utils::CONFIG_SCHEMA_STRING;
 use crate::schema::utils::ValueExt;
 use crate::time_utils;
+use crate::validation::text_prefix;
 use jsonschema::Uri;
 use jsonschema::{Draft, Retrieve, Validator};
 use tracing::{debug, error, warn};
@@ -114,7 +115,7 @@ pub fn format_schema_validation_error(
             };
             let value_str = current.to_string();
             let truncated = if value_str.len() > 50 {
-                format!("{}...", &value_str[..47])
+                format!("{}...", text_prefix(&value_str, 47))
             } else {
                 value_str
             };

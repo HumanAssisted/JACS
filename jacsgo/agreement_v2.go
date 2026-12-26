@@ -36,10 +36,15 @@ func callJSON[T any](result *C.char, fallback string) (*T, error) {
 // CreateAgreementV2 creates a standalone JACS agreement v2 document.
 // inputJSON must match the Rust CreateAgreementV2 wire shape.
 func (a *JacsSimpleAgent) CreateAgreementV2(inputJSON string) (string, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	if a.handle == nil {
 		return "", errSimpleAgentClosed
 	}
-	cInput, freeInput := cString(inputJSON)
+	cInput, freeInput, err := cString(inputJSON)
+	if err != nil {
+		return "", err
+	}
 	defer freeInput()
 	return simpleStringResult(
 		C.jacs_simple_create_agreement_v2(a.handle, cInput),
@@ -49,12 +54,20 @@ func (a *JacsSimpleAgent) CreateAgreementV2(inputJSON string) (string, error) {
 
 // ApplyAgreementV2 applies an agreement v2 mutation and returns the successor document JSON.
 func (a *JacsSimpleAgent) ApplyAgreementV2(documentJSON, mutationJSON string) (string, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	if a.handle == nil {
 		return "", errSimpleAgentClosed
 	}
-	cDocument, freeDocument := cString(documentJSON)
+	cDocument, freeDocument, err := cString(documentJSON)
+	if err != nil {
+		return "", err
+	}
 	defer freeDocument()
-	cMutation, freeMutation := cString(mutationJSON)
+	cMutation, freeMutation, err := cString(mutationJSON)
+	if err != nil {
+		return "", err
+	}
 	defer freeMutation()
 	return simpleStringResult(
 		C.jacs_simple_apply_agreement_v2(a.handle, cDocument, cMutation),
@@ -65,15 +78,23 @@ func (a *JacsSimpleAgent) ApplyAgreementV2(documentJSON, mutationJSON string) (s
 // SignAgreementV2 adds this agent's signer, witness, or notary agreement signature.
 // Empty role defaults to "signer".
 func (a *JacsSimpleAgent) SignAgreementV2(documentJSON, role string) (string, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	if a.handle == nil {
 		return "", errSimpleAgentClosed
 	}
 	if role == "" {
 		role = AgreementV2RoleSigner.String()
 	}
-	cDocument, freeDocument := cString(documentJSON)
+	cDocument, freeDocument, err := cString(documentJSON)
+	if err != nil {
+		return "", err
+	}
 	defer freeDocument()
-	cRole, freeRole := cString(role)
+	cRole, freeRole, err := cString(role)
+	if err != nil {
+		return "", err
+	}
 	defer freeRole()
 	return simpleStringResult(
 		C.jacs_simple_sign_agreement_v2(a.handle, cDocument, cRole),
@@ -85,10 +106,15 @@ func (a *JacsSimpleAgent) SignAgreementV2(documentJSON, role string) (string, er
 // MathematicalChecksValid is not authorization: Valid and PolicyAccepted remain
 // false, and v2 party proofs do not authenticate role, quorum, or notary authority.
 func (a *JacsSimpleAgent) VerifyAgreementV2(documentJSON string) (*AgreementV2VerificationReport, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	if a.handle == nil {
 		return nil, errSimpleAgentClosed
 	}
-	cDocument, freeDocument := cString(documentJSON)
+	cDocument, freeDocument, err := cString(documentJSON)
+	if err != nil {
+		return nil, err
+	}
 	defer freeDocument()
 	return callJSON[AgreementV2VerificationReport](
 		C.jacs_simple_verify_agreement_v2(a.handle, cDocument),
@@ -98,14 +124,25 @@ func (a *JacsSimpleAgent) VerifyAgreementV2(documentJSON string) (*AgreementV2Ve
 
 // DetectAgreementV2BranchConflict reports whether two successor versions are transcript-only mergeable.
 func (a *JacsSimpleAgent) DetectAgreementV2BranchConflict(baseJSON, leftJSON, rightJSON string) (*AgreementV2MergeAnalysis, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	if a.handle == nil {
 		return nil, errSimpleAgentClosed
 	}
-	cBase, freeBase := cString(baseJSON)
+	cBase, freeBase, err := cString(baseJSON)
+	if err != nil {
+		return nil, err
+	}
 	defer freeBase()
-	cLeft, freeLeft := cString(leftJSON)
+	cLeft, freeLeft, err := cString(leftJSON)
+	if err != nil {
+		return nil, err
+	}
 	defer freeLeft()
-	cRight, freeRight := cString(rightJSON)
+	cRight, freeRight, err := cString(rightJSON)
+	if err != nil {
+		return nil, err
+	}
 	defer freeRight()
 	return callJSON[AgreementV2MergeAnalysis](
 		C.jacs_simple_detect_agreement_v2_branch_conflict(a.handle, cBase, cLeft, cRight),
@@ -115,14 +152,25 @@ func (a *JacsSimpleAgent) DetectAgreementV2BranchConflict(baseJSON, leftJSON, ri
 
 // MergeAgreementV2TranscriptBranches auto-merges two transcript-only branches.
 func (a *JacsSimpleAgent) MergeAgreementV2TranscriptBranches(baseJSON, leftJSON, rightJSON string) (string, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	if a.handle == nil {
 		return "", errSimpleAgentClosed
 	}
-	cBase, freeBase := cString(baseJSON)
+	cBase, freeBase, err := cString(baseJSON)
+	if err != nil {
+		return "", err
+	}
 	defer freeBase()
-	cLeft, freeLeft := cString(leftJSON)
+	cLeft, freeLeft, err := cString(leftJSON)
+	if err != nil {
+		return "", err
+	}
 	defer freeLeft()
-	cRight, freeRight := cString(rightJSON)
+	cRight, freeRight, err := cString(rightJSON)
+	if err != nil {
+		return "", err
+	}
 	defer freeRight()
 	return simpleStringResult(
 		C.jacs_simple_merge_agreement_v2_transcript_branches(a.handle, cBase, cLeft, cRight),
@@ -132,16 +180,30 @@ func (a *JacsSimpleAgent) MergeAgreementV2TranscriptBranches(baseJSON, leftJSON,
 
 // ResolveAgreementV2BranchConflict resolves a conflicting branch with an explicit mutation.
 func (a *JacsSimpleAgent) ResolveAgreementV2BranchConflict(baseJSON, previousJSON, sideBranchJSON, mutationJSON string) (string, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	if a.handle == nil {
 		return "", errSimpleAgentClosed
 	}
-	cBase, freeBase := cString(baseJSON)
+	cBase, freeBase, err := cString(baseJSON)
+	if err != nil {
+		return "", err
+	}
 	defer freeBase()
-	cPrevious, freePrevious := cString(previousJSON)
+	cPrevious, freePrevious, err := cString(previousJSON)
+	if err != nil {
+		return "", err
+	}
 	defer freePrevious()
-	cSideBranch, freeSideBranch := cString(sideBranchJSON)
+	cSideBranch, freeSideBranch, err := cString(sideBranchJSON)
+	if err != nil {
+		return "", err
+	}
 	defer freeSideBranch()
-	cMutation, freeMutation := cString(mutationJSON)
+	cMutation, freeMutation, err := cString(mutationJSON)
+	if err != nil {
+		return "", err
+	}
 	defer freeMutation()
 	return simpleStringResult(
 		C.jacs_simple_resolve_agreement_v2_branch_conflict(a.handle, cBase, cPrevious, cSideBranch, cMutation),

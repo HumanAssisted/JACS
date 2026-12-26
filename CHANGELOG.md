@@ -178,6 +178,128 @@
 - `sign_batch`, which unlocks the key once for a list of strings, is now
   documented for Python and Rust.
 
+### Stricter checks on what is signed and verified
+
+Genuine documents, files and signatures from 0.17.0 keep verifying, and 0.17.0
+verifies new ones. Where a stricter default stops something that 0.17.0 allowed,
+the entry names the way to allow it.
+
+**Signing**
+
+- A document with an attachment is signed only if the file can be read. Before,
+  a missing file gave a document without it. Paths with `..` now work.
+- `jacs-compat sign-text` and `sign-image` stop when the configured agent cannot
+  be loaded. Without any configuration they still sign with a temporary key, and
+  now say so.
+- Every `jacs-compat` command that read only `./jacs.config.json` uses the agent
+  that `JACS_CONFIG` names when that file does not exist, `verify-text` and
+  `verify-image` included. If both exist, the local file is used, with a warning.
+- The MCP file tools in Rust, Node and Python refuse the agent's own keys,
+  passwords, configuration and stored data, also as the `.bak` file that signing
+  in place writes. On macOS and Linux they compare the files themselves, so a file
+  counts as the agent's own under every path that leads to it.
+- `jacs_sign_file` in Node still signs every file in a folder. It refuses a folder
+  that holds one of the agent's own files, and fails if the path is missing.
+- Every signature of `jacs-core` over a document or message states that it signs
+  no image (`jacsMediaSignature: false`).
+
+**Verifying**
+
+- Verification answers for the exact document, payload, attestation or agreement
+  that it is given, never for a stored copy with the same ID. An attestation is
+  looked up by reference only with both `jacsId` and `jacsVersion`.
+- Text verification has a new field `valid`: every signature is valid for the text
+  as it is now. It is true exactly when `verify-text` exits with 0. For text that
+  was changed after signing, `status` is now `hash_mismatch` or
+  `invalid_signature`. If a later signer changed the text, `status` stays
+  `signed`, `valid` is false, and the entry of the later signer is `valid`. A file
+  with text that no signature covers is `malformed`. The MCP tools answer
+  `success: false` in these cases, and for an image that was changed or whose
+  signer is unknown.
+- Results name the top-level sections that a signature leaves out:
+  `unsigned_sections`, or `unsignedSections` in Node. The CLIs print one more line
+  on stderr.
+- The FastAPI middleware verifies a signed body in every character encoding that
+  the handler can read, also when it is compressed with gzip or deflate. Decoders
+  differ in what they read of the same bytes, so it verifies each document that one
+  of them can get.
+- The FastAPI middleware refuses what it cannot check. Each refusal names the way
+  out: `allow_unverified_passthrough=True` passes such bodies on unchecked.
+  - 415: another compression, such as `br` or `zstd`. To accept and check it, add a
+    middleware that decodes it after `JacsMiddleware`, so that it runs first. A
+    plain JSON object with such a header that was left over is still accepted.
+  - 413: more than `JACS_MAX_DOCUMENT_SIZE` after decompression. The middleware now
+    reads this variable as the native library does. A value that is no whole number,
+    such as `-1`, means the default of 10 MiB.
+  - 400: a damaged or too deeply nested body, one that is not compressed as its
+    header says, or one with more than 4096 compressed parts.
+- `verify_by_id` (Python) and `verifyById` (Node) read the document once, from the
+  storage of the agent, and report the signer of exactly the document they verified.
+- A merged agreement stays valid if a stored branch has an added `jacsAgreement` or
+  `jacsRegistration`, which no signature covers.
+
+**Images**
+
+- A standard signature covers a JPEG, PNG or WebP in full except for the
+  signature itself. New image signatures say that they are one
+  (`jacsMediaSignature`).
+- Robust signatures (PNG) now also cover what a viewer shows besides the pixels:
+  the picture size, the colour profile and other colour data, the rotation, and
+  the shape of the pixels. Robust signing keeps this data in the signed file.
+  Version 0.17.0 removed it, so a photo could lose its colours or its rotation.
+  Chunks that only say sRGB are still left out: viewers assume it. A file where such
+  data was added or changed after signing does not verify. This includes a picture
+  with a linear gamma that another program saved again with other colour data. Sign
+  the file which that program wrote, or convert the picture to sRGB first.
+- Such data counts only where the PNG specification has it and viewers read it. A
+  file with a colour chunk after the palette or the image data, or with a pixel
+  density after the image data, is `malformed`. A rotation in XMP, or in EXIF after
+  the image data, does not stand for the signed one.
+- `verify_image` results have two new lists. `unsigned_display_data` names data of
+  the file that a robust signature does not cover. `missing_display_data` names
+  signed data that is gone, for example after a metadata strip. The CLI writes a
+  note to stderr. With strict, a file with unsigned display data is refused.
+- A robust signature needs about 600 pixels more than in 0.17.0 to cover this. A PNG
+  that has room for the signature only is signed as 0.17.0 did. The result of
+  `sign_image` then names what others can change in `unsigned_display_data`, and the
+  CLI writes a note to stderr.
+- Robust signatures made by 0.17.0 keep verifying, and their display data is named
+  as unsigned. New ones verify in 0.17.0.
+- Signing a JPEG with `robust` now gives a standard signature that covers the whole
+  file, and the result says `robust: false`. JPEG compression destroyed the robust
+  signature that 0.17.0 wrote: it reported success, but the file never verified.
+
+**Storing and running**
+
+- Every call works on the document that it is given, not on what is stored under its
+  ID and version. If the stored one has other signed content, loading, updating or
+  extracting the given one fails, and the message says what to do. Two copies that
+  differ only in `jacsAgreement` or `jacsRegistration`, which no signature covers, do
+  not stand in each other's way.
+- A document from someone else is stored only if its signature is valid. Until
+  then it is kept in `documents/unverified/`, where it can be used by its ID but is
+  not listed. `JACS_STORE_UNVERIFIED_DOCUMENTS=true` stores every document, like
+  0.17.0. A genuine document replaces a stored one if the key of that one's signer is
+  known and its signature is wrong. The replaced one goes to `documents/archive/`.
+- Extracting attachments never writes over agents, keys, passwords, the
+  configuration, the trust store, stored documents or the document database, under
+  whatever path it reaches them, and does not follow a link out of the data directory.
+  `JACS_EXTRACT_DIRECTORIES` names folders outside that links may lead to.
+- The replay store remembers a nonce for as long as its message is valid, also
+  when it is full or the system clock changes. A full store (6,000,000 messages by
+  default, up to about 1 GB) refuses new messages. One public key can use at most half
+  of it, however a message names that key. `JACS_REPLAY_STORE_MAX_ENTRIES` changes the
+  size.
+- Go refuses text with a zero byte, and `Close` is safe during other calls.
+- Express and Koa keep running when an A2A document cannot be built.
+- Messages that shorten long text no longer panic on non-ASCII characters.
+- Building the `jacs` crate writes only to its own output folder.
+- The Node MCP tools report the signer and the backup path, which were always
+  empty. Go's `VerifyImage` says why an image signature is malformed.
+- `index.d.ts` of the Node package declares `SignTextOutcome`, `VerifyTextResult`,
+  `SignImageOutcome` and `VerifyImageResult`. Before, TypeScript used `any` for
+  them, or failed without `skipLibCheck`.
+
 ## 0.17.0
 
 Released 2026-12-10. [Verified artifacts](release/0.17.0-verification.json)

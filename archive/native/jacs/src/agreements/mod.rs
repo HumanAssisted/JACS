@@ -6,7 +6,7 @@
 //! underlying `Agent` agreement trait methods. They were previously methods
 //! on `SimpleAgent` and were moved here as part of Phase 5 (narrow contract).
 
-use crate::agent::agreement::{Agreement, AgreementOptions};
+use crate::agent::agreement::AgreementOptions;
 use crate::error::JacsError;
 use crate::schema::utils::ValueExt;
 use crate::simple::SimpleAgent;
@@ -115,7 +115,7 @@ pub fn create_with_options(
 
     // Then create the agreement on it
     let agreement_doc = inner
-        .create_agreement_with_options(&jacs_doc.getkey(), agent_ids, question, context, None, opts)
+        .create_agreement_on_document(&jacs_doc, agent_ids, question, context, None, opts)
         .map_err(|e| JacsError::Internal {
             message: format!("Failed to create agreement: {}", e),
         })?;
@@ -157,7 +157,6 @@ pub fn create_with_options(
 /// ```
 #[must_use = "signed agreement must be used or stored"]
 pub fn sign(agent: &SimpleAgent, document: &str) -> Result<SignedDocument, JacsError> {
-    use crate::agent::document::DocumentTraits;
     use crate::schema::utils::check_document_size;
 
     // Check document size before processing
@@ -167,19 +166,19 @@ pub fn sign(agent: &SimpleAgent, document: &str) -> Result<SignedDocument, JacsE
         message: format!("Failed to acquire agent lock: {}", e),
     })?;
 
-    // Load the document
-    let jacs_doc = inner
-        .load_document(document)
-        .map_err(|e| JacsError::DocumentMalformed {
-            field: "document".to_string(),
-            reason: e.to_string(),
-        })?;
+    // Read and validate agreement structure before persisting.
+    let jacs_doc = inner.read_document(document)?;
+    inner.validate_agreement_v1_input(&jacs_doc, None)?;
+    inner.keep_taken_document(&jacs_doc)?;
 
     // Sign the agreement
     let signed_doc = inner
-        .sign_agreement(&jacs_doc.getkey(), None)
-        .map_err(|e| JacsError::SigningFailed {
-            reason: format!("Failed to sign agreement: {}", e),
+        .sign_agreement_document(&jacs_doc, None)
+        .map_err(|e| match e {
+            JacsError::StorageError(_) => e,
+            other => JacsError::SigningFailed {
+                reason: format!("Failed to sign agreement: {}", other),
+            },
         })?;
 
     SignedDocument::from_jacs_document(signed_doc, "signed agreement")
@@ -214,7 +213,6 @@ pub fn sign(agent: &SimpleAgent, document: &str) -> Result<SignedDocument, JacsE
 /// ```
 #[must_use = "agreement status must be checked"]
 pub fn check(agent: &SimpleAgent, document: &str) -> Result<AgreementStatus, JacsError> {
-    use crate::agent::document::DocumentTraits;
     use crate::schema::utils::check_document_size;
 
     // Check document size before processing
@@ -224,13 +222,10 @@ pub fn check(agent: &SimpleAgent, document: &str) -> Result<AgreementStatus, Jac
         message: format!("Failed to acquire agent lock: {}", e),
     })?;
 
-    // Load the document
-    let jacs_doc = inner
-        .load_document(document)
-        .map_err(|e| JacsError::DocumentMalformed {
-            field: "document".to_string(),
-            reason: e.to_string(),
-        })?;
+    // Read and validate agreement structure before persisting.
+    let jacs_doc = inner.read_document(document)?;
+    inner.validate_agreement_v1_input(&jacs_doc, None)?;
+    inner.keep_taken_document(&jacs_doc)?;
 
     // Get the unsigned agents
     let unsigned = jacs_doc

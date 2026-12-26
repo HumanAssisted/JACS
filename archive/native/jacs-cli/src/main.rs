@@ -15,10 +15,11 @@ use jacs::cli_utils::create::{
 use jacs::cli_utils::default_set_file_list;
 use jacs::cli_utils::document::{
     check_agreement, create_agreement, create_documents, extract_documents, sign_documents,
-    update_documents, verify_documents,
+    unsigned_sections_note, update_documents, verify_documents,
 };
 use jacs::dns::bootstrap as dns_bootstrap;
 use jacs::shutdown::{ShutdownGuard, install_signal_handler};
+use jacs::validation::text_prefix;
 use jacs_cli::password_bootstrap::{
     ensure_cli_private_key_password, quickstart_password_bootstrap_help,
     wrap_quickstart_error_with_password_help,
@@ -41,7 +42,8 @@ use std::process;
 fn load_simple_agent(
     config_path: Option<&str>,
 ) -> Result<jacs::simple::SimpleAgent, Box<dyn Error>> {
-    jacs::simple::SimpleAgent::load(config_path, None).map_err(|e| -> Box<dyn Error> {
+    let config = config_path.map_or_else(default_config, str::to_string);
+    jacs::simple::SimpleAgent::load(Some(&config), None).map_err(|e| -> Box<dyn Error> {
         Box::new(std::io::Error::other(format!(
             "Failed to load agent: {}",
             e
@@ -143,8 +145,8 @@ pub fn main() -> Result<(), Box<dyn Error>> {
                 handle_config_create()?;
             }
             Some(("read", _read_matches)) => {
-                let config_path = "./jacs.config.json";
-                match jacs::config::Config::from_file(config_path) {
+                let config_path = default_config();
+                match jacs::config::Config::from_file(&config_path) {
                     Ok(mut config) => {
                         config.apply_env_overrides();
                         println!("{}", config);
@@ -389,7 +391,7 @@ pub fn main() -> Result<(), Box<dyn Error>> {
                                     if let Some(pk) = json.get("publicKey").and_then(|v| v.as_str())
                                     {
                                         let preview = if pk.len() > 60 {
-                                            format!("{}...", &pk[..60])
+                                            format!("{}...", text_prefix(pk, 60))
                                         } else {
                                             pk.to_string()
                                         };
@@ -465,9 +467,7 @@ pub fn main() -> Result<(), Box<dyn Error>> {
             }
             Some(("keys-list", sub_m)) => {
                 let config_path = sub_m.get_one::<String>("config");
-                let config_p = config_path
-                    .map(|s| s.as_str())
-                    .unwrap_or("./jacs.config.json");
+                let config_p = &config_path.cloned().unwrap_or_else(default_config);
 
                 let config =
                     jacs::config::Config::from_file(config_p).map_err(|e| -> Box<dyn Error> {
@@ -576,9 +576,7 @@ pub fn main() -> Result<(), Box<dyn Error>> {
                 use jacs::simple::SimpleAgent;
 
                 let config_path = sub_m.get_one::<String>("config");
-                let config_p = config_path
-                    .map(|s| s.as_str())
-                    .unwrap_or("./jacs.config.json");
+                let config_p = &config_path.cloned().unwrap_or_else(default_config);
 
                 let config =
                     jacs::config::Config::from_file(config_p).map_err(|e| -> Box<dyn Error> {
@@ -661,7 +659,6 @@ pub fn main() -> Result<(), Box<dyn Error>> {
                     format!("failed to load agent from config (expected ./jacs.config.json or $JACS_CONFIG). Run 'jacs config create' and 'jacs agent create' first. cause: {e}").into()
                 })?;
 
-                let _attachment_links = agent.parse_attachement_arg(attachments);
                 let outputs = create_documents(
                     &mut agent,
                     filename,
@@ -1750,7 +1747,7 @@ pub fn main() -> Result<(), Box<dyn Error>> {
                     ensure_cli_private_key_password()?;
 
                     // Load agent
-                    let agent = match SimpleAgent::load(None, None) {
+                    let agent = match SimpleAgent::load(Some(&default_config()), None) {
                         Ok(a) => a,
                         Err(e) => {
                             eprintln!("Failed to load agent: {}", e);
@@ -1878,29 +1875,11 @@ pub fn main() -> Result<(), Box<dyn Error>> {
                         format!("Failed to read attestation file '{}': {}", file_path, e)
                     })?;
 
-                    // Load or create ephemeral agent for verification
-                    ensure_cli_private_key_password().ok();
-                    let agent = match SimpleAgent::load(None, None) {
-                        Ok(a) => a,
-                        Err(_) => {
-                            let (a, _) = SimpleAgent::ephemeral(Some("pq2025"))
-                                .map_err(|e| format!("Failed to create verifier: {}", e))?;
-                            a
-                        }
-                    };
+                    let agent = load_or_temporary_verifier();
 
-                    // Load the attestation document into agent storage first
-                    let att_value: serde_json::Value =
-                        jacs::strict_json::parse_strict_json(&att_content)
-                            .map_err(|e| format!("Invalid attestation JSON: {}", e))?;
-                    let doc_key = format!(
-                        "{}:{}",
-                        att_value["jacsId"].as_str().unwrap_or("unknown"),
-                        att_value["jacsVersion"].as_str().unwrap_or("unknown")
-                    );
+                    jacs::strict_json::parse_strict_json(&att_content)
+                        .map_err(|e| format!("Invalid attestation JSON: {}", e))?;
 
-                    // We need to store the document so verify can find it by key.
-                    // Use verify() which parses and stores the doc, then verify attestation.
                     let verify_result = agent.verify(&att_content);
                     if let Err(e) = &verify_result {
                         if json_output {
@@ -1915,11 +1894,11 @@ pub fn main() -> Result<(), Box<dyn Error>> {
                         process::exit(1);
                     }
 
-                    // Now do attestation-specific verification
+                    // Now do attestation-specific verification of the same content
                     let att_result = if full {
-                        jacs::attestation::simple::verify_full(&agent, &doc_key)
+                        jacs::attestation::simple::verify_full(&agent, &att_content)
                     } else {
-                        jacs::attestation::simple::verify(&agent, &doc_key)
+                        jacs::attestation::simple::verify(&agent, &att_content)
                     };
 
                     match att_result {
@@ -2021,7 +2000,6 @@ pub fn main() -> Result<(), Box<dyn Error>> {
             }
         }
         Some(("verify", verify_matches)) => {
-            use jacs::simple::SimpleAgent;
             use serde_json::json;
 
             let file_path = verify_matches.get_one::<String>("file");
@@ -2058,47 +2036,29 @@ pub fn main() -> Result<(), Box<dyn Error>> {
                 process::exit(1);
             };
 
-            // Try to load an existing agent (from config in cwd or env vars).
-            // This gives access to the agent's own keys for verifying self-signed docs.
-            // Fall back to an ephemeral agent if no config is available.
-            let agent = if std::path::Path::new("./jacs.config.json").exists() {
-                if let Err(e) = ensure_cli_private_key_password() {
-                    eprintln!("Warning: Password bootstrap failed: {}", e);
-                    eprintln!("{}", quickstart_password_bootstrap_help());
-                }
-                match SimpleAgent::load(None, None) {
-                    Ok(a) => a,
-                    Err(e) => {
-                        let lower = e.to_string().to_lowercase();
-                        if lower.contains("password")
-                            || lower.contains("decrypt")
-                            || lower.contains("private key")
-                        {
-                            eprintln!(
-                                "Warning: Could not load local agent from ./jacs.config.json: {}",
-                                e
-                            );
-                            eprintln!("{}", quickstart_password_bootstrap_help());
-                        }
-                        let (a, _) = SimpleAgent::ephemeral(Some("pq2025"))
-                            .map_err(|e| format!("Failed to create verifier: {}", e))?;
-                        a
-                    }
-                }
-            } else {
-                let (a, _) = SimpleAgent::ephemeral(Some("pq2025"))
-                    .map_err(|e| format!("Failed to create verifier: {}", e))?;
-                a
-            };
+            // The configured agent gives access to its own keys and trust store.
+            let agent = load_or_temporary_verifier();
 
             match agent.verify(&document) {
                 Ok(r) => {
+                    let parsed = if r.valid {
+                        jacs::strict_json::parse_strict_json(&document).unwrap_or_default()
+                    } else {
+                        Default::default()
+                    };
+                    let unsigned = jacs::verification::unsigned_sections(&parsed);
+                    if let Some(note) = unsigned_sections_note(&parsed) {
+                        eprintln!("{note}");
+                    }
                     if json_output {
-                        let out = json!({
+                        let mut out = json!({
                             "valid": r.valid,
                             "signerId": r.signer_id,
                             "timestamp": r.timestamp,
                         });
+                        if !unsigned.is_empty() {
+                            out["unsignedSections"] = json!(unsigned);
+                        }
                         println!("{}", serde_json::to_string_pretty(&out).unwrap());
                     } else {
                         println!("Status:    {}", if r.valid { "VALID" } else { "INVALID" });
@@ -2444,46 +2404,127 @@ fn serve_w3c_documents(
 // Inline-text + media verb handlers (Task 08).
 // =============================================================================
 
-/// Load an agent for sign operations: prefer the local config; fall back to a
-/// fresh ephemeral agent if none exists. Mirrors the resolution logic of the
-/// top-level `verify` handler so behaviour is consistent.
+const LOCAL_CONFIG: &str = "./jacs.config.json";
+
+/// Create the agent that lives only as long as this process.
 ///
-/// The fallback requests the documented `pq2025` default explicitly so its
-/// algorithm cannot vary with unrelated configuration.
-fn load_or_ephemeral_signer() -> jacs::simple::SimpleAgent {
-    use jacs::simple::SimpleAgent;
-    if std::path::Path::new("./jacs.config.json").exists() {
-        if let Err(e) = ensure_cli_private_key_password() {
-            eprintln!("Warning: Password bootstrap failed: {}", e);
+/// Requests the documented `pq2025` default explicitly so its algorithm cannot
+/// vary with unrelated configuration.
+fn temporary_agent() -> jacs::simple::SimpleAgent {
+    let (agent, _) = jacs::simple::SimpleAgent::ephemeral(Some("pq2025")).unwrap_or_else(|err| {
+        eprintln!("Failed to create ephemeral agent: {}", err);
+        process::exit(1);
+    });
+    agent
+}
+
+/// The configuration that a command uses when no option names one: the local
+/// file, or else the one that `JACS_CONFIG` names.
+fn find_config() -> Option<String> {
+    // Not `exists()`: a config that is there but cannot be read must not count as absent.
+    let has_local_config = !std::fs::symlink_metadata(LOCAL_CONFIG)
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+    let named_config = std::env::var_os("JACS_CONFIG")
+        .map(|path| path.to_string_lossy().into_owned())
+        .filter(|path| !path.trim().is_empty());
+    if !has_local_config {
+        return named_config.map(|path| resolve_folder(&path).unwrap_or(path));
+    }
+    if let Some(named) = named_config.filter(|named| !is_same_file(LOCAL_CONFIG, named)) {
+        eprintln!("Warning: using the agent in {LOCAL_CONFIG}, not the one in JACS_CONFIG={named}");
+    }
+    Some(LOCAL_CONFIG.to_string())
+}
+
+/// `path` without `..`, which some readers of the configuration refuse. The file
+/// itself is not resolved, so that they still see it if it is a link.
+fn resolve_folder(path: &str) -> Option<String> {
+    let path = std::path::Path::new(path);
+    if !path
+        .components()
+        .any(|part| part == std::path::Component::ParentDir)
+    {
+        return None;
+    }
+    let folder = path.parent()?.canonicalize().ok()?;
+    Some(
+        folder
+            .join(path.file_name()?)
+            .to_string_lossy()
+            .into_owned(),
+    )
+}
+
+/// [`find_config`], or the local file that is missing, for the error message.
+fn default_config() -> String {
+    find_config().unwrap_or_else(|| LOCAL_CONFIG.to_string())
+}
+
+/// Load the configured agent for verify operations. Without one, or with a
+/// warning if it cannot be loaded, use a temporary agent: checking a signature
+/// needs no key of its own, but only the configured agent knows its own key.
+fn load_or_temporary_verifier() -> jacs::simple::SimpleAgent {
+    let Some(config) = find_config() else {
+        return temporary_agent();
+    };
+    load_configured_agent(&config).unwrap_or_else(|e| {
+        eprintln!(
+            "Warning: Could not load the agent from {config}, so its own key is not known here: {}",
+            if is_password_error(&e) {
+                wrap_quickstart_error_with_password_help("loading agent", &e)
+            } else {
+                e.to_string().into()
+            }
+        );
+        temporary_agent()
+    })
+}
+
+/// Load the configured agent for sign operations. Exits with the error when it
+/// cannot be loaded, so that no other key signs in its place.
+///
+/// Only without any configuration, a temporary key signs, with a warning.
+fn load_signer() -> jacs::simple::SimpleAgent {
+    let Some(config) = find_config() else {
+        eprintln!(
+            "Warning: there is no {} and JACS_CONFIG is not set. Signing with a temporary key \
+             that is not kept: nobody can verify this signature later. See 'jacs-compat quickstart --help' \
+             to create an agent.",
+            LOCAL_CONFIG
+        );
+        return temporary_agent();
+    };
+    load_configured_agent(&config).unwrap_or_else(|e| {
+        eprintln!("Could not load the agent from {}: {}", config, e);
+        if is_password_error(&e) {
             eprintln!("{}", quickstart_password_bootstrap_help());
         }
-        match SimpleAgent::load(None, None) {
-            Ok(a) => a,
-            Err(e) => {
-                let lower = e.to_string().to_lowercase();
-                if lower.contains("password")
-                    || lower.contains("decrypt")
-                    || lower.contains("private key")
-                {
-                    eprintln!(
-                        "Warning: Could not load local agent from ./jacs.config.json: {}",
-                        wrap_quickstart_error_with_password_help("loading agent", &e)
-                    );
-                }
-                let (a, _) = SimpleAgent::ephemeral(Some("pq2025")).unwrap_or_else(|err| {
-                    eprintln!("Failed to create ephemeral agent: {}", err);
-                    process::exit(1);
-                });
-                a
-            }
-        }
-    } else {
-        let (a, _) = SimpleAgent::ephemeral(Some("pq2025")).unwrap_or_else(|err| {
-            eprintln!("Failed to create ephemeral agent: {}", err);
-            process::exit(1);
-        });
-        a
+        process::exit(1);
+    })
+}
+
+fn load_configured_agent(
+    config: &str,
+) -> Result<jacs::simple::SimpleAgent, jacs::error::JacsError> {
+    if let Err(e) = ensure_cli_private_key_password() {
+        eprintln!("Warning: Password bootstrap failed: {}", e);
+        eprintln!("{}", quickstart_password_bootstrap_help());
     }
+    jacs::simple::SimpleAgent::load(Some(config), None)
+}
+
+fn is_password_error(error: &jacs::error::JacsError) -> bool {
+    let lower = error.to_string().to_lowercase();
+    ["password", "decrypt", "private key"]
+        .iter()
+        .any(|word| lower.contains(word))
+}
+
+fn is_same_file(one: &str, other: &str) -> bool {
+    matches!(
+        (std::fs::canonicalize(one), std::fs::canonicalize(other)),
+        (Ok(one), Ok(other)) if one == other
+    )
 }
 
 fn handle_sign_text(sub: &clap::ArgMatches) {
@@ -2511,7 +2552,7 @@ fn handle_sign_text(sub: &clap::ArgMatches) {
         process::exit(1);
     }
 
-    let agent = load_or_ephemeral_signer();
+    let agent = load_signer();
     let opts = SignTextOptions {
         backup: !no_backup,
         ..Default::default()
@@ -2646,18 +2687,15 @@ fn handle_verify_text(sub: &clap::ArgMatches) {
     let json_output = *sub.get_one::<bool>("json").unwrap_or(&false);
     let strict = *sub.get_one::<bool>("strict").unwrap_or(&false);
 
-    let agent = load_or_ephemeral_signer();
+    let agent = load_or_temporary_verifier();
     let opts = VerifyOptions { strict, key_dir };
 
     match verify_text_file(&agent, file_path, opts) {
-        Ok(VerifyTextResult::Signed { signatures }) => {
-            let any_failed = signatures
-                .iter()
-                .any(|s| s.status != SignatureStatus::Valid);
+        Ok(ref result @ VerifyTextResult::Signed { ref signatures }) => {
             if json_output {
-                emit_verify_text_signed_json(&signatures);
+                emit_verify_text_signed_json(result, signatures);
             } else {
-                for entry in &signatures {
+                for entry in signatures {
                     let status = match &entry.status {
                         SignatureStatus::Valid => "VALID".to_string(),
                         SignatureStatus::InvalidSignature => "INVALID".to_string(),
@@ -2676,7 +2714,7 @@ fn handle_verify_text(sub: &clap::ArgMatches) {
                     }
                 }
             }
-            if any_failed {
+            if !result.is_valid() {
                 process::exit(1);
             }
         }
@@ -2684,13 +2722,16 @@ fn handle_verify_text(sub: &clap::ArgMatches) {
             // Permissive only: strict path returns Err.
             eprintln!("no JACS signature found in {}", file_path);
             if json_output {
-                println!("{}", json!({"status": "missing_signature"}));
+                println!("{}", json!({"status": "missing_signature", "valid": false}));
             }
             process::exit(2);
         }
         Ok(VerifyTextResult::Malformed(detail)) => {
             if json_output {
-                println!("{}", json!({"status": "malformed", "error": detail}));
+                println!(
+                    "{}",
+                    json!({"status": "malformed", "valid": false, "error": detail})
+                );
             } else {
                 eprintln!("malformed signature block in {}: {}", file_path, detail);
             }
@@ -2723,7 +2764,10 @@ fn handle_verify_text(sub: &clap::ArgMatches) {
     }
 }
 
-fn emit_verify_text_signed_json(signatures: &[jacs::inline::SignatureEntry]) {
+fn emit_verify_text_signed_json(
+    result: &jacs::inline::VerifyTextResult,
+    signatures: &[jacs::inline::SignatureEntry],
+) {
     use jacs::inline::SignatureStatus;
     use serde_json::json;
     let entries: Vec<serde_json::Value> = signatures
@@ -2751,7 +2795,12 @@ fn emit_verify_text_signed_json(signatures: &[jacs::inline::SignatureEntry]) {
         .collect();
     println!(
         "{}",
-        serde_json::to_string_pretty(&json!({"status": "signed", "signatures": entries})).unwrap()
+        serde_json::to_string_pretty(&json!({
+            "status": result.status(),
+            "valid": result.is_valid(),
+            "signatures": entries,
+        }))
+        .unwrap()
     );
 }
 
@@ -2767,7 +2816,7 @@ fn handle_sign_image(sub: &clap::ArgMatches) {
     let refuse_overwrite = *sub.get_one::<bool>("refuse-overwrite").unwrap_or(&false);
     let json_output = *sub.get_one::<bool>("json").unwrap_or(&false);
 
-    let agent = load_or_ephemeral_signer();
+    let agent = load_signer();
     let opts = SignImageOptions {
         robust,
         format_hint,
@@ -2777,18 +2826,33 @@ fn handle_sign_image(sub: &clap::ArgMatches) {
 
     match sign_image(&agent, in_path, out_path, opts) {
         Ok(signed) => {
-            if json_output {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&json!({
-                        "out_path": signed.out_path,
-                        "signer_id": signed.signer_id,
-                        "format": signed.format,
-                        "robust": signed.robust,
-                        "backup_path": signed.backup_path,
-                    }))
-                    .unwrap()
+            if robust && !signed.robust {
+                eprintln!(
+                    "Note: JPEG compression destroys a signature in the pixels, so this file has \
+                     a standard signature in its metadata. It covers the whole file, but does not \
+                     survive a service that strips metadata. Sign a PNG for that."
                 );
+            }
+            let unsigned = &signed.unsigned_display_data;
+            if !unsigned.is_empty() {
+                eprintln!(
+                    "Note: this picture is too small for a robust signature that covers all that \
+                     viewers show. Others can change this: {unsigned:?}. Sign a larger picture, or \
+                     sign without --robust to cover the whole file."
+                );
+            }
+            if json_output {
+                let mut answer = json!({
+                    "out_path": signed.out_path,
+                    "signer_id": signed.signer_id,
+                    "format": signed.format,
+                    "robust": signed.robust,
+                    "backup_path": signed.backup_path,
+                });
+                if !unsigned.is_empty() {
+                    answer["unsigned_display_data"] = json!(unsigned);
+                }
+                println!("{}", serde_json::to_string_pretty(&answer).unwrap());
             } else {
                 println!("Signed: {}", signed.out_path);
                 println!("Signer: {}", signed.signer_id);
@@ -2805,6 +2869,33 @@ fn handle_sign_image(sub: &clap::ArgMatches) {
     }
 }
 
+/// Lines for stderr when the file shows something else than what was signed.
+/// The error for a strict check names the data itself.
+fn display_data_notes(result: &jacs::simple::types::MediaVerificationResult) -> Vec<String> {
+    use jacs::simple::types::MediaVerifyStatus::{HashMismatch, Valid};
+    let unsigned = &result.unsigned_display_data;
+    let missing = &result.missing_display_data;
+    let mut notes = Vec::new();
+    if matches!(result.status, Valid | HashMismatch) && !unsigned.is_empty() {
+        let refuse = if result.status == Valid {
+            " Use --strict to refuse such a file."
+        } else {
+            ""
+        };
+        notes.push(format!(
+            "Note: the signature does not cover this data of the file, which others can add or \
+             change: {unsigned:?}.{refuse}"
+        ));
+    }
+    if result.status == Valid && !missing.is_empty() {
+        notes.push(format!(
+            "Note: this signed data is not in the file any more, so viewers can show the picture \
+             in another way: {missing:?}."
+        ));
+    }
+    notes
+}
+
 fn handle_verify_image(sub: &clap::ArgMatches) {
     use jacs::inline::VerifyOptions;
     use jacs::simple::advanced::verify_image;
@@ -2818,25 +2909,46 @@ fn handle_verify_image(sub: &clap::ArgMatches) {
     let strict = *sub.get_one::<bool>("strict").unwrap_or(&false);
     let scan_robust = *sub.get_one::<bool>("robust").unwrap_or(&false);
 
-    let agent = load_or_ephemeral_signer();
+    let agent = load_or_temporary_verifier();
     let opts = VerifyImageOptions {
         base: VerifyOptions { strict, key_dir },
         scan_robust,
     };
 
-    match verify_image(&agent, file_path, opts) {
+    let result = verify_image(&agent, file_path, opts);
+    let mut display_data = serde_json::Map::new();
+    if let Ok(result) = &result {
+        for note in display_data_notes(result) {
+            eprintln!("{note}");
+        }
+        for (name, values) in [
+            ("unsigned_display_data", &result.unsigned_display_data),
+            ("missing_display_data", &result.missing_display_data),
+        ] {
+            if !values.is_empty() {
+                display_data.insert(name.to_string(), json!(values));
+            }
+        }
+    }
+    let with_display_data = |mut answer: serde_json::Value| {
+        if let Some(fields) = answer.as_object_mut() {
+            fields.extend(display_data.clone());
+        }
+        answer
+    };
+    match result {
         Ok(result) => match result.status {
             MediaVerifyStatus::Valid => {
                 if json_output {
                     println!(
                         "{}",
-                        serde_json::to_string_pretty(&json!({
+                        serde_json::to_string_pretty(&with_display_data(json!({
                             "status": "valid",
                             "signer_id": result.signer_id,
                             "algorithm": result.algorithm,
                             "format": result.format,
                             "embedding_channels": result.embedding_channels,
-                        }))
+                        })))
                         .unwrap()
                     );
                 } else {
@@ -2858,7 +2970,10 @@ fn handle_verify_image(sub: &clap::ArgMatches) {
             }
             MediaVerifyStatus::Malformed(detail) => {
                 if json_output {
-                    println!("{}", json!({"status": "malformed", "error": detail}));
+                    println!(
+                        "{}",
+                        with_display_data(json!({"status": "malformed", "error": detail}))
+                    );
                 } else {
                     eprintln!("malformed image signature in {}: {}", file_path, detail);
                 }
@@ -2875,11 +2990,11 @@ fn handle_verify_image(sub: &clap::ArgMatches) {
                 if json_output {
                     println!(
                         "{}",
-                        json!({
+                        with_display_data(json!({
                             "status": status_str,
                             "signer_id": result.signer_id,
                             "format": result.format,
-                        })
+                        }))
                     );
                 } else {
                     eprintln!("Status: {}", status_str.replace('_', " ").to_uppercase());

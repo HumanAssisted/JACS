@@ -144,22 +144,22 @@ function createMockJacsClient(agent) {
     // the JacsClient, NOT on the native JacsAgent which does not have them).
     signText: sinon.stub().resolves({
       path: '/base/file.md',
-      signersAdded: 1,
-      backupPath: '/base/file.md.bak',
+      signers_added: 1,
+      backup_path: '/base/file.md.bak',
     }),
     verifyText: sinon.stub().resolves({
       status: 'signed',
-      signatures: [{ signerId: 'agent-b', status: 'Valid' }],
+      signatures: [{ signer_id: 'agent-b', status: 'valid' }],
     }),
     signImage: sinon.stub().resolves({
-      outPath: '/base/out.png',
-      signerId: 'client-agent-123',
+      out_path: '/base/out.png',
+      signer_id: 'client-agent-123',
       format: 'png',
       robust: false,
     }),
     verifyImage: sinon.stub().resolves({
-      status: 'signed',
-      signerId: 'agent-b',
+      status: 'valid',
+      signer_id: 'agent-b',
       format: 'png',
     }),
     extractMediaSignature: sinon.stub().resolves('{"jacsId":"img-1:1"}'),
@@ -1364,6 +1364,32 @@ describe('JACSTransportProxy', function () {
       }
       // The loaded MCP identity never participates in canonical verification.
       expect(client.verify.called).to.equal(false);
+    });
+
+    (available ? it : it.skip)('jacs_verify_document names the sections that the signature leaves out', async () => {
+      const { JacsSimpleAgent, hashString } = require('../index.js');
+      const signer = JacsSimpleAgent.ephemeral('ed25519');
+      const signed = signer.signMessage('{"amount":100}');
+      const { jacsSha256, ...extended } = JSON.parse(signed);
+      extended.jacsRegistration = extended.jacsSignature;
+      extended.jacsSha256 = hashString(signer.canonicalizeJson(JSON.stringify(extended)));
+      const changed = { ...extended, jacsType: 'changed' };
+
+      for (const [document, valid, sections] of [
+        [signed, true, undefined],
+        [JSON.stringify(extended), true, ['jacsRegistration']],
+        [JSON.stringify(changed), false, undefined],
+      ]) {
+        const answer = JSON.parse((await mcpModule.handleJacsMcpToolCall(
+          createMockJacsClient(), 'jacs_verify_document', {
+            document,
+            public_key: Array.from(Buffer.from(signer.getPublicKeyBase64(), 'base64')),
+            algorithm: 'ed25519',
+          },
+        )).content[0].text);
+        expect(answer.valid, answer.error).to.equal(valid);
+        expect(answer.unsigned_sections).to.deep.equal(sections);
+      }
     });
 
     (available ? it : it.skip)('jacs_verify_document fails closed on malformed key selection', async () => {

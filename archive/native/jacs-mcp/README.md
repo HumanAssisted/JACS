@@ -95,12 +95,12 @@ payload itself, and do not assume every tool has a `valid` field.
 | Tool | Fields in the parsed JACS payload | Meaning |
 |------|----------------------------------|---------|
 | `jacs_sign_document` | `success`, `signed_document`, optional `error` | Signing completed and returned a signed JSON string; this is agent-key provenance, not human approval. |
-| `jacs_verify_document` | `success`, `valid`, optional `error` | Execution and supplied-key document integrity (`pq2025`, `ed25519`, and in current source opt-in RFC 10073 `mldsa87-ecdsa-p384-sha512`); neither establishes identity or authority. |
+| `jacs_verify_document` | `success`, `valid`, optional `error`, optional `unsigned_sections` (new after 0.17.0) | Execution and supplied-key document integrity (`pq2025`, `ed25519`, and in current source opt-in RFC 10073 `mldsa87-ecdsa-p384-sha512`); neither establishes identity or authority. `unsigned_sections` names top-level sections that the signature does not cover, such as an agreement added later: others can add or change them. |
 | Agreement-v2 create/apply/sign/merge/resolve tools | `success`, `agreement`, optional `error` | A document operation completed; its output is not a policy verdict. |
 | `jacs_verify_agreement_v2` | `success`, `valid`, `result`, optional `error` | `success` means inspection executed. `valid` stays **false**. Mathematical coverage is `result.cryptographicResult` (`"valid"` or `"invalid"`) and the per-proof entries in `result.partyProofs`. |
 | `jacs_detect_agreement_v2_branch_conflict` | `success`, `result`, optional `error` | Branch analysis, not consent or authorization. |
-| `jacs_verify_text` | `success`, `status`, `signatures[].status`, optional `error` | Inspect each signature's status. Permissive missing-signature inspection can succeed without a signature. |
-| `jacs_verify_image` | `success`, `status`, optional `error` | `status: "valid"` reports image-signature verification; there is no generic top-level `valid` boolean. |
+| `jacs_verify_text` | `success`, `valid` (new after 0.17.0), `status`, `signatures[]`, optional `error` | `valid: true` means that every signature is valid for the text as it is now; check the `signer_id` of the entries, too. `success` is false when a signature is not valid. Permissive missing-signature inspection can succeed without a signature. |
+| `jacs_verify_image` | `success`, `status`, optional `unsigned_display_data`, `missing_display_data` and `error` | `status: "valid"` reports image-signature verification; `unsigned_display_data` names data of the file that a robust signature does not cover; there is no generic top-level `valid` boolean. |
 
 In this table, `result.cryptographicResult` is relative to the **parsed text
 payload**, not the JSON-RPC envelope. The Agreement-v2 coverage report has
@@ -167,8 +167,8 @@ These retained admin settings do not add tools or grant authority:
 File-tool arguments are relative paths beneath `JACS_MCP_BASE_DIR`. Absolute
 paths, `.`/`..` traversal, NULs, and symlinks are rejected (including symlinked
 ancestors). Hard-linked content files are refused on Unix. The selected
-config, encrypted-key directory, agent-data directory, document store and
-trust store are excluded even when they sit below the content root.
+config, encrypted-key directory, agent-data directory, document store, trust
+store and password file are excluded even when they sit below the content root.
 Case-equivalent reserved names are also refused before a protected backup or
 document directory exists.
 

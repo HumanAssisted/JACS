@@ -1111,7 +1111,6 @@ impl DocumentService for SqliteDocumentService {
         options: UpdateOptions,
     ) -> Result<JACSDocument, JacsError> {
         let current = self.get_latest(document_id)?;
-        let current_key = current.getkey();
 
         let mut value: Value = jacs_core::strict_json::parse_strict_json(new_json)
             .map_err(|e| JacsError::DocumentError(format!("Invalid JSON: {}", e)))?;
@@ -1173,13 +1172,13 @@ impl DocumentService for SqliteDocumentService {
             JacsError::DocumentError(format!("Failed to serialize updated document: {}", e))
         })?;
 
-        let _ = agent.load_document(
+        let original = agent.load_given_document(
             &serde_json::to_string(&current.value)
                 .map_err(|e| JacsError::DocumentError(e.to_string()))?,
-        );
+        )?;
 
         let doc = agent
-            .update_document(&current_key, &new_doc_string, None, None)
+            .update_given_document(&original, &new_doc_string, None, None)
             .map_err(|e| JacsError::DocumentError(format!("Failed to update document: {}", e)))?;
 
         verify_document_with_agent(&mut agent, &doc)?;

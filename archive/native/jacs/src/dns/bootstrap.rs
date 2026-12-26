@@ -1277,8 +1277,8 @@ pub fn verify_registry_registration_sync(
                 "Public key mismatch: agent '{}' is registered with the registry \
                 but with a different public key. Expected hash '{}', got '{}'",
                 agent_id,
-                &public_key_hash[..public_key_hash.len().min(16)],
-                &registered_hash[..registered_hash.len().min(16)]
+                crate::validation::text_prefix(public_key_hash, 16),
+                crate::validation::text_prefix(registered_hash, 16)
             ),
         });
     }

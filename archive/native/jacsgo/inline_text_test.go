@@ -75,6 +75,55 @@ func TestSignTextContentPreserved(t *testing.T) {
 	}
 }
 
+// Status and Valid follow the text as it is now, not the text that was signed.
+func TestVerifyTextStatusAndValidFollowTheCurrentText(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "policy.md")
+	original := "Pay up to 100.\n"
+	write := func(text string) {
+		t.Helper()
+		if err := os.WriteFile(target, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	agent := newEphemeralAgent(t, "ed25519")
+	write(original)
+	if err := agent.SignText(target, nil); err != nil {
+		t.Fatalf("SignText: %v", err)
+	}
+	content, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signed := string(content)
+
+	for _, want := range []struct {
+		text, status string
+		valid        bool
+	}{
+		{signed, "signed", true},
+		{strings.Replace(signed, "100", "5000", 1), "hash_mismatch", false},
+		{original, "missing_signature", false},
+	} {
+		write(want.text)
+		result, err := agent.VerifyText(target, nil)
+		if err != nil {
+			t.Fatalf("VerifyText: %v", err)
+		}
+		if result.Status != want.status || result.Valid != want.valid {
+			t.Fatalf("got status=%q valid=%v, want status=%q valid=%v",
+				result.Status, result.Valid, want.status, want.valid)
+		}
+	}
+
+	// A malformed file is an error, also without Strict.
+	write(signed + "Pay up to 5000.\n")
+	if result, err := agent.VerifyText(target, nil); err == nil {
+		t.Fatalf("text below the signature block was accepted: %+v", result)
+	} else if !strings.Contains(err.Error(), "belongs above that marker") {
+		t.Fatalf("the error must name the reason, got %v", err)
+	}
+}
+
 // C1 permissive: missing-signature returns a typed status, no error.
 func TestVerifyTextPermissiveMissingSignatureIsNotError(t *testing.T) {
 	dir := t.TempDir()

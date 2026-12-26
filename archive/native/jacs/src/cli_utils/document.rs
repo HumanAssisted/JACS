@@ -1,10 +1,10 @@
 use crate::agent::AGENT_AGREEMENT_FIELDNAME;
 use crate::agent::Agent;
-use crate::agent::document::DocumentTraits;
+use crate::agent::document::{DocumentTraits, JACSDocument};
 use crate::agent::loaders::FileLoader;
 use crate::cli_utils::get_storage_default_for_cli;
 use crate::cli_utils::set_file_list;
-use crate::document::verify_document_with_agent;
+use crate::document::verify_document_value_with_agent;
 use crate::error::JacsError;
 use crate::shared::document_add_agreement;
 use crate::shared::document_check_agreement;
@@ -223,18 +223,13 @@ pub fn update_documents(
         )
     });
 
-    let original_doc = agent
-        .load_document(&original_document_string)
-        .expect("document parse of original");
-    let original_doc_key = original_doc.getkey();
-    let updated_document = agent
-        .update_document(
-            &original_doc_key,
-            &new_document_string,
-            attachment_links.clone(),
-            embed,
-        )
-        .expect("update document");
+    let original_doc = agent.load_given_document(&original_document_string)?;
+    let updated_document = agent.update_given_document(
+        &original_doc,
+        &new_document_string,
+        attachment_links.clone(),
+        embed,
+    )?;
 
     let new_document_key = updated_document.getkey();
     let new_document_filename = format!("{}.json", new_document_key.clone());
@@ -266,8 +261,8 @@ pub fn update_documents(
         println!("{}", updated_document.getvalue());
     } else {
         agent
-            .save_document(
-                &new_document_key,
+            .save_given_document(
+                &updated_document,
                 intermediate_filename.to_string().into(),
                 None,
                 None,
@@ -305,8 +300,7 @@ pub fn extract_documents(
             Some(true),
             Some(true),
             load_only,
-        )
-        .expect("reason");
+        )?;
         println!("{}", result);
     }
 
@@ -334,11 +328,32 @@ pub fn verify_documents(
             let schemas = [schema_file.clone()];
             agent.load_custom_schemas(&schemas)?;
         }
-        let document = agent.load_document(&document_string)?;
-        verify_document_with_agent(agent, &document)?;
+        let value = agent
+            .validate_header(&document_string)
+            .map_err(|e| JacsError::from(e.to_string()))?;
+        verify_document_value_with_agent(agent, &value)?;
+        // Stored only now: a rejected document must not take the place of the genuine one.
+        let document = JACSDocument::from_value(value)?;
+        agent.keep_checked_document(&document, Ok(()))?;
         println!("{}", document);
+        if let Some(note) = unsigned_sections_note(&document.value) {
+            eprintln!("{note}");
+        }
     }
     Ok(())
+}
+
+/// One line for stderr when a verified document holds sections that its
+/// signature does not cover.
+pub fn unsigned_sections_note(document: &serde_json::Value) -> Option<String> {
+    let sections = jacs_core::verify::unsigned_sections(document);
+    (!sections.is_empty()).then(|| {
+        format!(
+            "Note: the signature does not cover these sections, which others can add or change: \
+             {sections:?}. An agreement has its own signatures: check them with \
+             `jacs-compat document check-agreement`."
+        )
+    })
 }
 
 pub fn sign_documents(

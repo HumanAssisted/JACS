@@ -10,27 +10,38 @@ const SOI: [u8; 2] = [0xff, 0xd8];
 const APP11: u8 = 0xeb;
 const SOS: u8 = 0xda;
 
-/// A JPEG segment parsed from the stream.
+/// A marker segment of the header, as a range of the file.
 struct Segment {
-    /// Full segment bytes including the `ff xx` marker + length field + body.
-    /// For stand-alone markers (SOI/EOI/RST) only the 2-byte marker.
-    bytes: Vec<u8>,
     /// The single marker byte (`xx` in `ff xx`).
     marker: u8,
+    /// Offset of the `ff` directly before the marker byte.
+    start: usize,
+    /// Offset after the body, or after the marker byte of a stand-alone marker
+    /// (SOI/EOI/RST).
+    end: usize,
 }
 
 /// Walk segments up to the SOS (start-of-scan) marker. Everything after SOS
 /// is raw compressed data that we copy verbatim.
+///
+/// Every marker needs its `ff` byte. Further `ff` fill bytes before a marker
+/// are legal; they belong to no segment.
 fn parse_segments_until_sos(bytes: &[u8]) -> Result<(Vec<Segment>, usize), MediaError> {
-    if bytes.len() < 2 || bytes[..2] != SOI {
+    if !bytes.starts_with(&SOI) {
         return Err(MediaError::Parse("not a JPEG (missing SOI)".to_string()));
     }
     let mut out = vec![Segment {
-        bytes: SOI.to_vec(),
         marker: 0xd8,
+        start: 0,
+        end: 2,
     }];
     let mut pos = 2usize;
     while pos < bytes.len() {
+        if bytes[pos] != 0xff {
+            return Err(MediaError::Parse(
+                "JPEG marker without 0xFF byte".to_string(),
+            ));
+        }
         // Skip fill bytes.
         while pos < bytes.len() && bytes[pos] == 0xff {
             pos += 1;
@@ -40,15 +51,18 @@ fn parse_segments_until_sos(bytes: &[u8]) -> Result<(Vec<Segment>, usize), Media
                 "unexpected EOF in JPEG segments".to_string(),
             ));
         }
+        let start = pos - 1;
         let marker = bytes[pos];
         pos += 1;
+        if marker == 0x00 {
+            return Err(MediaError::Parse("invalid JPEG marker 0xFF00".to_string()));
+        }
         // Stand-alone markers (no length field).
         if matches!(marker, 0xd0..=0xd7) || marker == 0x01 || marker == 0xd8 || marker == 0xd9 {
-            let seg_bytes = vec![0xff, marker];
-            let m = marker;
             out.push(Segment {
-                bytes: seg_bytes,
-                marker: m,
+                marker,
+                start,
+                end: pos,
             });
             if marker == 0xd9 {
                 return Ok((out, pos));
@@ -67,20 +81,12 @@ fn parse_segments_until_sos(bytes: &[u8]) -> Result<(Vec<Segment>, usize), Media
                 "JPEG segment length too small".to_string(),
             ));
         }
-        let body_end = pos + len;
-        if body_end > bytes.len() {
+        let end = pos + len;
+        if end > bytes.len() {
             return Err(MediaError::Parse("JPEG segment body truncated".to_string()));
         }
-        // Capture full segment bytes: `ff marker length body`.
-        let mut seg_bytes = Vec::with_capacity(2 + len);
-        seg_bytes.push(0xff);
-        seg_bytes.push(marker);
-        seg_bytes.extend_from_slice(&bytes[pos..body_end]);
-        out.push(Segment {
-            bytes: seg_bytes,
-            marker,
-        });
-        pos = body_end;
+        out.push(Segment { marker, start, end });
+        pos = end;
         if marker == SOS {
             return Ok((out, pos));
         }
@@ -88,17 +94,31 @@ fn parse_segments_until_sos(bytes: &[u8]) -> Result<(Vec<Segment>, usize), Media
     Err(MediaError::Parse("JPEG without SOS marker".to_string()))
 }
 
-/// Body of an APP11 segment = `length (already stripped) + body`. This function
-/// receives the body-only slice (i.e., `bytes` after the 2-byte length).
-fn app11_is_jacs(body: &[u8]) -> bool {
-    body.starts_with(JPEG_IDENTIFIER)
-}
-
-fn parse_jacs_app11(seg_body: &[u8]) -> Option<&[u8]> {
-    if !app11_is_jacs(seg_body) {
+/// The payload bytes of a JACS APP11 segment, `None` for any other segment.
+fn jacs_payload<'a>(bytes: &'a [u8], segment: &Segment) -> Option<&'a [u8]> {
+    if segment.marker != APP11 {
         return None;
     }
-    Some(&seg_body[JPEG_IDENTIFIER.len()..])
+    // The body follows `ff eb` and the 2-byte length.
+    bytes[segment.start + 4..segment.end].strip_prefix(JPEG_IDENTIFIER)
+}
+
+/// The signature segment and its payload, if the file has one. A second JACS
+/// segment is an error, whatever it holds.
+fn signature_segment<'a, 's>(
+    bytes: &'a [u8],
+    segments: &'s [Segment],
+) -> Result<Option<(&'s Segment, &'a [u8])>, MediaError> {
+    let mut jacs = segments
+        .iter()
+        .filter_map(|segment| Some((segment, jacs_payload(bytes, segment)?)));
+    let signature = jacs.next();
+    if jacs.next().is_some() {
+        return Err(MediaError::Parse(
+            "duplicate JACS-Signature segment".to_string(),
+        ));
+    }
+    Ok(signature)
 }
 
 fn build_jacs_app11(payload: &str) -> Vec<u8> {
@@ -117,10 +137,13 @@ fn build_jacs_app11(payload: &str) -> Vec<u8> {
     out
 }
 
+/// Write the signature segment. Nothing else of the picture changes, so a photo
+/// keeps its quality, colour profile and EXIF. `_robust` has no effect: see
+/// [`crate::robust_applies`].
 pub fn embed(
     bytes: &[u8],
     payload: &str,
-    robust: bool,
+    _robust: bool,
     refuse_overwrite: bool,
 ) -> Result<Vec<u8>, MediaError> {
     if payload.len() > MAX_PAYLOAD_BYTES_JPEG {
@@ -129,72 +152,32 @@ pub fn embed(
             actual: payload.len(),
         });
     }
-    let (segments, sos_end) = parse_segments_until_sos(bytes)?;
-
-    let mut jacs_count = 0;
-    for seg in &segments {
-        if seg.marker == APP11 {
-            // Strip the 4-byte prefix `ff eb ll ll` to get body.
-            if seg.bytes.len() > 4 && app11_is_jacs(&seg.bytes[4..]) {
-                jacs_count += 1;
-            }
-        }
-    }
-    if jacs_count > 1 {
-        return Err(MediaError::Parse(
-            "duplicate JACS-Signature segment".to_string(),
-        ));
-    }
-    if refuse_overwrite && jacs_count > 0 {
+    let (segments, _) = parse_segments_until_sos(bytes)?;
+    if signature_segment(bytes, &segments)?.is_some() && refuse_overwrite {
         return Err(MediaError::Parse(
             "input already carries JACS signature".to_string(),
         ));
     }
 
-    // Rebuild: SOI, our new APP11, then all non-JACS segments in order, then
-    // the raw scan data (bytes[sos_end..]).
-    let mut out = Vec::with_capacity(bytes.len() + payload.len() + 64);
-    // SOI.
+    // Our new APP11 goes immediately after SOI (PRD §4.2.2 — before first
+    // DQT/DHT), then the image without any existing signature.
+    let image = unsigned_image(bytes)?;
+    let mut out = Vec::with_capacity(image.len() + payload.len() + 64);
     out.extend_from_slice(&SOI);
-    // Insert our new APP11 immediately after SOI (PRD §4.2.2 — before first DQT/DHT).
     out.extend_from_slice(&build_jacs_app11(payload));
-    // Walk the original segments, skipping SOI (first) and any existing JACS APP11.
-    for seg in segments.iter().skip(1) {
-        if seg.marker == APP11 && seg.bytes.len() > 4 && app11_is_jacs(&seg.bytes[4..]) {
-            continue;
-        }
-        out.extend_from_slice(&seg.bytes);
-    }
-    // Raw scan data.
-    out.extend_from_slice(&bytes[sos_end..]);
-
-    if robust {
-        out = crate::robust::embed_lsb_jpeg(&out, payload)?;
-    }
-
+    out.extend_from_slice(&image[SOI.len()..]);
     Ok(out)
 }
 
 pub fn extract(bytes: &[u8], scan_robust: bool) -> Result<Option<String>, MediaError> {
-    let (segments, _sos_end) = parse_segments_until_sos(bytes)?;
-    let mut found = Vec::new();
-    for seg in &segments {
-        if seg.marker == APP11 && seg.bytes.len() > 4 {
-            // body starts at offset 4 (skip ff eb ll ll).
-            if let Some(payload_bytes) = parse_jacs_app11(&seg.bytes[4..])
-                && let Ok(s) = std::str::from_utf8(payload_bytes)
-            {
-                found.push(s.to_string());
-            }
-        }
-    }
-    if found.len() > 1 {
-        return Err(MediaError::Parse(
-            "duplicate JACS-Signature segment".to_string(),
-        ));
-    }
-    if let Some(t) = found.into_iter().next() {
-        return Ok(Some(t));
+    let (segments, _) = parse_segments_until_sos(bytes)?;
+    if let Some((_, payload)) = signature_segment(bytes, &segments)? {
+        return match std::str::from_utf8(payload) {
+            Ok(text) => Ok(Some(text.to_string())),
+            Err(_) => Err(MediaError::Parse(
+                "JACS-Signature segment is not text".to_string(),
+            )),
+        };
     }
     if scan_robust {
         return crate::robust::extract_lsb_jpeg(bytes);
@@ -202,17 +185,30 @@ pub fn extract(bytes: &[u8], scan_robust: bool) -> Result<Option<String>, MediaE
     Ok(None)
 }
 
-pub fn bytes_without_jacs_segment(bytes: &[u8]) -> Result<Vec<u8>, MediaError> {
+/// The image as [`embed`] writes it around the signature: without an existing
+/// signature segment and without fill bytes in the header.
+pub fn unsigned_image(bytes: &[u8]) -> Result<Vec<u8>, MediaError> {
     let (segments, sos_end) = parse_segments_until_sos(bytes)?;
+    signature_segment(bytes, &segments)?;
     let mut out = Vec::with_capacity(bytes.len());
-    for seg in &segments {
-        if seg.marker == APP11 && seg.bytes.len() > 4 && app11_is_jacs(&seg.bytes[4..]) {
-            continue;
+    for segment in &segments {
+        if jacs_payload(bytes, segment).is_none() {
+            out.extend_from_slice(&bytes[segment.start..segment.end]);
         }
-        out.extend_from_slice(&seg.bytes);
     }
     out.extend_from_slice(&bytes[sos_end..]);
     Ok(out)
+}
+
+/// The bytes the content hash covers. In a signed file that is every byte
+/// except the signature segment, wherever it stands in the header. For an
+/// unsigned file it is the image that [`embed`] would write.
+pub fn bytes_without_jacs_segment(bytes: &[u8]) -> Result<Vec<u8>, MediaError> {
+    let (segments, _) = parse_segments_until_sos(bytes)?;
+    match signature_segment(bytes, &segments)? {
+        Some((signature, _)) => Ok([&bytes[..signature.start], &bytes[signature.end..]].concat()),
+        None => unsigned_image(bytes),
+    }
 }
 
 #[cfg(test)]
@@ -298,6 +294,95 @@ mod tests {
         let signed = embed(&input, &payload, false, false).expect("embed at max-1");
         let extracted = extract(&signed, false).expect("ok").expect("present");
         assert_eq!(extracted.len(), MAX_PAYLOAD_BYTES_JPEG - 1);
+    }
+
+    /// `signed` with `extra` inserted directly after its signature segment.
+    fn insert_after_signature(signed: &[u8], extra: &[u8]) -> Vec<u8> {
+        assert_eq!(signed[2..4], [0xff, APP11], "signature follows SOI");
+        let end = 4 + u16::from_be_bytes([signed[4], signed[5]]) as usize;
+        [&signed[..end], extra, &signed[end..]].concat()
+    }
+
+    #[test]
+    fn jpeg_marker_needs_its_ff_byte() {
+        let signed = embed(&minimal_jpeg(), "payload", false, false).expect("embed");
+        let mut segment = build_jacs_app11("x");
+        *segment.last_mut().unwrap() = 0xfe; // not text
+        for extra in [
+            &segment[1..],
+            &[0xff, 0x00, 0x00, 0x02],
+            &[0x00, 0x00, 0x02],
+        ] {
+            let bad = insert_after_signature(&signed, extra);
+            assert!(extract(&bad, false).is_err(), "extract {extra:02x?}");
+            assert!(crate::canonical_hash(&bad).is_err(), "hash {extra:02x?}");
+            assert!(embed(&bad, "new", false, false).is_err(), "{extra:02x?}");
+        }
+    }
+
+    #[test]
+    fn jpeg_allows_one_signature_segment_whatever_it_holds() {
+        let input = minimal_jpeg();
+        let mut segment = build_jacs_app11("x");
+        *segment.last_mut().unwrap() = 0xfe; // not text
+        assert!(extract(&insert_after_soi(&input, &segment), false).is_err());
+
+        let signed = embed(&input, "payload", false, false).expect("embed");
+        let bad = insert_after_signature(&signed, &segment);
+        for error in [
+            extract(&bad, false).unwrap_err(),
+            crate::canonical_hash(&bad).unwrap_err(),
+            crate::canonical_hash_robust(&bad).unwrap_err(),
+            embed(&bad, "new", false, false).unwrap_err(),
+        ] {
+            assert!(
+                matches!(error, MediaError::Parse(ref msg) if msg.contains("duplicate")),
+                "{error:?}"
+            );
+        }
+    }
+
+    /// Fill bytes are legal. Signing drops them, as every release does, and a
+    /// fill byte added to a signed file changes the content hash.
+    #[test]
+    fn jpeg_fill_bytes_are_legal_and_hashed_once_signed() {
+        let input = minimal_jpeg();
+        let filled = insert_after_soi(&input, &[0xff, 0xff]);
+        let signed = embed(&input, "payload", false, false).expect("embed");
+        assert_eq!(embed(&filled, "payload", false, false).unwrap(), signed);
+        let hash = crate::canonical_hash(&input).unwrap();
+        assert_eq!(crate::canonical_hash(&filled).unwrap(), hash);
+        assert_eq!(crate::canonical_hash(&signed).unwrap(), hash);
+
+        for bad in [
+            insert_after_soi(&signed, &[0xff]),
+            insert_after_signature(&signed, &[0xff]),
+        ] {
+            assert_eq!(extract(&bad, false).unwrap().as_deref(), Some("payload"));
+            assert_ne!(crate::canonical_hash(&bad).unwrap(), hash);
+            // Signing such a file again drops the fill bytes as well.
+            assert_eq!(embed(&bad, "payload", false, false).unwrap(), signed);
+        }
+    }
+
+    /// Lossless tools such as `jpegtran -copy all` move the signature behind
+    /// the JFIF header. The picture and its hash stay the same.
+    #[test]
+    fn jpeg_signature_may_follow_other_header_segments() {
+        let input = minimal_jpeg();
+        assert_eq!(input[2..4], [0xff, 0xe0], "JFIF header follows SOI");
+        let end = 4 + u16::from_be_bytes([input[4], input[5]]) as usize;
+        let segment = build_jacs_app11("payload");
+        let moved = [&input[..end], &segment, &input[end..]].concat();
+        assert_eq!(extract(&moved, false).unwrap().as_deref(), Some("payload"));
+        assert_eq!(
+            crate::canonical_hash(&moved).unwrap(),
+            crate::canonical_hash(&input).unwrap()
+        );
+    }
+
+    fn insert_after_soi(jpeg: &[u8], extra: &[u8]) -> Vec<u8> {
+        [&SOI, extra, &jpeg[2..]].concat()
     }
 
     /// Issue 006: duplicate APP11 JACS segments must surface as `MediaError::Parse`.

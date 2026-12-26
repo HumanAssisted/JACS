@@ -212,7 +212,7 @@ jacs-compat document create [OPTIONS]
 - `--json` - Emit a machine-readable result containing each document key and saved path
 - `-n, --no-save` - Instead of saving files, print to stdout
 - `-s, --schema <schema>` - Path to JSON schema file to use for validation
-- `--attach <attach>` - Path to file or directory for file attachments
+- `--attach <attach>` - Path to file or directory for file attachments. The command fails if it cannot be read
 - `-e, --embed <embed>` - Embed documents or keep them external [possible values: true, false]
 - `-h, --help` - Print help information
 
@@ -328,8 +328,30 @@ jacs-compat document extract -d ./documents/
 **Extract Process:**
 1. Reads embedded file contents from document
 2. Decodes base64-encoded data
-3. Writes files to their original paths
+3. Writes files below the data directory, at the paths recorded in the document
 4. Creates backup of existing files (with timestamp)
+
+The command does not check the signature; use `jacs-compat document verify` for that. It refuses a
+document with a file for a reserved path: a stored agent, a key, a password file, the configuration, the
+trust store or the document database. A folder counts as the same one under each of its paths, for example
+through a link, a second mount, or `/System/Volumes/Data` on macOS.
+It also refuses a document if another one with different signed content is stored under the same id and
+version. See [Documents from others](../advanced/storage.md#documents-from-others).
+
+Files stay in the data directory. This can be a link itself, for example to another disk. If a link in it
+leads to a folder outside, name that folder in `JACS_EXTRACT_DIRECTORIES` to extract files to it. Write
+absolute paths, separated like those in `PATH`:
+
+```bash
+export JACS_EXTRACT_DIRECTORIES=/Volumes/archive/reports:/srv/shared
+```
+
+Reserved paths stay refused there as well.
+
+A file with the name of a stored document, `{id}:{version}.json` in a `documents` folder, never replaces
+another one. To store a document that came as an attachment, load it as a document, or set
+[`JACS_STORE_UNVERIFIED_DOCUMENTS=true`](../advanced/storage.md#documents-from-others) to add it without a
+check of its signature.
 
 ### Agreement Commands
 
@@ -440,7 +462,9 @@ Append a YAML-bodied JACS signature block to the end of a markdown or text file.
 jacs-compat sign-text <file>
 ```
 
-The command refuses (hard error) to sign input that contains a column-zero `-----BEGIN JACS SIGNATURE-----` line outside a valid block — see the inline-text-signing guide for documented workarounds.
+The command refuses (hard error) to sign input that contains a column-zero `-----BEGIN JACS SIGNATURE-----` line outside a valid block, or text below its first signature block — see the inline-text-signing guide for documented workarounds.
+
+The agent in `./jacs.config.json` signs, or else the agent of the configuration that `JACS_CONFIG` names. If that agent cannot be loaded, the command fails with the reason. Without any configuration, the command signs with a temporary key and warns on stderr: the key is not kept, so nobody can verify that signature later.
 
 ### `jacs-compat verify-text`
 
@@ -454,6 +478,7 @@ jacs-compat verify-text <file> [--strict] [--key-dir <dir>]
 Options:
 - `--strict` — treat missing signature as exit `1` (instead of `2`); stderr: `no JACS signature found`.
 - `--key-dir <dir>` — directory of `<signer_id>.public.pem` files used in addition to the local trust store.
+- `--json` — print `status`, `valid` and `signatures`. Check `valid` and who signed, not `status`: see [File status](../guides/inline-text-signing.md#file-status).
 
 ### `jacs-compat sign-image`
 
@@ -466,8 +491,10 @@ jacs-compat sign-image <input> --out <output> [--robust] [--refuse-overwrite]
 
 Options:
 - `--out <path>` — output file (required).
-- `--robust` — opt-in LSB embedding fallback for PNG/JPEG (off by default; WebP deferred).
+- `--robust` — hide the signature in the pixels of a PNG, where it survives a metadata strip (off by default; a JPEG gets a standard signature, with a note on stderr; WebP deferred).
 - `--refuse-overwrite` — exit non-zero if the input already carries a JACS signature (default is overwrite).
+
+The signing agent is chosen as for `sign-text`.
 
 ### `jacs-compat verify-image`
 
@@ -475,8 +502,12 @@ Verify the embedded signature on an image. Same permissive / strict model as `ve
 
 **Usage:**
 ```bash
-jacs-compat verify-image <file> [--strict] [--key-dir <dir>]
+jacs-compat verify-image <file> [--strict] [--key-dir <dir>] [--robust]
 ```
+
+Options:
+- `--robust` — also look for a signature in the pixels.
+- `--strict` — also refuse colour, rotation or other data that a [robust signature does not cover](../guides/media-signing.md#what-a-robust-signature-covers). Without it, a note on stderr names the data.
 
 ### `jacs-compat extract-media-signature`
 
@@ -546,7 +577,11 @@ acceptance.
 
 ## Environment Variables
 
-- `JACS_CONFIG` - Override default configuration file location
+- `JACS_CONFIG` - Path of the configuration file. `agent dns`, `agent verify`,
+  `document`, `agreement-v2` (except `export-vc`), `a2a` and `w3c` prefer it to
+  `./jacs.config.json`. All other commands, such as `sign-text`, `verify-text`,
+  `verify`, `attest` and `agent rotate-keys`, use it if there is no
+  `./jacs.config.json`, and warn on stderr if both exist and differ.
 - `JACS_DATA_DIRECTORY` - Override default data directory location
 
 ## File Formats

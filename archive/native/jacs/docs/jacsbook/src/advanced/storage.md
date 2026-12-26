@@ -44,10 +44,62 @@ jacs_data/
 │   └── {agent-id}:{agent-version}.json
 └── documents/
     ├── {document-id}:{version}.json
-    └── archive/
+    ├── archive/
+    └── unverified/
 ```
 
 Use filesystem when you want the simplest possible deployment, inspectable files, and no local database dependency.
+
+### Documents from others
+
+A stored version never changes: the first document with an id and version stays. So JACS stores a
+document that it is given, for example to check or sign its agreement, only if its signature is valid.
+
+If the signature cannot be verified, because it is wrong or because the key of the signer is not
+known, the call still works with the document that it was given. JACS then keeps the document in
+`documents/unverified/`, also if the call fails. Calls that name it by `id:version` find it there while no other document is
+stored under that key, but it is not listed. A later document with the same key replaces it. Once the
+key of the signer is known, load the document again to store it.
+
+To store such documents like all others, as version 0.17.0 did, set
+`JACS_STORE_UNVERIFIED_DOCUMENTS=true`. Anyone who can hand your agent a document can then take the
+place of a genuine one that you have not received yet.
+
+#### Which document a call uses
+
+- A call that is given a document uses exactly that one, whatever is stored under its key.
+- A call that is given an `id:version` uses the stored document, or else the one in
+  `documents/unverified/`.
+- In Rust, the key of a document that an agent took in with `load_document` keeps naming that
+  document until the agent loads another one. There are two exceptions: a document that the agent
+  itself has stored under that key since then, and a stored copy of an agreement to which another
+  program has only added signatures since then.
+
+#### Which document stays stored
+
+The document that is stored first stays, except in two cases. A given document with a valid signature
+then takes its place, and the stored one moves to `documents/archive/`:
+
+- The key of the stored one's signer was found, and its signature is wrong.
+- Both have the same signed content, but only the stored one has sections that its signature does not
+  account for. These are `jacsAgreement` and `jacsRegistration`: anyone can add or change them without
+  breaking the signature. An agreement made with `create_agreement` belongs in `jacsAgreement`, so a
+  copy without it is replaced as well.
+
+Two copies of such an agreement can differ in what the signature does not cover, for example in who
+has signed so far. Nothing in them tells which one is right, so the first one stays stored, and each
+call works with the copy that it was given.
+
+If the signed content differs, or if the second document has any other field that its signature does
+not cover, loading it fails: "The given document differs from the stored document with the same id and
+version". The message says why the stored one stays:
+
+- Its signature is valid, or the signature of the given one is not verified.
+- Its signature cannot be checked, for example because the key of its signer is not known. Add that
+  key and load the document again.
+
+If the given document is the right one, move `documents/{id}:{version}.json` out of the storage, or
+call `Agent::remove_document` in Rust, which moves it to the archive.
 
 ## Local Indexed SQLite (`rusqlite`)
 

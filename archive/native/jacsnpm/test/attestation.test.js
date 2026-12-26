@@ -244,6 +244,35 @@ describe('Attestation', function () {
   });
 
   // -------------------------------------------------------------------------
+  // The given text is checked, not the stored copy
+  // -------------------------------------------------------------------------
+
+  describe('given text', () => {
+    (available ? it : it.skip)(
+      'should check the JSON that is passed and not the stored copy',
+      async () => {
+        const client = await clientModule.JacsClient.ephemeral('ring-Ed25519');
+        const signed = await client.createAttestation({
+          subject: makeSubject(),
+          claims: makeClaims(),
+        });
+        const altered = JSON.parse(signed.raw);
+        altered.attestation.claims[0].value = 'changed';
+        const named = { jacsId: altered.jacsId, jacsVersion: altered.jacsVersion };
+
+        for (const full of [false, true]) {
+          const result = await client.verifyAttestation(JSON.stringify(altered), { full });
+          expect(result.valid).to.equal(false);
+          for (const genuine of [signed.raw, Buffer.from(signed.raw), JSON.stringify(named)]) {
+            const genuineResult = await client.verifyAttestation(genuine, { full });
+            expect(genuineResult.valid).to.equal(true);
+          }
+        }
+      },
+    );
+  });
+
+  // -------------------------------------------------------------------------
   // Round trip
   // -------------------------------------------------------------------------
 

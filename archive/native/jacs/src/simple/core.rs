@@ -7,12 +7,14 @@
 //! live in sibling modules: [`super::advanced`], [`super::batch`], etc.
 
 use crate::agent::boilerplate::BoilerPlate;
-use crate::agent::document::DocumentTraits;
+use crate::agent::document::{DocumentTraits, JACSDocument};
 use crate::agent::{Agent, DOCUMENT_AGENT_SIGNATURE_FIELDNAME};
 use crate::create_minimal_blank_agent;
 use crate::error::JacsError;
+use crate::media_signing::{ImageStatement, create_image_signature};
 use crate::mime::mime_from_extension;
 use crate::schema::utils::{ValueExt, check_document_size};
+use crate::validation::text_prefix;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -1481,23 +1483,34 @@ impl SimpleAgent {
         let mut agent = self.agent.lock().map_err(|e| JacsError::Internal {
             message: format!("Failed to acquire agent lock: {}", e),
         })?;
-        Self::sign_message_locked(&mut agent, data)
+        Self::sign_message_locked(&mut agent, data, |agent, document| {
+            agent.create_document_and_load(document, None, None)
+        })
     }
 
-    /// Build key-bound content and sign it without allowing shared-handle
-    /// rotation to select a different key between those two operations.
-    pub(crate) fn sign_message_with_current_key(
+    /// Build the key-bound claim of an image and sign it without allowing
+    /// shared-handle rotation to select a different key between those two
+    /// operations. Only this makes a signature that counts for an image.
+    /// `statement` comes from [`crate::media_signing::image_signature_statement`].
+    pub(crate) fn sign_image_claim_with_current_key(
         &self,
-        build_content: impl FnOnce(&[u8]) -> Result<Value, JacsError>,
+        statement: &ImageStatement,
+        build_claim: impl FnOnce(&[u8]) -> Result<Value, JacsError>,
     ) -> Result<SignedDocument, JacsError> {
         let mut agent = self.agent.lock().map_err(|e| JacsError::Internal {
             message: format!("Failed to acquire agent lock: {}", e),
         })?;
-        let content = build_content(&agent.get_public_key()?)?;
-        Self::sign_message_locked(&mut agent, &content)
+        let claim = build_claim(&agent.get_public_key()?)?;
+        Self::sign_message_locked(&mut agent, &claim, |agent, document| {
+            create_image_signature(agent, document, statement)
+        })
     }
 
-    fn sign_message_locked(agent: &mut Agent, data: &Value) -> Result<SignedDocument, JacsError> {
+    fn sign_message_locked(
+        agent: &mut Agent,
+        data: &Value,
+        create: impl FnOnce(&mut Agent, &str) -> Result<JACSDocument, JacsError>,
+    ) -> Result<SignedDocument, JacsError> {
         debug!("sign_message() called");
 
         // Preserve the long-standing sign_message type label for compatibility.
@@ -1511,14 +1524,12 @@ impl SimpleAgent {
         let doc_string = doc_content.to_string();
         check_document_size(&doc_string)?;
 
-        let jacs_doc = agent
-            .create_document_and_load(&doc_string, None, None)
-            .map_err(|e| JacsError::SigningFailed {
-                reason: format!(
-                    "{}. Ensure the agent is properly initialized with load() or create() and has valid keys.",
-                    e
-                ),
-            })?;
+        let jacs_doc = create(agent, &doc_string).map_err(|e| JacsError::SigningFailed {
+            reason: format!(
+                "{}. Ensure the agent is properly initialized with load() or create() and has valid keys.",
+                e
+            ),
+        })?;
 
         info!("Message signed: document_id={}", jacs_doc.id);
 
@@ -1680,7 +1691,8 @@ impl SimpleAgent {
     /// # Arguments
     ///
     /// * `file_path` - Path to the file to sign
-    /// * `embed` - If true, embed file content; if false, store only hash reference
+    /// * `embed` - If true, embed file content; if false, store only hash reference. An ephemeral
+    ///   agent can only attach a file when `embed` is true.
     ///
     /// # Returns
     ///
@@ -1785,6 +1797,10 @@ impl SimpleAgent {
     /// verification, which checks both the embedded JACS footer signature/hash
     /// and the footer's `content.signedContentHash` against the current
     /// canonical text body.
+    ///
+    /// For inline text, `valid` needs every signature to be valid for the text as
+    /// it is now. `data["valid"]` repeats it, and `data["status"]` is
+    /// [`VerifyTextResult::status`](crate::inline::VerifyTextResult::status).
     #[must_use = "verification result must be checked"]
     pub fn verify_with_mime(
         &self,
@@ -1878,6 +1894,7 @@ impl SimpleAgent {
         result: crate::inline::VerifyTextResult,
         mime_type: Option<&str>,
     ) -> Result<VerificationResult, JacsError> {
+        let (text_status, text_valid) = (result.status(), result.is_valid());
         match result {
             crate::inline::VerifyTextResult::MissingSignature => {
                 if self.strict {
@@ -1889,7 +1906,8 @@ impl SimpleAgent {
                     data: json!({
                         "verificationType": "inline-text",
                         "mimeType": mime_type.unwrap_or("text/plain"),
-                        "status": "missing_signature",
+                        "status": text_status,
+                        "valid": text_valid,
                     }),
                     signer_id: String::new(),
                     signer_name: None,
@@ -1911,7 +1929,8 @@ impl SimpleAgent {
                     data: json!({
                         "verificationType": "inline-text",
                         "mimeType": mime_type.unwrap_or("text/plain"),
-                        "status": "malformed",
+                        "status": text_status,
+                        "valid": text_valid,
                         "error": detail,
                     }),
                     signer_id: String::new(),
@@ -1954,7 +1973,7 @@ impl SimpleAgent {
                         }
                     })
                     .collect();
-                let valid = !signatures.is_empty() && errors.is_empty();
+                let valid = text_valid;
 
                 if self.strict && !valid {
                     return Err(JacsError::SignatureVerificationFailed {
@@ -1981,7 +2000,8 @@ impl SimpleAgent {
                     data: json!({
                         "verificationType": "inline-text",
                         "mimeType": mime_type.unwrap_or("text/plain"),
-                        "status": "signed",
+                        "status": text_status,
+                        "valid": text_valid,
                         "signatures": entries,
                     }),
                     signer_id,
@@ -2148,11 +2168,7 @@ impl SimpleAgent {
                     "Input does not appear to be a JSON document. \
                     If you have a document ID (e.g., 'uuid:version'), use verify_by_id() instead. \
                     Received: '{}'",
-                    if trimmed.len() > 60 {
-                        &trimmed[..60]
-                    } else {
-                        trimmed
-                    }
+                    text_prefix(trimmed, 60)
                 ),
             });
         }

@@ -830,7 +830,8 @@ pub extern "C" fn jacs_agent_create_attestation(
 }
 
 /// Verify an attestation document.
-/// document_key is in "jacsId:jacsVersion" format.
+/// document_key is the attestation JSON, which is checked as given, or the key of a stored
+/// attestation in "jacsId:jacsVersion" format.
 /// full: 0 for local (signature+hash), non-zero for full (evidence+chain).
 /// Returns a JSON string of the verification result, or null on error.
 /// Must be freed with jacs_free_string().
@@ -1894,11 +1895,15 @@ pub extern "C" fn jacs_verify_document_standalone(
         };
         match jacs_binding_core::verify_document_standalone(doc_str, kr, dd, kd) {
             Ok(r) => {
-                let json = serde_json::json!({
+                let mut json = serde_json::json!({
                     "valid": r.valid, "signer_id": r.signer_id,
                     "identity_bound": r.identity_bound(), "policy_accepted": r.policy_accepted(),
                     "identity_binding_status": r.identity_binding_status
                 });
+                if r.valid {
+                    json["unsigned_sections"] =
+                        serde_json::json!(jacs_binding_core::unsigned_sections(doc_str));
+                }
                 match CString::new(json.to_string()) {
                     Ok(cs) => cs.into_raw(),
                     Err(_) => ptr::null_mut(),

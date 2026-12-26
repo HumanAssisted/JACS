@@ -132,6 +132,18 @@ class NativeSchemaBuildTests(unittest.TestCase):
             schema.mkdir()
         self.check(failure='cannot read')
 
+    def test_build_writes_nothing_outside_its_own_output(self):
+        manifest = self.crate / 'Cargo.toml'
+        manifest.write_text(manifest.read_text().replace('schema-guard-probe', 'jacs'))
+        release = self.root / 'target/release'
+        release.mkdir(parents=True)
+        (release / 'jacs').write_text('a program from another build\n')
+        path_folder = self.root / 'bin'
+        path_folder.mkdir()
+        self.env['PATH'] = os.pathsep.join([str(path_folder), self.env.get('PATH', '')])
+        self.check()
+        self.assertEqual(list(path_folder.iterdir()), [])
+
     def test_unreadable_portable_schema_fails_closed(self):
         self.add_core()
         self.core.unlink()

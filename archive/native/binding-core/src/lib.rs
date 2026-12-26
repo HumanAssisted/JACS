@@ -7,7 +7,6 @@
 //! to convert errors to their native format.
 
 use base64::{Engine as _, engine::general_purpose};
-use jacs::agent::agreement::Agreement;
 use jacs::agent::boilerplate::BoilerPlate;
 use jacs::agent::document::{DocumentTraits, JACSDocument};
 use jacs::agent::payloads::PayloadTraits;
@@ -867,7 +866,7 @@ fn ensure_editable_agreement_document(
     agent: &mut Agent,
     document_string: &str,
 ) -> BindingResult<JACSDocument> {
-    match agent.load_document(document_string) {
+    match agent.load_given_document(document_string) {
         Ok(doc) => {
             let level = doc
                 .value
@@ -1488,12 +1487,11 @@ impl AgentWrapper {
         required_algorithms: Option<Vec<String>>,
         minimum_strength: Option<String>,
     ) -> BindingResult<String> {
-        use jacs::agent::agreement::{Agreement, AgreementOptions};
+        use jacs::agent::agreement::AgreementOptions;
 
         self.with_private_key_password(|| {
             let mut agent = self.lock()?;
             let base_doc = ensure_editable_agreement_document(&mut agent, document_string)?;
-            let document_key = base_doc.getkey();
 
             let options = AgreementOptions {
                 timeout,
@@ -1503,8 +1501,8 @@ impl AgentWrapper {
             };
 
             let agreement_doc = agent
-                .create_agreement_with_options(
-                    &document_key,
+                .create_agreement_on_document(
+                    &base_doc,
                     agentids.as_slice(),
                     question.as_deref(),
                     context.as_deref(),
@@ -1527,12 +1525,19 @@ impl AgentWrapper {
     ) -> BindingResult<String> {
         self.with_private_key_password(|| {
             let mut agent = self.lock()?;
-            let doc = agent.load_document(document_string).map_err(|e| {
+            let doc = agent.read_document(document_string).map_err(|e| {
                 BindingCoreError::document_failed(format!("Failed to load document: {}", e))
             })?;
-            let document_key = doc.getkey();
+            agent
+                .validate_agreement_v1_input(&doc, agreement_fieldname.as_deref())
+                .map_err(|e| {
+                    BindingCoreError::agreement_failed(format!("Failed to sign agreement: {}", e))
+                })?;
+            agent.keep_taken_document(&doc).map_err(|e| {
+                BindingCoreError::document_failed(format!("Failed to load document: {}", e))
+            })?;
             let signed_doc = agent
-                .sign_agreement(&document_key, agreement_fieldname)
+                .sign_agreement_document(&doc, agreement_fieldname)
                 .map_err(|e| {
                     BindingCoreError::agreement_failed(format!("Failed to sign agreement: {}", e))
                 })?;
@@ -1668,7 +1673,9 @@ impl AgentWrapper {
     ///
     /// Stores the document both in the agent's data directory (for file-based
     /// access) and in the storage index (`documents/`) so that
-    /// `list_document_keys()` can find it.
+    /// `list_document_keys()` can find it. If its signature cannot be verified,
+    /// the index does not name it, unless `JACS_STORE_UNVERIFIED_DOCUMENTS=true`
+    /// is set; `get_document_by_id()` still finds it.
     pub fn save_signed_document(
         &self,
         document_string: &str,
@@ -1677,12 +1684,12 @@ impl AgentWrapper {
         extract_only: Option<bool>,
     ) -> BindingResult<String> {
         let mut agent = self.lock()?;
-        let doc = agent.load_document(document_string).map_err(|e| {
+        let doc = agent.load_given_document(document_string).map_err(|e| {
             BindingCoreError::document_failed(format!("Failed to load signed document: {}", e))
         })?;
         let document_key = doc.getkey();
         agent
-            .save_document(&document_key, outputfilename, export_embedded, extract_only)
+            .save_given_document(&doc, outputfilename, export_embedded, extract_only)
             .map_err(|e| {
                 BindingCoreError::document_failed(format!(
                     "Failed to persist signed document '{}': {}",
@@ -1710,16 +1717,23 @@ impl AgentWrapper {
         agreement_fieldname: Option<String>,
     ) -> BindingResult<String> {
         let mut agent = self.lock()?;
-        let doc = agent.load_document(document_string).map_err(|e| {
+        let doc = agent.read_document(document_string).map_err(|e| {
             BindingCoreError::document_failed(format!("Failed to load document: {}", e))
         })?;
-        let document_key = doc.getkey();
         let agreement_fieldname_key = agreement_fieldname
             .clone()
             .unwrap_or_else(|| AGENT_AGREEMENT_FIELDNAME.to_string());
+        agent
+            .validate_agreement_v1_input(&doc, Some(&agreement_fieldname_key))
+            .map_err(|e| {
+                BindingCoreError::agreement_failed(format!("Failed to check agreement: {}", e))
+            })?;
+        agent.keep_taken_document(&doc).map_err(|e| {
+            BindingCoreError::document_failed(format!("Failed to load document: {}", e))
+        })?;
 
         let inspection = agent
-            .check_agreement(&document_key, Some(agreement_fieldname_key.clone()))
+            .check_agreement_document(&doc, Some(agreement_fieldname_key.clone()))
             .map_err(|e| {
                 BindingCoreError::agreement_failed(format!("Failed to check agreement: {}", e))
             })?;
@@ -2421,7 +2435,8 @@ impl AgentWrapper {
 
     /// Verify an attestation using local (crypto-only) verification.
     ///
-    /// Takes the attestation document key in "id:version" format.
+    /// Takes the attestation JSON, which is checked as given, or the document key of a stored
+    /// attestation in "id:version" format.
     /// Returns the verification result as a JSON string.
     #[cfg(feature = "attestation")]
     pub fn verify_attestation(&self, document_key: &str) -> BindingResult<String> {
@@ -2445,7 +2460,8 @@ impl AgentWrapper {
 
     /// Verify an attestation using full verification (evidence + chain).
     ///
-    /// Takes the attestation document key in "id:version" format.
+    /// Takes the attestation JSON, which is checked as given, or the document key of a stored
+    /// attestation in "id:version" format.
     /// Returns the verification result as a JSON string.
     #[cfg(feature = "attestation")]
     pub fn verify_attestation_full(&self, document_key: &str) -> BindingResult<String> {
@@ -2701,6 +2717,16 @@ pub fn diagnostics_standalone() -> String {
 // =============================================================================
 // Standalone verification (no agent required)
 // =============================================================================
+
+/// Names of the top-level sections of a signed document that its signature does
+/// not cover, such as `jacsAgreement` and `jacsRegistration`. Others can add or
+/// change them. Empty for text that is not a signed JSON document.
+/// See [`jacs_core::verify::unsigned_sections`].
+pub fn unsigned_sections(signed_document: &str) -> Vec<String> {
+    jacs_core::strict_json::parse_strict_json(signed_document)
+        .map(|document| jacs_core::verify::unsigned_sections(&document))
+        .unwrap_or_default()
+}
 
 /// Result of verifying a signed JACS document (used by verify_document_standalone).
 #[derive(Debug, Clone)]
@@ -4571,6 +4597,27 @@ mod tests {
                 result_value["valid"], true,
                 "attestation should verify as valid"
             );
+        }
+
+        #[test]
+        fn binding_verify_attestation_checks_a_given_attestation() {
+            let wrapper = attestation_wrapper();
+            let genuine = wrapper
+                .create_attestation(&basic_attestation_params())
+                .unwrap();
+            let mut altered: Value = serde_json::from_str(&genuine).unwrap();
+            altered["attestation"]["claims"][0]["value"] = serde_json::json!("changed");
+            let altered = altered.to_string();
+
+            for (attestation, valid) in [(&genuine, true), (&altered, false)] {
+                for result in [
+                    wrapper.verify_attestation(attestation),
+                    wrapper.verify_attestation_full(attestation),
+                ] {
+                    let result: Value = serde_json::from_str(&result.unwrap()).unwrap();
+                    assert_eq!(result["valid"], valid);
+                }
+            }
         }
 
         #[test]

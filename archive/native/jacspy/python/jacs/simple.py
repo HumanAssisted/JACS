@@ -83,7 +83,7 @@ from .types import (
 from ._runtime import (
     EphemeralAgentAdapter as _EphemeralAgentAdapter,
 )
-from ._verification import authenticated_signature_metadata
+from ._verification import authenticated_signature_metadata, unsigned_sections
 
 # Import the Rust bindings
 try:
@@ -1220,6 +1220,7 @@ def verify_standalone(
                 else "unavailable"
             ),
             signer_id=str(d.get("signer_id", "")) if valid else "",
+            unsigned_sections=list(d.get("unsigned_sections") or []),
         )
     except Exception as e:
         return VerificationResult(valid=False, errors=[str(e)])
@@ -1291,6 +1292,7 @@ def verify(document: Union[str, dict, SignedDocument]) -> VerificationResult:
             content_hash_valid=is_valid is True,
             signature_valid=is_valid is True,
             timestamp=timestamp,
+            unsigned_sections=unsigned_sections(doc_data, verified=is_valid is True),
         )
 
     except Exception as e:
@@ -1335,8 +1337,9 @@ def verify_by_id(document_id: str) -> VerificationResult:
         )
 
     try:
-        is_valid = agent.verify_document_by_id(document_id)
+        # Read it once, so that the result is about the document that was verified.
         doc_json = agent.get_document_by_id(document_id)
+        is_valid = agent.verify_document(doc_json)
         doc_data = json.loads(doc_json) if doc_json else None
         if not isinstance(doc_data, dict):
             doc_data = None
@@ -1354,6 +1357,7 @@ def verify_by_id(document_id: str) -> VerificationResult:
             content_hash_valid=is_valid is True,
             signature_valid=is_valid is True,
             timestamp=timestamp,
+            unsigned_sections=unsigned_sections(doc_data, verified=is_valid is True),
         )
     except Exception as e:
         logger.warning("verify_by_id failed: %s", e)
@@ -1854,7 +1858,10 @@ def sign_text(file_path: str, *, no_backup: bool = False):
 
 
 def verify_text(file_path: str, *, strict: bool = False, key_dir: Optional[str] = None):
-    """Verify inline JACS signatures in a text/markdown file (PRD §4.1, C1)."""
+    """Verify inline JACS signatures in a text/markdown file (PRD §4.1, C1).
+
+    Check ``valid`` on the result, and who signed, not only ``status``.
+    """
     from .types import VerifyTextResult, SignatureEntry
 
     sa = _get_simple_agent()
@@ -1868,7 +1875,11 @@ def verify_text(file_path: str, *, strict: bool = False, key_dir: Optional[str] 
         )
         for s in result.get("signatures", [])
     ]
-    return VerifyTextResult(status=result.get("status", "malformed"), signatures=signatures)
+    return VerifyTextResult(
+        status=result.get("status", "malformed"),
+        signatures=signatures,
+        valid=result.get("valid", False),
+    )
 
 
 def sign_image(
@@ -1895,6 +1906,7 @@ def sign_image(
         signer_id=outcome.get("signer_id") or (_agent_info.agent_id if _agent_info else ""),
         format=outcome.get("format", ""),
         robust=outcome.get("robust", robust),
+        unsigned_display_data=outcome.get("unsigned_display_data") or [],
     )
 
 
@@ -1905,7 +1917,12 @@ def verify_image(
     key_dir: Optional[str] = None,
     robust: bool = False,
 ):
-    """Verify an embedded JACS signature in an image (PRD §4.2, C1)."""
+    """Verify an embedded JACS signature in an image (PRD §4.2, C1).
+
+    ``strict`` raises for a file without a signature, and does not accept data
+    that a robust signature does not cover. See
+    :class:`jacs.types.VerifyImageResult`.
+    """
     from .types import VerifyImageResult
 
     sa = _get_simple_agent()
@@ -1914,6 +1931,8 @@ def verify_image(
         status=result.get("status", "malformed"),
         signer_id=result.get("signer_id"),
         format=result.get("format"),
+        unsigned_display_data=result.get("unsigned_display_data") or [],
+        missing_display_data=result.get("missing_display_data") or [],
     )
 
 

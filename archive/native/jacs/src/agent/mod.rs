@@ -205,6 +205,16 @@ pub(crate) fn extract_signature_fields(
     Some(out)
 }
 
+/// The first top-level field of a document that its `jacsSignature` with these `fields` does not
+/// cover, and that is not one of the reserved ones that never are.
+pub(crate) fn uncovered_field<'a>(document: &'a Value, fields: &[String]) -> Option<&'a str> {
+    document
+        .as_object()?
+        .keys()
+        .find(|key| !JACS_IGNORE_FIELDS.contains(&key.as_str()) && !fields.contains(key))
+        .map(String::as_str)
+}
+
 pub(crate) fn canonicalize_json(value: &Value) -> Result<String, JacsError> {
     // Delegate to jacs_core so the bytes signed here are identical to the
     // bytes verified anywhere else in the workspace (PRD §4.4).
@@ -422,6 +432,8 @@ pub struct Agent {
     pub config: Option<Config>,
     //  todo make read commands public but not write commands
     storage: MultiStorage,
+    /// The document that `load_document` took in last. Its key means this one, see `get_document`.
+    last_loaded: Option<document::LoadedDocument>,
     /// custom schemas that can be loaded to check documents
     /// the resolver might ahve trouble TEST
     document_schemas: Arc<Mutex<HashMap<String, Validator>>>,
@@ -532,6 +544,7 @@ impl Agent {
             keep_key_unlocked: None,
             keep_key_unlocked_unavailable: false,
             legacy_ed25519_keygen_for_fixtures: false,
+            last_loaded: None,
             #[cfg(feature = "attestation")]
             adapters: crate::attestation::adapters::default_adapters(),
         })
@@ -609,10 +622,10 @@ impl Agent {
             Self::calculate_storage_root_and_normalize(config, "explicit agent-file load")?;
         self.config = Some(config);
         self.refresh_key_paths_from_config()?;
-        self.storage = MultiStorage::_new(
+        self.set_storage(MultiStorage::_new(
             Self::local_agent_storage_type(&storage_type, "explicit agent-file load"),
             storage_root,
-        )?;
+        )?);
         Ok(())
     }
 
@@ -720,6 +733,7 @@ impl Agent {
             keep_key_unlocked: None,
             keep_key_unlocked_unavailable: false,
             legacy_ed25519_keygen_for_fixtures: false,
+            last_loaded: None,
             #[cfg(feature = "attestation")]
             adapters: crate::attestation::adapters::default_adapters(),
         };
@@ -844,6 +858,7 @@ impl Agent {
             keep_key_unlocked: None,
             keep_key_unlocked_unavailable: false,
             legacy_ed25519_keygen_for_fixtures: false,
+            last_loaded: None,
             #[cfg(feature = "attestation")]
             adapters: crate::attestation::adapters::default_adapters(),
         };
@@ -1070,6 +1085,7 @@ impl Agent {
             keep_key_unlocked: None,
             keep_key_unlocked_unavailable: false,
             legacy_ed25519_keygen_for_fixtures,
+            last_loaded: None,
             #[cfg(feature = "attestation")]
             adapters: crate::attestation::adapters::default_adapters(),
         })
@@ -1572,12 +1588,13 @@ impl Agent {
         // correct key directory, not stale paths from construction time (Issue 012).
         self.refresh_key_paths_from_config()?;
         let file_storage_type = Self::local_agent_storage_type(&storage_type, caller);
-        self.storage = MultiStorage::_new(file_storage_type, storage_root).map_err(|e| {
+        let storage = MultiStorage::_new(file_storage_type, storage_root).map_err(|e| {
             format!(
                 "{} failed: Could not initialize storage type '{}' (from config '{}'): {}",
                 caller, storage_type, path, e
             )
         })?;
+        self.set_storage(storage);
 
         // Only an authenticated historical config plus its bound journal may
         // select crash-recovery behavior. An arbitrary journal beside a current
@@ -1624,7 +1641,7 @@ impl Agent {
         self.forget_unlocked_key();
         self.value = staged.value.take();
         self.config = staged.config.take();
-        self.storage = staged.storage;
+        self.set_storage(staged.storage);
         self.id = staged.id.take();
         self.version = staged.version.take();
         self.key_algorithm = staged.key_algorithm.take();
@@ -2656,6 +2673,7 @@ impl Agent {
     /// ```
     pub fn set_storage(&mut self, storage: MultiStorage) {
         self.storage = storage;
+        self.last_loaded = None;
     }
 
     /// Returns a reference to the agent's internal storage backend.
@@ -2681,7 +2699,7 @@ impl Agent {
             .and_then(|c| c.jacs_default_storage().clone())
             .unwrap_or_else(|| "fs".to_string());
         let file_storage_type = Self::local_agent_storage_type(&storage_type, "set_storage_root");
-        self.storage = MultiStorage::_new(file_storage_type, root)?;
+        self.set_storage(MultiStorage::_new(file_storage_type, root)?);
         Ok(())
     }
 
@@ -3182,23 +3200,15 @@ impl Agent {
                 // exempt. Reject any top-level key under a document signature that is
                 // not a signed field, a reserved JACS field, or the placement itself.
                 if signature_key_from == DOCUMENT_AGENT_SIGNATURE_FIELDNAME
-                    && let Some(obj) = json_value.as_object()
+                    && let Some(key) = uncovered_field(json_value, &metadata_fields)
                 {
-                    for key in obj.keys() {
-                        if key == signature_key_from
-                            || JACS_IGNORE_FIELDS.contains(&key.as_str())
-                            || metadata_fields.iter().any(|field| field == key)
-                        {
-                            continue;
-                        }
-                        return Err(JacsError::SignatureVerificationFailed {
-                            reason: format!(
-                                "Unsigned top-level field '{}' is present but not covered by \
-                                 '{}.fields'; the v2 signature does not authenticate it.",
-                                key, signature_key_from
-                            ),
-                        });
-                    }
+                    return Err(JacsError::SignatureVerificationFailed {
+                        reason: format!(
+                            "Unsigned top-level field '{}' is present but not covered by \
+                             '{}.fields'; the v2 signature does not authenticate it.",
+                            key, signature_key_from
+                        ),
+                    });
                 }
                 build_signature_content_v2(
                     json_value,
@@ -4478,6 +4488,7 @@ impl AgentBuilder {
             keep_key_unlocked: None,
             keep_key_unlocked_unavailable: false,
             legacy_ed25519_keygen_for_fixtures: false,
+            last_loaded: None,
             #[cfg(feature = "attestation")]
             adapters: crate::attestation::adapters::default_adapters(),
         };

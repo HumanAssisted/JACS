@@ -55,12 +55,21 @@ func simpleLastError(fallback string) error {
 // NewSimpleAgent creates a new agent with persistent identity.
 // Returns the agent and AgentInfo metadata.
 func NewSimpleAgent(name string, purpose, keyAlgorithm *string) (*JacsSimpleAgent, *AgentInfo, error) {
-	cName, freeName := cString(name)
+	cName, freeName, err := cString(name)
+	if err != nil {
+		return nil, nil, err
+	}
 	defer freeName()
 
-	cPurpose, freePurpose := cStringOpt(purpose)
+	cPurpose, freePurpose, err := cStringOpt(purpose)
+	if err != nil {
+		return nil, nil, err
+	}
 	defer freePurpose()
-	cAlgo, freeAlgo := cStringOpt(keyAlgorithm)
+	cAlgo, freeAlgo, err := cStringOpt(keyAlgorithm)
+	if err != nil {
+		return nil, nil, err
+	}
 	defer freeAlgo()
 
 	var cInfoOut *C.char
@@ -86,7 +95,10 @@ func NewSimpleAgent(name string, purpose, keyAlgorithm *string) (*JacsSimpleAgen
 // LoadSimpleAgent loads an existing agent from a config file.
 // configPath is optional (nil for default). strict: nil for default, non-nil to set.
 func LoadSimpleAgent(configPath *string, strict *bool) (*JacsSimpleAgent, error) {
-	cPath, freePath := cStringOpt(configPath)
+	cPath, freePath, err := cStringOpt(configPath)
+	if err != nil {
+		return nil, err
+	}
 	defer freePath()
 
 	// -1 = None, 0 = false, 1 = true
@@ -110,7 +122,10 @@ func LoadSimpleAgent(configPath *string, strict *bool) (*JacsSimpleAgent, error)
 // EphemeralSimpleAgent creates an ephemeral (in-memory) agent.
 // algorithm is optional (nil for default).
 func EphemeralSimpleAgent(algorithm *string) (*JacsSimpleAgent, *AgentInfo, error) {
-	cAlgo, freeAlgo := cStringOpt(algorithm)
+	cAlgo, freeAlgo, err := cStringOpt(algorithm)
+	if err != nil {
+		return nil, nil, err
+	}
 	defer freeAlgo()
 
 	var cInfoOut *C.char
@@ -132,7 +147,10 @@ func EphemeralSimpleAgent(algorithm *string) (*JacsSimpleAgent, *AgentInfo, erro
 // CreateSimpleAgentWithParams creates an agent with full programmatic control via JSON parameters.
 // paramsJSON is a JSON string of CreateAgentParams fields.
 func CreateSimpleAgentWithParams(paramsJSON string) (*JacsSimpleAgent, *AgentInfo, error) {
-	cParams, freeParams := cString(paramsJSON)
+	cParams, freeParams, err := cString(paramsJSON)
+	if err != nil {
+		return nil, nil, err
+	}
 	defer freeParams()
 
 	var cInfoOut *C.char
@@ -312,7 +330,10 @@ func (a *JacsSimpleAgent) Verify(signedDocument string) (*VerificationResult, er
 	if a.handle == nil {
 		return nil, errSimpleAgentClosed
 	}
-	cDoc, freeDoc := cString(signedDocument)
+	cDoc, freeDoc, err := cString(signedDocument)
+	if err != nil {
+		return nil, err
+	}
 	defer freeDoc()
 
 	return callJSON[VerificationResult](C.jacs_simple_verify_json(a.handle, cDoc), "failed to verify document")
@@ -326,7 +347,10 @@ func (a *JacsSimpleAgent) VerifyByID(documentID string) (*VerificationResult, er
 	if a.handle == nil {
 		return nil, errSimpleAgentClosed
 	}
-	cID, freeID := cString(documentID)
+	cID, freeID, err := cString(documentID)
+	if err != nil {
+		return nil, err
+	}
 	defer freeID()
 
 	return callJSON[VerificationResult](C.jacs_simple_verify_by_id(a.handle, cID), "failed to verify document by ID")
@@ -340,9 +364,15 @@ func (a *JacsSimpleAgent) VerifyWithKey(signedDocument, publicKeyBase64 string) 
 	if a.handle == nil {
 		return nil, errSimpleAgentClosed
 	}
-	cDoc, freeDoc := cString(signedDocument)
+	cDoc, freeDoc, err := cString(signedDocument)
+	if err != nil {
+		return nil, err
+	}
 	defer freeDoc()
-	cKey, freeKey := cString(publicKeyBase64)
+	cKey, freeKey, err := cString(publicKeyBase64)
+	if err != nil {
+		return nil, err
+	}
 	defer freeKey()
 
 	return callJSON[VerificationResult](C.jacs_simple_verify_with_key(a.handle, cDoc, cKey), "failed to verify with key")
@@ -366,7 +396,10 @@ func (a *JacsSimpleAgent) SignMessage(data interface{}) (*SignedDocument, error)
 		return nil, NewSimpleError("sign_message", err)
 	}
 
-	cData, freeData := cString(string(jsonBytes))
+	cData, freeData, err := cString(string(jsonBytes))
+	if err != nil {
+		return nil, err
+	}
 	defer freeData()
 
 	result := C.jacs_simple_sign_message(a.handle, cData)
@@ -414,7 +447,10 @@ func (a *JacsSimpleAgent) SignFile(filePath string, embed bool) (*SignedDocument
 		return nil, errSimpleAgentClosed
 	}
 
-	cPath, freePath := cString(filePath)
+	cPath, freePath, err := cString(filePath)
+	if err != nil {
+		return nil, err
+	}
 	defer freePath()
 
 	embedVal := C.int(0)
@@ -466,11 +502,20 @@ func (a *JacsSimpleAgent) BuildRequestAuthHeader(method, url string, body []byte
 	if a.handle == nil {
 		return "", errSimpleAgentClosed
 	}
-	cMethod, freeMethod := cString(method)
+	cMethod, freeMethod, err := cString(method)
+	if err != nil {
+		return "", err
+	}
 	defer freeMethod()
-	cURL, freeURL := cString(url)
+	cURL, freeURL, err := cString(url)
+	if err != nil {
+		return "", err
+	}
 	defer freeURL()
-	cAudience, freeAudience := cString(audience)
+	cAudience, freeAudience, err := cString(audience)
+	if err != nil {
+		return "", err
+	}
 	defer freeAudience()
 	var bodyPtr *C.uint8_t
 	if len(body) > 0 {
@@ -534,9 +579,15 @@ func (a *JacsSimpleAgent) UnwrapSignedEvent(eventJSON, serverKeysJSON string) (s
 	if a.handle == nil {
 		return "", errSimpleAgentClosed
 	}
-	cEvent, freeEvent := cString(eventJSON)
+	cEvent, freeEvent, err := cString(eventJSON)
+	if err != nil {
+		return "", err
+	}
 	defer freeEvent()
-	cKeys, freeKeys := cString(serverKeysJSON)
+	cKeys, freeKeys, err := cString(serverKeysJSON)
+	if err != nil {
+		return "", err
+	}
 	defer freeKeys()
 	return simpleStringResult(
 		C.jacs_simple_unwrap_signed_event(a.handle, cEvent, cKeys),
@@ -555,9 +606,15 @@ func (a *JacsSimpleAgent) PrepareSignedEventReplay(eventJSON, serverKeysJSON str
 	if a.handle == nil {
 		return nil, errSimpleAgentClosed
 	}
-	cEvent, freeEvent := cString(eventJSON)
+	cEvent, freeEvent, err := cString(eventJSON)
+	if err != nil {
+		return nil, err
+	}
 	defer freeEvent()
-	cKeys, freeKeys := cString(serverKeysJSON)
+	cKeys, freeKeys, err := cString(serverKeysJSON)
+	if err != nil {
+		return nil, err
+	}
 	defer freeKeys()
 	// Rust records detailed FFI failures in thread-local storage. Keep the
 	// native call and immediate error retrieval on one OS thread so concurrent
@@ -617,7 +674,10 @@ func (a *JacsSimpleAgent) callProtocolString(
 	if a.handle == nil {
 		return "", errSimpleAgentClosed
 	}
-	cInput, freeInput := cString(input)
+	cInput, freeInput, err := cString(input)
+	if err != nil {
+		return "", err
+	}
 	defer freeInput()
 	return simpleStringResult(call(a.handle, cInput), fallback)
 }

@@ -2378,8 +2378,10 @@ impl JacsSimpleAgent {
     }
 
     /// Verify an inline JACS signature in a text/markdown file. Returns the
-    /// parsed `VerifyTextResult` object. With `{ strict: true }`, missing-
-    /// signature rejects the Promise with /no JACS signature found/.
+    /// parsed `VerifyTextResult` object: check `valid` (every signature is valid
+    /// for the text as it is now) and who signed, not `status`. With
+    /// `{ strict: true }`, missing-signature rejects the Promise with
+    /// /no JACS signature found/.
     #[napi(
         js_name = "verifyTextFile",
         ts_return_type = "Promise<VerifyTextResult>"
@@ -2592,7 +2594,8 @@ pub struct VerifyTextOptsNapi {
 #[napi(object)]
 #[derive(Default)]
 pub struct SignImageOptsNapi {
-    /// PRD §4.2.4: enable LSB embedding for re-encode survivability (PNG/JPEG only).
+    /// Hide the signature in the pixels of a PNG, where it survives a metadata strip.
+    /// A JPEG gets a standard signature, and the result says `robust: false`.
     pub robust: Option<bool>,
     /// Optional explicit format override ("png" | "jpeg" | "webp").
     pub format: Option<String>,
@@ -2978,6 +2981,8 @@ pub struct VerifyStandaloneResult {
     pub timestamp: String,
     /// Signer agent version from jacsSignature.agentVersion.
     pub agent_version: String,
+    /// Top-level sections that the signature does not cover, if there are any.
+    pub unsigned_sections: Option<Vec<String>>,
 }
 
 /// Verify a signed JACS document without loading an agent.
@@ -3004,6 +3009,10 @@ pub fn verify_document_standalone(
         signer_id: r.signer_id,
         timestamp: r.timestamp,
         agent_version: r.agent_version,
+        unsigned_sections: r
+            .valid
+            .then(|| jacs_binding_core::unsigned_sections(&signed_document))
+            .filter(|sections| !sections.is_empty()),
     })
 }
 
@@ -3294,22 +3303,67 @@ pub fn quickstart_private_key_password_js(
 // rejection, traversal rejection, NUL byte rejection, symlink rejection,
 // output-overwrite gate).
 //
-// Throws if `kind` is not `"input"` or `"output"`, or if the policy rejects.
+// Throws if `kind` is not `"input"`, `"output"` or `"in_place"`, or if the policy
+// rejects.
 // On accept, returns the resolved canonical path string.
+
+/// Resolve a path for an MCP file tool. With `agent`, also refuse that agent's
+/// configuration and keys, its stored agents and documents and the trust store.
 #[napi(js_name = "jacsMcpResolveInputPath")]
-pub fn jacs_mcp_resolve_input_path(raw: String, kind: Option<String>) -> Result<String> {
+pub fn jacs_mcp_resolve_input_path(
+    raw: String,
+    kind: Option<String>,
+    agent: Option<JacsMcpAgentStorage>,
+) -> Result<String> {
     let kind_str = kind.unwrap_or_else(|| "input".to_string());
     let kind_enum = match kind_str.as_str() {
         "input" => jacs_mcp::path_policy::PathKind::Input,
         "output" => jacs_mcp::path_policy::PathKind::Output,
+        "in_place" => jacs_mcp::path_policy::PathKind::InPlace,
         other => {
             return Err(napi::Error::from_reason(format!(
-                "invalid kind: {}, expected 'input' or 'output'",
+                "invalid kind: {}, expected 'input', 'output' or 'in_place'",
                 other
             )));
         }
     };
-    jacs_mcp::path_policy::resolve(&raw, kind_enum)
+    match agent {
+        Some(agent) => jacs_mcp::path_policy::resolve_for_agent(&raw, kind_enum, &agent.into()),
+        None => jacs_mcp::path_policy::resolve(&raw, kind_enum),
+    }
+    .map(|p| p.display().to_string())
+    .map_err(|e| napi::Error::from_reason(format!("{}", e)))
+}
+
+/// Check a file or folder that `agent` may sign outside the base directory too:
+/// it must exist and hold none of the agent's own files. Returns the name to
+/// give to the agent, which is `raw` unless it would not find it by that name.
+#[napi(js_name = "jacsMcpResolveAnywhere")]
+pub fn jacs_mcp_resolve_anywhere(raw: String, agent: JacsMcpAgentStorage) -> Result<String> {
+    jacs_mcp::path_policy::resolve_anywhere(&raw, &agent.into())
         .map(|p| p.display().to_string())
         .map_err(|e| napi::Error::from_reason(format!("{}", e)))
+}
+
+/// Where a loaded agent keeps its own files. The client's `AgentInfo` has
+/// these fields; empty or missing ones are ignored.
+#[napi(object)]
+pub struct JacsMcpAgentStorage {
+    pub config_path: Option<String>,
+    pub key_directory: Option<String>,
+    pub data_directory: Option<String>,
+    pub private_key_path: Option<String>,
+    pub public_key_path: Option<String>,
+}
+
+impl From<JacsMcpAgentStorage> for jacs_mcp::path_policy::AgentStorage {
+    fn from(agent: JacsMcpAgentStorage) -> Self {
+        Self {
+            config_path: agent.config_path.unwrap_or_default().into(),
+            key_directory: agent.key_directory.unwrap_or_default().into(),
+            data_directory: agent.data_directory.unwrap_or_default().into(),
+            private_key_path: agent.private_key_path.unwrap_or_default().into(),
+            public_key_path: agent.public_key_path.unwrap_or_default().into(),
+        }
+    }
 }

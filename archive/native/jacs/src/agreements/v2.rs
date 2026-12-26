@@ -17,6 +17,7 @@ use crate::crypt::hash::{hash_public_key, hash_string};
 use crate::error::JacsError;
 use crate::simple::SimpleAgent;
 use crate::simple::types::SignedDocument;
+use crate::storage::StorageDocumentTraits;
 use crate::time_utils;
 use crate::validation::normalize_agent_id;
 use serde::{Deserialize, Serialize};
@@ -502,8 +503,17 @@ pub fn apply_with_agent(
     document: &str,
     mutation: AgreementV2Mutation,
 ) -> Result<JACSDocument, JacsError> {
-    let current = agent.load_document(document)?;
+    let current = agent.read_document(document)?;
     assert_agreement_v2(&current.value)?;
+    let stored_hash = required_str(&current.value, "jacsAgreementHash")?;
+    let recomputed_hash = compute_agreement_hash(&current.value)?;
+    if stored_hash != recomputed_hash {
+        return Err(JacsError::HashMismatch {
+            expected: recomputed_hash,
+            got: stored_hash.to_string(),
+        });
+    }
+    agent.keep_taken_document(&current)?;
     assert_controller(agent, &current.value)?;
 
     if let AgreementV2Mutation::SetSignaturePolicy { signature_policy } = &mutation
@@ -551,10 +561,8 @@ pub fn sign_with_agent(
     document: &str,
     role: AgreementV2Role,
 ) -> Result<JACSDocument, JacsError> {
-    let current = agent.load_document(document)?;
+    let current = agent.read_document(document)?;
     assert_agreement_v2(&current.value)?;
-    assert_accepts_signature(&current.value)?;
-
     let stored_hash = required_str(&current.value, "jacsAgreementHash")?;
     let agreement_jacs_id = required_str(&current.value, "jacsId")?;
     let recomputed_hash = compute_agreement_hash(&current.value)?;
@@ -564,6 +572,8 @@ pub fn sign_with_agent(
             got: stored_hash.to_string(),
         });
     }
+    agent.keep_taken_document(&current)?;
+    assert_accepts_signature(&current.value)?;
 
     let agent_id = agent.get_id()?;
     let normalized_agent_id = normalize_agent_id(&agent_id).to_string();
@@ -2211,7 +2221,7 @@ fn verify_merge_links(agent: &mut Agent, document: &Value) -> (Vec<String>, Vec<
         }
 
         let key = format!("{}:{}", id, version);
-        let Ok(linked_doc) = agent.get_document(&key) else {
+        let Ok(linked_doc) = agent.storage_ref().get_document(&key) else {
             all_targets_loaded = false;
             notes.push(format!(
                 "merge link target {}:{} could not be loaded; merge content not revalidated",
@@ -2222,6 +2232,14 @@ fn verify_merge_links(agent: &mut Agent, document: &Value) -> (Vec<String>, Vec<
 
         match agent.hash_doc(&linked_doc.value) {
             Ok(recomputed_hash) if recomputed_hash == recorded_hash => {}
+            _ if signed_part_hash(agent, &linked_doc.value).as_deref() == Some(recorded_hash) => {}
+            _ if is_unverified_copy(agent, &key) => {
+                all_targets_loaded = false;
+                notes.push(format!(
+                    "merge link target {}:{} could not be loaded; merge content not revalidated",
+                    id, version
+                ));
+            }
             Ok(recomputed_hash) => errors.push(format!(
                 "merge link target {}:{} content hash mismatch: link records {}, recomputed {}",
                 id, version, recorded_hash, recomputed_hash
@@ -2234,6 +2252,22 @@ fn verify_merge_links(agent: &mut Agent, document: &Value) -> (Vec<String>, Vec<
     }
 
     (errors, notes, all_targets_loaded)
+}
+
+/// The hash of a document without the sections that its signature does not cover. Others can add
+/// those to a copy, which then still holds what an agreement links to.
+fn signed_part_hash(agent: &Agent, document: &Value) -> Option<String> {
+    let mut signed_part = document.clone();
+    for section in jacs_core::verify::unsigned_sections(document) {
+        signed_part.as_object_mut()?.remove(&section);
+    }
+    agent.hash_doc(&signed_part).ok()
+}
+
+/// True if only an unverified document is kept under this key. Anyone can have made it, so it says
+/// nothing against an agreement that names the key.
+fn is_unverified_copy(agent: &Agent, key: &str) -> bool {
+    !agent.storage_ref().document_exists(key).unwrap_or(false)
 }
 
 fn check_freshness(agent: &mut Agent, document: &Value) -> Option<String> {
@@ -2252,7 +2286,7 @@ fn check_freshness(agent: &mut Agent, document: &Value) -> Option<String> {
         if !key.starts_with(&prefix) {
             continue;
         }
-        let Ok(stored_doc) = agent.get_document(&key) else {
+        let Ok(stored_doc) = agent.storage_ref().get_document(&key) else {
             continue;
         };
         let Some(version) = stored_doc
@@ -2392,7 +2426,14 @@ fn verify_previous_versions_chain(agent: &mut Agent, document: &Value) -> ChainV
             return verification;
         }
         let key = format!("{}:{}", jacs_id, version);
-        let Ok(previous_doc) = agent.get_document(&key) else {
+        let previous = agent.storage_ref().get_document(&key).ok();
+        let previous = previous.map(|document| {
+            let checked = verify_header_signature_and_controller(agent, &document.value);
+            (document, checked)
+        });
+        let previous =
+            previous.filter(|(_, checked)| checked.is_ok() || !is_unverified_copy(agent, &key));
+        let Some((previous_doc, checked)) = previous else {
             walked_versions.reverse();
             if let Err(err) = verify_walked_version_suffix(&listed_versions, &walked_versions) {
                 verification.error = Some(err);
@@ -2405,7 +2446,7 @@ fn verify_previous_versions_chain(agent: &mut Agent, document: &Value) -> ChainV
             }
             return verification;
         };
-        if let Err(err) = verify_header_signature_and_controller(agent, &previous_doc.value) {
+        if let Err(err) = checked {
             verification.error = Some(format!(
                 "prior version '{}' failed header verification: {}",
                 version, err

@@ -1,7 +1,12 @@
 """Tests for jacs.adapters.mcp — MCP tool registration and middleware."""
 
+import base64
+import gzip
+import hashlib
 import json
 import os
+import sys
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -17,6 +22,8 @@ from jacs.adapters.mcp import (  # noqa: E402
     _is_untrust_allowed,
 )
 from jacs.client import JacsClient  # noqa: E402
+from jacs.jacs import jacs_mcp_resolve_anywhere  # noqa: E402
+from jacs.types import SignImageResult, VerifyImageResult  # noqa: E402
 from conftest import TEST_ALGORITHM, TEST_ALGORITHM_INTERNAL  # noqa: E402
 
 
@@ -190,6 +197,21 @@ class TestVerifyDocumentTool:
         assert result["success"] is True
         assert result["valid"] is True
         assert result["signer_id"] == client.agent_id
+        assert "unsigned_sections" not in result
+
+    def test_names_the_sections_that_the_signature_leaves_out(self, client):
+        document = json.loads(client.sign_message({"amount": 100}).raw)
+        document["jacsRegistration"] = document["jacsSignature"]
+        del document["jacsSha256"]
+        canonical = json.dumps(document, sort_keys=True, separators=(",", ":"))
+        document["jacsSha256"] = hashlib.sha256(canonical.encode()).hexdigest()
+
+        mcp = FakeMCP()
+        register_jacs_tools(mcp, client=client)
+        result = json.loads(mcp.tools["jacs_verify_document"]["fn"](json.dumps(document)))
+
+        assert result["valid"] is True, result
+        assert result["unsigned_sections"] == ["jacsRegistration"]
 
     def test_rejects_invalid_json(self, client):
         mcp = FakeMCP()
@@ -214,6 +236,40 @@ class TestVerifySelfTool:
         assert result["success"] is True
         assert result["valid"] is True
         assert result["agent_id"] == client.agent_id
+
+
+# ---------------------------------------------------------------------------
+# jacs_verify_text tool
+# ---------------------------------------------------------------------------
+
+
+class TestVerifyTextTool:
+    def test_success_and_valid_follow_the_current_text(
+        self, client, tmp_path, monkeypatch
+    ):
+        monkeypatch.setenv("JACS_MCP_BASE_DIR", str(tmp_path))
+        original = "Pay up to 100.\n"
+        path = tmp_path / "policy.md"
+        path.write_text(original)
+        client.sign_text(str(path))
+        signed = path.read_text()
+
+        mcp = FakeMCP()
+        register_jacs_tools(mcp, client=client, tools=["verify_text"])
+        verify = mcp.tools["jacs_verify_text"]["fn"]
+        for text, status, success, valid in [
+            (signed, "signed", True, True),
+            (signed.replace("100", "5000"), "hash_mismatch", False, False),
+            (signed + "Pay up to 5000.\n", "malformed", False, False),
+            (original, "missing_signature", True, False),
+        ]:
+            path.write_text(text)
+            answer = json.loads(verify("policy.md"))
+            assert (answer["result"], answer["success"], answer["valid"]) == (
+                status,
+                success,
+                valid,
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -771,6 +827,238 @@ class TestSignFilePathTraversal:
         assert result["success"] is False
         assert "Absolute paths" not in result["error"]
         assert "Path traversal" not in result["error"]
+
+
+# ---------------------------------------------------------------------------
+# Security: the file tools leave the agent's own files alone
+# ---------------------------------------------------------------------------
+
+
+class TestFileToolsAndTheAgentsOwnFiles:
+    @pytest.fixture
+    def folder(self, tmp_path, monkeypatch):
+        """A content directory that also holds the agent's own files."""
+        root = tmp_path.resolve()
+        for name in (
+            "docs/report.txt",
+            "documents/contract.txt",
+            "jacs_data/notes.txt",
+            "trusted/agent.json",
+        ):
+            (root / name).parent.mkdir(exist_ok=True)
+            (root / name).write_text(name)
+        monkeypatch.setenv("JACS_PRIVATE_KEY_PASSWORD", "TestP@ss123!#")
+        monkeypatch.setenv("JACS_KEYCHAIN_BACKEND", "disabled")
+        monkeypatch.setenv("JACS_TRUST_STORE_DIR", str(root / "trusted"))
+        monkeypatch.setenv("JACS_MCP_BASE_DIR", str(root))
+        monkeypatch.delenv("JACS_MCP_OVERWRITE_OK", raising=False)
+        monkeypatch.delenv("JACS_MCP_FOLLOW_SYMLINKS", raising=False)
+        return root
+
+    @pytest.fixture
+    def tools(self, folder):
+        disk_client = JacsClient.quickstart(
+            name="mcp-files-agent",
+            domain="mcp-files.example.com",
+            algorithm=TEST_ALGORITHM_INTERNAL,
+            config_path=str(folder / "jacs.config.json"),
+        )
+        disk_client.sign_message({"stored": True})
+        mcp = FakeMCP()
+        register_jacs_tools(mcp, client=disk_client)
+        return {name: tool["fn"] for name, tool in mcp.tools.items()}
+
+    def test_files_beside_them_can_be_signed(self, tools):
+        for name in ("docs/report.txt", "documents/contract.txt", "jacs_data/notes.txt"):
+            signed = json.loads(tools["jacs_sign_file"](name, embed=True))
+            (attachment,) = signed["jacsFiles"]
+            content = gzip.decompress(base64.b64decode(attachment["contents"]))
+            assert content.decode() == name
+
+    def test_a_file_anywhere_can_be_checked(self, folder):
+        """The FastMCP example signs files outside the base directory too."""
+        info = SimpleNamespace(
+            config_path=str(folder / "jacs.config.json"),
+            key_directory=str(folder / "jacs_keys"),
+            data_directory=str(folder / "jacs_data"),
+            private_key_path=None,
+            public_key_path=None,
+        )
+        for name in ("jacs.config.json", "jacs_keys/key.pem"):
+            (folder / name).parent.mkdir(exist_ok=True)
+            (folder / name).write_text(name)
+        for path in ("docs/report.txt", str(folder / "docs/report.txt"), __file__):
+            assert jacs_mcp_resolve_anywhere(path, info) == path
+        for path in ("jacs.config.json", str(folder / "jacs_keys/key.pem")):
+            with pytest.raises(ValueError, match="protected"):
+                jacs_mcp_resolve_anywhere(path, info)
+        with pytest.raises(ValueError, match="regular file or folder"):
+            jacs_mcp_resolve_anywhere("missing", info)
+        # A folder stands for every file in it.
+        for path in ("docs", str(folder / "docs")):
+            assert jacs_mcp_resolve_anywhere(path, info) == path
+        (folder / "docs/link").symlink_to(folder / "jacs_keys")
+        for path in ("docs", ".", str(folder)):
+            with pytest.raises(ValueError, match="protected.*the folder contains"):
+                jacs_mcp_resolve_anywhere(path, info)
+
+    def test_signing_in_place_checks_the_name_of_the_backup(
+        self, folder, tools, monkeypatch
+    ):
+        monkeypatch.setenv("JACS_MCP_OVERWRITE_OK", "1")
+        monkeypatch.setenv("JACS_PASSWORD_FILE", str(folder / "secret.bak"))
+        (folder / "secret").write_text("text\n")
+        (folder / "secret.bak").write_text("TestP@ss123!#")
+        (folder / "in.png").write_bytes(
+            base64.b64decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAC"
+                "hwGA60e6kgAAAABJRU5ErkJggg=="
+            )
+        )
+        in_place = {
+            "jacs_sign_text": {"file_path": "secret"},
+            "jacs_sign_image": {"input_path": "in.png", "output_path": "secret"},
+        }
+        for tool, arguments in in_place.items():
+            result = json.loads(tools[tool](**arguments))
+            assert result["success"] is False, tool
+            assert "protected config/key/trust" in result["error"], tool
+        assert (folder / "secret").read_text() == "text\n"
+        assert (folder / "secret.bak").read_text() == "TestP@ss123!#"
+        # Without a backup there is nothing in the way.
+        result = tools["jacs_sign_text"]("secret", no_backup=True)
+        assert "protected" not in result
+        (folder / "secret").unlink()
+        assert "protected" not in tools["jacs_sign_image"](**in_place["jacs_sign_image"])
+        assert (folder / "secret.bak").read_text() == "TestP@ss123!#"
+
+    def test_no_file_tool_touches_them(self, folder, tools, monkeypatch):
+        stored = [name for name in os.listdir(folder / "documents") if ":" in name]
+        assert stored
+        agents = os.listdir(folder / "jacs_data" / "agent")
+        public_keys = os.listdir(folder / "jacs_data" / "public_keys")
+        own = [
+            "jacs.config.json",
+            "jacs_keys/jacs.private.pem.enc",
+            "jacs_keys/jacs.public.pem",
+            "jacs_keys/jacs.keyring.json",
+            "JACS_KEYS/jacs.private.pem.enc",
+            f"documents/{stored[0]}",
+            f"jacs_data/agent/{agents[0]}",
+            f"jacs_data/public_keys/{public_keys[0]}",
+            "trusted/agent.json",
+        ]
+        before = {
+            path: path.read_bytes()
+            for path in (folder / name for name in own)
+            if path.exists()
+        }
+        assert len(before) >= len(own) - 1
+
+        calls = []
+        for name in own:
+            calls += [
+                ("jacs_sign_file", {"file_path": name, "embed": True}),
+                ("jacs_sign_text", {"file_path": name}),
+                ("jacs_verify_text", {"file_path": name}),
+                ("jacs_sign_image", {"input_path": name, "output_path": "out.png"}),
+                ("jacs_verify_image", {"file_path": name}),
+                ("jacs_extract_media_signature", {"file_path": name}),
+            ]
+        calls += [
+            ("jacs_sign_image", {"input_path": "docs/report.txt", "output_path": name})
+            for name in (
+                "jacs_keys/new.png",
+                "jacs_data/public_keys/new.png",
+                "jacs.config.json.bak",
+            )
+        ]
+        calls.append(("jacs_sign_file", {"file_path": "jacs_keys", "embed": True}))
+        for tool, arguments in calls:
+            result = json.loads(tools[tool](**arguments))
+            assert result.get("success") is False, (tool, arguments)
+            assert "protected config/key/trust" in result["error"], (tool, arguments)
+        if sys.platform == "darwin":
+            # Names that the system does not resolve to the usual ones.
+            monkeypatch.setenv("JACS_MCP_BASE_DIR", "/")
+            for prefix in ("System/Volumes/Data", ".nofollow"):
+                for name in own:
+                    raw = f"{prefix}{folder / name}"
+                    for tool in ("jacs_sign_file", "jacs_sign_text", "jacs_verify_text"):
+                        result = json.loads(tools[tool](raw))
+                        assert result.get("success") is False, (tool, raw)
+                        assert "protected config/key/trust" in result["error"], raw
+        for path, content in before.items():
+            assert path.read_bytes() == content, path
+
+
+class TestVerifyImageTool:
+    @pytest.mark.parametrize(
+        ("status", "success"),
+        [
+            ("valid", True),
+            ("missing_signature", True),
+            ("hash_mismatch", False),
+            ("invalid_signature", False),
+            ("key_not_found", False),
+            ("malformed", False),
+        ],
+    )
+    def test_succeeds_only_for_a_valid_signature_or_none(
+        self, tmp_path, monkeypatch, status, success
+    ):
+        monkeypatch.setenv("JACS_MCP_BASE_DIR", str(tmp_path.resolve()))
+        (tmp_path / "image.png").write_bytes(b"image")
+        verifier = MagicMock(_agent_info=None)
+        verifier.verify_image.return_value = VerifyImageResult(status=status)
+        mcp = FakeMCP()
+        register_jacs_tools(mcp, client=verifier)
+
+        result = json.loads(mcp.tools["jacs_verify_image"]["fn"]("image.png"))
+
+        assert (result["success"], result["status"]) == (success, status)
+        assert "unsigned_display_data" not in result
+
+    def test_names_display_data(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("JACS_MCP_BASE_DIR", str(tmp_path.resolve()))
+        (tmp_path / "image.png").write_bytes(b"image")
+        verifier = MagicMock(_agent_info=None)
+        verifier.verify_image.return_value = VerifyImageResult(
+            status="valid",
+            unsigned_display_data=["color"],
+            missing_display_data=["orientation"],
+        )
+        mcp = FakeMCP()
+        register_jacs_tools(mcp, client=verifier)
+
+        result = json.loads(mcp.tools["jacs_verify_image"]["fn"]("image.png"))
+
+        assert result["success"] is True
+        assert result["unsigned_display_data"] == ["color"]
+        assert result["missing_display_data"] == ["orientation"]
+
+    @pytest.mark.parametrize("unsigned", [[], ["orientation", "size"]])
+    def test_signing_names_what_a_small_picture_has_no_room_for(
+        self, tmp_path, monkeypatch, unsigned
+    ):
+        monkeypatch.setenv("JACS_MCP_BASE_DIR", str(tmp_path.resolve()))
+        (tmp_path / "image.png").write_bytes(b"image")
+        signer = MagicMock(_agent_info=None)
+        signer.sign_image.return_value = SignImageResult(
+            out_path="out.png",
+            signer_id="signer",
+            format="png",
+            robust=True,
+            unsigned_display_data=unsigned,
+        )
+        mcp = FakeMCP()
+        register_jacs_tools(mcp, client=signer)
+
+        sign = mcp.tools["jacs_sign_image"]["fn"]
+        result = json.loads(sign("image.png", "out.png", robust=True))
+
+        assert result["success"] is True
+        assert result.get("unsigned_display_data", []) == unsigned
 
 
 class TestValidateMcpFilePath:

@@ -176,6 +176,10 @@ class VerificationResult:
         timestamp: When the document was signed (ISO 8601)
         errors: List of error messages if verification failed
         attachments: List of file attachments in the document
+        unsigned_sections: Names of the top-level sections of a valid document
+            that its signature does not cover, such as ``jacsAgreement`` and
+            ``jacsRegistration``: others can add or change them. An agreement
+            has its own signatures, see ``check_agreement``.
     """
     valid: bool
     signer_id: str = ""
@@ -186,6 +190,7 @@ class VerificationResult:
     errors: List[str] = field(default_factory=list)
     attachments: List[Attachment] = field(default_factory=list)
     identity_binding_status: str = "unavailable"
+    unsigned_sections: List[str] = field(default_factory=list)
 
     @property
     def identity_bound(self) -> bool:
@@ -223,6 +228,7 @@ class VerificationResult:
             timestamp=data.get("timestamp", "") if valid else "",
             errors=errors,
             attachments=attachments,
+            unsigned_sections=(data.get("unsigned_sections") or []) if valid else [],
         )
 
     @classmethod
@@ -358,23 +364,42 @@ class SignTextResult:
 class VerifyTextResult:
     """Result of :meth:`jacs.client.JacsClient.verify_text`.
 
-    ``status`` is one of ``signed`` | ``missing_signature`` | ``malformed``.
-    Permissive-mode callers inspect ``status`` to branch on outcomes without
-    try/except. Strict-mode callers instead catch :class:`MissingSignatureError`.
+    Check ``valid``, and the ``signer_id`` of the entries, before relying on a
+    file. ``valid`` is true when every signature is valid for the text as it is
+    now. If a later signer changed the text, look for the entries whose own
+    status is ``valid``.
+
+    ``status`` is one of ``signed`` | ``hash_mismatch`` | ``invalid_signature``
+    | ``missing_signature`` | ``malformed``. ``signed`` alone is no proof: the
+    signer's key can be unknown. Permissive-mode callers use ``status`` to branch
+    on outcomes without try/except. Strict-mode callers instead catch
+    :class:`MissingSignatureError`.
     """
 
     status: str
     signatures: List[SignatureEntry] = field(default_factory=list)
+    valid: bool = False
 
 
 @dataclass
 class SignImageResult:
-    """Result of :meth:`jacs.client.JacsClient.sign_image`."""
+    """Result of :meth:`jacs.client.JacsClient.sign_image`.
+
+    ``robust`` says whether the signature is robust. It is ``False`` for a JPEG,
+    also with ``robust=True``: compression would destroy a signature in the
+    pixels, so a JPEG gets a standard one in its metadata.
+
+    ``unsigned_display_data`` is empty, except for a robust signature of a very
+    small picture. Then it names what the signature has no room to cover, so
+    that others can change it: ``size`` (width and height), and ``color``,
+    ``orientation`` and ``pixel_shape`` if the file has them.
+    """
 
     out_path: str
     signer_id: str
     format: str
     robust: bool = False
+    unsigned_display_data: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -382,13 +407,28 @@ class VerifyImageResult:
     """Result of :meth:`jacs.client.JacsClient.verify_image`.
 
     ``status`` is one of ``valid`` | ``invalid_signature`` | ``hash_mismatch``
-    | ``missing_signature`` | ``key_not_found`` | ``unsupported_format``
-    | ``malformed``.
+    | ``missing_signature`` | ``key_not_found`` | ``unsupported_format``, or
+    for a malformed signature a dict with the reason, ``{"malformed": "..."}``.
+
+    A robust signature covers the pixels, and the colour data, rotation and
+    pixel shape that the file had when it was signed:
+
+    ``unsigned_display_data`` names what the file shows or holds and the
+    signature does not cover: ``color``, ``orientation``, ``pixel_shape``,
+    ``chunk:`` with the type of a PNG chunk, or ``trailing_data``. With the
+    status ``valid`` the pixels are the signed ones, and others can have added
+    this data; ``strict=True`` refuses the file. With ``hash_mismatch`` it can
+    be the reason: it was added or changed after signing.
+
+    ``missing_display_data`` names signed data that the file does not have any
+    more. Services that strip metadata remove it.
     """
 
     status: str
     signer_id: Optional[str] = None
     format: Optional[str] = None
+    unsigned_display_data: List[str] = field(default_factory=list)
+    missing_display_data: List[str] = field(default_factory=list)
 
 
 @dataclass

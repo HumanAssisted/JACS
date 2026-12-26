@@ -79,13 +79,25 @@ func (a *JacsSimpleAgent) callPathOpts(
 	filePath string,
 	optsJsonStr string,
 ) (string, error) {
-	cPath, freePath := cString(filePath)
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.handle == nil {
+		return "", errSimpleAgentClosed
+	}
+
+	cPath, freePath, err := cString(filePath)
+	if err != nil {
+		return "", err
+	}
 	defer freePath()
 
 	var cOpts *C.char
 	if optsJsonStr != "" {
 		var freeOpts func()
-		cOpts, freeOpts = cString(optsJsonStr)
+		cOpts, freeOpts, err = cString(optsJsonStr)
+		if err != nil {
+			return "", err
+		}
 		defer freeOpts()
 	}
 
@@ -173,7 +185,8 @@ func (a *JacsSimpleAgent) verifyTextInner(filePath string, opts *VerifyTextOpts)
 }
 
 // VerifyText verifies inline JACS signatures in a text/markdown file
-// (PRD §4.1, C1). Pass nil for the permissive default; pass
+// (PRD §4.1, C1). Check Valid on the result, and who signed, not only
+// Status. Pass nil for the permissive default; pass
 // &VerifyTextOpts{Strict: true} for strict-mode behaviour where missing
 // signatures return an error wrapping ErrMissingSignature.
 func (a *JacsSimpleAgent) VerifyText(filePath string, opts *VerifyTextOpts) (*VerifyTextResult, error) {
@@ -193,6 +206,12 @@ func (a *JacsSimpleAgent) VerifyTextFile(filePath string, opts *VerifyTextOpts) 
 // (PRD §4.2). `outputPath` may equal `inputPath` for in-place writes.
 // Pass nil for default options (Robust off — Q4).
 func (a *JacsSimpleAgent) SignImage(inputPath, outputPath string, opts *SignImageOpts) (*SignImageResult, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.handle == nil {
+		return nil, errSimpleAgentClosed
+	}
+
 	o := opts
 	if o == nil {
 		o = &SignImageOpts{}
@@ -205,16 +224,25 @@ func (a *JacsSimpleAgent) SignImage(inputPath, outputPath string, opts *SignImag
 		wire["formatHint"] = o.Format
 	}
 
-	cIn, freeIn := cString(inputPath)
+	cIn, freeIn, err := cString(inputPath)
+	if err != nil {
+		return nil, err
+	}
 	defer freeIn()
-	cOut, freeOut := cString(outputPath)
+	cOut, freeOut, err := cString(outputPath)
+	if err != nil {
+		return nil, err
+	}
 	defer freeOut()
 
 	optsStr := optsJSON(wire)
 	var cOpts *C.char
 	if optsStr != "" {
 		var freeOpts func()
-		cOpts, freeOpts = cString(optsStr)
+		cOpts, freeOpts, err = cString(optsStr)
+		if err != nil {
+			return nil, err
+		}
 		defer freeOpts()
 	}
 
@@ -257,6 +285,17 @@ func (a *JacsSimpleAgent) VerifyImage(filePath string, opts *VerifyImageOpts) (*
 	}, filePath, optsJSON(wire))
 	if err != nil {
 		return nil, err
+	}
+
+	// The status of a malformed signature is an object that holds the reason.
+	var bad struct {
+		Status struct {
+			Malformed string `json:"malformed"`
+		} `json:"status"`
+	}
+	if json.Unmarshal([]byte(payload), &bad) == nil && bad.Status.Malformed != "" {
+		return nil, NewSimpleError("verify_image",
+			fmt.Errorf("malformed image signature: %s", bad.Status.Malformed))
 	}
 
 	var out VerifyImageResult

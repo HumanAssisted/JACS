@@ -105,3 +105,48 @@ fn document_verify_rejects_forged_signature_even_when_hash_matches() {
         .assert()
         .failure();
 }
+
+#[test]
+fn verify_names_the_sections_that_the_signature_leaves_out() {
+    let dir = TempDir::new().expect("tmpdir");
+    let signed = sign_document(&dir);
+    let mut extended = signed.clone();
+    extended["jacsRegistration"] = signed["jacsSignature"].clone();
+    recompute_document_hash(&mut extended);
+    let path = dir.path().join("document.json");
+
+    for (document, sections) in [
+        (&signed, Value::Null),
+        (&extended, serde_json::json!(["jacsRegistration"])),
+    ] {
+        std::fs::write(&path, document.to_string()).expect("write document");
+        let output = cmd()
+            .current_dir(dir.path())
+            .args(["verify", "--json"])
+            .arg(&path)
+            .assert()
+            .success()
+            .get_output()
+            .clone();
+        let result: Value = serde_json::from_slice(&output.stdout).expect("JSON result");
+        assert_eq!(result["valid"], true, "{result}");
+        assert_eq!(result["unsignedSections"], sections, "{result}");
+
+        let text = cmd()
+            .current_dir(dir.path())
+            .args(["document", "verify", "-f"])
+            .arg(&path)
+            .assert()
+            .success()
+            .get_output()
+            .clone();
+        for stderr in [output.stderr, text.stderr] {
+            let stderr = String::from_utf8_lossy(&stderr).into_owned();
+            assert_eq!(
+                stderr.contains("the signature does not cover these sections"),
+                !sections.is_null(),
+                "{stderr}"
+            );
+        }
+    }
+}

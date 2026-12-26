@@ -1,6 +1,9 @@
 """Tests for jacs.adapters.fastapi — JacsMiddleware and @jacs_route."""
 
+import gzip
 import json
+import time
+import zlib
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -8,7 +11,11 @@ import pytest
 fastapi = pytest.importorskip("fastapi")
 from starlette.testclient import TestClient  # noqa: E402
 
-from jacs.adapters.fastapi import JacsMiddleware, jacs_route  # noqa: E402
+from jacs.adapters.fastapi import (  # noqa: E402
+    JacsMiddleware,
+    _max_document_size,
+    jacs_route,
+)
 from jacs.client import JacsClient  # noqa: E402
 from conftest import TEST_ALGORITHM
 
@@ -42,6 +49,77 @@ def _make_app(client, **middleware_kwargs):
     async def echo(request: fastapi.Request):
         body = await request.json()
         return body
+
+    return app
+
+
+def _raw_deflate(body, end=zlib.Z_FINISH):
+    compressor = zlib.compressobj(wbits=-zlib.MAX_WBITS)
+    return compressor.compress(body) + compressor.flush(end)
+
+
+def _raw_inflate(body):
+    return zlib.decompressobj(-zlib.MAX_WBITS).decompress(body)
+
+
+def _inflate_until_error(body):
+    """Read a damaged body as far as possible."""
+    decoder = zlib.decompressobj(-zlib.MAX_WBITS)
+    content = b""
+    try:
+        for byte in body:
+            content += decoder.decompress(bytes([byte]))
+    except zlib.error:
+        pass
+    return content
+
+
+def _hide_from_zlib(document):
+    """Deflate data that also starts like a zlib stream, which gives other content.
+    Without the header it is a block of 8205 spaces before the document.
+    """
+    spaces = b"\r " + b" " * 8203
+    return b"\x48\x0d\x20\xf2\xdf" + spaces + _raw_deflate(document)
+
+
+def _gzip_times(count):
+    body = b"{}"
+    for _ in range(count):
+        body = gzip.compress(body)
+    return body
+
+
+def _decompress_as_named(body, content_encoding):
+    for coding in reversed(content_encoding.split(", ")):
+        try:
+            body = zlib.decompressobj(47).decompress(body)
+        except zlib.error:
+            body = zlib.decompressobj(-15).decompress(body)
+    return body
+
+
+def _make_decompressing_app(client, decompress=None, **middleware_kwargs):
+    """An app that reads compressed bodies, with JacsMiddleware around it."""
+    app = fastapi.FastAPI()
+    app.add_middleware(
+        JacsMiddleware, client=client, sign_responses=False, **middleware_kwargs
+    )
+
+    @app.post("/echo")
+    async def echo(request: fastapi.Request):
+        body = await request.body()
+        if decompress:
+            body = decompress(body)
+        else:
+            body = _decompress_as_named(body, request.headers["content-encoding"])
+        try:
+            return json.loads(body)
+        except ValueError:
+            return {"error": "no JSON"}
+
+    @app.post("/size")
+    async def size(request: fastapi.Request):
+        return len(await request.body())
 
     return app
 
@@ -143,6 +221,274 @@ class TestMiddlewareVerifiesRequests:
         )
 
         assert resp.status_code == 401
+
+    @pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16", "utf-32-be"])
+    def test_every_json_encoding_of_the_body_is_verified(
+        self, ephemeral_client, encoding
+    ):
+        app = _make_app(ephemeral_client, sign_responses=False)
+        client = TestClient(app)
+        signed = ephemeral_client.sign_message({"action": "test"}).raw_json
+        changed = signed.replace("test", "changed")
+        assert changed != signed
+
+        def post(document):
+            return client.post(
+                "/echo",
+                content=document.encode(encoding),
+                headers={"Content-Type": "application/json"},
+            )
+
+        genuine = post(signed)
+        assert genuine.status_code == 200
+        assert genuine.json() == json.loads(signed)
+        assert post(changed).status_code == 401
+
+    @pytest.mark.parametrize(
+        "content_encoding,compress",
+        [
+            ("gzip", gzip.compress),
+            ("X-GZip", gzip.compress),
+            ("deflate", zlib.compress),
+            ("deflate", lambda body: zlib.compress(body)[2:-4]),
+            ("deflate, gzip", lambda body: gzip.compress(zlib.compress(body))),
+            ("gzip", lambda body: gzip.compress(body[:9]) + gzip.compress(body[9:])),
+            # Some decoders ignore a missing end, or what comes after it.
+            ("gzip", lambda body: gzip.compress(body)[:-8]),
+            ("gzip", lambda body: gzip.compress(body) + b"rest"),
+            ("gzip", lambda body: gzip.compress(body) + gzip.compress(b"rest")),
+        ],
+    )
+    def test_a_compressed_body_is_verified(
+        self, ephemeral_client, content_encoding, compress
+    ):
+        client = TestClient(_make_decompressing_app(ephemeral_client))
+        signed = ephemeral_client.sign_message({"action": "test"}).raw_json
+        changed = signed.replace("test", "changed")
+
+        def post(document):
+            return client.post(
+                "/echo",
+                content=compress(document.encode()),
+                headers={"Content-Encoding": content_encoding},
+            )
+
+        genuine = post(signed)
+        if genuine.json() != {"error": "no JSON"}:
+            assert genuine.json() == json.loads(signed)
+        assert genuine.status_code == 200
+        assert post(changed).status_code == 401
+        unsigned = post('{"action": "unsigned"}')
+        assert unsigned.status_code == 200
+
+    @pytest.mark.parametrize(
+        "content_encodings,compress,decompress",
+        [
+            pytest.param(["deflate"], _hide_from_zlib, _raw_inflate, id="raw"),
+            pytest.param(["gzip"], _raw_deflate, _raw_inflate, id="other name"),
+            pytest.param(
+                ["deflate"],
+                lambda body: b"\x78\x00" + _raw_deflate(body),
+                lambda body: _raw_inflate(body[2:]),
+                id="header skipped",
+            ),
+            pytest.param(
+                ["gzip"],
+                lambda body: (
+                    bytes([0x1F, 0x8B, 0x08, 0x05, 0x00, 0xFA, 0xFF, 0x20, 0x20, 0x20])
+                    + (0x2020).to_bytes(2, "little")
+                    + _raw_deflate(body).ljust(0x2020, b"\x00")
+                    + gzip.compress(b"{}")[10:]
+                ),
+                lambda body: _raw_inflate(body[2:]),
+                id="gzip FEXTRA polyglot",
+            ),
+            pytest.param(
+                ["gzip"],
+                lambda body: gzip.compress(b"") + bytes(9) + gzip.compress(body),
+                gzip.decompress,
+                id="zeros between members",
+            ),
+            pytest.param(
+                ["deflate"],
+                lambda body: _raw_deflate(body, zlib.Z_FULL_FLUSH) + b"\xff",
+                _inflate_until_error,
+                id="damaged after the document",
+            ),
+            pytest.param(
+                ["deflate", "gzip"],
+                _hide_from_zlib,
+                _raw_inflate,
+                id="one of two headers",
+            ),
+            pytest.param(
+                ["deflate, gzip"],
+                lambda body: gzip.compress(_hide_from_zlib(body)),
+                lambda body: _raw_inflate(gzip.decompress(body)),
+                id="two codings",
+            ),
+        ],
+    )
+    def test_every_way_to_decompress_a_body_is_verified(
+        self, ephemeral_client, content_encodings, compress, decompress
+    ):
+        app = _make_decompressing_app(ephemeral_client, decompress)
+        client = TestClient(app)
+        signed = ephemeral_client.sign_message({"action": "test"}).raw_json
+
+        def post(document):
+            headers = [("Content-Encoding", value) for value in content_encodings]
+            body = compress(document.encode())
+            return client.post("/echo", content=body, headers=headers)
+
+        genuine = post(signed)
+        assert genuine.status_code == 200
+        assert genuine.json() == json.loads(signed)
+        assert post(signed.replace("test", "changed")).status_code == 401
+
+    def test_a_document_that_only_other_json_parsers_read_is_verified(
+        self, ephemeral_client
+    ):
+        client = TestClient(_make_app(ephemeral_client, sign_responses=False))
+        # `json.loads` refuses integers with more than 4300 digits.
+        body = b'{"jacsSignature": {"signature": "INVALID"}, "n": ' + b"1" * 5000 + b"}"
+        assert client.post("/echo", content=body).status_code == 401
+
+    @pytest.mark.parametrize(
+        "value",
+        ["", "-1", "1_0", " 10", "10\n", "\u0663", "1e3", "+", "+500", "0500", "0"]
+        + ["18446744073709551615", "18446744073709551616"]
+        + [pytest.param("9" * 5000, id="very long")],
+    )
+    def test_the_size_limit_is_the_one_of_the_native_library(
+        self, ephemeral_client, monkeypatch, value
+    ):
+        monkeypatch.setenv("JACS_MAX_DOCUMENT_SIZE", value)
+        limit = _max_document_size()
+        too_long = " " * (min(limit, 10 * 1024 * 1024) + 1)
+        with pytest.raises(Exception) as refused:
+            ephemeral_client._agent.verify_document(too_long)
+        stated = f"maximum allowed size of {limit} bytes"
+        assert (stated in str(refused.value)) == (len(too_long) > limit)
+
+        # Whatever the value is, a compressed document is never passed on unread.
+        client = TestClient(_make_decompressing_app(ephemeral_client))
+        body = gzip.compress(b'{"jacsSignature": {"signature": "INVALID"}}')
+        answer = client.post(
+            "/echo", content=body, headers={"Content-Encoding": "gzip"}
+        )
+        assert answer.status_code == (413 if limit == 0 else 401)
+
+    def test_a_body_of_very_many_members_is_refused(self, ephemeral_client):
+        client = TestClient(_make_decompressing_app(ephemeral_client))
+        headers = {"Content-Encoding": "gzip"}
+        # Tools that compress in blocks write many members.
+        table = b"a;b;c\n" * 100_000
+        blocks = [table[at : at + 600] for at in range(0, len(table), 600)]
+        body = b"".join(map(gzip.compress, blocks))
+        assert client.post("/size", content=body, headers=headers).status_code == 200
+
+        start = time.monotonic()
+        body = gzip.compress(b"") * 200_000
+        answer = client.post("/size", content=body, headers=headers)
+        assert answer.status_code == 400
+        assert "members" in answer.json()["details"][0]
+        # Before the limit, the time grew with the square of the size.
+        assert time.monotonic() - start < 5
+
+    def test_a_compressed_document_counts_once_for_the_replay_check(
+        self, ephemeral_client
+    ):
+        client = TestClient(
+            _make_decompressing_app(ephemeral_client, auth_replay_protection=True)
+        )
+        body = gzip.compress(ephemeral_client.sign_message({"a": 1}).raw_json.encode())
+        headers = {"Content-Encoding": "gzip"}
+        answers = [client.post("/echo", content=body, headers=headers) for _ in "ab"]
+        assert [answer.status_code for answer in answers] == [200, 401]
+
+    def test_other_bodies_with_a_content_encoding_are_served(
+        self, ephemeral_client, monkeypatch
+    ):
+        monkeypatch.setenv("JACS_MAX_DOCUMENT_SIZE", "50000")
+        client = TestClient(_make_decompressing_app(ephemeral_client))
+        signed = ephemeral_client.sign_message({"action": "test"}).raw_json
+        table = b"a;b;c\n" * 100_000
+        for content_encoding, body in [
+            ("gzip", gzip.compress(table)),
+            ("gzip", gzip.compress(b"")),
+            ("br", b""),
+            # The server has decoded the body, but left the header as it was.
+            ("gzip", table),
+            ("gzip", signed.encode()),
+            ("br", signed.encode()),
+            ("br", b"\xef\xbb\xbf " + signed.encode()),
+            ("deflate", signed.encode()),
+            ("deflate", table),
+            # Not a coding, but some clients send it.
+            ("UTF-8", b"a=1&b=2"),
+            ("identity", b"\xff\xfe\xfd"),
+        ]:
+            answer = client.post(
+                "/size", content=body, headers={"Content-Encoding": content_encoding}
+            )
+            assert answer.status_code == 200, (content_encoding, body[:20])
+            assert answer.json() == len(body)
+
+    def test_a_body_that_cannot_be_checked_is_refused_with_the_reason(
+        self, ephemeral_client, monkeypatch
+    ):
+        monkeypatch.setenv("JACS_MAX_DOCUMENT_SIZE", "50000")
+        app = _make_decompressing_app(ephemeral_client)
+        legacy_app = _make_decompressing_app(
+            ephemeral_client, allow_unverified_passthrough=True
+        )
+        # The server must answer, not fail.
+        client = TestClient(app, raise_server_exceptions=False)
+        deep = b'{"jacsSignature": ' + b"[" * 200_000 + b"]" * 200_000 + b"}"
+        large = b' {"jacsSignature": "' + b"a" * 50_000 + b'"}'
+        for content_encoding, body, status, reason in [
+            ("", deep, 400, "nested too deeply"),
+            ("br", b"\x8b\x03", 415, "after JacsMiddleware"),
+            ("br, gzip", gzip.compress(b"\x8b\x03"), 415, "after JacsMiddleware"),
+            # Can be JSON and compressed data at the same time.
+            ("br", '"\u107b"'.encode("utf-16-be"), 415, "after JacsMiddleware"),
+            ("br", b"[]", 415, "after JacsMiddleware"),
+            # Not compressed as the header says, and no text either.
+            ("gzip", b"\x89PNG\r\n\x1a\n", 400, "'Content-Encoding: gzip'"),
+            ("deflate", b"\xff\xfe\xfd", 400, "'Content-Encoding: deflate'"),
+            ("gzip," * 9, _gzip_times(9), 400, "too many ways"),
+            ("gzip", gzip.compress(large), 413, "JACS_MAX_DOCUMENT_SIZE"),
+            ("gzip", gzip.compress(b" " * 50_005 + b'{"jacsSignature":{"signature":"X"}}'), 413, "JACS_MAX"),
+            ("gzip", gzip.compress(b"\xef\xbb\xbf" + b" " * 50_005 + b"{}"), 413, "JACS_MAX"),
+            ("gzip", gzip.compress(large.decode().encode("utf-16")), 413, "JACS_MAX"),
+            ("gzip, gzip", gzip.compress(b"\0" * 50_001), 413, "JACS_MAX"),
+            ("br, deflate", b'{"action": "unsigned"}', 415, "after JacsMiddleware"),
+            ("gzip", gzip.compress(b"{}")[:10] + b"\xff" * 9, 400, "damaged"),
+            # Some decoders ignore a wrong checksum or truncated compressed stream.
+            ("gzip", gzip.compress(b"{}")[:-8] + b"\0" * 8, 400, "damaged"),
+            (
+                "gzip",
+                gzip.compress(b'{"a":1,"long":"' + b"x" * 64 + b'"}')[:20],
+                400,
+                "truncated",
+            ),
+            ("deflate", zlib.compress(b'{"a":1}')[:-1] + b"\xff", 400, "damaged"),
+            (
+                "deflate",
+                zlib.compress(b'{"a":1,"long":"' + b"x" * 64 + b'"}')[:10],
+                400,
+                "truncated",
+            ),
+        ]:
+            headers = {"Content-Encoding": content_encoding} if content_encoding else {}
+            answer = client.post("/size", content=body, headers=headers)
+            assert answer.status_code == status, reason
+            details = answer.json()["details"][0]
+            assert reason in details
+            assert "allow_unverified_passthrough=True" in details
+            legacy = TestClient(legacy_app).post("/size", content=body, headers=headers)
+            assert (legacy.status_code, legacy.json()) == (200, len(body))
 
     def test_invalid_claimed_signature_passthrough_requires_explicit_opt_in(
         self, ephemeral_client

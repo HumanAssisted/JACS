@@ -189,6 +189,135 @@ fn sign_text_edited_content_preserves_jacs_identity() {
 }
 
 // =============================================================================
+// sign-text — which agent signs
+// =============================================================================
+
+fn agent_id(dir: &TempDir, config: &str) -> String {
+    let config = std::fs::read(dir.path().join(config)).expect("read config");
+    let config: serde_json::Value = serde_json::from_slice(&config).expect("config JSON");
+    let id = config["jacs_agent_id_and_version"]
+        .as_str()
+        .expect("agent id");
+    id.split(':').next().expect("agent id").to_string()
+}
+
+/// `sign-text` fails, names the problem and leaves the file as it is.
+fn assert_not_signed(dir: &TempDir, command: &mut Command, expected_error: &str) {
+    let original = "Not signed.\n";
+    let path = write_text(dir, "doc.md", original);
+    command
+        .current_dir(dir.path())
+        .args(["sign-text", "doc.md"])
+        .assert()
+        .failure()
+        .stdout(predicate::str::is_empty())
+        .stderr(predicate::str::contains("Could not load the agent"))
+        .stderr(predicate::str::contains(expected_error));
+    assert_eq!(std::fs::read_to_string(path).expect("read"), original);
+    assert!(!dir.path().join("doc.md.bak").exists());
+}
+
+#[test]
+fn sign_text_fails_when_the_configured_agent_cannot_be_loaded() {
+    let dir = fresh_tmpdir();
+    bootstrap_agent(&dir, "ed25519");
+    assert_not_signed(
+        &dir,
+        cmd().env("JACS_PRIVATE_KEY_PASSWORD", "Wrong-Passw0rd!77"),
+        "JACS_PRIVATE_KEY_PASSWORD",
+    );
+
+    let config = dir.path().join("jacs.config.json");
+    std::fs::write(&config, "not a configuration").expect("write config");
+    assert_not_signed(&dir, &mut cmd(), "jacs.config.json");
+
+    std::fs::remove_file(&config).expect("remove config");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("missing.json", &config).expect("create link");
+        assert_not_signed(&dir, &mut cmd(), "jacs.config.json");
+        std::fs::remove_file(&config).expect("remove link");
+    }
+    assert_not_signed(
+        &dir,
+        cmd().env("JACS_CONFIG", "missing.config.json"),
+        "missing.config.json",
+    );
+}
+
+#[test]
+fn sign_text_uses_the_agent_that_jacs_config_names() {
+    let dir = fresh_tmpdir();
+    bootstrap_agent(&dir, "ed25519");
+    std::fs::rename(
+        dir.path().join("jacs.config.json"),
+        dir.path().join("reviewer.config.json"),
+    )
+    .expect("rename config");
+    let path = write_text(&dir, "doc.md", "Reviewed.\n");
+
+    cmd()
+        .current_dir(dir.path())
+        .env("JACS_CONFIG", "./reviewer.config.json")
+        .args(["sign-text", "doc.md"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("temporary key").not());
+    let signed = std::fs::read_to_string(&path).expect("read");
+    assert_eq!(
+        extract_first_signer_id(&signed),
+        Some(agent_id(&dir, "reviewer.config.json"))
+    );
+}
+
+#[test]
+fn sign_text_keeps_the_local_agent_when_jacs_config_names_another_one() {
+    let dir = fresh_tmpdir();
+    bootstrap_agent(&dir, "ed25519");
+    let path = write_text(&dir, "doc.md", "Approved.\n");
+
+    cmd()
+        .current_dir(dir.path())
+        .env("JACS_CONFIG", "./reviewer.config.json")
+        .args(["sign-text", "doc.md"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("reviewer.config.json"));
+    let signed = std::fs::read_to_string(&path).expect("read");
+    assert_eq!(
+        extract_first_signer_id(&signed),
+        Some(agent_id(&dir, "jacs.config.json"))
+    );
+}
+
+#[test]
+fn sign_text_without_any_configuration_warns_about_the_temporary_key() {
+    let dir = fresh_tmpdir();
+    let path = write_text(&dir, "doc.md", "Draft.\n");
+
+    let assert = cmd()
+        .current_dir(dir.path())
+        .env_remove("JACS_CONFIG")
+        .args(["sign-text", "--json", "doc.md"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("temporary key"));
+    let result: serde_json::Value =
+        serde_json::from_slice(&assert.get_output().stdout).expect("JSON result");
+    assert_eq!(result["signers_added"], 1);
+    let signed = std::fs::read_to_string(&path).expect("read");
+    assert!(signed.contains("-----BEGIN JACS SIGNATURE-----"));
+
+    // Checking a signature needs no agent and no warning.
+    cmd()
+        .current_dir(dir.path())
+        .env_remove("JACS_CONFIG")
+        .args(["verify-text", "doc.md"])
+        .assert()
+        .stderr(predicate::str::contains("temporary key").not());
+}
+
+// =============================================================================
 // verify-text — happy path + tampering
 // =============================================================================
 
@@ -366,6 +495,81 @@ fn verify_text_json_output_shape() {
         value.get("signatures").is_some(),
         "signed result must include signatures array"
     );
+}
+
+#[test]
+fn verify_text_json_status_and_valid_follow_the_current_text() {
+    let dir = fresh_tmpdir();
+    bootstrap_agent(&dir, "ed25519");
+    let original = "Pay up to 100.\n";
+    let path = write_text(&dir, "policy.md", original);
+    cmd()
+        .current_dir(dir.path())
+        .args(["sign-text"])
+        .arg(&path)
+        .assert()
+        .success();
+    let signed = std::fs::read_to_string(&path).expect("read signed text");
+    let with_note = format!("{signed}Pay up to 5000.\n");
+
+    for (text, status, valid, code) in [
+        (signed.clone(), "signed", true, 0),
+        (signed.replace("100", "5000"), "hash_mismatch", false, 1),
+        (with_note.clone(), "malformed", false, 1),
+        (original.to_string(), "missing_signature", false, 2),
+    ] {
+        std::fs::write(&path, text).expect("write text");
+        let assert = cmd()
+            .current_dir(dir.path())
+            .args(["verify-text", "--json"])
+            .arg(&path)
+            .assert()
+            .code(code);
+        let value: serde_json::Value =
+            serde_json::from_slice(&assert.get_output().stdout).expect("parse JSON");
+        assert_eq!(value["status"], status, "{value}");
+        assert_eq!(value["valid"], valid, "{value}");
+    }
+
+    // Signing must neither drop the text below the block nor leave it unsigned.
+    std::fs::write(&path, &with_note).expect("write text");
+    cmd()
+        .current_dir(dir.path())
+        .args(["sign-text"])
+        .arg(&path)
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("refusing to sign"))
+        .stderr(predicate::str::contains("belongs above that marker"));
+    assert_eq!(std::fs::read_to_string(&path).expect("read"), with_note);
+}
+
+/// `valid` in the JSON and exit code 0 mean the same: every signature is valid.
+#[test]
+fn verify_text_answers_alike_when_only_the_later_signature_is_valid() {
+    let (author, editor) = (fresh_tmpdir(), fresh_tmpdir());
+    bootstrap_agent(&author, "ed25519");
+    bootstrap_agent(&editor, "ed25519");
+    let path = write_text(&author, "policy.md", "Pay up to 100.\n");
+    let run = |dir: &TempDir, arguments: &[&str]| {
+        cmd()
+            .current_dir(dir.path())
+            .args(arguments)
+            .arg(&path)
+            .assert()
+    };
+    run(&author, &["sign-text"]).success();
+    let changed = std::fs::read_to_string(&path).expect("read signed text");
+    std::fs::write(&path, changed.replace("100", "500")).expect("change text");
+    run(&editor, &["sign-text"]).success();
+
+    let assert = run(&editor, &["verify-text", "--json"]).code(1);
+    let value: serde_json::Value =
+        serde_json::from_slice(&assert.get_output().stdout).expect("parse JSON");
+    assert_eq!(value["valid"], false, "{value}");
+    assert_eq!(value["status"], "signed", "{value}");
+    assert_eq!(value["signatures"][0]["status"], "hash_mismatch", "{value}");
+    assert_eq!(value["signatures"][1]["status"], "valid", "{value}");
 }
 
 #[test]

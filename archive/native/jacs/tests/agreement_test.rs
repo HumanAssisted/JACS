@@ -4,6 +4,7 @@ use jacs::agent::boilerplate::BoilerPlate;
 use jacs::agent::document::DocumentTraits;
 use jacs::agent::loaders::FileLoader;
 use jacs::crypt::hash::hash_public_key;
+use jacs::storage::StorageDocumentTraits;
 use secrecy::ExposeSecret;
 use serial_test::serial;
 mod utils;
@@ -304,4 +305,145 @@ fn test_sign_agreement() -> Result<(), Box<dyn std::error::Error>> {
     println!(" question {}, context {}", question, context);
 
     Ok(())
+}
+
+/// An agent with its documents in memory, and an agreement that waits for its signature.
+fn agent_with_unsigned_agreement() -> (jacs::agent::Agent, String) {
+    let mut agent = jacs::agent::Agent::ephemeral("ring-Ed25519").expect("agent");
+    let template = jacs::create_minimal_blank_agent("ai".to_string(), None, None, None)
+        .expect("agent template");
+    agent
+        .create_agent_and_load(&template, true, Some("ring-Ed25519"))
+        .expect("agent identity");
+    let document = agent
+        .create_document_and_load(
+            r#"{"jacsType":"artifact","jacsLevel":"artifact","proposal":"genuine"}"#,
+            None,
+            None,
+        )
+        .expect("document");
+    let signers = vec![agent.get_id().expect("agent id")];
+    let agreement = jacs::shared::document_add_agreement(
+        &mut agent,
+        &document.to_string(),
+        signers,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        true,
+        None,
+    )
+    .expect("agreement");
+    (agent, agreement)
+}
+
+/// The same id and version with another proposal, and hashes that fit it.
+fn with_other_proposal(agent: &jacs::agent::Agent, agreement: &str) -> String {
+    let mut value: serde_json::Value = serde_json::from_str(agreement).expect("JSON");
+    value["proposal"] = "changed".into();
+    value["jacsAgreementHash"] = agent
+        .agreement_hash(value.clone(), AGENT_AGREEMENT_FIELDNAME)
+        .expect("agreement hash")
+        .into();
+    value["jacsSha256"] = agent.hash_doc(&value).expect("document hash").into();
+    value.to_string()
+}
+
+fn sign_given(agent: &mut jacs::agent::Agent, agreement: &str) -> serde_json::Value {
+    let signed =
+        jacs::shared::document_sign_agreement(agent, agreement, None, None, None, None, true, None)
+            .expect("sign agreement");
+    serde_json::from_str(&signed).expect("JSON")
+}
+
+#[test]
+fn an_agreement_is_checked_as_given_and_not_as_stored() {
+    let (mut agent, unsigned) = agent_with_unsigned_agreement();
+    let signed = sign_given(&mut agent, &unsigned);
+    let changed = with_other_proposal(&agent, &signed.to_string());
+    let mut check =
+        |agreement: &str| jacs::shared::document_check_agreement(&mut agent, agreement, None, None);
+
+    // The genuine agreement is stored.
+    assert!(check(&signed.to_string()).is_ok());
+    assert!(check(&changed).is_err());
+    assert!(check(&signed.to_string()).is_ok());
+
+    // The changed agreement is stored.
+    let key = format!(
+        "{}:{}",
+        signed["jacsId"].as_str().unwrap(),
+        signed["jacsVersion"].as_str().unwrap()
+    );
+    agent.storage_ref().remove_document(&key).expect("remove");
+    agent.load_document(&changed).expect("load");
+    let report =
+        jacs::shared::document_check_agreement(&mut agent, &signed.to_string(), None, None);
+    assert!(report.is_ok(), "{report:?}");
+}
+
+#[test]
+fn an_agreement_is_signed_as_given_and_not_as_stored() {
+    let (mut agent, unsigned) = agent_with_unsigned_agreement();
+    let changed = with_other_proposal(&agent, &unsigned);
+    // The unsigned agreement is stored, because this agent created it.
+    assert_eq!(sign_given(&mut agent, &changed)["proposal"], "changed");
+    assert_eq!(sign_given(&mut agent, &unsigned)["proposal"], "genuine");
+}
+
+#[test]
+fn no_agreement_is_created_on_a_document_that_differs_from_the_stored_one() {
+    let (mut agent, unsigned) = agent_with_unsigned_agreement();
+    let changed = with_other_proposal(&agent, &unsigned);
+    let mut create = |document: &str| {
+        jacs::shared::document_add_agreement(
+            &mut agent,
+            document,
+            vec!["someone".to_string()],
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            true,
+            None,
+        )
+    };
+    let error = create(&changed).expect_err("a different document is stored");
+    assert!(error.to_string().contains("differs from"), "{error}");
+    assert!(create(&unsigned).is_ok());
+}
+
+#[test]
+fn an_agreement_is_created_on_a_document_with_numbers_written_in_another_way() {
+    let (mut agent, _) = agent_with_unsigned_agreement();
+    let document = agent
+        .create_document_and_load(
+            r#"{"jacsType":"artifact","jacsLevel":"artifact","price":1.0}"#,
+            None,
+            None,
+        )
+        .expect("document");
+    // JavaScript writes 1.0 as 1. The signature covers both in the same way.
+    let mut rewritten = document.value.clone();
+    rewritten["price"] = 1.into();
+    assert_ne!(document.value, rewritten);
+    let created = jacs::shared::document_add_agreement(
+        &mut agent,
+        &rewritten.to_string(),
+        vec!["someone".to_string()],
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        true,
+        None,
+    );
+    assert!(created.is_ok(), "{created:?}");
 }

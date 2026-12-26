@@ -344,7 +344,10 @@ func main() {
     if err != nil {
         log.Fatal(err)
     }
-    fmt.Println("status:", result.Status) // "signed" | "missing_signature" | "malformed"
+    fmt.Println("valid:", result.Valid) // true: every signature is valid for the text as it is now
+    for _, signature := range result.Signatures {
+        fmt.Println(signature.SignerID, signature.Status) // the signers with "valid" signed it
+    }
 
     // Hard-fail if the file isn't signed
     if _, err := agent.VerifyText("README.md", &jacs.VerifyTextOpts{Strict: true}); err != nil {
@@ -375,6 +378,10 @@ func main() {
     }
 }
 ```
+
+For text files, check `Valid` and who signed, not `Status`. `Valid` is new after 0.17.0. In
+0.17.0 and earlier, `Status` stays `signed` when the text was changed after signing: look for a
+signature entry whose own status is `valid`.
 
 A JACS inline signature proves "agent X signed these canonical bytes at their claimed time." It does not prove first creation or legal ownership.
 

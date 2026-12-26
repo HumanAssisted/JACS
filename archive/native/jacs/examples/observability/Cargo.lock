@@ -1595,7 +1595,6 @@ dependencies = [
  "log",
  "mail-parser",
  "mime_guess",
- "moka",
  "object_store",
  "opentelemetry",
  "opentelemetry-appender-tracing",

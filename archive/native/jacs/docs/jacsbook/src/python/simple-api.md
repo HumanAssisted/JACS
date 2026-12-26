@@ -166,7 +166,7 @@ Sign a file with optional content embedding.
 
 **Returns:** `SignedDocument`
 
-**Raises:** `JacsError` if file not found or no agent loaded
+**Raises:** `JacsError` if the file cannot be read or no agent is loaded
 
 ```python
 # Reference only (stores hash)
@@ -175,6 +175,9 @@ signed = jacs.sign_file("contract.pdf", embed=False)
 # Embed content (creates portable document)
 embedded = jacs.sign_file("contract.pdf", embed=True)
 ```
+
+With `embed=False`, `verify()` needs the file in the agent's data directory. An
+ephemeral agent can only attach a file with `embed=True`.
 
 ---
 
@@ -285,11 +288,12 @@ Verify all signature blocks in a text file. Permissive by default — missing si
 - `strict` (bool, keyword-only): when `True`, raises `MissingSignatureError` if the file is unsigned. Default `False`.
 - `key_dir` (str, keyword-only): directory of `<signer_id>.public.pem` files used in addition to the local trust store.
 
-**Returns:** `VerifyTextResult` — `.status` is `'signed' | 'missing_signature' | 'malformed'`; `.signatures` lists per-signer outcomes.
+**Returns:** `VerifyTextResult` — `.valid` is `True` when every signature is valid for the text as it is now; `.signatures` lists per-signer outcomes; `.status` is `'signed' | 'hash_mismatch' | 'invalid_signature' | 'missing_signature' | 'malformed'`. Check `.valid` and who signed: [`signed` alone is no proof](../guides/inline-text-signing.md#file-status).
 
 ```python
 result = jacs.verify_text("README.md")
-print(result.status)  # 'signed'
+print(result.valid)  # True
+print([s.signer_id for s in result.signatures if s.status == "valid"])  # who signed
 
 # Strict — missing signature raises
 try:
@@ -309,10 +313,12 @@ Embed a JACS signature inside a PNG, JPEG, or WebP image. The signature lives in
 **Parameters:**
 - `input_path` (str): input image
 - `output_path` (str): required output path.
-- `robust` (bool, keyword-only): opt-in LSB embedding fallback for PNG/JPEG (off by default; WebP deferred).
+- `robust` (bool, keyword-only): hide the signature in the pixels of a PNG, where it survives a metadata strip (off by default; a JPEG gets a standard signature and the result has `robust=False`; WebP deferred).
 - `refuse_overwrite` (bool, keyword-only): raise an error if the input already carries a signature.
 
-**Returns:** `SignImageResult`
+**Returns:** `SignImageResult`. Its `.unsigned_display_data` is empty, except
+for a robust signature of a very small picture: see
+[what a robust signature covers](../guides/media-signing.md#what-a-robust-signature-covers).
 
 ```python
 jacs.sign_image("photo.png", "signed.png")
@@ -320,15 +326,20 @@ jacs.sign_image("photo.png", "signed.png")
 
 ---
 
-### verify_image(path, *, strict=False, key_dir=None)
+### verify_image(path, *, strict=False, key_dir=None, robust=False)
 
 Verify the embedded signature on an image. Same permissive / strict model as `verify_text`.
 
-**Parameters:** as for `verify_text`.
+**Parameters:** as for `verify_text`, and `robust` (bool, keyword-only) to also look for a signature in the pixels.
 
 **Returns:** `VerifyImageResult` with `.status`, optional `.signer_id` and
 `.format`. Status values include `valid`, `invalid_signature`, `hash_mismatch`,
-`missing_signature`, `key_not_found`, `unsupported_format` and `malformed`.
+`missing_signature`, `key_not_found` and `unsupported_format`. A malformed
+signature gives a dict with the reason, `{"malformed": "..."}`, as the status.
+Require `valid`, and check who signed. For a robust signature,
+`.unsigned_display_data` and `.missing_display_data` name colour, rotation or
+other data that the signature does not cover, or that is gone: see
+[what a robust signature covers](../guides/media-signing.md#what-a-robust-signature-covers).
 
 ```python
 v = jacs.verify_image("signed.png")
@@ -551,7 +562,7 @@ These result types provide attributes for common operations:
 | --- | --- |
 | `AgentInfo` | `agent_id`, `version`, `config_path`, `public_key_path` |
 | `SignedDocument` | `document_id`, `version`, `signer_id`, `payload`, `raw_json`; `raw` aliases `raw_json` |
-| `VerificationResult` | `valid`, `signer_id`, `timestamp`, `errors`, `attachments` |
+| `VerificationResult` | `valid`, `signer_id`, `timestamp`, `errors`, `attachments`, [`unsigned_sections`](../getting-started/verification.md#sections-that-the-signature-does-not-cover) |
 | `Attachment` | `filename`, `mime_type`, `content_hash`, optional `content`, `size_bytes` |
 
 See the [type definitions](https://github.com/HumanAssisted/JACS/blob/main/archive/native/jacspy/python/jacs/types.py)

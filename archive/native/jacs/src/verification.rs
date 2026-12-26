@@ -13,6 +13,8 @@ use jacs_core::sign::SigningAlgorithm;
 use serde::Serialize;
 use serde_json::Value;
 
+pub use jacs_core::verify::unsigned_sections;
+
 pub use jacs_core::verification::{
     ContextExpectation, DocumentIntegrityChecks, EvaluationTimeSource, ExactExpectation,
     FieldResult, FieldStatus, ReasonCode, ReportField, SchemaExpectation, TemporalExpectation,

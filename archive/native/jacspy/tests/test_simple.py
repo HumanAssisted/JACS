@@ -806,6 +806,35 @@ class TestCreateAgreement:
         assert agreement.agent_id
         assert agreement.raw_json
 
+    def test_verify_names_the_agreement_as_not_covered(self, loaded_agent):
+        """An agreement is added after signing and has its own signatures."""
+        assert simple.verify(simple.sign_message({"a": 1})).unsigned_sections == []
+        agreement = simple.create_agreement(
+            document={"proposal": "Test proposal"},
+            agent_ids=[loaded_agent.agent_id],
+        )
+        signed = simple.sign_agreement(agreement)
+
+        for document in (agreement, signed):
+            result = simple.verify(document)
+            assert (result.valid, result.errors) == (True, [])
+            assert result.unsigned_sections == ["jacsAgreement"]
+
+    def test_unsigned_sections_agree_with_the_native_library(self):
+        """The Python helper answers the same as the library for every case."""
+        from jacs._verification import unsigned_sections
+
+        cases = json.loads(
+            (
+                Path(__file__).parents[2]
+                / "binding-core/tests/fixtures/unsigned_sections.json"
+            ).read_text()
+        )
+        assert cases
+        for case in cases:
+            sections = unsigned_sections(case["document"], verified=True)
+            assert sections == case["sections"], case["about"]
+
     def test_create_agreement_with_dict(self, loaded_agent):
         """create_agreement() should accept a dict."""
         agreement = simple.create_agreement(

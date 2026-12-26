@@ -26,6 +26,8 @@ ordinary JSON and remain supported.
 
 Pre-existing verify surfaces (`jacs-compat verify`, `jacs-compat document verify`, `jacs.verify`) are unaffected — they keep their existing exit codes and return shapes.
 
+For text files, check `valid` in the result and who signed, not `status`: a `signed` file can hold signatures that could not be checked. See [File status](../guides/inline-text-signing.md#file-status).
+
 For hands-on examples see [Inline Text Signatures](../guides/inline-text-signing.md) and [Image and Media Signatures](../guides/media-signing.md).
 
 ## Portable CLI
@@ -89,6 +91,22 @@ fi
 ```
 
 If a `jacs.config.json` and agent keys exist in the current directory, the CLI uses them automatically. Otherwise, it creates a temporary ephemeral verifier internally.
+
+## Sections that the signature does not cover
+
+A document signature covers every top-level field except the sections that are added after signing, such as `jacsAgreement` and `jacsRegistration`. Others can add or change those sections, and the document stays `valid`. After 0.17.0, a valid result names them:
+
+| Surface | Field, when there are any |
+|---------|---------------------------|
+| `jacs verify`, MCP `jacs_verify_document` | `unsigned_sections` |
+| `jacs-compat verify --json` | `unsignedSections` |
+| Python `VerificationResult` | `unsigned_sections` (empty list when there are none) |
+| Node `VerificationResult` | `unsignedSections` |
+| Go `VerificationResult` | `UnsignedSections` |
+
+The command-line tools also write one line on stderr. This is no error: a genuine agreement always appears here, because it carries its own signatures. Check those with `check_agreement` (Python), `checkAgreement` (Node) or `jacs-compat document check-agreement`. Do not take the content of any other listed section as signed.
+
+`verify_by_id` on `SimpleAgent` objects and Go's `VerifyById` do not report the names. In Rust, call `jacs_core::verify::unsigned_sections` with the document.
 
 ## Python
 

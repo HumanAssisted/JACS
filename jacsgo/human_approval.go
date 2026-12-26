@@ -4,11 +4,7 @@ package jacs
 #include "jacs_cgo.h"
 */
 import "C"
-import (
-	"errors"
-	"runtime"
-	"strings"
-)
+import "runtime"
 
 // VerifyHumanApprovedDocument verifies retained public evidence and JACS
 // provenance without constructing an agent, unlocking a private key, or using
@@ -24,18 +20,25 @@ import (
 //
 // The native library must be built with the human-approval Cargo feature.
 func VerifyHumanApprovedDocument(bundleJSON, expectedJSON, authorityJSON, provenanceJSON string) (string, error) {
-	for _, input := range []string{bundleJSON, expectedJSON, authorityJSON, provenanceJSON} {
-		if strings.IndexByte(input, 0) >= 0 {
-			return "", errors.New("JACS_ERROR_KIND=InvalidArgument: human approval JSON arguments must not contain NUL bytes")
-		}
+	cBundle, freeBundle, err := cString(bundleJSON)
+	if err != nil {
+		return "", err
 	}
-	cBundle, freeBundle := cString(bundleJSON)
 	defer freeBundle()
-	cExpected, freeExpected := cString(expectedJSON)
+	cExpected, freeExpected, err := cString(expectedJSON)
+	if err != nil {
+		return "", err
+	}
 	defer freeExpected()
-	cAuthority, freeAuthority := cString(authorityJSON)
+	cAuthority, freeAuthority, err := cString(authorityJSON)
+	if err != nil {
+		return "", err
+	}
 	defer freeAuthority()
-	cProvenance, freeProvenance := cString(provenanceJSON)
+	cProvenance, freeProvenance, err := cString(provenanceJSON)
+	if err != nil {
+		return "", err
+	}
 	defer freeProvenance()
 	// The existing native error channel is thread-local. Keep the verification
 	// call and last-error retrieval on the same OS thread.

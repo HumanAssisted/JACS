@@ -27,6 +27,11 @@ not establish identity, registry trust, authorization, human approval, truth,
 freshness or revocation. Caller-provided approval and visibility claims remain
 signed data; they do not grant permission to act, share or publish.
 
+After 0.17.0, a valid answer also has `unsigned_sections` when the document holds
+top-level sections that the signature does not cover, such as `jacsAgreement` or
+`jacsRegistration`. They are added after signing, so others can add or change
+them. An agreement carries its own signatures, which need their own check.
+
 In the current source, [`jacs a2a mcp`](../jacs-cli/README.md#a2a-agent-cards-in-the-current-source)
 starts a separate session. The host pins a local agent, HTTPS Agent Card URI,
 algorithm and optional scoped key ID before starting the server. A scoped

@@ -1,4 +1,7 @@
-//! Robust LSB embedding (PNG + JPEG only in v0.10.0; WebP deferred).
+//! Robust LSB embedding, for PNG. JPEG compression changes the lowest bits, so
+//! a payload written there cannot be read back: signing a JPEG in robust mode
+//! uses the metadata segment instead (see [`crate::robust_applies`]). WebP is
+//! deferred.
 //!
 //! Strategy: write the base64url JACS payload bit-by-bit into the LSB of a
 //! target channel (alpha if present on PNG; blue channel otherwise). Prepend a
@@ -12,6 +15,7 @@
 //! robust LSB embedding on the same underlying image.
 
 use crate::MediaError;
+use crate::png::png_color_type;
 use crate::sha256_bytes;
 
 const PREAMBLE_MAGIC: &[u8; 4] = b"JACS";
@@ -27,9 +31,22 @@ enum LsbTarget {
 /// Decode PNG bytes to an `RgbaImage`. For robust-mode we always work in RGBA
 /// (the `image` crate promotes RGB inputs to RGBA).
 fn decode_png(bytes: &[u8]) -> Result<image::RgbaImage, MediaError> {
+    check_palette_size(bytes)?;
     let img = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
         .map_err(|e| MediaError::Parse(format!("PNG decode failed: {e}")))?;
     Ok(img.to_rgba8())
+}
+
+/// The decoder panics on a palette that is not 1 to 256 whole colours.
+fn check_palette_size(bytes: &[u8]) -> Result<(), MediaError> {
+    let chunks = crate::png::parse_chunks(bytes)?;
+    let broken = |body: &[u8]| !(1..=256).any(|colors| body.len() == 3 * colors);
+    if png_color_type(&chunks) == Some(3) && chunks.iter().any(|c| c.0 == b"PLTE" && broken(c.1)) {
+        return Err(MediaError::Parse(
+            "PNG palette has a wrong size".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 fn encode_png(img: &image::RgbaImage) -> Result<Vec<u8>, MediaError> {
@@ -87,6 +104,14 @@ fn pixel_bit_count_png(img: &image::RgbaImage, _target: LsbTarget) -> usize {
 
 fn pixel_bit_count_jpeg(img: &image::RgbImage) -> usize {
     img.width() as usize * img.height() as usize
+}
+
+/// The longest payload that robust signing can hide in a picture of this size.
+pub fn robust_capacity(width: u32, height: u32) -> usize {
+    let bytes = u64::from(width) * u64::from(height) / 8;
+    usize::try_from(bytes)
+        .unwrap_or(usize::MAX)
+        .saturating_sub(PREAMBLE_LEN)
 }
 
 fn capacity_exceeded(payload_bytes: usize, capacity_bits: usize) -> MediaError {
@@ -194,7 +219,11 @@ pub fn embed_lsb_png(bytes: &[u8], payload: &str) -> Result<Vec<u8>, MediaError>
     let target = rgba_target(&img);
     let bits = build_bit_stream(payload);
     embed_bits_rgba(&mut img, target, &bits)?;
-    encode_png(&img)
+    // The decoded pixels hold neither colour data nor an orientation. Write
+    // them again directly after the header, which ends at 8 + 25 bytes.
+    let mut out = encode_png(&img)?;
+    out.splice(33..33, crate::display::kept_chunks(bytes)?);
+    Ok(out)
 }
 
 pub fn embed_lsb_jpeg(bytes: &[u8], payload: &str) -> Result<Vec<u8>, MediaError> {
@@ -301,6 +330,25 @@ pub fn pixel_hash_pre_lsb_jpeg(bytes: &[u8]) -> Result<[u8; 32], MediaError> {
     Ok(sha256_bytes(img.as_raw()))
 }
 
+/// Viewers disagree about a pixel without a colour in the palette. The decoder
+/// makes it black, so it changes when white fills up the palette.
+pub(crate) fn pixels_fit_palette(
+    bytes: &[u8],
+    chunks: &[(&[u8], &[u8], &[u8])],
+) -> Result<bool, MediaError> {
+    let mut filled = crate::png::PNG_SIGNATURE.to_vec();
+    for &(kind, body, chunk) in chunks {
+        if kind == b"PLTE" {
+            let mut colors = body.to_vec();
+            colors.resize(3 * 256, 255);
+            filled.extend(crate::png::build_chunk(b"PLTE", &colors));
+        } else {
+            filled.extend_from_slice(chunk);
+        }
+    }
+    Ok(decode_png(bytes)? == decode_png(&filled)?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -344,6 +392,24 @@ mod tests {
     }
 
     #[test]
+    fn robust_capacity_is_the_longest_payload_that_fits() {
+        for (width, height) in [(16, 16), (11, 13), (105, 1), (9, 9), (1, 1)] {
+            let picture = image::RgbaImage::from_pixel(width, height, image::Rgba([9; 4]));
+            let mut png = std::io::Cursor::new(Vec::new());
+            picture.write_to(&mut png, image::ImageFormat::Png).unwrap();
+            let embed = |length| embed_lsb_png(png.get_ref(), &"A".repeat(length));
+            let capacity = robust_capacity(width, height);
+            assert_eq!(
+                embed(capacity).is_ok(),
+                width * height >= 8 * 12,
+                "{width}x{height}"
+            );
+            assert!(embed(capacity + 1).is_err(), "{width}x{height}");
+        }
+        assert!(robust_capacity(u32::MAX, u32::MAX) > 1 << 31);
+    }
+
+    #[test]
     fn canonical_hash_robust_lsb_invariant() {
         let input = fixture_png_256();
         let h_before = canonical_hash_robust_png(&input).unwrap();
@@ -369,5 +435,58 @@ mod tests {
             "expected no robust LSB payload in unsigned fixture; got Some({:?})",
             res
         );
+    }
+
+    /// Compression changes the lowest bits, so the payload is lost. Signing in
+    /// robust mode writes the standard signature to a JPEG instead.
+    #[test]
+    fn a_jpeg_cannot_hold_a_robust_signature() {
+        use crate::{MediaFormat, embed_signature, extract_signature};
+        let picture = image::RgbImage::from_pixel(256, 256, image::Rgb([200, 150, 100]));
+        let mut jpeg = std::io::Cursor::new(Vec::new());
+        let quality = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 100);
+        picture.write_with_encoder(quality).unwrap();
+        let jpeg = jpeg.into_inner();
+        let lost = embed_lsb_jpeg(&jpeg, "payload").unwrap();
+        assert_eq!(extract_lsb_jpeg(&lost).unwrap(), None);
+
+        assert!(!crate::robust_applies(MediaFormat::Jpeg, true));
+        let robust = embed_signature(&jpeg, "payload", true, false).unwrap();
+        assert_eq!(
+            robust,
+            embed_signature(&jpeg, "payload", false, false).unwrap()
+        );
+        let found = extract_signature(&robust, false).unwrap();
+        assert_eq!(found.as_deref(), Some("payload"));
+        assert!(robust.ends_with(&jpeg[2..]), "the photo stays as it is");
+        for read in [crate::display_data, crate::robust_display_data] {
+            let error = read(MediaFormat::Jpeg, &robust).unwrap_err().to_string();
+            assert!(error.contains("cannot hold a robust signature"), "{error}");
+        }
+    }
+
+    /// A PNG of one pixel with a palette. The image data is one row: no filter,
+    /// first colour (zlib, stored).
+    fn palette_png(palette: &[u8]) -> Vec<u8> {
+        let chunk = crate::png::build_chunk;
+        [
+            crate::png::PNG_SIGNATURE,
+            &chunk(b"IHDR", &[0, 0, 0, 1, 0, 0, 0, 1, 8, 3, 0, 0, 0]),
+            &chunk(b"PLTE", palette),
+            &chunk(b"IDAT", &[0x78, 1, 1, 2, 0, 0xfd, 0xff, 0, 0, 0, 2, 0, 1]),
+            &chunk(b"IEND", b""),
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn a_broken_png_palette_is_an_error_and_no_panic() {
+        let decode = |palette: &[u8]| decode_png(&palette_png(palette));
+        assert_eq!(decode(&[1, 2, 3]).unwrap().as_raw(), &[1, 2, 3, 255]);
+        decode(&[7; 768]).unwrap();
+        for length in [0, 1, 2, 4, 5, 767, 769, 771] {
+            let error = decode(&vec![7; length]).unwrap_err().to_string();
+            assert!(error.contains("palette has a wrong size"), "{error}");
+        }
     }
 }

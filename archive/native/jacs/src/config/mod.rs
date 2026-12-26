@@ -15,7 +15,7 @@ use std::fmt;
 use std::str::FromStr;
 use tracing::{error, info, warn};
 
-use crate::validation::split_agent_id;
+use crate::validation::{split_agent_id, text_prefix};
 
 /// Source for resolving public keys during signature verification.
 ///
@@ -122,6 +122,14 @@ fn env_var_truthy(key: &str) -> bool {
         ),
         _ => false,
     }
+}
+
+/// Returns whether documents with an unverified signature are stored like all others.
+///
+/// `JACS_STORE_UNVERIFIED_DOCUMENTS=true` gives back what version 0.17.0 did. Without it, such a
+/// document is kept apart, where it cannot take the place of the genuine one.
+pub(crate) fn store_unverified_documents() -> bool {
+    env_var_truthy("JACS_STORE_UNVERIFIED_DOCUMENTS")
 }
 
 /// Returns whether the requested network capability is explicitly allowed.
@@ -1400,7 +1408,7 @@ fn format_validation_error(error: &jsonschema::ValidationError, instance: &Value
         if current != instance {
             let s = current.to_string();
             if s.len() > 50 {
-                Some(format!("{}...", &s[..47]))
+                Some(format!("{}...", text_prefix(&s, 47)))
             } else {
                 Some(s)
             }

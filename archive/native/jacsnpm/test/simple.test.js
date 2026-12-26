@@ -904,6 +904,34 @@ describe('JACS Simple API', function() {
       expect(result.valid).to.be.true;
       expect(result.signerId).to.be.a('string');
       expect(result.errors).to.be.an('array').that.is.empty;
+      expect(result).to.not.have.property('unsignedSections');
+    });
+
+    (simpleExists && fixturesExist ? it : it.skip)('names the sections that the signature leaves out', async () => {
+      const freshSimple = loadSimpleInFixtures();
+      const agentId = freshSimple.getAgentInfo().agentId;
+      const agreement = freshSimple.createAgreementSync({ amount: 100 }, [agentId]);
+
+      for (const result of [
+        freshSimple.verifySync(agreement.raw),
+        await freshSimple.verify(agreement.raw),
+      ]) {
+        expect(result.valid).to.be.true;
+        expect(result.unsignedSections).to.deep.equal(['jacsAgreement']);
+      }
+
+      const cache = buildStandaloneKeyCacheFromSigned(agreement.raw);
+      try {
+        const result = freshSimple.verifyStandalone(agreement.raw, {
+          keyResolution: 'local',
+          dataDirectory: cache.relPath,
+          keyDirectory: cache.relPath,
+        });
+        expect(result.valid).to.be.true;
+        expect(result.unsignedSections).to.deep.equal(['jacsAgreement']);
+      } finally {
+        fs.rmSync(cache.cacheDir, { recursive: true, force: true });
+      }
     });
 
     (simpleExists && fixturesExist ? it : it.skip)('should reject invalid JSON', () => {
@@ -969,13 +997,13 @@ describe('JACS Simple API', function() {
     }
 
     (simpleExists && fixturesExist && bindings ? it : it.skip)(
-      'rejects false/nonboolean by-id results before loading parsed attribution',
+      'returns no attribution of a stored document after false/nonboolean results',
       async () => {
         for (const nativeResult of [false, 'true', 1, {}, null, undefined]) {
           const freshSimple = loadSimpleInFixtures();
           const sandbox = sinon.createSandbox();
-          sandbox.stub(bindings.JacsAgent.prototype, 'verifyDocumentById').resolves(nativeResult);
-          sandbox.stub(bindings.JacsAgent.prototype, 'verifyDocumentByIdSync').returns(nativeResult);
+          const verifyAsync = sandbox.stub(bindings.JacsAgent.prototype, 'verifyDocument').resolves(nativeResult);
+          const verifySync = sandbox.stub(bindings.JacsAgent.prototype, 'verifyDocumentSync').returns(nativeResult);
           const getAsync = sandbox.stub(bindings.JacsAgent.prototype, 'getDocumentById').resolves(forgedV2);
           const getSync = sandbox.stub(bindings.JacsAgent.prototype, 'getDocumentByIdSync').returns(forgedV2);
 
@@ -988,8 +1016,10 @@ describe('JACS Simple API', function() {
               expect(result.signerId).to.equal('');
               expect(result.timestamp).to.equal('');
             }
-            expect(getAsync.called).to.equal(false);
-            expect(getSync.called).to.equal(false);
+            expect(getAsync.callCount).to.equal(1);
+            expect(getSync.callCount).to.equal(1);
+            expect(verifyAsync.calledOnceWithExactly(forgedV2)).to.equal(true);
+            expect(verifySync.calledOnceWithExactly(forgedV2)).to.equal(true);
           } finally {
             sandbox.restore();
             freshSimple.reset();

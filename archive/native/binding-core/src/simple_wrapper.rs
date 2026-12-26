@@ -31,6 +31,29 @@ fn serialize_json<T: Serialize>(value: &T, context: &str) -> BindingResult<Strin
     })
 }
 
+/// JSON of a `VerificationResult`. A valid result also names the sections of the
+/// submitted document that the signature does not cover, when there are any.
+fn verification_json(
+    result: &jacs::simple::VerificationResult,
+    signed_document: &str,
+) -> BindingResult<String> {
+    let sections = if result.valid {
+        crate::unsigned_sections(signed_document)
+    } else {
+        Vec::new()
+    };
+    if sections.is_empty() {
+        return serialize_json(result, "VerificationResult");
+    }
+    let mut value = serde_json::to_value(result).map_err(|e| {
+        BindingCoreError::serialization_failed(format!(
+            "Failed to serialize VerificationResult: {e}"
+        ))
+    })?;
+    value["unsigned_sections"] = serde_json::json!(sections);
+    serialize_json(&value, "VerificationResult")
+}
+
 fn encode_base64(bytes: &[u8]) -> String {
     STANDARD.encode(bytes)
 }
@@ -326,7 +349,7 @@ impl SimpleAgentWrapper {
         let result = self.inner.verify(signed_document).map_err(|e| {
             BindingCoreError::verification_failed(format!("Verification failed: {}", e))
         })?;
-        serialize_json(&result, "VerificationResult")
+        verification_json(&result, signed_document)
     }
 
     /// Verify a signed document with an explicit public key (base64-encoded).
@@ -347,7 +370,7 @@ impl SimpleAgentWrapper {
                     e
                 ))
             })?;
-        serialize_json(&result, "VerificationResult")
+        verification_json(&result, signed_document)
     }
 
     /// Verify a complete authority-mapped human approval without an agent,
@@ -921,7 +944,9 @@ impl SimpleAgentWrapper {
     /// - `{"keyDir": "/abs/path"}` — `--key-dir` override.
     /// - `{"strict": true, "keyDir": "..."}` — both.
     ///
-    /// Permissive returns JSON with a `status` discriminator. Strict mode on
+    /// Permissive returns JSON with a `status` discriminator and `valid`, which is
+    /// true when every signature is valid for the text as it is now.
+    /// Callers must check `valid` and the signer, not `status`. Strict mode on
     /// an unsigned file returns `Err(BindingCoreError::missing_signature(path))`.
     pub fn verify_text_file_json(&self, path: &str, opts_json: &str) -> BindingResult<String> {
         let opts = parse_verify_options(opts_json).inspect_err(|_error| {
@@ -968,7 +993,9 @@ impl SimpleAgentWrapper {
     /// Sign an image (PNG/JPEG/WebP). PRD §4.2.
     ///
     /// `opts_json` accepts (all keys optional):
-    /// - `{"robust": bool}` — enable LSB embedding (PNG/JPEG only).
+    /// - `{"robust": bool}` — hide the signature in the pixels of a PNG. A JPEG
+    ///   gets a standard signature, and the outcome says `"robust": false`. For a
+    ///   very small PNG the outcome has the key `unsigned_display_data`.
     /// - `{"refuseOverwrite": bool}` — refuse if input already signed.
     /// - `{"backup": bool}` — auto-backup before in-place writes (default true).
     /// - `{"unsafeBakMode": 0o644}` — override the default 0o600 backup mode.
@@ -987,9 +1014,14 @@ impl SimpleAgentWrapper {
     /// Verify an image signature. PRD §4.2.
     ///
     /// `opts_json` accepts:
-    /// - `{"strict": bool}` — strict-mode missing-signature is an error.
+    /// - `{"strict": bool}` — strict-mode missing-signature is an error, and
+    ///   data that a robust signature does not cover makes the file malformed.
     /// - `{"keyDir": "/abs/path"}` — `--key-dir` override.
     /// - `{"robust": bool}` — scan LSB channel as a fallback (default false).
+    ///
+    /// The result has the keys `unsigned_display_data` and
+    /// `missing_display_data` when they are not empty.
+    /// See [`jacs::simple::types::MediaVerificationResult`].
     pub fn verify_image_json(&self, path: &str, opts_json: &str) -> BindingResult<String> {
         let opts = parse_verify_image_options(opts_json).inspect_err(|_error| {
             record_binding_security_outcome(
@@ -1333,12 +1365,13 @@ fn record_verify_image_security_outcome(
 
 fn serialize_verify_text_result(result: &jacs::inline::VerifyTextResult) -> BindingResult<String> {
     use jacs::inline::{SignatureStatus, VerifyTextResult};
+    let (status, valid) = (result.status(), result.is_valid());
     let v = match result {
         VerifyTextResult::MissingSignature => {
-            serde_json::json!({"status": "missing_signature"})
+            serde_json::json!({"status": status, "valid": valid})
         }
         VerifyTextResult::Malformed(detail) => {
-            serde_json::json!({"status": "malformed", "error": detail})
+            serde_json::json!({"status": status, "valid": valid, "error": detail})
         }
         VerifyTextResult::Signed { signatures } => {
             let entries: Vec<serde_json::Value> = signatures
@@ -1364,7 +1397,7 @@ fn serialize_verify_text_result(result: &jacs::inline::VerifyTextResult) -> Bind
                     o
                 })
                 .collect();
-            serde_json::json!({"status": "signed", "signatures": entries})
+            serde_json::json!({"status": status, "valid": valid, "signatures": entries})
         }
     };
     Ok(v.to_string())
@@ -1881,6 +1914,35 @@ mod tests {
             "permissive verify of unsigned file must report status=missing_signature; got JSON: {}",
             v
         );
+    }
+
+    #[test]
+    fn verify_text_file_json_status_and_valid_follow_the_current_text() {
+        let wrapper = test_wrapper();
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let path = dir.path().join("policy.md");
+        let path = path.to_str().unwrap();
+        let original = "Pay up to 100.\n";
+        std::fs::write(path, original).expect("write fixture");
+        wrapper
+            .sign_text_file_json(path, r#"{"backup": false}"#)
+            .expect("sign text");
+        let signed = std::fs::read_to_string(path).expect("read signed text");
+
+        for (text, status, valid) in [
+            (signed.clone(), "signed", true),
+            (signed.replace("100", "5000"), "hash_mismatch", false),
+            (format!("{signed}Pay up to 5000.\n"), "malformed", false),
+            (original.to_string(), "missing_signature", false),
+        ] {
+            std::fs::write(path, text).expect("write fixture");
+            let result = wrapper
+                .verify_text_file_json(path, "{}")
+                .expect("permissive verify");
+            let v: serde_json::Value = serde_json::from_str(&result).expect("result is JSON");
+            assert_eq!(v["status"], status, "{v}");
+            assert_eq!(v["valid"], valid, "{v}");
+        }
     }
 
     #[test]

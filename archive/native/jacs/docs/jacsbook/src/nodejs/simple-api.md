@@ -252,6 +252,10 @@ const signed = await jacs.signFile('contract.pdf', false);
 const embedded = await jacs.signFile('contract.pdf', true);
 ```
 
+Without embedding, `verify()` needs the file in the agent's data directory. An
+ephemeral agent can only attach a file with `embed` set to `true`. The call
+fails if the file cannot be read.
+
 ---
 
 ### verify(signedDocument)
@@ -366,11 +370,12 @@ Verify all signature blocks in a text file. Permissive by default — missing si
 - `path` (string)
 - `options` (object, optional): `{ strict?: boolean, keyDir?: string }`. When `strict` is true, the Promise rejects with a `MissingSignature`-bearing error if the file is unsigned. `keyDir` is a directory of `<signer_id>.public.pem` files used in addition to the local trust store.
 
-**Returns:** `Promise<VerifyTextResult>` — `.status` is `'signed' | 'missing_signature' | 'malformed'`; `.signers` lists per-signer outcomes.
+**Returns:** `Promise<VerifyTextResult>` — `.valid` is `true` when every signature is valid for the text as it is now; `.signatures` lists per-signer outcomes; `.status` is `'signed' | 'hash_mismatch' | 'invalid_signature' | 'missing_signature' | 'malformed'`. Check `.valid` and who signed: [`signed` alone is no proof](../guides/inline-text-signing.md#file-status).
 
 ```typescript
 const result = await jacs.verifyText('README.md');
-console.log(result.status);  // 'signed'
+console.log(result.valid);  // true
+console.log(result.signatures.filter((s) => s.status === 'valid').map((s) => s.signer_id));  // who signed
 
 // Strict — Promise rejects on missing signature
 try {
@@ -395,7 +400,7 @@ Embed a JACS signature inside a PNG, JPEG, or WebP image. The signature lives in
 **Parameters:**
 - `path` (string): input image
 - `out` (string): output path
-- `options` (object, optional): `{ robust?: boolean, refuseOverwrite?: boolean }`. `robust` opts in to LSB fallback for PNG/JPEG (off by default; WebP deferred). `refuseOverwrite` rejects with `AlreadySigned` if the input already carries a signature.
+- `options` (object, optional): `{ robust?: boolean, refuseOverwrite?: boolean }`. `robust` hides the signature in the pixels of a PNG, where it survives a metadata strip (off by default; a JPEG gets a standard signature and the report says `robust: false`; WebP deferred). `refuseOverwrite` rejects with `AlreadySigned` if the input already carries a signature.
 
 **Returns:** `Promise<any>` — the native signing report
 
@@ -411,11 +416,11 @@ Verify the embedded signature on an image. Same permissive / strict model as `ve
 
 **Parameters:** as for `verifyText`.
 
-**Returns:** `Promise<VerifyImageResult>` — `.status` is `'valid' | 'invalid' | 'missing_signature'`; `.signerId`, `.signedAt`, `.algorithm` populated when valid.
+**Returns:** `Promise<VerifyImageResult>` — require `.status` to be `'valid'`, and check who signed in `.signer_id`. The other statuses are `'hash_mismatch'`, `'invalid_signature'`, `'key_not_found'`, `'missing_signature'` and `'unsupported_format'`. A malformed signature gives an object with the reason, `{ malformed: string }`, as the status. `.signer_id` is also set for `'key_not_found'`, so it is no proof on its own.
 
 ```typescript
 const v = await jacs.verifyImage('signed.png');
-console.log(v.status);  // 'valid'
+console.log(v.status, v.signer_id);  // 'valid', and who signed
 ```
 
 See the [media signing guide](../guides/media-signing.md) for the full feature set.
@@ -590,6 +595,7 @@ interface VerificationResult {
   timestamp: string;    // When it was signed
   attachments: Attachment[];  // File attachments
   errors: string[];     // Error messages if invalid
+  unsignedSections?: string[];  // Top-level sections that the signature does not cover
 }
 ```
 

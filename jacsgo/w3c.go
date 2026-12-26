@@ -31,10 +31,15 @@ func parseJSONObject(payload string, op string) (map[string]interface{}, error) 
 
 // ExportW3cDid exports this agent's did:wba identifier.
 func (a *JacsSimpleAgent) ExportW3cDid(origin *string) (string, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	if a.handle == nil {
 		return "", errSimpleAgentClosed
 	}
-	cOrigin, freeOrigin := cStringOpt(origin)
+	cOrigin, freeOrigin, err := cStringOpt(origin)
+	if err != nil {
+		return "", err
+	}
 	defer freeOrigin()
 	result := C.jacs_simple_export_w3c_did(a.handle, cOrigin)
 	if result == nil {
@@ -46,10 +51,15 @@ func (a *JacsSimpleAgent) ExportW3cDid(origin *string) (string, error) {
 
 // ExportW3cDidDocument exports this agent's did:wba DID document.
 func (a *JacsSimpleAgent) ExportW3cDidDocument(origin *string) (map[string]interface{}, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	if a.handle == nil {
 		return nil, errSimpleAgentClosed
 	}
-	cOrigin, freeOrigin := cStringOpt(origin)
+	cOrigin, freeOrigin, err := cStringOpt(origin)
+	if err != nil {
+		return nil, err
+	}
 	defer freeOrigin()
 	result := C.jacs_simple_export_w3c_did_document(a.handle, cOrigin)
 	if result == nil {
@@ -61,10 +71,15 @@ func (a *JacsSimpleAgent) ExportW3cDidDocument(origin *string) (map[string]inter
 
 // ExportW3cAgentDescription exports this agent's W3C agent description.
 func (a *JacsSimpleAgent) ExportW3cAgentDescription(origin *string) (map[string]interface{}, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	if a.handle == nil {
 		return nil, errSimpleAgentClosed
 	}
-	cOrigin, freeOrigin := cStringOpt(origin)
+	cOrigin, freeOrigin, err := cStringOpt(origin)
+	if err != nil {
+		return nil, err
+	}
 	defer freeOrigin()
 	result := C.jacs_simple_export_w3c_agent_description(a.handle, cOrigin)
 	if result == nil {
@@ -76,10 +91,15 @@ func (a *JacsSimpleAgent) ExportW3cAgentDescription(origin *string) (map[string]
 
 // GenerateW3cWellKnown generates W3C discovery documents keyed by URL path.
 func (a *JacsSimpleAgent) GenerateW3cWellKnown(origin *string) (map[string]interface{}, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	if a.handle == nil {
 		return nil, errSimpleAgentClosed
 	}
-	cOrigin, freeOrigin := cStringOpt(origin)
+	cOrigin, freeOrigin, err := cStringOpt(origin)
+	if err != nil {
+		return nil, err
+	}
 	defer freeOrigin()
 	result := C.jacs_simple_generate_w3c_well_known(a.handle, cOrigin)
 	if result == nil {
@@ -91,6 +111,8 @@ func (a *JacsSimpleAgent) GenerateW3cWellKnown(origin *string) (map[string]inter
 
 // SignW3cRequest creates a request-bound DID authentication proof.
 func (a *JacsSimpleAgent) SignW3cRequest(params W3cRequestProofParams) (map[string]interface{}, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	if a.handle == nil {
 		return nil, errSimpleAgentClosed
 	}
@@ -98,7 +120,10 @@ func (a *JacsSimpleAgent) SignW3cRequest(params W3cRequestProofParams) (map[stri
 	if err != nil {
 		return nil, NewSimpleError("sign_w3c_request", err)
 	}
-	cParams, freeParams := cString(string(paramsJSON))
+	cParams, freeParams, err := cString(string(paramsJSON))
+	if err != nil {
+		return nil, err
+	}
 	defer freeParams()
 	result := C.jacs_simple_sign_w3c_request(a.handle, cParams)
 	if result == nil {
@@ -110,18 +135,35 @@ func (a *JacsSimpleAgent) SignW3cRequest(params W3cRequestProofParams) (map[stri
 
 // VerifyW3cRequest verifies a request-bound DID authentication proof.
 func (a *JacsSimpleAgent) VerifyW3cRequest(proofJSON, didDocumentJSON string, body *string, maxAgeSeconds uint64, expectedMethod *string, expectedURL *string) (map[string]interface{}, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	if a.handle == nil {
 		return nil, errSimpleAgentClosed
 	}
-	cProof, freeProof := cString(proofJSON)
+	cProof, freeProof, err := cString(proofJSON)
+	if err != nil {
+		return nil, err
+	}
 	defer freeProof()
-	cDidDocument, freeDidDocument := cString(didDocumentJSON)
+	cDidDocument, freeDidDocument, err := cString(didDocumentJSON)
+	if err != nil {
+		return nil, err
+	}
 	defer freeDidDocument()
-	cBody, freeBody := cStringOpt(body)
+	cBody, freeBody, err := cStringOpt(body)
+	if err != nil {
+		return nil, err
+	}
 	defer freeBody()
-	cExpectedMethod, freeExpectedMethod := cStringOpt(expectedMethod)
+	cExpectedMethod, freeExpectedMethod, err := cStringOpt(expectedMethod)
+	if err != nil {
+		return nil, err
+	}
 	defer freeExpectedMethod()
-	cExpectedURL, freeExpectedURL := cStringOpt(expectedURL)
+	cExpectedURL, freeExpectedURL, err := cStringOpt(expectedURL)
+	if err != nil {
+		return nil, err
+	}
 	defer freeExpectedURL()
 	result := C.jacs_simple_verify_w3c_request(a.handle, cProof, cDidDocument, cBody, C.uint64_t(maxAgeSeconds), cExpectedMethod, cExpectedURL)
 	if result == nil {

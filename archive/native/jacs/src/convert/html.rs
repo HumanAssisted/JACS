@@ -4,6 +4,7 @@
 //! HTML embeds the exact JSON in a `<script>` tag for lossless extraction.
 
 use crate::error::JacsError;
+use crate::validation::text_prefix;
 
 /// Convert a JSON string to a self-contained HTML document.
 ///
@@ -74,7 +75,7 @@ pub fn jacs_to_html(json_str: &str) -> Result<String, JacsError> {
             files_html.push_str(&format!(
                 "<tr><td>{}</td><td><code>{}</code></td><td>{}</td></tr>",
                 html_escape(name),
-                html_escape(&hash[..hash.len().min(32)]),
+                html_escape(text_prefix(hash, 32)),
                 html_escape(mime)
             ));
         }
@@ -658,5 +659,16 @@ mod tests {
             extracted, json,
             "Special chars in values should survive HTML round-trip"
         );
+    }
+
+    #[test]
+    fn html_shortens_a_non_ascii_file_hash() {
+        for ascii_prefix in 0..4 {
+            let hash = "a".repeat(ascii_prefix) + &"\u{20ac}".repeat(20);
+            let json = serde_json::json!({ "jacsFiles": [{ "hash": hash }] }).to_string();
+            let html = jacs_to_html(&json).unwrap();
+            assert!(html.contains("Attached Files"));
+            assert_eq!(html_to_jacs(&html).unwrap(), json);
+        }
     }
 }
