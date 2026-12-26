@@ -437,22 +437,32 @@ pub fn resolve_for_agent(
 /// the name to give to the agent.
 ///
 /// This tool also takes absolute paths, `..` and links. The system resolves
-/// them, and what they lead to must lie inside the base directory and be none of
-/// the agent's own files. A folder stands for every file in it.
+/// them, and what they lead to must be none of the agent's own files. It must lie
+/// inside `JACS_MCP_SIGN_FILE_DIR`, which only counts for this tool, or else
+/// inside the base directory. A folder stands for every file in it.
 ///
 /// A relative path starts where the agent's storage does, or else at the base
-/// directory. The result is then relative too, because the signed document
-/// records it. `base_first` is the other way round, and gives the full path.
+/// directory or the folder for this tool. The result is then relative too, because
+/// the signed document records it. With `base_first`, a relative path starts at
+/// the base directory first, and the result is the full path.
 pub fn resolve_file_to_sign(
     raw: &str,
     agent: &AgentStorage,
     base_first: bool,
 ) -> Result<PathBuf, JacsError> {
-    let base = canonical_base(&mcp_base_dir()?)?;
+    const SETTING: &str = "JACS_MCP_SIGN_FILE_DIR";
+    let base = || canonical_base("JACS_MCP_BASE_DIR", &mcp_base_dir()?);
+    let (allowed, base) = match operator_folder(SETTING) {
+        // The other tools may have no base directory then.
+        Some(folder) => (canonical_base(SETTING, &folder)?, base().ok()),
+        None => (base()?, None),
+    };
     let is_absolute = Path::new(raw).is_absolute();
     let mut starts = agent.storage_roots();
     let home = starts[0];
-    starts.insert(if base_first { 0 } else { starts.len() }, base.as_path());
+    let position = if base_first { 0 } else { starts.len() };
+    let folders = base.as_deref().into_iter().chain([allowed.as_path()]);
+    starts.splice(position..position, folders);
     for start in starts {
         // Without the slash that may follow the name of a file.
         let named: PathBuf = start.join(raw).components().collect();
@@ -461,13 +471,13 @@ pub fn resolve_file_to_sign(
         };
         // Only `/` means the whole disk, not `.` or an empty path.
         if raw.is_empty()
-            || !path.starts_with(&base)
+            || !path.starts_with(&allowed)
             || !(path.is_file() || path.is_dir())
             || !(is_absolute || path.parent().is_some())
         {
             continue;
         }
-        let count = check_files_to_sign(&path, &base, agent)?;
+        let count = check_files_to_sign(&path, &allowed, agent)?;
         // The agent looks in its storage first, but not for an empty folder,
         // and not for a folder if the storage starts at `/`.
         let is_stored = path.is_file() || (count > 0 && home.parent().is_some());
@@ -485,8 +495,9 @@ pub fn resolve_file_to_sign(
     // The same answer for a file outside, so that nobody learns what exists.
     Err(JacsError::ValidationError(format!(
         "MCP path policy rejected '{raw}': it is not an existing regular file or folder inside the \
-         base directory. The operator of the server chooses that directory with JACS_MCP_BASE_DIR; \
-         without it, it is the working directory"
+         directory that jacs_sign_file may use. The operator of the server chooses it with \
+         {SETTING}, or with JACS_MCP_BASE_DIR for all file tools; without them, it is the working \
+         directory"
     )))
 }
 
@@ -500,10 +511,14 @@ fn is_plain_path(root: &Path, raw: &str) -> bool {
 }
 
 /// Refuse the real path `path` if signing it would take in one of the agent's
-/// own files or one outside `base`, and return the number of files. A folder
+/// own files or one outside `allowed`, and return the number of files. A folder
 /// stands for every file below it, listed as the agent does it: links are
 /// followed, and special files are left out.
-fn check_files_to_sign(path: &Path, base: &Path, agent: &AgentStorage) -> Result<usize, JacsError> {
+fn check_files_to_sign(
+    path: &Path,
+    allowed: &Path,
+    agent: &AgentStorage,
+) -> Result<usize, JacsError> {
     refuse_agent_files(&[path.to_path_buf()], agent)?;
     if path.is_file() {
         return Ok(1);
@@ -528,12 +543,13 @@ fn check_files_to_sign(path: &Path, base: &Path, agent: &AgentStorage) -> Result
     }
     let is_outside = |file: &PathBuf| {
         file.canonicalize()
-            .map_or(true, |real| !real.starts_with(base))
+            .map_or(true, |real| !real.starts_with(allowed))
     };
     if let Some(position) = files.iter().position(is_outside) {
         return Err(JacsError::ValidationError(format!(
-            "MCP path policy rejected a folder: a link in it, '{}', leads outside the base directory \
-             (JACS_MCP_BASE_DIR). Sign the other files and folders in it one by one",
+            "MCP path policy rejected a folder: a link in it, '{}', leads outside the directory \
+             that the operator allows (JACS_MCP_SIGN_FILE_DIR or JACS_MCP_BASE_DIR). Sign the other \
+             files and folders in it one by one",
             names[position]
         )));
     }
@@ -630,7 +646,7 @@ fn resolve_with_policy(
     })?;
 
     // Layer 1: base directory + canonicalisation.
-    let canon_base = canonical_base(base_dir)?;
+    let canon_base = canonical_base("JACS_MCP_BASE_DIR", base_dir)?;
 
     // Layer 4: symlink rejection across every relative component from base_dir,
     // including dangling symlinks (whose `.exists()` returns false).
@@ -972,10 +988,10 @@ fn default_base_dir(current: PathBuf) -> Result<PathBuf, JacsError> {
     )))
 }
 
-fn canonical_base(base_dir: &Path) -> Result<PathBuf, JacsError> {
-    std::fs::canonicalize(base_dir).map_err(|e| {
+fn canonical_base(setting: &str, folder: &Path) -> Result<PathBuf, JacsError> {
+    std::fs::canonicalize(folder).map_err(|e| {
         JacsError::ValidationError(format!(
-            "MCP path policy base directory unreadable: {e}. JACS_MCP_BASE_DIR must name an existing directory"
+            "MCP path policy base directory unreadable: {e}. {setting} must name an existing directory"
         ))
     })
 }
@@ -1150,19 +1166,21 @@ mod tests {
 
     /// SAFETY: env var manipulation is process-global. Tests sharing the
     /// `mcp_path_policy_env` serial group run sequentially.
-    fn with_base_dir<F: FnOnce()>(dir: &Path, f: F) {
-        let prev = std::env::var("JACS_MCP_BASE_DIR").ok();
+    fn with_env<F: FnOnce()>(name: &str, value: &Path, f: F) {
+        let prev = std::env::var_os(name);
         // SAFETY: tests are gated by the serial guard above.
-        unsafe {
-            std::env::set_var("JACS_MCP_BASE_DIR", dir);
-        }
+        unsafe { std::env::set_var(name, value) };
         f();
         unsafe {
             match prev {
-                Some(v) => std::env::set_var("JACS_MCP_BASE_DIR", v),
-                None => std::env::remove_var("JACS_MCP_BASE_DIR"),
+                Some(v) => std::env::set_var(name, v),
+                None => std::env::remove_var(name),
             }
         }
+    }
+
+    fn with_base_dir<F: FnOnce()>(dir: &Path, f: F) {
+        with_env("JACS_MCP_BASE_DIR", dir, f);
     }
 
     #[test]
@@ -1951,6 +1969,33 @@ mod tests {
                 );
                 assert!(error("jacs.config.json").contains(PROTECTED_STORAGE));
                 assert!(error("").contains("not an existing"));
+            });
+        });
+        // A folder for this tool alone, here with another one for the others.
+        with_agent_folder(&root.join("docs"), || {
+            let expected = |path: PathBuf| Ok((path.display().to_string(), path));
+            with_env("JACS_MCP_SIGN_FILE_DIR", &outside, || {
+                let private = outside.join("private.txt");
+                for raw in ["private.txt", &full(&outside, "private.txt"), "../out.txt"] {
+                    assert_eq!(to_sign(raw, &agent), expected(private.clone()), "{raw}");
+                }
+                for raw in ["docs/report.txt", &full(&root, "docs/report.txt")] {
+                    assert!(error(raw).contains("JACS_MCP_SIGN_FILE_DIR"), "{raw}");
+                }
+                // The other tools stay in their base directory.
+                assert!(resolve("../out.txt", PathKind::Input).is_err());
+                assert!(resolve("report.txt", PathKind::Input).unwrap().exists());
+            });
+            with_env("JACS_MCP_SIGN_FILE_DIR", Path::new("/"), || {
+                let report = root.join("docs/report.txt");
+                let named = Ok(("report.txt".to_string(), report));
+                assert_eq!(to_sign("report.txt", &agent), named);
+                to_sign(&full(&outside, "docs"), &agent).unwrap();
+                assert!(error("jacs.config.json").contains(PROTECTED_STORAGE));
+                assert!(resolve("../report.txt", PathKind::Input).is_err());
+            });
+            with_env("JACS_MCP_SIGN_FILE_DIR", &root.join("missing"), || {
+                assert!(error("report.txt").contains("JACS_MCP_SIGN_FILE_DIR"));
             });
         });
         // With its keys elsewhere, the agent starts relative paths at `/`.

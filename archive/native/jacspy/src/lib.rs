@@ -2917,8 +2917,9 @@ fn jacs_mcp_resolve_input_path(
 }
 
 /// Check a file or folder that the agent is asked to sign. It must really lie
-/// inside the base directory and hold none of the agent's own files. Returns the
-/// name to give to the agent, without links and `..`.
+/// inside `JACS_MCP_SIGN_FILE_DIR`, or else inside the base directory, and hold
+/// none of the agent's own files. Returns the name to give to the agent, without
+/// links and `..`.
 ///
 /// A relative path starts at the agent's folder or else at the base directory.
 /// With `base_first` it is the other way round, and the full path is returned.

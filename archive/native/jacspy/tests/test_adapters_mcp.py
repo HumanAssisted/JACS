@@ -823,8 +823,14 @@ class TestFileToolsAndTheAgentsOwnFiles:
         monkeypatch.setenv("JACS_KEYCHAIN_BACKEND", "disabled")
         monkeypatch.setenv("JACS_TRUST_STORE_DIR", str(root / "trusted"))
         monkeypatch.setenv("JACS_MCP_BASE_DIR", str(root))
-        monkeypatch.delenv("JACS_MCP_OVERWRITE_OK", raising=False)
-        monkeypatch.delenv("JACS_MCP_FOLLOW_SYMLINKS", raising=False)
+        for name in (
+            "OVERWRITE_OK",
+            "FOLLOW_SYMLINKS",
+            "SIGN_FILE_DIR",
+            "ALLOW_DATA_DIR",
+            "ALLOW_KEY_DIR",
+        ):
+            monkeypatch.delenv(f"JACS_MCP_{name}", raising=False)
         return root
 
     @pytest.fixture
@@ -877,7 +883,7 @@ class TestFileToolsAndTheAgentsOwnFiles:
         outside.write_text("private")
         link = folder / "docs/more/z.txt"
         for target, reason in (
-            (outside, "JACS_MCP_BASE_DIR"),
+            (outside, "JACS_MCP_SIGN_FILE_DIR"),
             (folder / "jacs_keys/jacs.private.pem.enc", "protected config/key/trust"),
         ):
             link.symlink_to(target)
@@ -887,7 +893,7 @@ class TestFileToolsAndTheAgentsOwnFiles:
             assert "'more/z.txt'" in result["error"]
             link.unlink()
 
-    def test_a_file_outside_needs_another_base_directory(
+    def test_a_file_outside_needs_a_setting(
         self, folder, tools, tmp_path_factory, monkeypatch
     ):
         outside = tmp_path_factory.mktemp("outside").resolve() / "private.txt"
@@ -897,7 +903,16 @@ class TestFileToolsAndTheAgentsOwnFiles:
         for path in paths:
             result = json.loads(tools["jacs_sign_file"](str(path)))
             assert result["success"] is False
+            assert "JACS_MCP_SIGN_FILE_DIR" in result["error"]
             assert "JACS_MCP_BASE_DIR" in result["error"]
+        # A folder for this tool alone: the other ones stay where they are.
+        for allowed in (outside.parent, "/"):
+            monkeypatch.setenv("JACS_MCP_SIGN_FILE_DIR", str(allowed))
+            for path in paths:
+                assert self.signed_files(tools, path) == {"private.txt": "private"}
+            for tool in ("jacs_sign_text", "jacs_verify_text"):
+                assert "MCP path policy" in tools[tool](os.path.relpath(outside, folder))
+        monkeypatch.delenv("JACS_MCP_SIGN_FILE_DIR")
         monkeypatch.setenv("JACS_MCP_BASE_DIR", "/")
         for path in paths:
             assert self.signed_files(tools, path) == {"private.txt": "private"}

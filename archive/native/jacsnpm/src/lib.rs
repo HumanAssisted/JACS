@@ -3306,8 +3306,9 @@ pub fn jacs_mcp_resolve_key_dir(
 }
 
 /// Check a file or folder that `agent` is asked to sign. It must really lie
-/// inside the base directory and hold none of the agent's own files. Returns the
-/// name to give to the agent, without links and `..`.
+/// inside `JACS_MCP_SIGN_FILE_DIR`, or else inside the base directory, and hold
+/// none of the agent's own files. Returns the name to give to the agent, without
+/// links and `..`.
 #[napi(js_name = "jacsMcpResolveFileToSign")]
 pub fn jacs_mcp_resolve_file_to_sign(raw: String, agent: JacsMcpAgentStorage) -> Result<String> {
     jacs_mcp::path_policy::resolve_file_to_sign(&raw, &agent.into(), false)

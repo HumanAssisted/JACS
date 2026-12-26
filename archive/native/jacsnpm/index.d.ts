@@ -215,8 +215,9 @@ export declare function jacsMcpResolveKeyDir(raw?: string | undefined | null, ag
 export declare function jacsMcpResolveInputPath(raw: string, kind?: string | undefined | null, agent?: JacsMcpAgentStorage | undefined | null): string
 /**
  * Check a file or folder that `agent` is asked to sign. It must really lie
- * inside the base directory and hold none of the agent's own files. Returns the
- * name to give to the agent, without links and `..`.
+ * inside `JACS_MCP_SIGN_FILE_DIR`, or else inside the base directory, and hold
+ * none of the agent's own files. Returns the name to give to the agent, without
+ * links and `..`.
  */
 export declare function jacsMcpResolveFileToSign(raw: string, agent: JacsMcpAgentStorage): string
 /**

@@ -84,8 +84,9 @@ def sign_file(file_path: str, embed: bool = True) -> dict:
     Returns:
         Signed document with file attachment
     """
-    # A caller may only name files inside JACS_MCP_BASE_DIR (the working
-    # directory by default), and never the agent's configuration or keys.
+    # A caller may only name files inside JACS_MCP_SIGN_FILE_DIR or else
+    # JACS_MCP_BASE_DIR (the working directory by default), and never the agent's
+    # configuration or keys.
     path = jacs_mcp_resolve_file_to_sign(
         file_path, simple.get_agent_info(), base_first=True
     )

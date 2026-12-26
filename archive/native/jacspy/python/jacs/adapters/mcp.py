@@ -98,8 +98,9 @@ def _validate_file_to_sign(file_path: str, client: Optional[Any] = None) -> str:
     """Check a file or folder for ``jacs_sign_file`` and return its real path.
 
     This tool also takes absolute paths, ``..`` and links. What they lead to must
-    lie inside ``JACS_MCP_BASE_DIR`` (by default the working directory) and be none
-    of the client's own files. The same Rust function serves the Node tool.
+    lie inside ``JACS_MCP_SIGN_FILE_DIR``, or else inside ``JACS_MCP_BASE_DIR`` (by
+    default the working directory), and be none of the client's own files. The same
+    Rust function serves the Node tool.
     """
     from jacs.jacs import jacs_mcp_resolve_file_to_sign
 

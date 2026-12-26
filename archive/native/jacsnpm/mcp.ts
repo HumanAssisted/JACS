@@ -866,7 +866,7 @@ export function getJacsMcpToolDefinitions(): JacsMcpToolDef[] {
       inputSchema: {
         type: 'object',
         properties: {
-          file_path: { type: 'string', description: 'Path to the file or folder to sign, inside the base directory of the server' },
+          file_path: { type: 'string', description: 'Path to the file or folder to sign, inside the directory that the operator of the server allows' },
           embed: {
             type: 'boolean',
             description: 'Embed the file content in the document (default true). With false, the document only names the file and its hash, and can be verified only while the file lies in the data directory of the agent.',
@@ -1284,7 +1284,8 @@ export async function handleJacsMcpToolCall(
 
       case 'jacs_sign_file': {
         // Unlike the other tools, this one also takes absolute paths, `..` and
-        // links. What they lead to must lie inside the base directory.
+        // links. What they lead to must lie inside `JACS_MCP_SIGN_FILE_DIR`, or
+        // else inside the base directory.
         const filePath = jacsMcpResolveFileToSign(args.file_path, (client as any).info ?? {});
         const signed = await client.signFile(filePath, args.embed ?? true);
         return text(JSON.stringify({

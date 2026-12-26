@@ -185,8 +185,9 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
     setEnv('JACS_PRIVATE_KEY_PASSWORD', 'TestP@ss123!#');
     setEnv('JACS_TRUST_STORE_DIR', path.join(root, 'trusted'));
     setEnv('JACS_MCP_BASE_DIR', root);
-    setEnv('JACS_MCP_FOLLOW_SYMLINKS', undefined);
-    setEnv('JACS_MCP_OVERWRITE_OK', undefined);
+    for (const name of ['FOLLOW_SYMLINKS', 'OVERWRITE_OK', 'SIGN_FILE_DIR', 'ALLOW_DATA_DIR', 'ALLOW_KEY_DIR']) {
+      setEnv(`JACS_MCP_${name}`, undefined);
+    }
     client = await JacsClient.quickstart({
       name: 'mcp-files-agent',
       domain: 'mcp-files.example.com',
@@ -349,7 +350,7 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
       ['linkSync', key, own, "'more/d.txt'"],
       ['symlinkSync', path.dirname(key), own, "'more/d.txt'"],
       ['symlinkSync', path.join(outside, 'private.txt'), 'JACS_MCP_BASE_DIR', "'more/d.txt'"],
-      ['symlinkSync', outside, 'JACS_MCP_BASE_DIR', "'more/d.txt/private.txt'"],
+      ['symlinkSync', outside, 'JACS_MCP_SIGN_FILE_DIR', "'more/d.txt/private.txt'"],
     ]) {
       fs[make](target, link);
       await refusedFile(folder, ...reasons);
@@ -416,8 +417,13 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
       setEnv('JACS_MCP_BASE_DIR', '/');
       expect(await call('jacs_verify_text', { file_path: report.slice(1) })).to.have.property('success', true);
       expect(await signedFile(report)).to.deep.equal({ path: 'report.txt', content: 'docs/report.txt' });
+      // Or a folder for this tool alone.
+      setEnv('JACS_MCP_BASE_DIR', undefined);
+      setEnv('JACS_MCP_SIGN_FILE_DIR', root);
+      expect(await signedFile(report)).to.deep.equal({ path: 'report.txt', content: 'docs/report.txt' });
     } finally {
       process.chdir(before);
+      setEnv('JACS_MCP_SIGN_FILE_DIR', undefined);
     }
   });
 
