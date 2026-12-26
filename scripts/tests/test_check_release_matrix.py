@@ -464,6 +464,47 @@ class ReleasePlatformEvidenceTests(unittest.TestCase):
                     release_matrix.validate_online_asset_evidence(matrix, failures)
                 self.assertEqual(failures, [f"Node npm release 0.15.0 has no registry {message}"])
 
+    def test_every_platform_package_of_a_split_npm_release_needs_the_same_evidence(self) -> None:
+        matrix = {"artifacts": {
+            surface: {"version": None, "status": "unpublished", "platforms": []}
+            for surface in release_matrix.SURFACE_LABELS
+        }}
+        matrix["artifacts"]["npm"] = {
+            "version": "0.18.0", "status": "published-current", "platforms": ["Node.js"],
+        }
+        evidence = {"dist": {
+            "integrity": "sha512-example",
+            "attestations": {"provenance": {"predicateType": "example"}},
+        }}
+        platforms = {"@hai.ai/jacs-darwin-arm64": "0.18.0", "@hai.ai/jacs-linux-x64-musl": "0.18.0"}
+        base = "https://registry.npmjs.org/@hai.ai%2Fjacs"
+        registry = {
+            f"{base}/0.18.0": {**evidence, "optionalDependencies": platforms},
+            f"{base}-darwin-arm64/0.18.0": evidence,
+            f"{base}-linux-x64-musl/0.18.0": evidence,
+        }
+
+        def failures_with(changes: dict, queried: int = 3) -> list[str]:
+            failures: list[str] = []
+            answers = {**registry, **changes}
+            with mock.patch.object(release_matrix, "get_json", side_effect=answers.__getitem__) as query, \
+                    redirect_stderr(io.StringIO()):
+                release_matrix.validate_online_asset_evidence(matrix, failures)
+            self.assertEqual([call.args[0] for call in query.call_args_list], list(registry)[:queried])
+            return failures
+
+        self.assertEqual(failures_with({}), [])
+        self.assertEqual(
+            failures_with({f"{base}-linux-x64-musl/0.18.0": {"dist": {"integrity": "sha512-example"}}}),
+            ["@hai.ai/jacs-linux-x64-musl release 0.18.0 has no registry provenance attestation"],
+        )
+        for name, required in (("@hai.ai/jacs-darwin-arm64", "0.17.0"), ("other-package", "0.18.0")):
+            self.assertEqual(
+                failures_with({f"{base}/0.18.0": {
+                    **evidence, "optionalDependencies": {**platforms, name: required}}}, queried=1),
+                [f"@hai.ai/jacs@0.18.0 depends on {name}@{required}"],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

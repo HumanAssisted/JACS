@@ -207,6 +207,28 @@ class NodePackagePostinstallSmokeTests(unittest.TestCase):
                 platform_guard=lambda: None,
             )
 
+    def test_platform_package_is_installed_too_but_may_run_no_scripts(self) -> None:
+        module = load_module()
+
+        def run(command: list[str], *, cwd: Path, **_options: object) -> None:
+            self.assertEqual(command[-3:], ["--", "main.tgz", "linux-x64-gnu.tgz"])
+            consumer_manifest = json.loads((cwd / "package.json").read_text())
+            self.assertEqual(consumer_manifest["allowScripts"], {"main.tgz": True})
+            raise RuntimeError("install reached")
+
+        for platform_package, error, message in (
+            ("linux-x64-gnu.tgz", RuntimeError, "install reached"),
+            ("--force", ValueError, "package spec"),
+        ):
+            with self.assertRaisesRegex(error, message):
+                module.smoke_package(
+                    "main.tgz",
+                    "1.2.3",
+                    platform_packages=[platform_package],
+                    run=run,
+                    platform_guard=lambda: None,
+                )
+
     def test_rejects_unsafe_version_and_package_option(self) -> None:
         module = load_module()
         with self.assertRaisesRegex(ValueError, "SemVer"):

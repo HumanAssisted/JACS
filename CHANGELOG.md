@@ -46,6 +46,34 @@
   They now use embedded images. The Node development lockfile moves to
   `es-toolkit` 1.54.0, `hono` 4.13.28 and `semver` 7.8.6 to clear three
   advisories. Published packages don't include those versions.
+- The npm release can now publish `@hai.ai/jacs` with one package per platform,
+  so that npm downloads only the library for the machine at hand. On macOS arm64
+  that is 9.7 MB to download and 23.5 MB installed, compared with 59.6 MB and
+  165.6 MB for 0.17.0. The names, versions and imports that an application uses
+  stay the same. The layout needs a
+  [one-time npm setup](RELEASING.md#one-package-per-platform); until it is
+  selected, releases keep the single package with all libraries. Once it is
+  selected:
+  - `node_modules` that is copied to another operating system or processor, for
+    example from a Mac into a container or to AWS Lambda, needs the library of
+    that platform. `npm ci --os=linux --cpu=x64 --libc=glibc` installs it.
+  - `npm install --omit=optional` leaves the library out. One more command adds
+    it. The [README](archive/native/jacsnpm/README.md#native-libraries) has the
+    commands for npm, pnpm, Yarn and Bun.
+  - A private registry or an allowlist must offer up to six more packages,
+    `@hai.ai/jacs-<platform>`.
+  - The Node libraries no longer contain the names of internal functions, so
+    native profilers and backtraces show addresses. A build from source keeps the
+    names. The Python and Go libraries and the CLI and MCP programs are unchanged.
+- When the Node package finds no native library for the platform, the error now
+  names what is missing and the exact command that adds it. Its code is still
+  `MODULE_NOT_FOUND`.
+- On Linux, the Node package no longer takes a missing or incomplete process report
+  for musl. Embedded runtimes and small glibc containers can have such a report,
+  and the package then looked for the wrong library.
+- After each npm release, the workflow now requires a verified provenance
+  attestation of every published package. `npm audit signatures` alone accepts a
+  package that has none.
 - JACS now gives the same DNS record and key document everywhere, the ones that
   its verifiers accept: the TXT record `_v1.agent.jacs.<domain>` with the SHA-256
   of the raw public key, and `/.well-known/jacs-pubkey.json`.
