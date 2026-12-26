@@ -257,16 +257,47 @@ let globalAgent: JacsAgent | null = null;
 let globalSimpleAgent: JacsSimpleAgent | null = null;
 let agentInfo: AgentInfo | null = null;
 let strictMode: boolean = false;
+/** What `setKeepKeyUnlocked` was last called with, if it was. */
+let keepKeyUnlocked: boolean | null = null;
+/** Monotonic lifecycle epoch used to reject stale async load/quickstart completions. */
+let lifecycleEpoch: number = 0;
 
-function adoptClientState(client: unknown): AgentInfo {
+/**
+ * The agents are not used any more. They forget their keys now, and not only
+ * when the garbage collector frees them, and calls that still run keep none.
+ */
+function discardKeys(): void {
+  globalAgent?.setKeepKeyUnlocked(false);
+  globalSimpleAgent?.setKeepKeyUnlocked(false);
+}
+
+function adoptClientState(client: unknown, expectedEpoch?: number): AgentInfo {
   const state = client as {
     agent: JacsAgent | null;
     simpleAgent: JacsSimpleAgent | null;
     info: AgentInfo | null;
     _strict: boolean;
   };
+  if (expectedEpoch !== undefined && expectedEpoch !== lifecycleEpoch) {
+    state.agent?.setKeepKeyUnlocked(false);
+    state.simpleAgent?.setKeepKeyUnlocked(false);
+    try {
+      state.agent?.setPrivateKeyPassword(null);
+    } catch {
+      // Best-effort cleanup for a stale async completion.
+    }
+    throw new Error('Operation cancelled: superseded by a newer lifecycle operation');
+  }
+  if (expectedEpoch === undefined) {
+    lifecycleEpoch += 1;
+  }
+  discardKeys();
   globalAgent = state.agent ?? null;
   globalSimpleAgent = state.simpleAgent ?? null;
+  if (keepKeyUnlocked !== null) {
+    globalAgent?.setKeepKeyUnlocked(keepKeyUnlocked);
+    globalSimpleAgent?.setKeepKeyUnlocked(keepKeyUnlocked);
+  }
   agentInfo = state.info ? { ...state.info } : null;
   strictMode = state._strict ?? strictMode;
   if (!agentInfo) {
@@ -1106,9 +1137,10 @@ function ensurePassword(configPath?: string | null, keyDirectory?: string | null
  * @returns Promise<QuickstartInfo>
  */
 export async function quickstart(options: QuickstartOptions): Promise<QuickstartInfo> {
+  const epoch = ++lifecycleEpoch;
   const { JacsClient } = require('./client');
   const client = await JacsClient.quickstart(options);
-  return toQuickstartInfo(adoptClientState(client));
+  return toQuickstartInfo(adoptClientState(client, epoch));
 }
 
 /**
@@ -1196,10 +1228,11 @@ export function createSync(options: CreateAgentOptions): AgentInfo {
  * Loads an existing agent from a configuration file.
  */
 export async function load(configPath?: string, options?: LoadOptions): Promise<AgentInfo> {
+  const epoch = ++lifecycleEpoch;
   const { JacsClient } = require('./client');
   const client = new JacsClient({ strict: options?.strict });
   await client.load(configPath, options);
-  return adoptClientState(client);
+  return adoptClientState(client, epoch);
 }
 
 /**
@@ -1386,6 +1419,13 @@ export interface ExtractMediaOpts {
 }
 
 function requireSimpleAgent(): JacsSimpleAgent {
+  if (!globalSimpleAgent && agentInfo?.configPath) {
+    const loaded = JacsSimpleAgent.load(agentInfo.configPath, strictMode);
+    if (keepKeyUnlocked !== null) {
+      loaded.setKeepKeyUnlocked(keepKeyUnlocked);
+    }
+    globalSimpleAgent = loaded;
+  }
   if (!globalSimpleAgent) {
     throw new Error(
       'No agent loaded. Call quickstart({ name, domain }), load(), or create() first.',
@@ -1891,6 +1931,9 @@ export function verifyByIdSync(documentId: string): VerificationResult {
 export async function reencryptKey(oldPassword: string, newPassword: string): Promise<void> {
   const agent = requireAgent();
   await agent.reencryptKey(oldPassword, newPassword);
+  // Drop the auxiliary SimpleAgent so it cannot retain the old unlocked/encrypted key.
+  globalSimpleAgent?.setKeepKeyUnlocked(false);
+  globalSimpleAgent = null;
 }
 
 /**
@@ -1899,6 +1942,8 @@ export async function reencryptKey(oldPassword: string, newPassword: string): Pr
 export function reencryptKeySync(oldPassword: string, newPassword: string): void {
   const agent = requireAgent();
   agent.reencryptKeySync(oldPassword, newPassword);
+  globalSimpleAgent?.setKeepKeyUnlocked(false);
+  globalSimpleAgent = null;
 }
 
 // =============================================================================
@@ -2019,6 +2064,7 @@ export function debugInfo(): Record<string, unknown> {
 }
 
 export function reset(): void {
+  lifecycleEpoch += 1;
   if (globalAgent) {
     try {
       globalAgent.setPrivateKeyPassword(null);
@@ -2026,9 +2072,42 @@ export function reset(): void {
       // Best-effort cleanup; the instance is being discarded anyway.
     }
   }
+  discardKeys();
   globalAgent = null;
+  globalSimpleAgent = null;
   agentInfo = null;
   strictMode = false;
+  keepKeyUnlocked = null;
+}
+
+/**
+ * Wipe the unlocked private key of the loaded agent from memory at once.
+ *
+ * There is one only after `setKeepKeyUnlocked(true)` or with
+ * `JACS_KEEP_KEY_UNLOCKED=true`. The next signature unlocks the key from the
+ * password again.
+ */
+export function forgetUnlockedKey(): void {
+  requireAgent().forgetUnlockedKey();
+  globalSimpleAgent?.forgetUnlockedKey();
+}
+
+/**
+ * Keep the unlocked private key in memory between signatures, or not.
+ *
+ * It is off by default: the key is unlocked for each signature and wiped right
+ * after it. On, signing is much faster, but whoever can read the memory of the
+ * process can find the key there at any time. The password is still needed for
+ * every signature.
+ *
+ * It applies to the loaded agent and to those loaded later, until `reset()`.
+ * `JACS_KEEP_KEY_UNLOCKED=true` switches it on for all agents of the process;
+ * any other value of that variable forbids it for all of them.
+ */
+export function setKeepKeyUnlocked(keep: boolean): void {
+  requireAgent().setKeepKeyUnlocked(keep);
+  globalSimpleAgent?.setKeepKeyUnlocked(keep);
+  keepKeyUnlocked = keep;
 }
 
 /**

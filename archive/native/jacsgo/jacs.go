@@ -29,6 +29,8 @@ char* jacs_agent_create_document(JacsAgentHandle handle, const char* document_st
 int jacs_agent_verify_document(JacsAgentHandle handle, const char* document_string);
 int jacs_agent_verify_document_by_id(JacsAgentHandle handle, const char* document_id);
 int jacs_agent_reencrypt_key(JacsAgentHandle handle, const char* old_password, const char* new_password);
+int jacs_agent_forget_unlocked_key(JacsAgentHandle handle);
+int jacs_agent_set_keep_key_unlocked(JacsAgentHandle handle, int keep);
 char* jacs_agent_get_json(JacsAgentHandle handle);
 char* jacs_agent_get_public_key_pem(JacsAgentHandle handle);
 
@@ -423,6 +425,47 @@ func (a *JacsAgent) ReencryptKey(oldPassword, newPassword string) error {
 	result := C.jacs_agent_reencrypt_key(a.handle, cOldPw, cNewPw)
 	if result != 0 {
 		return JACSError{Code: int(result), Message: getAgentErrorMessage(int(result), "reencrypt_key")}
+	}
+	return nil
+}
+
+// ForgetUnlockedKey wipes the agent's unlocked private key from memory at once.
+//
+// There is one only after SetKeepKeyUnlocked(true) or with
+// JACS_KEEP_KEY_UNLOCKED=true. The next signature unlocks the key from the
+// password again.
+func (a *JacsAgent) ForgetUnlockedKey() error {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.handle == nil {
+		return errAgentClosed
+	}
+
+	result := C.jacs_agent_forget_unlocked_key(a.handle)
+	if result != 0 {
+		return JACSError{Code: int(result), Message: getAgentErrorMessage(int(result), "forget_unlocked_key")}
+	}
+	return nil
+}
+
+// SetKeepKeyUnlocked switches keeping the unlocked private key in memory
+// between signatures on or off for this agent. It is off by default: the key is
+// unlocked for each signature and wiped right after it.
+//
+// On, signing is much faster, but whoever can read the memory of the process can
+// find the key there at any time. The password is still needed for every
+// signature. JACS_KEEP_KEY_UNLOCKED=true switches it on for all agents of the
+// process; any other value of that variable forbids it for all of them.
+func (a *JacsAgent) SetKeepKeyUnlocked(keep bool) error {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.handle == nil {
+		return errAgentClosed
+	}
+
+	result := C.jacs_agent_set_keep_key_unlocked(a.handle, cBool(keep))
+	if result != 0 {
+		return JACSError{Code: int(result), Message: getAgentErrorMessage(int(result), "set_keep_key_unlocked")}
 	}
 	return nil
 }

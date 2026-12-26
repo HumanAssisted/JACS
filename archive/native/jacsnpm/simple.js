@@ -40,122 +40,17 @@ var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (
 }) : function(o, v) {
     o["default"] = v;
 });
-var __importStar = (this && this.__importStar) || (function () {
-    var ownKeys = function(o) {
-        ownKeys = Object.getOwnPropertyNames || function (o) {
-            var ar = [];
-            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
-            return ar;
-        };
-        return ownKeys(o);
-    };
-    return function (mod) {
-        if (mod && mod.__esModule) return mod;
-        var result = {};
-        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
-        __setModuleDefault(result, mod);
-        return result;
-    };
-})();
+var __importStar = (this && this.__importStar) || function (mod) {
+    if (mod && mod.__esModule) return mod;
+    var result = {};
+    if (mod != null) for (var k in mod) if (k !== "default" && Object.prototype.hasOwnProperty.call(mod, k)) __createBinding(result, mod, k);
+    __setModuleDefault(result, mod);
+    return result;
+};
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.AgreementV2Role = exports.SignedEventReplayError = exports.JACS_SECURITY_DIAGNOSTICS_CHANNEL = exports.createConfig = exports.hashString = exports.JacsAgent = void 0;
-exports.isStrict = isStrict;
-exports.quickstart = quickstart;
-exports.quickstartSync = quickstartSync;
-exports.create = create;
-exports.createSync = createSync;
-exports.load = load;
-exports.loadSync = loadSync;
-exports.verifySelf = verifySelf;
-exports.verifySelfSync = verifySelfSync;
-exports.signMessage = signMessage;
-exports.signMessageSync = signMessageSync;
-exports.updateAgent = updateAgent;
-exports.updateAgentSync = updateAgentSync;
-exports.updateDocument = updateDocument;
-exports.updateDocumentSync = updateDocumentSync;
-exports.signFile = signFile;
-exports.signFileSync = signFileSync;
-exports.createAgreementV2 = createAgreementV2;
-exports.createAgreementV2Sync = createAgreementV2Sync;
-exports.applyAgreementV2 = applyAgreementV2;
-exports.applyAgreementV2Sync = applyAgreementV2Sync;
-exports.signAgreementV2 = signAgreementV2;
-exports.signAgreementV2Sync = signAgreementV2Sync;
-exports.verifyAgreementV2 = verifyAgreementV2;
-exports.verifyAgreementV2Sync = verifyAgreementV2Sync;
-exports.verifyAgreementV2Typed = verifyAgreementV2Typed;
-exports.verifyAgreementV2TypedSync = verifyAgreementV2TypedSync;
-exports.detectAgreementV2BranchConflict = detectAgreementV2BranchConflict;
-exports.detectAgreementV2BranchConflictSync = detectAgreementV2BranchConflictSync;
-exports.detectAgreementV2BranchConflictTyped = detectAgreementV2BranchConflictTyped;
-exports.detectAgreementV2BranchConflictTypedSync = detectAgreementV2BranchConflictTypedSync;
-exports.mergeAgreementV2TranscriptBranches = mergeAgreementV2TranscriptBranches;
-exports.mergeAgreementV2TranscriptBranchesSync = mergeAgreementV2TranscriptBranchesSync;
-exports.resolveAgreementV2BranchConflict = resolveAgreementV2BranchConflict;
-exports.resolveAgreementV2BranchConflictSync = resolveAgreementV2BranchConflictSync;
-exports.signText = signText;
-exports.signTextSync = signTextSync;
-exports.verifyText = verifyText;
-exports.verifyTextSync = verifyTextSync;
-exports.signImage = signImage;
-exports.signImageSync = signImageSync;
-exports.verifyImage = verifyImage;
-exports.verifyImageSync = verifyImageSync;
-exports.extractMediaSignature = extractMediaSignature;
-exports.extractMediaSignatureSync = extractMediaSignatureSync;
-exports.unwrapSignedEventWithReplayStore = unwrapSignedEventWithReplayStore;
-exports.verify = verify;
-exports.verifySync = verifySync;
-exports.verifyStandalone = verifyStandalone;
-exports.verifyById = verifyById;
-exports.verifyByIdSync = verifyByIdSync;
-exports.reencryptKey = reencryptKey;
-exports.reencryptKeySync = reencryptKeySync;
-exports.toYaml = toYaml;
-exports.toYamlSync = toYamlSync;
-exports.fromYaml = fromYaml;
-exports.fromYamlSync = fromYamlSync;
-exports.toHtml = toHtml;
-exports.toHtmlSync = toHtmlSync;
-exports.fromHtml = fromHtml;
-exports.fromHtmlSync = fromHtmlSync;
-exports.verifyYaml = verifyYaml;
-exports.verifyYamlSync = verifyYamlSync;
-exports.getPublicKey = getPublicKey;
-exports.exportAgent = exportAgent;
-exports.sharePublicKey = sharePublicKey;
-exports.shareAgent = shareAgent;
-exports.getAgentInfo = getAgentInfo;
-exports.isLoaded = isLoaded;
-exports.debugInfo = debugInfo;
-exports.reset = reset;
-exports.getDnsRecord = getDnsRecord;
-exports.getWellKnownJson = getWellKnownJson;
-exports.getSetupInstructions = getSetupInstructions;
-exports.getSetupInstructionsSync = getSetupInstructionsSync;
-exports.createAgreement = createAgreement;
-exports.createAgreementSync = createAgreementSync;
-exports.signAgreement = signAgreement;
-exports.signAgreementSync = signAgreementSync;
-exports.checkAgreement = checkAgreement;
-exports.checkAgreementSync = checkAgreementSync;
-exports.trustAgent = trustAgent;
-exports.trustAgentWithKey = trustAgentWithKey;
-exports.listTrustedAgents = listTrustedAgents;
-exports.untrustAgent = untrustAgent;
-exports.isTrusted = isTrusted;
-exports.getTrustedAgent = getTrustedAgent;
-exports.audit = audit;
-exports.auditSync = auditSync;
-exports.createAttestation = createAttestation;
-exports.createAttestationSync = createAttestationSync;
-exports.verifyAttestation = verifyAttestation;
-exports.verifyAttestationSync = verifyAttestationSync;
-exports.liftToAttestation = liftToAttestation;
-exports.liftToAttestationSync = liftToAttestationSync;
-exports.exportAttestationDsse = exportAttestationDsse;
-exports.exportAttestationDsseSync = exportAttestationDsseSync;
+exports.extractMediaSignature = exports.verifyImageSync = exports.verifyImage = exports.signImageSync = exports.signImage = exports.verifyTextSync = exports.verifyText = exports.signTextSync = exports.signText = exports.resolveAgreementV2BranchConflictSync = exports.resolveAgreementV2BranchConflict = exports.mergeAgreementV2TranscriptBranchesSync = exports.mergeAgreementV2TranscriptBranches = exports.detectAgreementV2BranchConflictTypedSync = exports.detectAgreementV2BranchConflictTyped = exports.detectAgreementV2BranchConflictSync = exports.detectAgreementV2BranchConflict = exports.verifyAgreementV2TypedSync = exports.verifyAgreementV2Typed = exports.verifyAgreementV2Sync = exports.verifyAgreementV2 = exports.signAgreementV2Sync = exports.signAgreementV2 = exports.applyAgreementV2Sync = exports.applyAgreementV2 = exports.createAgreementV2Sync = exports.createAgreementV2 = exports.AgreementV2Role = exports.signFileSync = exports.signFile = exports.updateDocumentSync = exports.updateDocument = exports.updateAgentSync = exports.updateAgent = exports.signMessageSync = exports.signMessage = exports.verifySelfSync = exports.verifySelf = exports.loadSync = exports.load = exports.createSync = exports.create = exports.quickstartSync = exports.quickstart = exports.isStrict = exports.SignedEventReplayError = exports.JACS_SECURITY_DIAGNOSTICS_CHANNEL = exports.createConfig = exports.hashString = exports.JacsAgent = void 0;
+exports.verifyAttestation = exports.createAttestationSync = exports.createAttestation = exports.auditSync = exports.audit = exports.getTrustedAgent = exports.isTrusted = exports.untrustAgent = exports.listTrustedAgents = exports.trustAgentWithKey = exports.trustAgent = exports.checkAgreementSync = exports.checkAgreement = exports.signAgreementSync = exports.signAgreement = exports.createAgreementSync = exports.createAgreement = exports.getSetupInstructionsSync = exports.getSetupInstructions = exports.getWellKnownJson = exports.getDnsRecord = exports.setKeepKeyUnlocked = exports.forgetUnlockedKey = exports.reset = exports.debugInfo = exports.isLoaded = exports.getAgentInfo = exports.shareAgent = exports.sharePublicKey = exports.exportAgent = exports.getPublicKey = exports.verifyYamlSync = exports.verifyYaml = exports.fromHtmlSync = exports.fromHtml = exports.toHtmlSync = exports.toHtml = exports.fromYamlSync = exports.fromYaml = exports.toYamlSync = exports.toYaml = exports.reencryptKeySync = exports.reencryptKey = exports.verifyByIdSync = exports.verifyById = exports.verifyStandalone = exports.verifySync = exports.verify = exports.unwrapSignedEventWithReplayStore = exports.extractMediaSignatureSync = void 0;
+exports.exportAttestationDsseSync = exports.exportAttestationDsse = exports.liftToAttestationSync = exports.liftToAttestation = exports.verifyAttestationSync = void 0;
 const node_diagnostics_channel_1 = require("node:diagnostics_channel");
 const index_1 = require("./index");
 Object.defineProperty(exports, "JacsAgent", { enumerable: true, get: function () { return index_1.JacsAgent; } });
@@ -190,10 +85,41 @@ let globalAgent = null;
 let globalSimpleAgent = null;
 let agentInfo = null;
 let strictMode = false;
-function adoptClientState(client) {
+/** What `setKeepKeyUnlocked` was last called with, if it was. */
+let keepKeyUnlocked = null;
+/** Monotonic lifecycle epoch used to reject stale async load/quickstart completions. */
+let lifecycleEpoch = 0;
+/**
+ * The agents are not used any more. They forget their keys now, and not only
+ * when the garbage collector frees them, and calls that still run keep none.
+ */
+function discardKeys() {
+    globalAgent?.setKeepKeyUnlocked(false);
+    globalSimpleAgent?.setKeepKeyUnlocked(false);
+}
+function adoptClientState(client, expectedEpoch) {
     const state = client;
+    if (expectedEpoch !== undefined && expectedEpoch !== lifecycleEpoch) {
+        state.agent?.setKeepKeyUnlocked(false);
+        state.simpleAgent?.setKeepKeyUnlocked(false);
+        try {
+            state.agent?.setPrivateKeyPassword(null);
+        }
+        catch {
+            // Best-effort cleanup for a stale async completion.
+        }
+        throw new Error('Operation cancelled: superseded by a newer lifecycle operation');
+    }
+    if (expectedEpoch === undefined) {
+        lifecycleEpoch += 1;
+    }
+    discardKeys();
     globalAgent = state.agent ?? null;
     globalSimpleAgent = state.simpleAgent ?? null;
+    if (keepKeyUnlocked !== null) {
+        globalAgent?.setKeepKeyUnlocked(keepKeyUnlocked);
+        globalSimpleAgent?.setKeepKeyUnlocked(keepKeyUnlocked);
+    }
     agentInfo = state.info ? { ...state.info } : null;
     strictMode = state._strict ?? strictMode;
     if (!agentInfo) {
@@ -211,6 +137,7 @@ function resolveStrict(explicit) {
 function isStrict() {
     return strictMode;
 }
+exports.isStrict = isStrict;
 function resolveCreatePaths(configPath, dataDirectory, keyDirectory) {
     const resolvedConfigPath = configPath ?? './jacs.config.json';
     const configDir = path.dirname(path.resolve(resolvedConfigPath));
@@ -805,10 +732,12 @@ function ensurePassword(configPath, keyDirectory) {
  * @returns Promise<QuickstartInfo>
  */
 async function quickstart(options) {
+    const epoch = ++lifecycleEpoch;
     const { JacsClient } = require('./client');
     const client = await JacsClient.quickstart(options);
-    return toQuickstartInfo(adoptClientState(client));
+    return toQuickstartInfo(adoptClientState(client, epoch));
 }
+exports.quickstart = quickstart;
 /**
  * Quickstart (sync variant, blocks event loop).
  */
@@ -817,6 +746,7 @@ function quickstartSync(options) {
     const client = JacsClient.quickstartSync(options);
     return toQuickstartInfo(adoptClientState(client));
 }
+exports.quickstartSync = quickstartSync;
 function resolveCreatePassword(options) {
     const p = resolvePrivateKeyPassword(options.configPath ?? null, options.keyDirectory ?? null, options.password ?? null);
     if (!p) {
@@ -850,6 +780,7 @@ async function create(options) {
     const resultJson = await (0, index_1.createAgent)(...createNativeArgs(normalizedOptions, password));
     return parseCreateResult(resultJson, normalizedOptions);
 }
+exports.create = create;
 /**
  * Creates a new JACS agent (sync, blocks event loop).
  */
@@ -862,15 +793,18 @@ function createSync(options) {
     const resultJson = (0, index_1.createAgentSync)(...createNativeArgs(normalizedOptions, password));
     return parseCreateResult(resultJson, normalizedOptions);
 }
+exports.createSync = createSync;
 /**
  * Loads an existing agent from a configuration file.
  */
 async function load(configPath, options) {
+    const epoch = ++lifecycleEpoch;
     const { JacsClient } = require('./client');
     const client = new JacsClient({ strict: options?.strict });
     await client.load(configPath, options);
-    return adoptClientState(client);
+    return adoptClientState(client, epoch);
 }
+exports.load = load;
 /**
  * Loads an existing agent (sync, blocks event loop).
  */
@@ -880,6 +814,7 @@ function loadSync(configPath, options) {
     client.loadSync(configPath, options);
     return adoptClientState(client);
 }
+exports.loadSync = loadSync;
 /**
  * Verifies the currently loaded agent's integrity.
  */
@@ -894,6 +829,7 @@ async function verifySelf() {
         return makeVerificationFailure(e, 'Self-verification failed');
     }
 }
+exports.verifySelf = verifySelf;
 /**
  * Verifies the currently loaded agent's integrity (sync).
  */
@@ -908,6 +844,7 @@ function verifySelfSync() {
         return makeVerificationFailure(e, 'Self-verification failed');
     }
 }
+exports.verifySelfSync = verifySelfSync;
 /**
  * Signs arbitrary data with the legacy signed-message type label.
  */
@@ -918,6 +855,7 @@ async function signMessage(data) {
         return parseSignedResult(result);
     });
 }
+exports.signMessage = signMessage;
 /**
  * Signs arbitrary data (sync, blocks event loop).
  */
@@ -928,18 +866,21 @@ function signMessageSync(data) {
         return parseSignedResult(result);
     });
 }
+exports.signMessageSync = signMessageSync;
 /**
  * Updates the agent document with new data and re-signs it.
  */
 async function updateAgent(newAgentData) {
     return withAgentPassword((agent) => agent.updateAgent(normalizeJsonInput(newAgentData)));
 }
+exports.updateAgent = updateAgent;
 /**
  * Updates the agent document (sync, blocks event loop).
  */
 function updateAgentSync(newAgentData) {
     return withAgentPasswordSync((agent) => agent.updateAgentSync(normalizeJsonInput(newAgentData)));
 }
+exports.updateAgentSync = updateAgentSync;
 /**
  * Updates an existing document with new data and re-signs it.
  */
@@ -950,6 +891,7 @@ async function updateDocument(documentId, newDocumentData, attachments, embed) {
         return parseSignedResult(result);
     });
 }
+exports.updateDocument = updateDocument;
 /**
  * Updates an existing document (sync, blocks event loop).
  */
@@ -960,6 +902,7 @@ function updateDocumentSync(documentId, newDocumentData, attachments, embed) {
         return parseSignedResult(result);
     });
 }
+exports.updateDocumentSync = updateDocumentSync;
 /**
  * Signs a file with optional content embedding.
  */
@@ -976,6 +919,7 @@ async function signFile(filePath, embed = false) {
         return parseSignedResult(result);
     });
 }
+exports.signFile = signFile;
 /**
  * Signs a file (sync, blocks event loop).
  */
@@ -992,7 +936,15 @@ function signFileSync(filePath, embed = false) {
         return parseSignedResult(result);
     });
 }
+exports.signFileSync = signFileSync;
 function requireSimpleAgent() {
+    if (!globalSimpleAgent && agentInfo?.configPath) {
+        const loaded = index_1.JacsSimpleAgent.load(agentInfo.configPath, strictMode);
+        if (keepKeyUnlocked !== null) {
+            loaded.setKeepKeyUnlocked(keepKeyUnlocked);
+        }
+        globalSimpleAgent = loaded;
+    }
     if (!globalSimpleAgent) {
         throw new Error('No agent loaded. Call quickstart({ name, domain }), load(), or create() first.');
     }
@@ -1007,27 +959,35 @@ exports.AgreementV2Role = {
 async function createAgreementV2(input) {
     return requireSimpleAgent().createAgreementV2(normalizeJsonInput(input));
 }
+exports.createAgreementV2 = createAgreementV2;
 function createAgreementV2Sync(input) {
     return requireSimpleAgent().createAgreementV2Sync(normalizeJsonInput(input));
 }
+exports.createAgreementV2Sync = createAgreementV2Sync;
 async function applyAgreementV2(document, mutation) {
     return requireSimpleAgent().applyAgreementV2(normalizeDocumentInput(document), normalizeJsonInput(mutation));
 }
+exports.applyAgreementV2 = applyAgreementV2;
 function applyAgreementV2Sync(document, mutation) {
     return requireSimpleAgent().applyAgreementV2Sync(normalizeDocumentInput(document), normalizeJsonInput(mutation));
 }
+exports.applyAgreementV2Sync = applyAgreementV2Sync;
 async function signAgreementV2(document, role = 'signer') {
     return requireSimpleAgent().signAgreementV2(normalizeDocumentInput(document), role);
 }
+exports.signAgreementV2 = signAgreementV2;
 function signAgreementV2Sync(document, role = 'signer') {
     return requireSimpleAgent().signAgreementV2Sync(normalizeDocumentInput(document), role);
 }
+exports.signAgreementV2Sync = signAgreementV2Sync;
 async function verifyAgreementV2(document) {
     return requireSimpleAgent().verifyAgreementV2(normalizeDocumentInput(document));
 }
+exports.verifyAgreementV2 = verifyAgreementV2;
 function verifyAgreementV2Sync(document) {
     return requireSimpleAgent().verifyAgreementV2Sync(normalizeDocumentInput(document));
 }
+exports.verifyAgreementV2Sync = verifyAgreementV2Sync;
 /**
  * Convenience wrapper over {@link verifyAgreementV2} that types the parsed
  * report. Identical runtime behaviour; only the static type is narrowed.
@@ -1035,16 +995,20 @@ function verifyAgreementV2Sync(document) {
 async function verifyAgreementV2Typed(document) {
     return (await verifyAgreementV2(document));
 }
+exports.verifyAgreementV2Typed = verifyAgreementV2Typed;
 /** Sync variant of {@link verifyAgreementV2Typed}. */
 function verifyAgreementV2TypedSync(document) {
     return verifyAgreementV2Sync(document);
 }
+exports.verifyAgreementV2TypedSync = verifyAgreementV2TypedSync;
 async function detectAgreementV2BranchConflict(base, left, right) {
     return requireSimpleAgent().detectAgreementV2BranchConflict(normalizeDocumentInput(base), normalizeDocumentInput(left), normalizeDocumentInput(right));
 }
+exports.detectAgreementV2BranchConflict = detectAgreementV2BranchConflict;
 function detectAgreementV2BranchConflictSync(base, left, right) {
     return requireSimpleAgent().detectAgreementV2BranchConflictSync(normalizeDocumentInput(base), normalizeDocumentInput(left), normalizeDocumentInput(right));
 }
+exports.detectAgreementV2BranchConflictSync = detectAgreementV2BranchConflictSync;
 /**
  * Convenience wrapper over {@link detectAgreementV2BranchConflict} that types
  * the parsed analysis. Identical runtime behaviour.
@@ -1052,40 +1016,50 @@ function detectAgreementV2BranchConflictSync(base, left, right) {
 async function detectAgreementV2BranchConflictTyped(base, left, right) {
     return (await detectAgreementV2BranchConflict(base, left, right));
 }
+exports.detectAgreementV2BranchConflictTyped = detectAgreementV2BranchConflictTyped;
 /** Sync variant of {@link detectAgreementV2BranchConflictTyped}. */
 function detectAgreementV2BranchConflictTypedSync(base, left, right) {
     return detectAgreementV2BranchConflictSync(base, left, right);
 }
+exports.detectAgreementV2BranchConflictTypedSync = detectAgreementV2BranchConflictTypedSync;
 async function mergeAgreementV2TranscriptBranches(base, left, right) {
     return requireSimpleAgent().mergeAgreementV2TranscriptBranches(normalizeDocumentInput(base), normalizeDocumentInput(left), normalizeDocumentInput(right));
 }
+exports.mergeAgreementV2TranscriptBranches = mergeAgreementV2TranscriptBranches;
 function mergeAgreementV2TranscriptBranchesSync(base, left, right) {
     return requireSimpleAgent().mergeAgreementV2TranscriptBranchesSync(normalizeDocumentInput(base), normalizeDocumentInput(left), normalizeDocumentInput(right));
 }
+exports.mergeAgreementV2TranscriptBranchesSync = mergeAgreementV2TranscriptBranchesSync;
 async function resolveAgreementV2BranchConflict(base, previous, side, mutation) {
     return requireSimpleAgent().resolveAgreementV2BranchConflict(normalizeDocumentInput(base), normalizeDocumentInput(previous), normalizeDocumentInput(side), normalizeJsonInput(mutation));
 }
+exports.resolveAgreementV2BranchConflict = resolveAgreementV2BranchConflict;
 function resolveAgreementV2BranchConflictSync(base, previous, side, mutation) {
     return requireSimpleAgent().resolveAgreementV2BranchConflictSync(normalizeDocumentInput(base), normalizeDocumentInput(previous), normalizeDocumentInput(side), normalizeJsonInput(mutation));
 }
+exports.resolveAgreementV2BranchConflictSync = resolveAgreementV2BranchConflictSync;
 async function signText(filePath, opts) {
     return requireSimpleAgent().signText(filePath, opts?.noBackup ?? false);
 }
+exports.signText = signText;
 function signTextSync(filePath, opts) {
     return requireSimpleAgent().signTextSync(filePath, opts?.noBackup ?? false);
 }
+exports.signTextSync = signTextSync;
 async function verifyText(filePath, opts) {
     return requireSimpleAgent().verifyText(filePath, {
         strict: opts?.strict ?? false,
         keyDir: opts?.keyDir,
     });
 }
+exports.verifyText = verifyText;
 function verifyTextSync(filePath, opts) {
     return requireSimpleAgent().verifyTextSync(filePath, {
         strict: opts?.strict ?? false,
         keyDir: opts?.keyDir,
     });
 }
+exports.verifyTextSync = verifyTextSync;
 async function signImage(inputPath, outputPath, opts) {
     return requireSimpleAgent().signImage(inputPath, outputPath, {
         robust: opts?.robust ?? false,
@@ -1093,6 +1067,7 @@ async function signImage(inputPath, outputPath, opts) {
         refuseOverwrite: opts?.refuseOverwrite ?? false,
     });
 }
+exports.signImage = signImage;
 function signImageSync(inputPath, outputPath, opts) {
     return requireSimpleAgent().signImageSync(inputPath, outputPath, {
         robust: opts?.robust ?? false,
@@ -1100,6 +1075,7 @@ function signImageSync(inputPath, outputPath, opts) {
         refuseOverwrite: opts?.refuseOverwrite ?? false,
     });
 }
+exports.signImageSync = signImageSync;
 async function verifyImage(filePath, opts) {
     return requireSimpleAgent().verifyImage(filePath, {
         strict: opts?.strict ?? false,
@@ -1107,6 +1083,7 @@ async function verifyImage(filePath, opts) {
         robust: opts?.robust ?? false,
     });
 }
+exports.verifyImage = verifyImage;
 function verifyImageSync(filePath, opts) {
     return requireSimpleAgent().verifyImageSync(filePath, {
         strict: opts?.strict ?? false,
@@ -1114,16 +1091,19 @@ function verifyImageSync(filePath, opts) {
         robust: opts?.robust ?? false,
     });
 }
+exports.verifyImageSync = verifyImageSync;
 async function extractMediaSignature(filePath, opts) {
     return requireSimpleAgent().extractMediaSignature(filePath, {
         rawPayload: opts?.rawPayload ?? false,
     });
 }
+exports.extractMediaSignature = extractMediaSignature;
 function extractMediaSignatureSync(filePath, opts) {
     return requireSimpleAgent().extractMediaSignatureSync(filePath, {
         rawPayload: opts?.rawPayload ?? false,
     });
 }
+exports.extractMediaSignatureSync = extractMediaSignatureSync;
 /**
  * Verify an exact signed-event JSON string, atomically consume its replay key
  * in an application-owned shared store, and only then release its data.
@@ -1195,6 +1175,7 @@ async function unwrapSignedEventWithReplayStore(agent, eventJson, serverKeysJson
         throw error;
     }
 }
+exports.unwrapSignedEventWithReplayStore = unwrapSignedEventWithReplayStore;
 /**
  * Verifies a signed document and extracts its content.
  */
@@ -1202,6 +1183,7 @@ async function verify(signedDocument) {
     const agent = requireAgent();
     return verifyImpl(signedDocument, agent, false);
 }
+exports.verify = verify;
 /**
  * Verifies a signed document (sync, blocks event loop).
  */
@@ -1209,6 +1191,7 @@ function verifySync(signedDocument) {
     const agent = requireAgent();
     return verifyImpl(signedDocument, agent, true);
 }
+exports.verifySync = verifySync;
 /**
  * Verify a signed JACS document without loading an agent.
  */
@@ -1226,6 +1209,7 @@ function verifyStandalone(signedDocument, options) {
         errors: valid ? [] : ['Native standalone verification did not return literal true'],
     };
 }
+exports.verifyStandalone = verifyStandalone;
 /**
  * Verifies a document by its storage ID.
  */
@@ -1250,6 +1234,7 @@ async function verifyById(documentId) {
         return makeVerificationFailure(e, 'Verification failed');
     }
 }
+exports.verifyById = verifyById;
 /**
  * Verifies a document by its storage ID (sync, blocks event loop).
  */
@@ -1274,20 +1259,28 @@ function verifyByIdSync(documentId) {
         return makeVerificationFailure(e, 'Verification failed');
     }
 }
+exports.verifyByIdSync = verifyByIdSync;
 /**
  * Re-encrypt the agent's private key with a new password.
  */
 async function reencryptKey(oldPassword, newPassword) {
     const agent = requireAgent();
     await agent.reencryptKey(oldPassword, newPassword);
+    // Drop the auxiliary SimpleAgent so it cannot retain the old unlocked/encrypted key.
+    globalSimpleAgent?.setKeepKeyUnlocked(false);
+    globalSimpleAgent = null;
 }
+exports.reencryptKey = reencryptKey;
 /**
  * Re-encrypt the agent's private key (sync, blocks event loop).
  */
 function reencryptKeySync(oldPassword, newPassword) {
     const agent = requireAgent();
     agent.reencryptKeySync(oldPassword, newPassword);
+    globalSimpleAgent?.setKeepKeyUnlocked(false);
+    globalSimpleAgent = null;
 }
+exports.reencryptKeySync = reencryptKeySync;
 // =============================================================================
 // Format Conversion (YAML / HTML)
 // =============================================================================
@@ -1297,85 +1290,101 @@ function reencryptKeySync(oldPassword, newPassword) {
 async function toYaml(jsonStr) {
     return requireAgent().toYaml(jsonStr);
 }
+exports.toYaml = toYaml;
 /**
  * Convert a JSON string to YAML (sync).
  */
 function toYamlSync(jsonStr) {
     return requireAgent().toYamlSync(jsonStr);
 }
+exports.toYamlSync = toYamlSync;
 /**
  * Convert a YAML string to pretty-printed JSON (async).
  */
 async function fromYaml(yamlStr) {
     return requireAgent().fromYaml(yamlStr);
 }
+exports.fromYaml = fromYaml;
 /**
  * Convert a YAML string to pretty-printed JSON (sync).
  */
 function fromYamlSync(yamlStr) {
     return requireAgent().fromYamlSync(yamlStr);
 }
+exports.fromYamlSync = fromYamlSync;
 /**
  * Convert a JSON string to a self-contained HTML document (async).
  */
 async function toHtml(jsonStr) {
     return requireAgent().toHtml(jsonStr);
 }
+exports.toHtml = toHtml;
 /**
  * Convert a JSON string to a self-contained HTML document (sync).
  */
 function toHtmlSync(jsonStr) {
     return requireAgent().toHtmlSync(jsonStr);
 }
+exports.toHtmlSync = toHtmlSync;
 /**
  * Extract JSON from an HTML document produced by toHtml() (async).
  */
 async function fromHtml(htmlStr) {
     return requireAgent().fromHtml(htmlStr);
 }
+exports.fromHtml = fromHtml;
 /**
  * Extract JSON from an HTML document produced by toHtml() (sync).
  */
 function fromHtmlSync(htmlStr) {
     return requireAgent().fromHtmlSync(htmlStr);
 }
+exports.fromHtmlSync = fromHtmlSync;
 /**
  * Convert YAML to JSON and verify the resulting document (async).
  */
 async function verifyYaml(yamlStr) {
     return requireAgent().verifyYaml(yamlStr);
 }
+exports.verifyYaml = verifyYaml;
 /**
  * Convert YAML to JSON and verify the resulting document (sync).
  */
 function verifyYamlSync(yamlStr) {
     return requireAgent().verifyYamlSync(yamlStr);
 }
+exports.verifyYamlSync = verifyYamlSync;
 // =============================================================================
 // Pure sync helpers (no NAPI calls, stay sync-only)
 // =============================================================================
 function getPublicKey() {
     return requireAgent().getPublicKeyPem();
 }
+exports.getPublicKey = getPublicKey;
 function exportAgent() {
     return requireAgent().exportAgent();
 }
+exports.exportAgent = exportAgent;
 /** @deprecated Use getPublicKey() instead. */
 function sharePublicKey() {
     (0, deprecation_1.warnDeprecated)('sharePublicKey', 'getPublicKey');
     return getPublicKey();
 }
+exports.sharePublicKey = sharePublicKey;
 /** @deprecated Use exportAgent() instead. */
 function shareAgent() {
     (0, deprecation_1.warnDeprecated)('shareAgent', 'exportAgent');
     return exportAgent();
 }
+exports.shareAgent = shareAgent;
 function getAgentInfo() {
     return agentInfo;
 }
+exports.getAgentInfo = getAgentInfo;
 function isLoaded() {
     return globalAgent !== null;
 }
+exports.isLoaded = isLoaded;
 function debugInfo() {
     if (!globalAgent) {
         return { jacs_version: 'unknown', agent_loaded: false };
@@ -1387,7 +1396,9 @@ function debugInfo() {
         return { jacs_version: 'unknown', agent_loaded: false };
     }
 }
+exports.debugInfo = debugInfo;
 function reset() {
+    lifecycleEpoch += 1;
     if (globalAgent) {
         try {
             globalAgent.setPrivateKeyPassword(null);
@@ -1396,10 +1407,44 @@ function reset() {
             // Best-effort cleanup; the instance is being discarded anyway.
         }
     }
+    discardKeys();
     globalAgent = null;
+    globalSimpleAgent = null;
     agentInfo = null;
     strictMode = false;
+    keepKeyUnlocked = null;
 }
+exports.reset = reset;
+/**
+ * Wipe the unlocked private key of the loaded agent from memory at once.
+ *
+ * There is one only after `setKeepKeyUnlocked(true)` or with
+ * `JACS_KEEP_KEY_UNLOCKED=true`. The next signature unlocks the key from the
+ * password again.
+ */
+function forgetUnlockedKey() {
+    requireAgent().forgetUnlockedKey();
+    globalSimpleAgent?.forgetUnlockedKey();
+}
+exports.forgetUnlockedKey = forgetUnlockedKey;
+/**
+ * Keep the unlocked private key in memory between signatures, or not.
+ *
+ * It is off by default: the key is unlocked for each signature and wiped right
+ * after it. On, signing is much faster, but whoever can read the memory of the
+ * process can find the key there at any time. The password is still needed for
+ * every signature.
+ *
+ * It applies to the loaded agent and to those loaded later, until `reset()`.
+ * `JACS_KEEP_KEY_UNLOCKED=true` switches it on for all agents of the process;
+ * any other value of that variable forbids it for all of them.
+ */
+function setKeepKeyUnlocked(keep) {
+    requireAgent().setKeepKeyUnlocked(keep);
+    globalSimpleAgent?.setKeepKeyUnlocked(keep);
+    keepKeyUnlocked = keep;
+}
+exports.setKeepKeyUnlocked = setKeepKeyUnlocked;
 /**
  * The DNS TXT record of the loaded agent as one zone-file line. The form of a DNS
  * provider wants the name and the value separately: `getSetupInstructionsSync()`
@@ -1408,6 +1453,7 @@ function reset() {
 function getDnsRecord(domain, ttl = 3600) {
     return getSetupInstructionsSync(domain, ttl).dns_record_bind;
 }
+exports.getDnsRecord = getDnsRecord;
 /**
  * The public key document to serve at `/.well-known/jacs-pubkey.json`. It describes
  * the current version of the loaded agent: serve a new copy after every change of
@@ -1416,6 +1462,7 @@ function getDnsRecord(domain, ttl = 3600) {
 function getWellKnownJson() {
     return JSON.parse(requireAgent().getWellKnownJson());
 }
+exports.getWellKnownJson = getWellKnownJson;
 // =============================================================================
 // Setup Instructions
 // =============================================================================
@@ -1424,11 +1471,13 @@ async function getSetupInstructions(domain, ttl = 3600) {
     const json = await agent.getSetupInstructions(domain, ttl);
     return JSON.parse(json);
 }
+exports.getSetupInstructions = getSetupInstructions;
 function getSetupInstructionsSync(domain, ttl = 3600) {
     const agent = requireAgent();
     const json = agent.getSetupInstructionsSync(domain, ttl);
     return JSON.parse(json);
 }
+exports.getSetupInstructionsSync = getSetupInstructionsSync;
 async function createAgreement(document, agentIds, question, context, fieldName) {
     const docString = normalizeDocumentInput(document);
     return withAgentPassword(async (agent) => {
@@ -1436,6 +1485,7 @@ async function createAgreement(document, agentIds, question, context, fieldName)
         return parseSignedResult(result);
     });
 }
+exports.createAgreement = createAgreement;
 function createAgreementSync(document, agentIds, question, context, fieldName) {
     const docString = normalizeDocumentInput(document);
     return withAgentPasswordSync((agent) => {
@@ -1443,6 +1493,7 @@ function createAgreementSync(document, agentIds, question, context, fieldName) {
         return parseSignedResult(result);
     });
 }
+exports.createAgreementSync = createAgreementSync;
 async function signAgreement(document, fieldName) {
     const docString = normalizeDocumentInput(document);
     return withAgentPassword(async (agent) => {
@@ -1450,6 +1501,7 @@ async function signAgreement(document, fieldName) {
         return parseSignedResult(result);
     });
 }
+exports.signAgreement = signAgreement;
 function signAgreementSync(document, fieldName) {
     const docString = normalizeDocumentInput(document);
     return withAgentPasswordSync((agent) => {
@@ -1457,50 +1509,61 @@ function signAgreementSync(document, fieldName) {
         return parseSignedResult(result);
     });
 }
+exports.signAgreementSync = signAgreementSync;
 async function checkAgreement(document, fieldName) {
     const agent = requireAgent();
     const docString = normalizeDocumentInput(document);
     const result = await agent.checkAgreement(docString, fieldName || null);
     return (0, verification_1.normalizeAgreementStatus)(JSON.parse(result));
 }
+exports.checkAgreement = checkAgreement;
 function checkAgreementSync(document, fieldName) {
     const agent = requireAgent();
     const docString = normalizeDocumentInput(document);
     const result = agent.checkAgreementSync(docString, fieldName || null);
     return (0, verification_1.normalizeAgreementStatus)(JSON.parse(result));
 }
+exports.checkAgreementSync = checkAgreementSync;
 // =============================================================================
 // Trust Store Functions (sync-only — fast local file lookups)
 // =============================================================================
 function trustAgent(agentJson) {
     return (0, index_1.trustAgent)(agentJson);
 }
+exports.trustAgent = trustAgent;
 function trustAgentWithKey(agentJson, publicKeyPem) {
     if (!publicKeyPem || !publicKeyPem.trim()) {
         throw new Error('publicKeyPem cannot be empty');
     }
     return (0, index_1.trustAgentWithKey)(agentJson, publicKeyPem);
 }
+exports.trustAgentWithKey = trustAgentWithKey;
 function listTrustedAgents() {
     return (0, index_1.listTrustedAgents)();
 }
+exports.listTrustedAgents = listTrustedAgents;
 function untrustAgent(agentId) {
     (0, index_1.untrustAgent)(agentId);
 }
+exports.untrustAgent = untrustAgent;
 function isTrusted(agentId) {
     return (0, index_1.isTrusted)(agentId);
 }
+exports.isTrusted = isTrusted;
 function getTrustedAgent(agentId) {
     return (0, index_1.getTrustedAgent)(agentId);
 }
+exports.getTrustedAgent = getTrustedAgent;
 async function audit(options) {
     const json = await (0, index_1.audit)(options?.configPath ?? undefined, options?.recentN ?? undefined);
     return JSON.parse(json);
 }
+exports.audit = audit;
 function auditSync(options) {
     const json = (0, index_1.auditSync)(options?.configPath ?? undefined, options?.recentN ?? undefined);
     return JSON.parse(json);
 }
+exports.auditSync = auditSync;
 // =============================================================================
 // Attestation (requires native module built with `attestation` feature)
 // =============================================================================
@@ -1525,6 +1588,7 @@ async function createAttestation(params) {
         };
     });
 }
+exports.createAttestation = createAttestation;
 /**
  * Create a signed attestation document (sync).
  *
@@ -1543,6 +1607,7 @@ function createAttestationSync(params) {
         };
     });
 }
+exports.createAttestationSync = createAttestationSync;
 /**
  * Verify an attestation document -- local tier (async).
  *
@@ -1566,6 +1631,7 @@ async function verifyAttestation(attestationJson, opts) {
     }
     return (0, verification_1.normalizeAttestationVerificationResult)(JSON.parse(resultJson));
 }
+exports.verifyAttestation = verifyAttestation;
 /**
  * Verify an attestation document -- local tier (sync).
  *
@@ -1589,6 +1655,7 @@ function verifyAttestationSync(attestationJson, opts) {
     }
     return (0, verification_1.normalizeAttestationVerificationResult)(JSON.parse(resultJson));
 }
+exports.verifyAttestationSync = verifyAttestationSync;
 /**
  * Lift a signed document into an attestation (async).
  *
@@ -1608,6 +1675,7 @@ async function liftToAttestation(signedDocJson, claims) {
         };
     });
 }
+exports.liftToAttestation = liftToAttestation;
 /**
  * Lift a signed document into an attestation (sync).
  *
@@ -1627,6 +1695,7 @@ function liftToAttestationSync(signedDocJson, claims) {
         };
     });
 }
+exports.liftToAttestationSync = liftToAttestationSync;
 /**
  * Export an attestation as a DSSE (Dead Simple Signing Envelope) (async).
  *
@@ -1639,6 +1708,7 @@ async function exportAttestationDsse(attestationJson) {
         return JSON.parse(raw);
     });
 }
+exports.exportAttestationDsse = exportAttestationDsse;
 /**
  * Export an attestation as a DSSE (Dead Simple Signing Envelope) (sync).
  *
@@ -1651,4 +1721,5 @@ function exportAttestationDsseSync(attestationJson) {
         return JSON.parse(raw);
     });
 }
+exports.exportAttestationDsseSync = exportAttestationDsseSync;
 //# sourceMappingURL=simple.js.map

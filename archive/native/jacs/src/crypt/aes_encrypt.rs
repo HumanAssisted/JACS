@@ -4,6 +4,7 @@ use crate::crypt::constants::{
     MODERATE_UNIQUENESS_THRESHOLD, SEVERE_UNIQUENESS_PENALTY, SEVERE_UNIQUENESS_THRESHOLD,
     SINGLE_CLASS_MIN_ENTROPY_BITS, SPECIAL_CHAR_POOL_SIZE, UPPERCASE_POOL_SIZE,
 };
+use crate::crypt::private_key::{SMALL_STACK, wiping_the_stack};
 use crate::error::JacsError;
 use crate::observability::convenience::{
     SecurityOutcome, SecurityPolicy, SecuritySource, record_security_outcome,
@@ -154,13 +155,18 @@ fn calculate_entropy(password: &str) -> f64 {
     base_entropy * uniqueness_penalty
 }
 
+/// Each character with the next one. The checks of a password read it in place, so
+/// that no copy of it stays in memory.
+fn neighbors(password: &str) -> impl Iterator<Item = (char, char)> + '_ {
+    password.chars().zip(password.chars().skip(1))
+}
+
 /// Check if password contains consecutive repeated characters (e.g., "aaa", "111")
 fn has_excessive_repetition(password: &str) -> bool {
-    let chars: Vec<char> = password.chars().collect();
     let mut consecutive = 1;
 
-    for i in 1..chars.len() {
-        if chars[i] == chars[i - 1] {
+    for (prev, curr) in neighbors(password) {
+        if curr == prev {
             consecutive += 1;
             if consecutive >= MAX_CONSECUTIVE_IDENTICAL_CHARS {
                 return true;
@@ -175,13 +181,12 @@ fn has_excessive_repetition(password: &str) -> bool {
 
 /// Check if password contains sequential characters (e.g., "1234", "abcd")
 fn has_sequential_pattern(password: &str) -> bool {
-    let chars: Vec<char> = password.chars().collect();
     let mut ascending = 1;
     let mut descending = 1;
 
-    for i in 1..chars.len() {
-        let prev = chars[i - 1] as i32;
-        let curr = chars[i] as i32;
+    for (prev, curr) in neighbors(password) {
+        let prev = prev as i32;
+        let curr = curr as i32;
 
         if curr == prev + 1 {
             ascending += 1;
@@ -250,8 +255,11 @@ fn validate_password(password: &str) -> Result<(), JacsError> {
     }
 
     // Check against common weak passwords (case-insensitive)
-    let lower = trimmed.to_lowercase();
-    if WEAK_PASSWORDS.contains(&lower.as_str()) {
+    let is_weak = |weak: &&str| {
+        let lower = trimmed.chars().flat_map(char::to_lowercase);
+        lower.eq(weak.chars())
+    };
+    if WEAK_PASSWORDS.iter().any(is_weak) {
         return Err(format!(
             "Password is too common and easily guessable. Please use a unique password.\n\n{}",
             password_requirements()
@@ -457,7 +465,7 @@ fn is_keychain_disabled() -> bool {
 /// The password is resolved via `resolve_private_key_password()` which checks
 /// the env var, OS keychain, and password file in priority order.
 pub fn encrypt_private_key(private_key: &[u8]) -> Result<Vec<u8>, JacsError> {
-    let password = resolve_private_key_password(None, None)?;
+    let password = zeroize::Zeroizing::new(resolve_private_key_password(None, None)?);
     encrypt_private_key_with_password(private_key, &password)
 }
 
@@ -472,7 +480,8 @@ pub fn encrypt_private_key_with_password(
 ) -> Result<Vec<u8>, JacsError> {
     // Validate password strength
     validate_password(password)?;
-    core_env::encrypt_private_key(private_key, password).map_err(translate_envelope_error)
+    wiping_the_stack::<SMALL_STACK, _>(|| core_env::encrypt_private_key(private_key, password))
+        .map_err(translate_envelope_error)
 }
 
 /// Decrypt a private key with a password using AES-256-GCM.
@@ -530,7 +539,7 @@ pub fn decrypt_private_key(encrypted_key_with_salt_and_nonce: &[u8]) -> Result<V
 pub fn decrypt_private_key_secure(
     encrypted_key_with_salt_and_nonce: &[u8],
 ) -> Result<ZeroizingVec, JacsError> {
-    let password = resolve_private_key_password(None, None)?;
+    let password = zeroize::Zeroizing::new(resolve_private_key_password(None, None)?);
     decrypt_private_key_secure_with_password(encrypted_key_with_salt_and_nonce, &password)
 }
 
@@ -547,7 +556,10 @@ pub fn decrypt_private_key_secure_with_password(
     // envelope (with the 100k iteration fallback) in one call. The
     // native facade only owns password resolution and error-message
     // shaping; the crypto is portable.
-    match core_env::decrypt_private_key(encrypted_key_with_salt_and_nonce, password) {
+    let decrypted = wiping_the_stack::<SMALL_STACK, _>(|| {
+        core_env::decrypt_private_key(encrypted_key_with_salt_and_nonce, password)
+    });
+    match decrypted {
         Ok(zv) => Ok(zv),
         Err(CoreError::MalformedEnvelope(reason)) => {
             record_kdf_policy_rejection(&reason);
@@ -615,13 +627,31 @@ pub fn reencrypt_private_key(
     old_password: &str,
     new_password: &str,
 ) -> Result<Vec<u8>, JacsError> {
-    // Decrypt with old password
-    let plaintext = decrypt_with_password(encrypted_data, old_password)?;
+    validate_password(new_password)?;
+    crate::crypt::private_key::wiping_the_stack::<{ crate::crypt::private_key::SMALL_STACK }, _>(
+        || {
+            // Decrypt into a zeroizing owner so plaintext private key bytes are wiped on every exit path.
+            let plaintext = match core_env::decrypt_private_key(encrypted_data, old_password) {
+                Ok(zv) => zv,
+                Err(CoreError::MalformedEnvelope(reason)) => {
+                    record_kdf_policy_rejection(&reason);
+                    return Err(JacsError::CryptoError(format!(
+                        "Encrypted data too short or malformed: {reason}"
+                    )));
+                }
+                Err(CoreError::InvalidPassword) => {
+                    return Err(JacsError::CryptoError(
+                        "Decryption failed: incorrect password or corrupted data.".to_string(),
+                    ));
+                }
+                Err(other) => return Err(other.into()),
+            };
 
-    // Encrypt with new password (validates new_password internally)
-    let re_encrypted = encrypt_with_password(&plaintext, new_password)?;
-
-    Ok(re_encrypted)
+            // Encrypt with new password while wiping stack intermediates on return/unwind.
+            core_env::encrypt_private_key(plaintext.as_slice(), new_password)
+                .map_err(translate_envelope_error)
+        },
+    )
 }
 
 /// Re-encrypt an on-disk encrypted private key file under a new password,
@@ -640,6 +670,16 @@ pub fn reencrypt_private_key_file(
     old_password: &str,
     new_password: &str,
 ) -> Result<(), JacsError> {
+    reencrypt_private_key_file_bytes(key_path, old_password, new_password).map(|_| ())
+}
+
+/// Re-encrypt a private key file on disk and return the newly encrypted bytes so
+/// loaded in-memory agents can immediately replace their stale encrypted copy.
+pub fn reencrypt_private_key_file_bytes(
+    key_path: &str,
+    old_password: &str,
+    new_password: &str,
+) -> Result<Vec<u8>, JacsError> {
     let encrypted_data =
         crate::secure_io::read_no_follow(key_path).map_err(|e| JacsError::FileReadFailed {
             path: key_path.to_string(),
@@ -653,7 +693,7 @@ pub fn reencrypt_private_key_file(
             message: format!("Failed to write re-encrypted key to '{}': {}", key_path, e),
         })?;
 
-    Ok(())
+    Ok(re_encrypted)
 }
 
 #[cfg(test)]

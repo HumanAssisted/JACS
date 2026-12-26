@@ -91,6 +91,9 @@ Synchronous helpers (some call the native binding; no suffix is needed):
 | `untrustAgent(id)` | Remove from trust store |
 | `isTrusted(id)` | Check if agent is trusted |
 | `getTrustedAgent(id)` | Get trusted agent's JSON |
+| `setKeepKeyUnlocked(keep)` | Keep the [unlocked private key in memory](../advanced/security.md#unlocked-key-in-memory) between signatures; off by default |
+| `forgetUnlockedKey()` | Wipe a kept key from memory at once |
+| `reset()` | Unload the agent |
 
 ---
 

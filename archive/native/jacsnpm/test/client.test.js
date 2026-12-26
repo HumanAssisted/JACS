@@ -698,6 +698,181 @@ describe('JacsClient', function () {
       expect(client.agentId).to.equal('');
     });
 
+    // Runs `use(configPath, setPassword)` with a stored agent and its password
+    // in the environment.
+    const withStoredAgent = async (use) => {
+      const directory = mkRealTempDir('jacs-unlocked-key-');
+      const names = [
+        'JACS_PRIVATE_KEY_PASSWORD', 'JACS_KEYCHAIN_BACKEND', 'JACS_PASSWORD_FILE',
+        'JACS_KEEP_KEY_UNLOCKED',
+      ];
+      const saved = { ...process.env };
+      const password = 'TestP@ss123!#';
+      const setPassword = (value) => {
+        if (value === undefined) delete process.env.JACS_PRIVATE_KEY_PASSWORD;
+        else process.env.JACS_PRIVATE_KEY_PASSWORD = value;
+      };
+      try {
+        for (const name of names) delete process.env[name];
+        process.env.JACS_KEYCHAIN_BACKEND = 'disabled';
+        setPassword(password);
+        const configPath = path.join(directory, 'jacs.config.json');
+        require('../index.js').createAgentSync(
+          'unlocked-key', password, 'ring-Ed25519', path.join(directory, 'jacs_data'),
+          path.join(directory, 'jacs_keys'), configPath, null, null, null, null,
+        );
+        await use(configPath, setPassword, password);
+      } finally {
+        for (const name of names) {
+          if (saved[name] === undefined) delete process.env[name];
+          else process.env[name] = saved[name];
+        }
+        fs.rmSync(directory, { recursive: true, force: true });
+      }
+    };
+    const inMemory = (...agents) => agents.map(
+      (agent) => JSON.parse(agent.diagnostics()).private_key_in_memory,
+    );
+
+    (available ? it : it.skip)('native agents keep their key only on request', async () => {
+      await withStoredAgent(async (configPath) => {
+        const { JacsAgent, JacsSimpleAgent } = require('../index.js');
+        const agent = new JacsAgent();
+        agent.loadSync(configPath);
+        const simple = JacsSimpleAgent.load(configPath);
+        const signing = [
+          [agent, async () => agent.signStringSync('text')],
+          [agent, () => agent.signString('text')],
+          [simple, async () => simple.signMessage('{"n": 1}')],
+        ];
+        for (const [signer, sign] of signing) {
+          await sign();
+          expect(inMemory(signer)).to.deep.equal([false]);
+          signer.setKeepKeyUnlocked(true);
+          await sign();
+          expect(inMemory(signer)).to.deep.equal([true]);
+          signer.forgetUnlockedKey();
+          expect(inMemory(signer)).to.deep.equal([false]);
+          await sign();
+          expect(inMemory(signer)).to.deep.equal([true]);
+          signer.setKeepKeyUnlocked(false);
+          expect(inMemory(signer)).to.deep.equal([false]);
+          await sign();
+          expect(inMemory(signer)).to.deep.equal([false]);
+        }
+      });
+    });
+
+    // The client and the module-level functions have the same methods. Both use
+    // two native agents, which are private.
+    const apis = {
+      JacsClient: () => {
+        const client = new clientModule.JacsClient();
+        return { api: client, agents: () => [client.agent, client.simpleAgent] };
+      },
+      'jacs/simple': () => {
+        delete require.cache[require.resolve('../simple.js')];
+        const { JacsAgent, JacsSimpleAgent } = require('../index.js');
+        // Notes the agents while they work.
+        const agents = [];
+        const watch = (index, { prototype }, method) => {
+          const original = prototype[method];
+          prototype[method] = function (...args) {
+            agents[index] = this;
+            return original.apply(this, args);
+          };
+          return () => { prototype[method] = original; };
+        };
+        const restore = [
+          watch(0, JacsAgent, 'createDocumentSync'),
+          watch(1, JacsSimpleAgent, 'signText'),
+        ];
+        return {
+          api: require('../simple.js'),
+          agents: () => [...agents],
+          restore: () => restore.forEach((undo) => undo()),
+        };
+      },
+    };
+    for (const [name, open] of Object.entries(apis)) {
+      (available ? it : it.skip)(`${name} keeps the key only on request`, async () => {
+        await withStoredAgent(async (configPath) => {
+          const { api, agents, restore } = open();
+          try {
+            // A file that has the signature already would not be signed again.
+            let files = 0;
+            const sign = async () => {
+              api.signMessageSync({ n: 1 });
+              const text = path.join(path.dirname(configPath), `${files += 1}.md`);
+              fs.writeFileSync(text, 'text\n');
+              await api.signText(text);
+            };
+            expect(() => api.forgetUnlockedKey()).to.throw(/No agent loaded/);
+            expect(() => api.setKeepKeyUnlocked(true)).to.throw(/No agent loaded/);
+
+            api.loadSync(configPath);
+            await sign();
+            expect(inMemory(...agents())).to.deep.equal([false, false]);
+            api.setKeepKeyUnlocked(true);
+            await sign();
+            expect(inMemory(...agents())).to.deep.equal([true, true]);
+            api.forgetUnlockedKey();
+            expect(inMemory(...agents())).to.deep.equal([false, false]);
+
+            // It stays on when another agent is loaded. The old one keeps no key.
+            await sign();
+            const old = agents();
+            api.loadSync(configPath);
+            expect(inMemory(...old)).to.deep.equal([false, false]);
+            await sign();
+            expect(inMemory(...agents())).to.deep.equal([true, true]);
+
+            // Also not when a reset agent signs once more.
+            const last = agents();
+            api.reset();
+            expect(inMemory(...last)).to.deep.equal([false, false]);
+            last[0].signStringSync('text');
+            expect(inMemory(...last)).to.deep.equal([false, false]);
+
+            api.loadSync(configPath);
+            await sign();
+            expect(inMemory(...agents())).to.deep.equal([false, false]);
+          } finally {
+            restore?.();
+            api.reset();
+          }
+        });
+      });
+    }
+
+    (available ? it : it.skip)('a loaded client needs the password for every signature', async () => {
+      await withStoredAgent(async (configPath, setPassword, password) => {
+        const { JacsAgent, JacsSimpleAgent } = require('../index.js');
+        const agent = new JacsAgent();
+        agent.loadSync(configPath);
+        const simple = JacsSimpleAgent.load(configPath);
+        agent.setKeepKeyUnlocked(true);
+        simple.setKeepKeyUnlocked(true);
+        const signing = [
+          async () => agent.signStringSync('text'),
+          () => agent.signString('text'),
+          async () => simple.signMessage('{"n": 1}'),
+        ];
+        for (const sign of signing) {
+          expect(await sign()).to.be.a('string');
+          for (const wrong of ['Wr0ng!TestP@ss', undefined]) {
+            setPassword(wrong);
+            let error = null;
+            try { await sign(); } catch (e) { error = e; }
+            expect(String(error)).to.match(/could not decrypt private key/);
+            setPassword(password);
+          }
+          simple.forgetUnlockedKey();
+          expect(await sign()).to.be.a('string');
+        }
+      });
+    });
+
     (available ? it : it.skip)('simple.reset() should clear global state', () => {
       delete require.cache[require.resolve('../simple.js')];
       const freshSimple = require('../simple.js');

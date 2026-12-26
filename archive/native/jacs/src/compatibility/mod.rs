@@ -22,7 +22,7 @@ pub(crate) fn decrypt_ecosystem_private_key(
     agent: &crate::agent::Agent,
     compat: &crate::keystore::compat::CompatKeyInfo,
 ) -> Result<crate::crypt::aes_encrypt::ZeroizingVec, crate::error::JacsError> {
-    let password = agent.resolve_password()?;
+    let password = zeroize::Zeroizing::new(agent.resolve_password()?);
     let encrypted = std::fs::read(&compat.private_key_path).map_err(|e| {
         crate::error::JacsError::FileReadFailed {
             path: compat.private_key_path.clone(),

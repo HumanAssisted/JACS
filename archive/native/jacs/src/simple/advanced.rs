@@ -43,27 +43,61 @@ pub fn reencrypt_key(
     old_password: &str,
     new_password: &str,
 ) -> Result<(), JacsError> {
-    // Reuse the authenticated, config-relative paths installed on the loaded
-    // agent. Re-reading raw config here would select a path without repeating
-    // signed-config preflight and would resolve relative to process CWD.
-    let key_path = {
-        let inner = agent.agent.lock().map_err(|error| JacsError::Internal {
-            message: format!("Failed to lock agent for key re-encryption: {error}"),
-        })?;
-        inner
-            .key_paths()
-            .ok_or(JacsError::AgentNotLoaded)?
-            .private_key_enc_path()
-    };
+    // Hold the agent lock across file re-encryption and in-memory ciphertext replacement
+    // so concurrent reloads or key rotations cannot interleave and install stale ciphertext.
+    let mut inner = agent.agent.lock().map_err(|error| JacsError::Internal {
+        message: format!("Failed to lock agent for key re-encryption: {error}"),
+    })?;
+    inner.forget_unlocked_key();
+    let key_path = inner
+        .key_paths()
+        .ok_or(JacsError::AgentNotLoaded)?
+        .private_key_enc_path();
 
     info!("Re-encrypting private key at: {}", key_path);
 
     // Route through the shared secure primitive (KM-1): reads without following
     // symlinks and writes back atomically with owner-only 0o600 permissions.
-    crate::crypt::aes_encrypt::reencrypt_private_key_file(&key_path, old_password, new_password)?;
+    let re_encrypted = crate::crypt::aes_encrypt::reencrypt_private_key_file_bytes(
+        &key_path,
+        old_password,
+        new_password,
+    )?;
+
+    // Refresh the in-memory encrypted key and wipe any unlocked cache/stale password
+    // so the loaded agent cannot keep using the superseded password or key bytes.
+    inner.replace_encrypted_private_key(re_encrypted);
 
     info!("Private key re-encrypted successfully");
     Ok(())
+}
+
+/// Forgets the agent's unlocked private key at once.
+///
+/// There is one only if the agent was told to keep it, see
+/// [`set_keep_key_unlocked`]. The next signature unlocks the key from the password
+/// again. See [`crate::agent::Agent::forget_unlocked_key`].
+pub fn forget_unlocked_key(agent: &SimpleAgent) {
+    lock_even_if_poisoned(agent).forget_unlocked_key();
+}
+
+/// Switches keeping the agent's unlocked private key between signatures on or
+/// off. It is off by default.
+///
+/// On, signing is much faster, but whoever can read the memory of the process can
+/// find the key there at any time. `JACS_KEEP_KEY_UNLOCKED=true` switches it on
+/// for all agents of the process; any other value forbids it for all of them. See
+/// [`crate::agent::Agent::set_keep_key_unlocked`].
+pub fn set_keep_key_unlocked(agent: &SimpleAgent, keep: bool) {
+    lock_even_if_poisoned(agent).set_keep_key_unlocked(keep);
+}
+
+/// To wipe a key must also work after a panic in another thread.
+fn lock_even_if_poisoned(agent: &SimpleAgent) -> std::sync::MutexGuard<'_, crate::agent::Agent> {
+    agent
+        .agent
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Returns setup instructions for publishing the agent's DNS record and key
@@ -810,7 +844,9 @@ pub fn quickstart(
     }
 
     // Resolve password from env var, OS keychain, or fail with helpful message.
-    let password = crate::crypt::aes_encrypt::resolve_private_key_password(None, None)?;
+    let password = zeroize::Zeroizing::new(
+        crate::crypt::aes_encrypt::resolve_private_key_password(None, None)?,
+    );
 
     // Use create_with_params for full control. pq2025 is the default and an
     // explicit Ed25519 request is preserved end to end.
@@ -819,7 +855,7 @@ pub fn quickstart(
 
     let params = CreateAgentParams {
         name: name.to_string(),
-        password: password.clone(),
+        password: password.to_string(),
         algorithm: algo.clone(),
         config_path: config.to_string(),
         description: description.unwrap_or("").to_string(),
@@ -1824,6 +1860,73 @@ fn sha256_bytes_local(data: &[u8]) -> Vec<u8> {
 fn base64url_nopad_local(data: &[u8]) -> String {
     use base64::Engine;
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(data)
+}
+
+#[cfg(test)]
+mod unlocked_key_tests {
+    use super::*;
+
+    #[test]
+    #[serial_test::serial(jacs_env)]
+    fn functions_reach_the_unlocked_key_of_the_agent() {
+        const PASSWORD: &str = "TestP@ss123!#";
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let path = |name: &str| root.join(name).to_str().unwrap().to_string();
+        let params = CreateAgentParams::builder()
+            .name("unlocked-key")
+            .password(PASSWORD)
+            .algorithm("ring-Ed25519")
+            .data_directory(&path("jacs_data"))
+            .key_directory(&path("jacs_keys"))
+            .config_path(&path("jacs.config.json"))
+            .build();
+        let (agent, _) = SimpleAgent::create_with_params(params).unwrap();
+        let sign = || {
+            agent.sign_message(&json!({"n": 1})).unwrap();
+        };
+        let has_key = || agent.agent.lock().unwrap().has_unlocked_key();
+
+        let in_diagnostics = || agent.diagnostics()["private_key_in_memory"] == true;
+
+        sign();
+        assert!(!has_key() && !in_diagnostics());
+        set_keep_key_unlocked(&agent, true);
+        assert!(!has_key(), "only a signature unlocks the key");
+        sign();
+        assert!(has_key() && in_diagnostics());
+        forget_unlocked_key(&agent);
+        assert!(!has_key() && !in_diagnostics());
+
+        sign();
+        assert!(has_key());
+        set_keep_key_unlocked(&agent, false);
+        assert!(!has_key());
+        sign();
+        assert!(!has_key());
+
+        // Forgetting must also work when another thread has panicked.
+        set_keep_key_unlocked(&agent, true);
+        sign();
+        std::thread::scope(|scope| {
+            let panics = scope.spawn(|| {
+                let _agent = agent.agent.lock().unwrap();
+                panic!("on purpose");
+            });
+            assert!(panics.join().is_err());
+        });
+        forget_unlocked_key(&agent);
+        agent.agent.clear_poison();
+        assert!(!has_key());
+
+        let (ephemeral, _) = SimpleAgent::ephemeral(Some("ed25519")).unwrap();
+        assert_eq!(ephemeral.diagnostics()["private_key_in_memory"], true);
+        sign();
+        assert!(has_key());
+
+        reencrypt_key(&agent, PASSWORD, "An0ther!TestP@ss").unwrap();
+        assert!(!has_key());
+    }
 }
 
 #[cfg(test)]

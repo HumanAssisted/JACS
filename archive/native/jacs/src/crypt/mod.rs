@@ -1,6 +1,5 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use secrecy::ExposeSecret;
-use zeroize::Zeroizing;
 pub mod aes_encrypt;
 pub mod composite;
 pub mod constants;
@@ -17,6 +16,7 @@ pub mod ringwrapper;
 use constants::{ED25519_PUBLIC_KEY_SIZE, ML_DSA_87_PUBLIC_KEY_SIZE};
 
 use crate::agent::Agent;
+use crate::crypt::private_key::LockedVec;
 use crate::error::JacsError;
 use std::str::FromStr;
 use tracing::{debug, info, trace, warn};
@@ -440,7 +440,7 @@ impl Agent {
         let is_ephemeral = self.is_ephemeral();
         let has_key_store = self.get_key_store().is_some();
         let stored_algo = self.get_key_algorithm().cloned();
-        let (key_bytes, ks_box): (Zeroizing<Vec<u8>>, Box<dyn KeyStore>) = if is_ephemeral {
+        let (key_bytes, ks_box): (LockedVec, Box<dyn KeyStore>) = if is_ephemeral {
             let raw = binding.expose_secret().clone();
             let ks: Box<dyn KeyStore> = if has_key_store {
                 let algo = stored_algo.as_deref().unwrap_or("pq2025");
@@ -448,16 +448,13 @@ impl Agent {
             } else {
                 Box::new(self.build_fs_store()?)
             };
-            (Zeroizing::new(raw), ks)
+            (LockedVec::for_this_process(raw), ks)
         } else {
-            let decrypted = crate::agent::decrypt_with_agent_password(
-                binding.expose_secret(),
-                self.password(),
-                self.id.as_deref(),
-            )
-            .map_err(|e| format!("Byte signing failed: could not decrypt private key: {}", e))?;
+            let decrypted = self.unlock_private_key().map_err(|e| {
+                format!("Byte signing failed: could not decrypt private key: {}", e)
+            })?;
             (
-                Zeroizing::new(decrypted.as_slice().to_vec()),
+                decrypted,
                 Box::new(self.build_fs_store()?) as Box<dyn KeyStore>,
             )
         };
@@ -561,7 +558,7 @@ impl KeyManager for Agent {
             let is_ephemeral = self.is_ephemeral();
             let has_key_store = self.get_key_store().is_some();
             let stored_algo = self.get_key_algorithm().cloned();
-            let (key_bytes, ks_box): (Zeroizing<Vec<u8>>, Box<dyn KeyStore>) = if is_ephemeral {
+            let (key_bytes, ks_box): (LockedVec, Box<dyn KeyStore>) = if is_ephemeral {
                 let raw = binding.expose_secret().clone();
                 let ks: Box<dyn KeyStore> = if has_key_store {
                     let algo = stored_algo.as_deref().unwrap_or("pq2025");
@@ -569,14 +566,9 @@ impl KeyManager for Agent {
                 } else {
                     Box::new(self.build_fs_store()?)
                 };
-                (Zeroizing::new(raw), ks)
+                (LockedVec::for_this_process(raw), ks)
             } else {
-                let decrypted = crate::agent::decrypt_with_agent_password(
-                    binding.expose_secret(),
-                    self.password(),
-                    self.id.as_deref(),
-                )
-                .map_err(|e| {
+                let decrypted = self.unlock_private_key().map_err(|e| {
                     format!(
                         "Document signing failed: could not decrypt private key. \
                                 Check that the password is correct. Error: {}",
@@ -584,7 +576,7 @@ impl KeyManager for Agent {
                     )
                 })?;
                 (
-                    Zeroizing::new(decrypted.as_slice().to_vec()),
+                    decrypted,
                     Box::new(self.build_fs_store()?) as Box<dyn KeyStore>,
                 )
             };
@@ -660,7 +652,7 @@ impl KeyManager for Agent {
         let is_ephemeral = self.is_ephemeral();
         let has_key_store = self.get_key_store().is_some();
         let stored_algo = self.get_key_algorithm().cloned();
-        let (key_bytes, ks_box): (Zeroizing<Vec<u8>>, Box<dyn KeyStore>) = if is_ephemeral {
+        let (key_bytes, ks_box): (LockedVec, Box<dyn KeyStore>) = if is_ephemeral {
             let raw = binding.expose_secret().clone();
             let ks: Box<dyn KeyStore> = if has_key_store {
                 let algo = stored_algo.as_deref().unwrap_or("pq2025");
@@ -668,14 +660,9 @@ impl KeyManager for Agent {
             } else {
                 Box::new(self.build_fs_store()?)
             };
-            (Zeroizing::new(raw), ks)
+            (LockedVec::for_this_process(raw), ks)
         } else {
-            let decrypted = crate::agent::decrypt_with_agent_password(
-                binding.expose_secret(),
-                self.password(),
-                self.id.as_deref(),
-            )
-            .map_err(|e| {
+            let decrypted = self.unlock_private_key().map_err(|e| {
                 format!(
                     "Batch signing failed: could not decrypt private key. \
                             Check that the password is correct. Error: {}",
@@ -683,7 +670,7 @@ impl KeyManager for Agent {
                 )
             })?;
             (
-                Zeroizing::new(decrypted.as_slice().to_vec()),
+                decrypted,
                 Box::new(self.build_fs_store()?) as Box<dyn KeyStore>,
             )
         };

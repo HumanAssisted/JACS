@@ -474,6 +474,27 @@ export declare function isLoaded(): boolean;
 export declare function debugInfo(): Record<string, unknown>;
 export declare function reset(): void;
 /**
+ * Wipe the unlocked private key of the loaded agent from memory at once.
+ *
+ * There is one only after `setKeepKeyUnlocked(true)` or with
+ * `JACS_KEEP_KEY_UNLOCKED=true`. The next signature unlocks the key from the
+ * password again.
+ */
+export declare function forgetUnlockedKey(): void;
+/**
+ * Keep the unlocked private key in memory between signatures, or not.
+ *
+ * It is off by default: the key is unlocked for each signature and wiped right
+ * after it. On, signing is much faster, but whoever can read the memory of the
+ * process can find the key there at any time. The password is still needed for
+ * every signature.
+ *
+ * It applies to the loaded agent and to those loaded later, until `reset()`.
+ * `JACS_KEEP_KEY_UNLOCKED=true` switches it on for all agents of the process;
+ * any other value of that variable forbids it for all of them.
+ */
+export declare function setKeepKeyUnlocked(keep: boolean): void;
+/**
  * The DNS TXT record of the loaded agent as one zone-file line. The form of a DNS
  * provider wants the name and the value separately: `getSetupInstructionsSync()`
  * returns them as `dns_owner` and `dns_record_value`.

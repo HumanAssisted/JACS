@@ -640,6 +640,38 @@ pub extern "C" fn jacs_agent_reencrypt_key(
     })
 }
 
+/// Forget the agent's unlocked private key at once. Returns 0 on success.
+#[unsafe(no_mangle)]
+pub extern "C" fn jacs_agent_forget_unlocked_key(handle: *mut JacsAgentHandle) -> c_int {
+    ffi_guard(FFI_PANIC_CODE, || {
+        if handle.is_null() {
+            return -1;
+        }
+        let handle_ref = unsafe { &*handle };
+        jacs_binding_core::AgentWrapper::from_inner(Arc::clone(&handle_ref.agent))
+            .forget_unlocked_key();
+        0
+    })
+}
+
+/// Switch keeping the agent's unlocked private key between signatures on (not
+/// 0) or off (0). It is off by default. Returns 0 on success.
+#[unsafe(no_mangle)]
+pub extern "C" fn jacs_agent_set_keep_key_unlocked(
+    handle: *mut JacsAgentHandle,
+    keep: c_int,
+) -> c_int {
+    ffi_guard(FFI_PANIC_CODE, || {
+        if handle.is_null() {
+            return -1;
+        }
+        let handle_ref = unsafe { &*handle };
+        jacs_binding_core::AgentWrapper::from_inner(Arc::clone(&handle_ref.agent))
+            .set_keep_key_unlocked(keep != 0);
+        0
+    })
+}
+
 /// Get the agent's JSON representation as a string.
 /// Returns a C string that must be freed with jacs_free_string(), or null on error.
 #[unsafe(no_mangle)]
@@ -2577,6 +2609,34 @@ pub extern "C" fn jacs_simple_diagnostics(handle: *const SimpleAgentHandle) -> *
         CString::new(diag)
             .map(|c| c.into_raw())
             .unwrap_or(ptr::null_mut())
+    })
+}
+
+/// Forget the agent's unlocked private key at once. Returns 0 on success.
+#[unsafe(no_mangle)]
+pub extern "C" fn jacs_simple_forget_unlocked_key(handle: *const SimpleAgentHandle) -> c_int {
+    ffi_guard(FFI_PANIC_CODE, || {
+        if handle.is_null() {
+            return -1;
+        }
+        unsafe { &*handle }.wrapper.forget_unlocked_key();
+        0
+    })
+}
+
+/// Switch keeping the agent's unlocked private key between signatures on (not
+/// 0) or off (0). It is off by default. Returns 0 on success.
+#[unsafe(no_mangle)]
+pub extern "C" fn jacs_simple_set_keep_key_unlocked(
+    handle: *const SimpleAgentHandle,
+    keep: c_int,
+) -> c_int {
+    ffi_guard(FFI_PANIC_CODE, || {
+        if handle.is_null() {
+            return -1;
+        }
+        unsafe { &*handle }.wrapper.set_keep_key_unlocked(keep != 0);
+        0
     })
 }
 

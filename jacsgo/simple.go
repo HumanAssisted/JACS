@@ -14,6 +14,8 @@ var (
 	globalAgent *JacsAgent
 	globalMutex sync.Mutex
 	agentInfo   *AgentInfo
+	// globalKeepKey is what SetKeepKeyUnlocked was last called with, if it was.
+	globalKeepKey *bool
 )
 
 // CreateAgentOptions contains options for programmatic agent creation.
@@ -154,6 +156,13 @@ func Load(configPath *string) error {
 	if err := agent.Load(path); err != nil {
 		agent.Close()
 		return NewSimpleError("load", err)
+	}
+
+	if globalKeepKey != nil {
+		if err := agent.SetKeepKeyUnlocked(*globalKeepKey); err != nil {
+			agent.Close()
+			return NewSimpleError("load", err)
+		}
 	}
 
 	// Close old agent if exists
@@ -493,6 +502,36 @@ func ReencryptKey(oldPassword, newPassword string) error {
 	}
 
 	return globalAgent.ReencryptKey(oldPassword, newPassword)
+}
+
+// ForgetUnlockedKey wipes the loaded agent's unlocked private key from memory at
+// once. See JacsAgent.ForgetUnlockedKey.
+func ForgetUnlockedKey() error {
+	globalMutex.Lock()
+	defer globalMutex.Unlock()
+
+	if globalAgent == nil {
+		return ErrAgentNotLoaded
+	}
+
+	return globalAgent.ForgetUnlockedKey()
+}
+
+// SetKeepKeyUnlocked switches keeping the unlocked private key in memory
+// between signatures on or off. It is off by default. It applies to the loaded
+// agent and to those that Load loads later. See JacsAgent.SetKeepKeyUnlocked.
+func SetKeepKeyUnlocked(keep bool) error {
+	globalMutex.Lock()
+	defer globalMutex.Unlock()
+
+	if globalAgent == nil {
+		return ErrAgentNotLoaded
+	}
+	if err := globalAgent.SetKeepKeyUnlocked(keep); err != nil {
+		return err
+	}
+	globalKeepKey = &keep
+	return nil
 }
 
 // ExportAgent exports the current agent's identity JSON for P2P exchange.
