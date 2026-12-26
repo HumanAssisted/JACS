@@ -287,11 +287,16 @@ fn a_key_that_cannot_be_decoded_is_an_error() {
         .collect();
     all_refused.extend(refused_der);
     let pq2025 = text(&vectors["valid_spki"][0], "public_key_pem");
+    let pq2025_der = pem::parse(pq2025).unwrap().into_contents();
     let certificate = pq2025.replace("PUBLIC KEY", "CERTIFICATE");
     all_refused.extend([
         ("another label".to_string(), certificate.into_bytes()),
         ("two keys".to_string(), pq2025.repeat(2).into_bytes()),
         ("no key".to_string(), b"-----BEGIN PUBLIC KEY-----".to_vec()),
+        (
+            "pq2025 SPKI truncated to raw key length (2592)".to_string(),
+            pq2025_der[..2592].to_vec(),
+        ),
     ]);
     for (name, key) in &all_refused {
         assert!(dns::try_pubkey_digest_sha256_bytes(key).is_err(), "{name}");

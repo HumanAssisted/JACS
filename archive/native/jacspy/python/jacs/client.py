@@ -247,19 +247,20 @@ class JacsClient:
         instance._load_from_config(cfg_path, password=password)
         # Only copy the creation DNS record when the loaded effective domain still
         # matches creation; if an environment override (e.g. JACS_AGENT_DOMAIN)
-        # changed the domain, recompute for the effective domain instead.
+        # changed the domain, recompute structured setup instructions for the
+        # effective domain instead.
         effective_domain = getattr(instance._agent_info, "domain", "") or ""
         if effective_domain == (domain or ""):
             for field in ("dns_record", "dns_record_name", "dns_record_value"):
                 setattr(instance._agent_info, field, created.get(field, ""))
         elif effective_domain:
             try:
-                record = instance.get_dns_record(effective_domain)
-                instance._agent_info.dns_record = record
-                if "\tIN\tTXT\t" in record:
-                    name_part, _, val_part = record.partition("\t")
-                    instance._agent_info.dns_record_name = name_part.strip()
-                    instance._agent_info.dns_record_value = val_part.split("TXT", 1)[-1].strip().strip('"')
+                setup = json.loads(
+                    instance._agent.get_setup_instructions(effective_domain, 3600)
+                )
+                instance._agent_info.dns_record = setup.get("dns_record_bind", "")
+                instance._agent_info.dns_record_name = setup.get("dns_owner", "")
+                instance._agent_info.dns_record_value = setup.get("dns_record_value", "")
             except Exception:
                 pass
 

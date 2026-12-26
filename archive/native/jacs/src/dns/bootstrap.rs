@@ -96,6 +96,11 @@ fn raw_public_key(public_key: &[u8]) -> Result<Cow<'_, [u8]>, JacsError> {
             .map(Cow::Owned)
             .ok_or_else(|| unusable("PEM text"));
     }
+    // Reject truncated or malformed SPKI DER BEFORE raw-length decoding so a PQ SPKI
+    // truncated to 2,592 bytes (the raw ML-DSA-87 key length) cannot be misread as raw.
+    if looks_like_spki_der(public_key) && SubjectPublicKeyInfoRef::from_der(public_key).is_err() {
+        return Err(unusable("SPKI"));
+    }
     let raw = ALGORITHMS
         .into_iter()
         .find_map(|algorithm| raw_key_from_bytes(public_key, algorithm).ok());
@@ -423,7 +428,13 @@ pub(crate) fn signing_agent_domain(configured: &str) -> Result<Option<String>, J
     {
         return Err(invalid());
     }
-    let domain = if configured.starts_with("https://") || configured.starts_with("http://") {
+    let has_http_scheme = configured
+        .get(..8)
+        .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+        || configured
+            .get(..7)
+            .is_some_and(|p| p.eq_ignore_ascii_case("http://"));
+    let domain = if has_http_scheme {
         let origin = url::Url::parse(configured).map_err(|_| invalid())?;
         if !origin.username().is_empty()
             || origin.password().is_some()
@@ -1015,28 +1026,35 @@ fn verify_pubkey_via_records_or_embedded(
     };
 
     if let Some(domain) = jacs_agent_domain {
-        let normalized_domain = configured_dns_domain(domain);
-        let lookup_domain = normalized_domain.as_deref().unwrap_or(domain);
-        let owner = record_owner(lookup_domain);
-        let lookup = records(&owner).and_then(|records| {
-            if records.iter().any(|record| is_any_jacs_txt_record(record)) {
-                Ok(records)
-            } else {
-                Err(JacsError::DnsRecordMissing {
-                    domain: lookup_domain.to_string(),
+        let lookup = match configured_dns_domain(domain) {
+            Some(lookup_domain) => {
+                let owner = record_owner(&lookup_domain);
+                records(&owner).and_then(|records| {
+                    if records.iter().any(|record| is_any_jacs_txt_record(record)) {
+                        Ok((lookup_domain.clone(), records))
+                    } else {
+                        Err(JacsError::DnsRecordMissing {
+                            domain: lookup_domain,
+                        })
+                    }
                 })
             }
-        });
+            None => Err(JacsError::DnsRecordInvalid {
+                domain: domain.to_string(),
+                reason: "Agent domain is not a valid bare DNS hostname or HTTP(S) origin"
+                    .to_string(),
+            }),
+        };
         match lookup {
-            Ok(records) => {
+            Ok((lookup_domain, records)) => {
                 // Version-aware verification preserving the distinction between
                 // `v=jacs` operational-key fingerprint records and `v=jacs2`
                 // inline cold-root public-key records.
-                match match_agent_txt_record(&records, lookup_domain, agent_id, agent_public_key) {
+                match match_agent_txt_record(&records, &lookup_domain, agent_id, agent_public_key) {
                     Ok(_) => return Ok(()),
                     Err(JacsError::DnsRecordMissing { .. }) => {
                         let inline_roots =
-                            select_inline_root_txt_records(&records, lookup_domain, agent_id)?;
+                            select_inline_root_txt_records(&records, &lookup_domain, agent_id)?;
                         if inline_roots
                             .iter()
                             .any(|rec| rec.public_key.as_slice() == agent_public_key)

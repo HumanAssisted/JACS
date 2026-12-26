@@ -82,10 +82,13 @@
     form of OpenSSL and other tools, as well as raw bytes. All give the digest of the
     raw key. A record with the digest of the PEM text itself no longer matches a key
     given as PEM. JACS never wrote such records.
-  - PEM text or SPKI without a key that JACS supports is now an error. Before, the
-    result was a digest that no verifier accepts. The Rust functions
-    `pubkey_digest_b64`, `pubkey_digest_hex` and `pubkey_digest_sha256_bytes` return a
-    `Result` for this; add `?` to calls in your code.
+  - PEM text or SPKI without a key that JACS supports is now an error in the
+    fallible `try_pubkey_digest_b64`, `try_pubkey_digest_hex`, and
+    `try_pubkey_digest_sha256_bytes` functions (as well as `build_agent_dns_record`
+    and DNS verification). The existing `pubkey_digest_b64`, `pubkey_digest_hex`,
+    and `pubkey_digest_sha256_bytes` functions keep their infallible `0.17.0`
+    signatures for downstream compatibility while still unwrapping valid PEM/SPKI
+    inputs to raw key bytes.
   - The setup instructions, the record helpers and `jacs-compat agent dns` now refuse
     a domain that is not a DNS name, such as `https://agent.example.com` or an empty
     text. Verifiers never accepted the record they gave for it. Use

@@ -546,10 +546,24 @@ export class JacsClient {
     configurePrivateKeyPassword(this.agent, resolvedPassword);
     const infoJson = await this.agent.loadWithInfo(path.resolve(cfgPath));
     this.info = parseLoadedAgentInfo(infoJson);
-    if (this.info && result.dns_record && !this.info.dnsRecord) {
-      this.info.dnsRecord = result.dns_record;
-      this.info.dnsRecordName = result.dns_record_name;
-      this.info.dnsRecordValue = result.dns_record_value;
+    if (this.info && !this.info.dnsRecord) {
+      const effectiveDomain = this.info.domain || '';
+      if (effectiveDomain === (normalizedOptions.domain || '')) {
+        if (result.dns_record) {
+          this.info.dnsRecord = result.dns_record;
+          this.info.dnsRecordName = result.dns_record_name;
+          this.info.dnsRecordValue = result.dns_record_value;
+        }
+      } else if (effectiveDomain) {
+        try {
+          const setup = JSON.parse(await this.agent.getSetupInstructionsAsync(effectiveDomain, 3600));
+          this.info.dnsRecord = setup.dns_record_bind || '';
+          this.info.dnsRecordName = setup.dns_owner || '';
+          this.info.dnsRecordValue = setup.dns_record_value || '';
+        } catch {
+          // Non-DNS domain override (e.g. IP or invalid hostname) leaves DNS fields empty.
+        }
+      }
     }
     this.simpleAgent = tryLoadSimpleAgent(path.resolve(cfgPath), this._strict);
     return this.info!;
@@ -579,10 +593,24 @@ export class JacsClient {
     configurePrivateKeyPassword(this.agent, resolvedPassword);
     const infoJson = this.agent.loadWithInfoSync(path.resolve(cfgPath));
     this.info = parseLoadedAgentInfo(infoJson);
-    if (this.info && result.dns_record && !this.info.dnsRecord) {
-      this.info.dnsRecord = result.dns_record;
-      this.info.dnsRecordName = result.dns_record_name;
-      this.info.dnsRecordValue = result.dns_record_value;
+    if (this.info && !this.info.dnsRecord) {
+      const effectiveDomain = this.info.domain || '';
+      if (effectiveDomain === (normalizedOptions.domain || '')) {
+        if (result.dns_record) {
+          this.info.dnsRecord = result.dns_record;
+          this.info.dnsRecordName = result.dns_record_name;
+          this.info.dnsRecordValue = result.dns_record_value;
+        }
+      } else if (effectiveDomain) {
+        try {
+          const setup = JSON.parse(this.agent.getSetupInstructionsSync(effectiveDomain, 3600));
+          this.info.dnsRecord = setup.dns_record_bind || '';
+          this.info.dnsRecordName = setup.dns_owner || '';
+          this.info.dnsRecordValue = setup.dns_record_value || '';
+        } catch {
+          // Non-DNS domain override (e.g. IP or invalid hostname) leaves DNS fields empty.
+        }
+      }
     }
     this.simpleAgent = tryLoadSimpleAgent(path.resolve(cfgPath), this._strict);
     return this.info!;
