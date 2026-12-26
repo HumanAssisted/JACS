@@ -3,7 +3,7 @@
 
 use jacs::agent::agreement::Agreement;
 use jacs::agent::boilerplate::BoilerPlate;
-use jacs::agent::document::DocumentTraits;
+use jacs::agent::document::{DocumentTraits, JACSDocument};
 use jacs::agent::loaders::FileLoader;
 use jacs::agent::{AGENT_AGREEMENT_FIELDNAME, Agent};
 use jacs::crypt::hash::hash_public_key;
@@ -680,6 +680,136 @@ fn a_key_names_the_document_that_the_agent_loaded_last() {
     assert_eq!(proposal(&agent, &key), "signed again");
 }
 
+/// A copy of an agreement with these signatures, under the same key.
+fn with_signatures(agent: &Agent, agreement: &Value, signatures: Value) -> Value {
+    let mut section = agreement[AGENT_AGREEMENT_FIELDNAME].clone();
+    section["signatures"] = signatures;
+    with_section(agent, agreement, AGENT_AGREEMENT_FIELDNAME, Some(section))
+}
+
+/// Puts a document in the place of the stored one, like another program on the same folder.
+fn replace_stored(agent: &Agent, document: &Value) {
+    let storage = agent.storage_ref();
+    storage.remove_document(&key_of(document)).expect("remove");
+    let document = JACSDocument {
+        id: document["jacsId"].as_str().expect("id").to_string(),
+        version: document["jacsVersion"]
+            .as_str()
+            .expect("version")
+            .to_string(),
+        jacs_type: document["jacsType"].as_str().expect("type").to_string(),
+        value: document.clone(),
+    };
+    storage.store_document(&document).expect("store");
+}
+
+#[test]
+#[serial(jacs_env)]
+fn agents_with_shared_documents_see_by_key_what_the_other_one_signed() {
+    let _environment = Environment::local();
+    let (mut first, mut second) = agents_with_shared_documents();
+    learn_key(&first, &second);
+    learn_key(&second, &first);
+    let id = |agent: &Agent| agent.get_id().expect("agent id");
+    let agents = vec![id(&first), id(&second)];
+    let given = new_agreement(&mut first, agents);
+    let key = key_of(&given);
+    first.load_document(&given.to_string()).expect("load");
+    second.load_document(&given.to_string()).expect("load");
+
+    // Each signature makes a new version, and the one before stays as it is.
+    let one = second.sign_agreement(&key, None).expect("sign");
+    assert_ne!(one.getkey(), key);
+    let seen = first.get_document(&one.getkey()).expect("by key");
+    assert_eq!(seen.value, one.value);
+    first
+        .check_agreement(&one.getkey(), None)
+        .expect_err("the first agent has not signed");
+    let both = first.sign_agreement(&one.getkey(), None).expect("sign");
+    for agent in [&mut first, &mut second] {
+        agent
+            .check_agreement(&both.getkey(), None)
+            .expect("both have signed");
+        assert_eq!(agent.get_document(&key).expect("by key").value, given);
+    }
+}
+
+#[test]
+#[serial(jacs_env)]
+fn a_key_names_the_stored_copy_if_that_one_got_more_signatures() {
+    let _environment = Environment::local();
+    let (mut agent, mut other) = agents_with_shared_documents();
+    learn_key(&agent, &other);
+    learn_key(&other, &agent);
+    let id = |agent: &Agent| agent.get_id().expect("agent id");
+    let agents = vec![id(&agent), id(&other)];
+    let given = new_agreement(&mut agent, agents);
+    let key = key_of(&given);
+    let read = other.read_document(&given.to_string()).expect("read");
+    let signed = other.sign_agreement_document(&read, None).expect("sign");
+    let signatures = signed.value[AGENT_AGREEMENT_FIELDNAME]["signatures"].clone();
+    let more = with_signatures(&agent, &given, signatures);
+    let named = |agent: &Agent| agent.get_document(&key).expect("by key").value;
+
+    // Another program adds a signature to the stored copy after this agent loaded it.
+    agent.load_document(&given.to_string()).expect("load");
+    replace_stored(&agent, &more);
+    assert_eq!(named(&agent), more);
+    let loaded = agent.load_given_document(&given.to_string()).expect("load");
+    assert_eq!(loaded.value, given, "a given document is used as it is");
+
+    // A copy with fewer signatures never takes the place of the loaded one, and neither does one
+    // that says anything else.
+    agent.load_document(&more.to_string()).expect("load");
+    replace_stored(&agent, &given);
+    assert_eq!(named(&agent), more);
+    for (name, value) in [
+        ("question", json!("Pay twice?")),
+        ("context", json!("edited")),
+        ("agentIDs", json!(["someone else"])),
+    ] {
+        let mut section = more[AGENT_AGREEMENT_FIELDNAME].clone();
+        section[name] = value;
+        let edited = with_section(&agent, &more, AGENT_AGREEMENT_FIELDNAME, Some(section));
+        agent.load_document(&given.to_string()).expect("load");
+        replace_stored(&agent, &edited);
+        assert_eq!(named(&agent), given, "{name}");
+    }
+
+    // One that was there before does not stand in the way of the genuine one.
+    let wrong = with_signatures(&agent, &given, json!([{"agentID": "x", "signature": "x"}]));
+    replace_stored(&agent, &wrong);
+    agent.load_document(&given.to_string()).expect("load");
+    assert_eq!(named(&agent), given);
+}
+
+#[test]
+#[serial(jacs_env)]
+fn a_key_names_what_the_agent_itself_stored_after_it_loaded_another_document() {
+    let _environment = Environment::local();
+    let mut agent = new_agent();
+    let given = new_document(&mut agent);
+    let key = key_of(&given);
+    for other in [
+        changed(&agent, &given),
+        signed_again(&mut agent, &given),
+        with_section(&agent, &given, "jacsRegistration", Some(json!({}))),
+    ] {
+        agent.load_document(&given.to_string()).expect("load");
+        agent.storage_ref().remove_document(&key).expect("remove");
+        agent.store_jacs_document(&other).expect("store");
+        assert_eq!(agent.get_document(&key).expect("by key").value, other);
+
+        // The storage keeps the first one, so this one is not stored.
+        let _ = agent.store_jacs_document(&given);
+        assert_eq!(stored(&agent, &given), other);
+        let named = agent.get_document(&key);
+        assert!(named.is_err() || named.is_ok_and(|named| named.value == given));
+        agent.remove_document(&key).expect("remove");
+        assert!(agent.get_document(&key).is_err());
+    }
+}
+
 #[test]
 #[serial(jacs_env)]
 fn an_agent_signs_the_given_document_while_another_agent_loads_a_changed_one() {
@@ -879,6 +1009,33 @@ mod agreement_v2 {
 
     #[test]
     #[serial(jacs_env)]
+    fn agents_with_shared_documents_see_by_key_what_the_other_one_signed() {
+        let _environment = Environment::local();
+        let (mut first, mut second) = agents_with_shared_documents();
+        learn_key(&first, &second);
+        learn_key(&second, &first);
+        let given = agreement(&mut first, &second);
+        first.load_document(&given.to_string()).expect("load");
+        second.load_document(&given.to_string()).expect("load");
+
+        let one = sign_with_agent(&mut second, &given.to_string(), AgreementV2Role::Signer)
+            .expect("sign");
+        assert_ne!(one.getkey(), key_of(&given));
+        let seen = first.get_document(&one.getkey()).expect("by key");
+        assert_eq!(seen.value, one.value);
+        let both = sign_with_agent(&mut first, &seen.value.to_string(), AgreementV2Role::Signer)
+            .expect("sign");
+        let seen = second.get_document(&both.getkey()).expect("by key");
+        let signatures = seen.value["agreementSignatures"].as_array();
+        assert_eq!(signatures.map(Vec::len), Some(2));
+        for agent in [&first, &second] {
+            let named = agent.get_document(&key_of(&given)).expect("by key");
+            assert_eq!(named.value, given);
+        }
+    }
+
+    #[test]
+    #[serial(jacs_env)]
     fn an_agreement_is_kept_although_the_call_that_it_was_given_to_fails() {
         let _environment = Environment::local();
         let (mut owner, other, mut outsider) = (new_agent(), new_agent(), new_agent());
@@ -943,5 +1100,65 @@ mod agreement_v2 {
         receiver.load_document(&first.to_string()).expect("load");
         let report = verify_with_agent(&mut receiver, &second.to_string()).expect("verify");
         assert!(report.chain_fully_verified, "{:?}", report.notes);
+    }
+}
+
+#[cfg(feature = "conflict")]
+#[test]
+#[serial(jacs_env)]
+fn agents_with_shared_documents_see_by_key_what_the_other_one_changed_in_a_conflict() {
+    use jacs::conflict::{Mutation, create, update};
+    use jacs::simple::SimpleAgent;
+    use std::sync::{Arc, Mutex};
+
+    let _environment = Environment::local();
+    let (first, second) = agents_with_shared_documents();
+    learn_key(&first, &second);
+    learn_key(&second, &first);
+    let agents = [first, second].map(|agent| Arc::new(Mutex::new(agent)));
+    let simple =
+        |agent: &Arc<Mutex<Agent>>| SimpleAgent::from_shared_agent(agent.clone(), None, false);
+    let body = json!({
+        "title": "Delivery",
+        "description": "A test conflict",
+        "participants": [{
+            "agentId": "018ff6c4-9a42-7dc0-8bf4-bb7f3e100010",
+            "agentType": "human",
+            "displayName": "Alice",
+            "role": "party"
+        }],
+        "positions": [],
+        "divergences": [],
+        "phase": "surfacing"
+    });
+    let given: Value = {
+        let created = create(&simple(&agents[0]), body).expect("conflict");
+        serde_json::from_str(&created.raw).expect("JSON")
+    };
+    for agent in &agents {
+        let mut agent = agent.lock().expect("agent");
+        agent.load_document(&given.to_string()).expect("load");
+    }
+
+    let mut latest = given.clone();
+    for (changes, reads) in [(1, 0), (0, 1)] {
+        let participant = json!({
+            "agentId": format!("018ff6c4-9a42-7dc0-8bf4-bb7f3e10002{changes}"),
+            "agentType": "human",
+            "role": "observer"
+        });
+        let changed = update(
+            &simple(&agents[changes]),
+            &latest.to_string(),
+            Mutation::AddParticipant(participant),
+        )
+        .expect("update");
+        latest = serde_json::from_str(&changed.raw).expect("JSON");
+        assert_ne!(key_of(&latest), key_of(&given));
+        let agent = agents[reads].lock().expect("agent");
+        let seen = agent.get_document(&key_of(&latest)).expect("by key");
+        assert_eq!(seen.value, latest);
+        let named = agent.get_document(&key_of(&given)).expect("by key");
+        assert_eq!(named.value, given);
     }
 }

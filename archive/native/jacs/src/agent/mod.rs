@@ -415,8 +415,8 @@ pub struct Agent {
     pub config: Option<Config>,
     //  todo make read commands public but not write commands
     storage: MultiStorage,
-    /// The document that `load_document` took in last. Its key means this one, whatever is stored.
-    last_loaded: Option<document::JACSDocument>,
+    /// The document that `load_document` took in last. Its key means this one, see `get_document`.
+    last_loaded: Option<document::LoadedDocument>,
     /// custom schemas that can be loaded to check documents
     /// the resolver might ahve trouble TEST
     document_schemas: Arc<Mutex<HashMap<String, Validator>>>,

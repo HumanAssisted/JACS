@@ -319,21 +319,25 @@ pub trait DocumentTraits {
     /// only a document with a valid one is stored for good, see [`Agent::keep_document`]. Fails if
     /// a document with other signed content is stored under its id and version.
     ///
-    /// Until the next call of this function, calls that name this document by its key use exactly
-    /// what was given here, also if a copy with other unsigned sections is stored. To work on the
+    /// Until the next call of this function, calls that name this document by its key use what was
+    /// given here, also if a copy with other unsigned sections is stored. For the exceptions, see
+    /// [`DocumentTraits::get_document`] and [`DocumentTraits::store_jacs_document`]. To work on the
     /// returned document itself, use [`Agent::load_given_document`] and functions that take a
     /// document, such as [`Agent::sign_agreement_document`].
     fn load_document(&mut self, document_string: &str) -> Result<JACSDocument, JacsError>;
     fn remove_document(&mut self, document_key: &str) -> Result<JACSDocument, JacsError>;
     fn copy_document(&mut self, document_key: &str) -> Result<JACSDocument, JacsError>;
     /// Stores a document that this agent has just signed or verified. For any other document, use
-    /// [`DocumentTraits::load_document`]: the first document under a key stays there.
+    /// [`DocumentTraits::load_document`]: the first document under a key stays there. If this agent
+    /// has loaded another one with the same key, the key means the one stored here from now on.
     fn store_jacs_document(&mut self, value: &Value) -> Result<JACSDocument, JacsError>;
     fn hash_doc(&self, doc: &Value) -> Result<String, JacsError>;
     /// The document with this key that [`DocumentTraits::load_document`] took in last or, if that
     /// was another one, the stored document or else the unverified one that was kept.
     ///
-    /// Fails if another document was stored under this key after the agent loaded one.
+    /// Fails if another document was stored under this key after the agent loaded one. If a program
+    /// has only added signatures to the stored copy of an Agreement v1 since then, that copy is
+    /// returned.
     fn get_document(&self, document_key: &str) -> Result<JACSDocument, JacsError>;
     fn get_document_keys(&mut self) -> Vec<String>;
     fn get_document_signature_date(&mut self, document_key: &str) -> Result<String, JacsError>;
@@ -591,6 +595,23 @@ impl Agent {
             )));
         }
         Ok(document)
+    }
+
+    fn has_loaded(&self, document_key: &str) -> bool {
+        let loaded = self.last_loaded.as_ref();
+        loaded.is_some_and(|loaded| loaded.document.getkey() == document_key)
+    }
+
+    /// From now on, the key means this document, and not what else has the same key.
+    fn remember_document(&mut self, document: JACSDocument) {
+        // Another agent can use the same storage and store one at this moment, so ask it again.
+        let stored = self.storage.get_document(&document.getkey()).ok();
+        self.last_loaded = Some(LoadedDocument {
+            other_copy: stored
+                .map(|stored| stored.value)
+                .filter(|stored| *stored != document.value),
+            document,
+        });
     }
 
     /// Stores a document that was given from outside if its signature is valid.
@@ -1183,6 +1204,14 @@ impl Agent {
     }
 }
 
+/// A document that an agent has loaded, so that its key means this one.
+#[derive(Debug)]
+pub(crate) struct LoadedDocument {
+    document: JACSDocument,
+    /// Another copy that was already stored under the key at that time.
+    other_copy: Option<Value>,
+}
+
 /// What [`Agent::keep_checked_document`] did with a given document.
 #[derive(Debug)]
 pub(crate) enum Kept {
@@ -1210,6 +1239,24 @@ fn has_same_signed_content(one: &Value, other: &Value) -> bool {
         build_signature_content_v2(document, fields, name, metadata).ok()
     };
     signed_content(one).is_some_and(|content| signed_content(other) == Some(content))
+}
+
+/// True if a copy of an Agreement v1 has all signatures that `loaded` has, and says the same in
+/// everything else.
+fn has_signatures_and_content_of(copy: &Value, loaded: &Value) -> bool {
+    let split = |document: &Value| {
+        let mut rest = document.clone();
+        rest.as_object_mut()?.remove(SHA256_FIELDNAME);
+        let signatures = rest
+            .get_mut(AGENT_AGREEMENT_FIELDNAME)?
+            .get_mut("signatures")?
+            .take();
+        Some((rest, signatures.as_array()?.clone()))
+    };
+    let (Some((copy, all)), Some((loaded, signatures))) = (split(copy), split(loaded)) else {
+        return false;
+    };
+    copy == loaded && signatures.iter().all(|one| all.contains(one))
 }
 
 /// True for the names that files have in a key directory, archived keys included.
@@ -1489,9 +1536,7 @@ impl DocumentTraits for Agent {
 
     fn load_document(&mut self, document_string: &str) -> Result<JACSDocument, JacsError> {
         let document = self.load_given_document(document_string)?;
-        // From now on, the key means this document, and not what else has the same key. Another
-        // agent can use the same storage and store one at this moment.
-        self.last_loaded = Some(document.clone());
+        self.remember_document(document.clone());
         Ok(document)
     }
 
@@ -1558,6 +1603,10 @@ impl DocumentTraits for Agent {
 
         // Use storage to persist the document
         self.storage.store_document(&doc)?;
+        // The agent wrote this one itself, so it is the one that is meant from now on.
+        if self.has_loaded(&doc.getkey()) {
+            self.remember_document(doc.clone());
+        }
 
         Ok(doc)
     }
@@ -1565,32 +1614,38 @@ impl DocumentTraits for Agent {
     fn get_document(&self, document_key: &str) -> Result<JACSDocument, JacsError> {
         // Use storage to retrieve the document
         let found = self.storage.get_document(document_key)?;
-        let Some(loaded) = self
-            .last_loaded
-            .as_ref()
-            .filter(|loaded| loaded.getkey() == document_key)
-        else {
+        let Some(loaded) = &self.last_loaded else {
             return Ok(found);
         };
-        if found.value == loaded.value {
+        let given = &loaded.document;
+        if given.getkey() != document_key || found.value == given.value {
             return Ok(found);
         }
         // Another agent can use the same storage.
-        if self.storage.document_exists(document_key)?
-            && !has_same_signed_content(&found.value, &loaded.value)
-            && canonicalize_json(&found.value)? != canonicalize_json(&loaded.value)?
-        {
-            return Err(JacsError::DocumentError(format!(
-                "Another document was stored as {document_key} after this agent loaded one with \
-                 this id and version. Load the document that is meant again"
-            )));
+        if self.storage.document_exists(document_key)? {
+            if !has_same_signed_content(&found.value, &given.value)
+                && canonicalize_json(&found.value)? != canonicalize_json(&given.value)?
+            {
+                return Err(JacsError::DocumentError(format!(
+                    "Another document was stored as {document_key} after this agent loaded one \
+                     with this id and version. Load the document that is meant again"
+                )));
+            }
+            // Only signatures can be added later. A copy that was there before is another matter:
+            // it must not stand in the way of the loaded one.
+            if loaded.other_copy.as_ref() != Some(&found.value)
+                && has_signatures_and_content_of(&found.value, &given.value)
+            {
+                return Ok(found);
+            }
         }
-        Ok(loaded.clone())
+        Ok(given.clone())
     }
 
     fn remove_document(&mut self, document_key: &str) -> Result<JACSDocument, JacsError> {
-        self.last_loaded
-            .take_if(|loaded| loaded.getkey() == document_key);
+        if self.has_loaded(document_key) {
+            self.last_loaded = None;
+        }
         // Use storage to remove and archive the document
         self.storage.remove_document(document_key)
     }
