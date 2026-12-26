@@ -5,7 +5,7 @@ use jacs::agent::agreement::Agreement;
 use jacs::agent::boilerplate::BoilerPlate;
 use jacs::agent::document::{DocumentTraits, JACSDocument};
 use jacs::agent::loaders::FileLoader;
-use jacs::agent::{AGENT_AGREEMENT_FIELDNAME, Agent};
+use jacs::agent::{AGENT_AGREEMENT_FIELDNAME, Agent, SHA256_FIELDNAME};
 use jacs::crypt::hash::hash_public_key;
 use jacs::shared::{
     document_add_agreement, document_check_agreement, document_load_and_save,
@@ -781,6 +781,37 @@ fn a_key_names_the_stored_copy_if_that_one_got_more_signatures() {
     replace_stored(&agent, &wrong);
     agent.load_document(&given.to_string()).expect("load");
     assert_eq!(named(&agent), given);
+
+    // Checksum tampering or removal does not qualify as adding signatures.
+    let mut bad_hash = more.clone();
+    bad_hash[SHA256_FIELDNAME] = json!("0".repeat(64));
+    agent.load_document(&given.to_string()).expect("load");
+    replace_stored(&agent, &bad_hash);
+    assert_eq!(named(&agent), given);
+
+    // Removing a signature from a pre-existing copy (`other_copy`) — or simultaneously
+    // removing some signatures while adding another — must not make the modified copy
+    // authoritative over the loaded document.
+    let make_sig = |agent_id: &str, sig_val: &str| {
+        let mut sig = signed.value[AGENT_AGREEMENT_FIELDNAME]["signatures"][0].clone();
+        sig["agentID"] = json!(agent_id);
+        sig["signature"] = json!(sig_val);
+        sig
+    };
+    let sig_a = make_sig("a", "sig-a");
+    let sig_b = make_sig("b", "sig-b");
+    let sig_c = make_sig("c", "sig-c");
+    let sig_d = make_sig("d", "sig-d");
+    let with_a = with_signatures(&agent, &given, json!([sig_a.clone()]));
+    let with_ab = with_signatures(&agent, &given, json!([sig_a.clone(), sig_b.clone()]));
+    let with_ad = with_signatures(&agent, &given, json!([sig_a.clone(), sig_d]));
+    let with_abc = with_signatures(&agent, &given, json!([sig_a, sig_b, sig_c]));
+    replace_stored(&agent, &with_abc);
+    agent.load_document(&with_a.to_string()).expect("load");
+    replace_stored(&agent, &with_ab);
+    assert_eq!(named(&agent), with_a);
+    replace_stored(&agent, &with_ad);
+    assert_eq!(named(&agent), with_a);
 }
 
 #[test]
@@ -800,14 +831,49 @@ fn a_key_names_what_the_agent_itself_stored_after_it_loaded_another_document() {
         agent.store_jacs_document(&other).expect("store");
         assert_eq!(agent.get_document(&key).expect("by key").value, other);
 
-        // The storage keeps the first one, so this one is not stored.
+        // The storage keeps the first one, so this duplicate call is not stored and
+        // must not overwrite what the key names.
         let _ = agent.store_jacs_document(&given);
         assert_eq!(stored(&agent, &given), other);
-        let named = agent.get_document(&key);
-        assert!(named.is_err() || named.is_ok_and(|named| named.value == given));
+        assert_eq!(agent.get_document(&key).expect("by key").value, other);
         agent.remove_document(&key).expect("remove");
         assert!(agent.get_document(&key).is_err());
     }
+}
+
+#[test]
+#[serial(jacs_env)]
+fn non_agreement_document_is_rejected_without_panic_or_persistence() {
+    let _environment = Environment::local();
+    let mut agent = new_agent();
+    let mut other = new_agent();
+    learn_key(&agent, &other);
+    let plain = new_document(&mut other);
+    let plain_key = key_of(&plain);
+    let plain_json = plain.to_string();
+
+    assert!(jacs::shared::document_check_agreement(&mut agent, &plain_json, None, None).is_err());
+    assert!(
+        jacs::shared::document_sign_agreement(
+            &mut agent,
+            &plain_json,
+            None,
+            None,
+            None,
+            None,
+            true,
+            None
+        )
+        .is_err()
+    );
+    assert!(
+        !agent.storage_ref().document_exists(&plain_key).unwrap(),
+        "non-agreement artifact must not be persisted into primary storage"
+    );
+    assert!(
+        agent.storage_ref().get_document(&plain_key).is_err(),
+        "non-agreement artifact must not be kept in unverified storage either"
+    );
 }
 
 #[test]

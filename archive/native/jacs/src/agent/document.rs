@@ -564,14 +564,66 @@ impl Agent {
         JACSDocument::from_value(value)
     }
 
+    /// Keeps a previously read document, rejecting conflicting signed content under the same key.
+    pub fn keep_taken_document(&mut self, document: &JACSDocument) -> Result<(), JacsError> {
+        let verified = self.verify_given_signature(&document.value);
+        if let Kept::Other(reason) = self.keep_checked_document(document, verified)? {
+            let key = document.getkey();
+            return Err(JacsError::DocumentError(format!(
+                "The given document differs from the stored document with the same id and \
+                 version, {key}. {reason}. If the given one is the right one, move the stored \
+                 one away: it is documents/{key}.json in the storage of the agent, and \
+                 Agent::remove_document moves it to the archive"
+            )));
+        }
+        Ok(())
+    }
+
     /// Reads a document that was given from outside and keeps it, see [`Agent::keep_document`].
     ///
-    /// This comes before the work on the document, as that can fail for a genuine one: an agreement
-    /// that not all have signed yet fails its check, and is still needed under its key.
+    /// Returns an error if a conflicting document with other signed content already stays under
+    /// this key.
     pub fn take_in_document(&mut self, document_string: &str) -> Result<JACSDocument, JacsError> {
         let document = self.read_document(document_string)?;
-        self.keep_document(&document)?;
+        self.keep_taken_document(&document)?;
         Ok(document)
+    }
+
+    /// Validates that a document has the required legacy Agreement v1 structure and
+    /// matching agreement hash before persisting it.
+    pub fn validate_agreement_v1_input(
+        &self,
+        document: &JACSDocument,
+        agreement_fieldname: Option<&str>,
+    ) -> Result<(), JacsError> {
+        let fieldname = agreement_fieldname.unwrap_or(AGENT_AGREEMENT_FIELDNAME);
+        let claimed_hash = document
+            .value
+            .get(DOCUMENT_AGREEMENT_HASH_FIELDNAME)
+            .and_then(Value::as_str)
+            .ok_or_else(|| JacsError::DocumentMalformed {
+                field: DOCUMENT_AGREEMENT_HASH_FIELDNAME.to_string(),
+                reason: format!("{} missing", DOCUMENT_AGREEMENT_HASH_FIELDNAME),
+            })?;
+        if document
+            .value
+            .get(fieldname)
+            .and_then(Value::as_object)
+            .is_none()
+        {
+            return Err(JacsError::DocumentMalformed {
+                field: fieldname.to_string(),
+                reason: format!("document has no agreement object field '{fieldname}'"),
+            });
+        }
+        let calculated_hash = self.agreement_hash(document.value.clone(), fieldname)?;
+        if claimed_hash != calculated_hash {
+            return Err(JacsError::DocumentError(format!(
+                "Agreement verification failed: agreement hashes do not match (claimed {}, calculated {})",
+                claimed_hash, calculated_hash
+            )));
+        }
+        Ok(())
     }
 
     /// Like [`DocumentTraits::load_document`], for a caller that goes on with the returned document
@@ -645,59 +697,98 @@ impl Agent {
         verified: Result<(), JacsError>,
     ) -> Result<Kept, JacsError> {
         let key = document.getkey();
-        if self.storage.document_exists(&key)? {
-            let stored = match self.storage.get_document(&key) {
-                Ok(stored) => stored.value,
-                Err(error) => {
-                    return Ok(Kept::Other(format!(
-                        "The stored one is not readable: {error}"
-                    )));
+        // Loop at most twice: if an atomic create-if-absent loses a concurrent race
+        // to another writer, re-evaluate against the newly stored primary document.
+        for _attempt in 0..2 {
+            if self.storage.document_exists(&key)? {
+                let stored = match self.storage.get_document(&key) {
+                    Ok(stored) => stored.value,
+                    Err(error @ JacsError::StorageError(_)) => return Err(error),
+                    Err(error) => {
+                        return Ok(Kept::Other(format!(
+                            "The stored one is not readable: {error}"
+                        )));
+                    }
+                };
+                // Compare what is signed: 1 and 1.0 are the same number there.
+                if canonicalize_json(&stored)? == canonicalize_json(&document.value)? {
+                    // Clean up any stale unverified copy left behind by an earlier failed cleanup.
+                    self.storage
+                        .drop_unverified_document(&key, &document.value)?;
+                    return Ok(Kept::Stored);
                 }
-            };
-            // Compare what is signed: 1 and 1.0 are the same number there.
-            if canonicalize_json(&stored)? == canonicalize_json(&document.value)? {
-                return Ok(Kept::Stored);
-            }
-            if let Some(kept) = self.stays_stored(&stored, &document.value, &verified) {
-                if matches!(kept, Kept::OtherCopy) {
-                    warn!(
-                        event = "document_copy_not_stored",
-                        document_id = %key,
-                        "The stored document has the same signed content as the given one, but not \
-                         the same sections beside it. This call uses the given one, and the \
-                         stored one stays"
-                    );
+                if let Some(kept) = self.stays_stored(&stored, &document.value, &verified) {
+                    if matches!(kept, Kept::OtherCopy) {
+                        warn!(
+                            event = "document_copy_not_stored",
+                            document_id = %key,
+                            "The stored document has the same signed content as the given one, but not \
+                             the same sections beside it. This call uses the given one, and the \
+                             stored one stays"
+                        );
+                    }
+                    return Ok(kept);
                 }
-                return Ok(kept);
-            }
-            warn!(
-                event = "stored_document_replaced",
-                document_id = %key,
-                "The stored document has no valid signature, or sections that its signature does \
-                 not account for. It makes room for the genuine one and moves to the archive"
-            );
-            self.storage.remove_document(&key)?;
-        }
-        match verified {
-            Err(error) if !crate::config::store_unverified_documents() => {
                 warn!(
-                    event = "document_kept_unverified",
+                    event = "stored_document_replaced",
                     document_id = %key,
-                    error = %error,
-                    "The signature of the document is not verified, so it is not stored with the \
-                     others. Add the key of its signer and load it again, or set \
-                     JACS_STORE_UNVERIFIED_DOCUMENTS=true"
+                    "The stored document has no valid signature, or sections that its signature does \
+                     not account for. It makes room for the genuine one and moves to the archive"
                 );
-                self.storage.keep_unverified_document(document)?;
-                Ok(Kept::Unverified)
+                return match verified {
+                    Err(error) if !crate::config::store_unverified_documents() => {
+                        warn!(
+                            event = "document_kept_unverified",
+                            document_id = %key,
+                            error = %error,
+                            "The signature of the document is not verified, so it is not stored with the \
+                             others. Add the key of its signer and load it again, or set \
+                             JACS_STORE_UNVERIFIED_DOCUMENTS=true"
+                        );
+                        self.storage.keep_unverified_document(document)?;
+                        self.storage
+                            .rename_file(
+                                &format!("documents/{key}.json"),
+                                &format!("documents/archive/{key}.json"),
+                            )
+                            .map_err(|e| JacsError::StorageError(e.to_string()))?;
+                        Ok(Kept::Unverified)
+                    }
+                    _ => {
+                        self.storage
+                            .replace_primary_document(&key, &stored, document)?;
+                        self.storage
+                            .drop_unverified_document(&key, &document.value)?;
+                        Ok(Kept::Stored)
+                    }
+                };
             }
-            _ => {
-                self.storage.store_document(document)?;
-                self.storage
-                    .drop_unverified_document(&key, &document.value)?;
-                Ok(Kept::Stored)
+            match verified {
+                Err(error) if !crate::config::store_unverified_documents() => {
+                    warn!(
+                        event = "document_kept_unverified",
+                        document_id = %key,
+                        error = %error,
+                        "The signature of the document is not verified, so it is not stored with the \
+                         others. Add the key of its signer and load it again, or set \
+                         JACS_STORE_UNVERIFIED_DOCUMENTS=true"
+                    );
+                    self.storage.keep_unverified_document(document)?;
+                    return Ok(Kept::Unverified);
+                }
+                _ => {
+                    if self.storage.store_document_if_absent(document)? {
+                        self.storage
+                            .drop_unverified_document(&key, &document.value)?;
+                        return Ok(Kept::Stored);
+                    }
+                    // Another writer created primary storage concurrently; re-evaluate it.
+                }
             }
         }
+        Err(JacsError::StorageError(format!(
+            "Concurrent storage update raced while storing document {key}"
+        )))
     }
 
     /// Decides between two different documents with the same key. `None` means that the given one
@@ -708,10 +799,15 @@ impl Agent {
         given: &Value,
         verified: &Result<(), JacsError>,
     ) -> Option<Kept> {
-        // A field that should be signed and is not makes the given one another document.
+        // For v2 signatures, a field that should be signed and is not makes the given one
+        // another document. Legacy v1 signatures support explicit field subsets.
+        let is_v2 = given[DOCUMENT_AGENT_SIGNATURE_FIELDNAME]
+            .get(SIGNATURE_CONTENT_VERSION_FIELDNAME)
+            .is_some();
         let is_copy = has_same_signed_content(stored, given)
-            && extract_signature_fields(given, DOCUMENT_AGENT_SIGNATURE_FIELDNAME)
-                .is_some_and(|fields| uncovered_field(given, &fields).is_none());
+            && (!is_v2
+                || extract_signature_fields(given, DOCUMENT_AGENT_SIGNATURE_FIELDNAME)
+                    .is_some_and(|fields| uncovered_field(given, &fields).is_none()));
         let signature =
             |document: &Value| document[DOCUMENT_AGENT_SIGNATURE_FIELDNAME]["signature"].clone();
         // With the same signature, both are genuine or none is.
@@ -1241,22 +1337,65 @@ fn has_same_signed_content(one: &Value, other: &Value) -> bool {
     signed_content(one).is_some_and(|content| signed_content(other) == Some(content))
 }
 
-/// True if a copy of an Agreement v1 has all signatures that `loaded` has, and says the same in
-/// everything else.
-fn has_signatures_and_content_of(copy: &Value, loaded: &Value) -> bool {
+/// Compare two Agreement v1 copies ignoring `jacsSha256` and `jacsAgreement.signatures`.
+/// Returns `(same_body, superset_of_multiset, strictly_more_signatures)`.
+fn agreement_signatures_relation(copy: &Value, base: &Value) -> Option<(bool, bool, bool)> {
     let split = |document: &Value| {
         let mut rest = document.clone();
         rest.as_object_mut()?.remove(SHA256_FIELDNAME);
-        let signatures = rest
-            .get_mut(AGENT_AGREEMENT_FIELDNAME)?
-            .get_mut("signatures")?
-            .take();
-        Some((rest, signatures.as_array()?.clone()))
+        let agreement = rest.get_mut(AGENT_AGREEMENT_FIELDNAME)?.as_object_mut()?;
+        let signatures = match agreement.remove("signatures") {
+            Some(Value::Array(sigs)) => sigs,
+            Some(_) => return None,
+            None => Vec::new(),
+        };
+        Some((rest, signatures))
     };
-    let (Some((copy, all)), Some((loaded, signatures))) = (split(copy), split(loaded)) else {
+    let (copy_body, copy_sigs) = split(copy)?;
+    let (base_body, base_sigs) = split(base)?;
+    if copy_body != base_body {
+        return Some((false, false, false));
+    }
+    // Multiset containment: every entry in `base_sigs` must appear in `copy_sigs`
+    // with at least the same multiplicity so reducing duplicates or reordering alone
+    // never counts as adding signatures.
+    let mut remaining = copy_sigs.clone();
+    for entry in &base_sigs {
+        let pos = remaining.iter().position(|candidate| candidate == entry)?;
+        remaining.swap_remove(pos);
+    }
+    Some((true, true, !remaining.is_empty()))
+}
+
+/// True if a copy of an Agreement v1 has a valid `jacsSha256`, strictly more signatures than
+/// `loaded` (preserving multiset containment of all signatures in `loaded`), and says the same
+/// in everything else.
+fn has_signatures_and_content_of(copy: &Value, loaded: &Value) -> bool {
+    let valid_checksum = copy
+        .get(SHA256_FIELDNAME)
+        .and_then(Value::as_str)
+        .is_some_and(|claimed| document_hash(copy).is_ok_and(|computed| computed == claimed));
+    if !valid_checksum {
         return false;
+    }
+    matches!(
+        agreement_signatures_relation(copy, loaded),
+        Some((true, true, true))
+    )
+}
+
+/// True if `candidate` shares the Agreement v1 body of `other` (ignoring `jacsSha256` and
+/// `jacsAgreement.signatures`).
+fn has_same_agreement_body(candidate: &Value, other: &Value) -> bool {
+    let body = |document: &Value| {
+        let mut rest = document.clone();
+        rest.as_object_mut()?.remove(SHA256_FIELDNAME);
+        rest.get_mut(AGENT_AGREEMENT_FIELDNAME)?
+            .as_object_mut()?
+            .remove("signatures");
+        Some(rest)
     };
-    copy == loaded && signatures.iter().all(|one| all.contains(one))
+    body(candidate).is_some_and(|b| body(other) == Some(b))
 }
 
 /// True for the names that files have in a key directory, archived keys included.
@@ -1581,15 +1720,26 @@ impl DocumentTraits for Agent {
                 .collect();
         }
 
+        let mut conflict_errors = Vec::new();
         for doc_string in doc_strings {
             match self.take_in_document(&doc_string) {
                 Ok(document) if store => documents.push(document),
                 Ok(_) => {}
+                Err(e @ JacsError::DocumentError(_)) if e.to_string().contains("differs from") => {
+                    conflict_errors.push(e);
+                }
                 Err(e) => errors.push(e),
             }
         }
         if !errors.is_empty() {
             error!("errors loading documents {:?}", errors);
+        }
+        if !conflict_errors.is_empty() {
+            error!(
+                "document conflicts while loading all documents: {:?}",
+                conflict_errors
+            );
+            return Err(conflict_errors);
         }
         Ok(documents)
     }
@@ -1600,11 +1750,13 @@ impl DocumentTraits for Agent {
 
     fn store_jacs_document(&mut self, value: &Value) -> Result<JACSDocument, JacsError> {
         let doc = JACSDocument::from_value(value.clone())?;
+        let key = doc.getkey();
 
-        // Use storage to persist the document
-        self.storage.store_document(&doc)?;
-        // The agent wrote this one itself, so it is the one that is meant from now on.
-        if self.has_loaded(&doc.getkey()) {
+        // Atomically insert into primary storage only if absent. Only remember `doc`
+        // when this call actually stored it; duplicate calls leave the existing
+        // immutable version intact and must not replace what `key` names.
+        let inserted = self.storage.store_document_if_absent(&doc)?;
+        if self.has_loaded(&key) && inserted {
             self.remember_document(doc.clone());
         }
 
@@ -1612,8 +1764,9 @@ impl DocumentTraits for Agent {
     }
 
     fn get_document(&self, document_key: &str) -> Result<JACSDocument, JacsError> {
-        // Use storage to retrieve the document
-        let found = self.storage.get_document(document_key)?;
+        // Read the document together with whether it came from primary storage,
+        // eliminating primary-vs-unverified TOCTOU.
+        let (found, is_primary) = self.storage.get_document_with_source(document_key)?;
         let Some(loaded) = &self.last_loaded else {
             return Ok(found);
         };
@@ -1622,7 +1775,7 @@ impl DocumentTraits for Agent {
             return Ok(found);
         }
         // Another agent can use the same storage.
-        if self.storage.document_exists(document_key)? {
+        if is_primary {
             if !has_same_signed_content(&found.value, &given.value)
                 && canonicalize_json(&found.value)? != canonicalize_json(&given.value)?
             {
@@ -1631,10 +1784,18 @@ impl DocumentTraits for Agent {
                      with this id and version. Load the document that is meant again"
                 )));
             }
-            // Only signatures can be added later. A copy that was there before is another matter:
-            // it must not stand in the way of the loaded one.
-            if loaded.other_copy.as_ref() != Some(&found.value)
-                && has_signatures_and_content_of(&found.value, &given.value)
+            // Only strictly added signatures can make the stored copy supersede the loaded one.
+            // A copy that was already present (`other_copy`), or a copy that drops any signature
+            // from `other_copy` (even while adding another), must not stand in the way.
+            let preserves_previous_copy = match loaded.other_copy.as_ref() {
+                None => true,
+                Some(prev) if prev == &found.value => false,
+                Some(prev) if has_same_agreement_body(&found.value, prev) => {
+                    has_signatures_and_content_of(&found.value, prev)
+                }
+                Some(_) => true,
+            };
+            if preserves_previous_copy && has_signatures_and_content_of(&found.value, &given.value)
             {
                 return Ok(found);
             }
@@ -1643,11 +1804,12 @@ impl DocumentTraits for Agent {
     }
 
     fn remove_document(&mut self, document_key: &str) -> Result<JACSDocument, JacsError> {
+        // Use storage to remove and archive the document before clearing `last_loaded`.
+        let removed = self.storage.remove_document(document_key)?;
         if self.has_loaded(document_key) {
             self.last_loaded = None;
         }
-        // Use storage to remove and archive the document
-        self.storage.remove_document(document_key)
+        Ok(removed)
     }
 
     // used to see if key is already in index

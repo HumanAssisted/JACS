@@ -306,6 +306,10 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
 
   it('JACS_MCP_BASE_DIR=/ gives back any file of the user', async function () {
     setEnv('JACS_MCP_BASE_DIR', '/');
+    const outLink = path.join(root, 'out.txt');
+    if (!fs.existsSync(outLink)) {
+      fs.symlinkSync(path.join(outside, 'private.txt'), outLink);
+    }
     const expected = { path: 'private.txt', content: 'private' };
     for (const name of [path.join(outside, 'private.txt'), 'out.txt', '../' + path.basename(outside) + '/private.txt']) {
       expect(await signedFile(name), name).to.deep.equal(expected);

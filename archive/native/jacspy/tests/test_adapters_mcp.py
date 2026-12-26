@@ -1008,7 +1008,12 @@ class TestFileToolsAndTheAgentsOwnFiles:
         peer_file.write_text("signed by external peer\n")
         peer_agent.sign_text(str(peer_file), no_backup=True)
         peer_verify = peer_agent.verify_text(str(peer_file))
-        peer_id = peer_verify.signatures[0]["signer_id"]
+        peer_sigs = (
+            peer_verify["signatures"]
+            if isinstance(peer_verify, dict)
+            else peer_verify.signatures
+        )
+        peer_id = peer_sigs[0]["signer_id"]
         (folder / "docs/peers" / f"{peer_id.replace(':', '%3A')}.public.pem").write_text(
             peer_agent.get_public_key_pem()
         )

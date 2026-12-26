@@ -106,7 +106,11 @@ export function isMissingBody(body: unknown): boolean {
   if (body === undefined || body === null || body === '') return true;
   if (Buffer.isBuffer(body)) return body.length === 0;
   if (typeof body !== 'object' || Array.isArray(body)) return false;
-  if (typeof (body as { toJSON?: unknown }).toJSON === 'function') return false;
+  try {
+    if (typeof (body as { toJSON?: unknown }).toJSON === 'function') return false;
+  } catch {
+    return false;
+  }
   return Object.keys(body).length === 0;
 }
 

@@ -1084,6 +1084,7 @@ def verify_standalone(
                 else "unavailable"
             ),
             signer_id=str(d.get("signer_id", "")) if valid else "",
+            unsigned_sections=list(d.get("unsigned_sections") or []),
         )
     except Exception as e:
         return VerificationResult(valid=False, errors=[str(e)])

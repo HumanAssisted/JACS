@@ -252,27 +252,46 @@ impl Agent {
     /// must never be checked in its place. A document key (`id:version`), or a JSON object with
     /// `jacsId`, `jacsVersion` and nothing else, names an attestation in the store of this agent.
     fn attestation_to_verify(&self, attestation: &str) -> Result<Value, JacsError> {
-        let stored = |document_key: &str| Ok(self.get_document(document_key)?.value);
-        if !attestation.trim_start().starts_with('{') {
-            return stored(attestation);
+        let doc = if !attestation.trim_start().starts_with('{') {
+            self.get_document(attestation)?.value
+        } else {
+            let given = crate::strict_json::parse_strict_json(attestation).map_err(|e| {
+                JacsError::DocumentError(format!("Invalid attestation JSON: {}", e))
+            })?;
+            let only_names_one = given
+                .as_object()
+                .is_some_and(|fields| fields.keys().all(|k| k == "jacsId" || k == "jacsVersion"));
+            if only_names_one {
+                let part = |name: &str| given[name].as_str().filter(|part| !part.is_empty());
+                let (Some(id), Some(version)) = (part("jacsId"), part("jacsVersion")) else {
+                    return Err(JacsError::DocumentError(
+                        "This JSON holds no attestation and names none: a stored attestation is named \
+                         by both its jacsId and its jacsVersion"
+                            .to_string(),
+                    ));
+                };
+                self.get_document(&format!("{id}:{version}"))?.value
+            } else {
+                given
+            }
+        };
+        let jacs_type = doc.get("jacsType").and_then(Value::as_str);
+        if !matches!(
+            jacs_type,
+            Some("attestation" | "attestation-transform-receipt")
+        ) {
+            return Err(JacsError::DocumentMalformed {
+                field: "jacsType".to_string(),
+                reason: format!(
+                    "document is not an attestation (expected jacsType 'attestation' or \
+                     'attestation-transform-receipt', got {:?})",
+                    jacs_type
+                ),
+            });
         }
-        let given = crate::strict_json::parse_strict_json(attestation)
-            .map_err(|e| JacsError::DocumentError(format!("Invalid attestation JSON: {}", e)))?;
-        let only_names_one = given
-            .as_object()
-            .is_some_and(|fields| fields.keys().all(|k| k == "jacsId" || k == "jacsVersion"));
-        if only_names_one {
-            let part = |name: &str| given[name].as_str().filter(|part| !part.is_empty());
-            let (Some(id), Some(version)) = (part("jacsId"), part("jacsVersion")) else {
-                return Err(JacsError::DocumentError(
-                    "This JSON holds no attestation and names none: a stored attestation is named \
-                     by both its jacsId and its jacsVersion"
-                        .to_string(),
-                ));
-            };
-            return stored(&format!("{id}:{version}"));
-        }
-        Ok(given)
+        let doc_str = serde_json::to_string(&doc)?;
+        self.schema.validate_attestation(&doc_str)?;
+        Ok(doc)
     }
 
     /// Verify attestation: crypto + hash only. No network, no derivation walk.

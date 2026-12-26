@@ -1465,7 +1465,15 @@ impl AgentWrapper {
     ) -> BindingResult<String> {
         self.with_private_key_password(|| {
             let mut agent = self.lock()?;
-            let doc = agent.take_in_document(document_string).map_err(|e| {
+            let doc = agent.read_document(document_string).map_err(|e| {
+                BindingCoreError::document_failed(format!("Failed to load document: {}", e))
+            })?;
+            agent
+                .validate_agreement_v1_input(&doc, agreement_fieldname.as_deref())
+                .map_err(|e| {
+                    BindingCoreError::agreement_failed(format!("Failed to sign agreement: {}", e))
+                })?;
+            agent.keep_taken_document(&doc).map_err(|e| {
                 BindingCoreError::document_failed(format!("Failed to load document: {}", e))
             })?;
             let signed_doc = agent
@@ -1649,12 +1657,20 @@ impl AgentWrapper {
         agreement_fieldname: Option<String>,
     ) -> BindingResult<String> {
         let mut agent = self.lock()?;
-        let doc = agent.take_in_document(document_string).map_err(|e| {
+        let doc = agent.read_document(document_string).map_err(|e| {
             BindingCoreError::document_failed(format!("Failed to load document: {}", e))
         })?;
         let agreement_fieldname_key = agreement_fieldname
             .clone()
             .unwrap_or_else(|| AGENT_AGREEMENT_FIELDNAME.to_string());
+        agent
+            .validate_agreement_v1_input(&doc, Some(&agreement_fieldname_key))
+            .map_err(|e| {
+                BindingCoreError::agreement_failed(format!("Failed to check agreement: {}", e))
+            })?;
+        agent.keep_taken_document(&doc).map_err(|e| {
+            BindingCoreError::document_failed(format!("Failed to load document: {}", e))
+        })?;
 
         let inspection = agent
             .check_agreement_document(&doc, Some(agreement_fieldname_key.clone()))

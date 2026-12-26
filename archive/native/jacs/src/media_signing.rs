@@ -530,9 +530,31 @@ pub(crate) fn check_image_signature(document: &Value) -> Result<(), JacsError> {
             .keys()
             .all(|name| name.starts_with("jacs") || name == "$schema" || name == "content")
     });
-    let signs_image = document
-        .get(MEDIA_SIGNATURE_FIELDNAME)
-        .is_none_or(|stated| stated == true || stated.is_object())
+    let robust_flag = document.pointer("/content/robust").and_then(Value::as_bool);
+    let canonicalization = document
+        .pointer("/content/canonicalization")
+        .and_then(Value::as_str);
+    let robust_consistent = match (robust_flag, canonicalization) {
+        (Some(true), Some("jacs-media-v1-robust")) | (Some(true), None) => true,
+        (Some(false), Some("jacs-media-v1")) | (Some(false), None) | (None, None) => true,
+        (None, Some("jacs-media-v1")) => true,
+        _ => false,
+    };
+    let is_robust = robust_flag == Some(true) || canonicalization == Some("jacs-media-v1-robust");
+    let signs_image = robust_consistent
+        && document
+            .get(MEDIA_SIGNATURE_FIELDNAME)
+            .is_none_or(|stated| {
+                if is_robust {
+                    stated
+                        .as_object()
+                        .and_then(|obj| obj.get("width"))
+                        .and_then(Value::as_u64)
+                        .is_some()
+                } else {
+                    stated == true || stated.is_object()
+                }
+            })
         // Anyone can add a field that the signature leaves out.
         && !jacs_core::verify::unsigned_sections(document)
             .iter()
@@ -825,7 +847,7 @@ mod tests {
             assert_eq!(compare(size, &stripped), verdict(true, "", ""));
         }
 
-        // Made by version 0.17.0 or older: nothing is stated.
+        // Made by version 0.17.0 or older: nothing is stated, so nothing is changed.
         let result = compare_display(&json!({}), &same);
         assert_eq!((result.changed, result.unsigned.len()), (false, 2));
         assert!(result.missing.is_empty());

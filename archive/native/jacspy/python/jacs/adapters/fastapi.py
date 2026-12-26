@@ -78,6 +78,8 @@ _JSON = json.JSONDecoder(parse_int=str)
 _JSON_SPACE = " \t\r\n"
 # The start of a JSON object in any encoding.
 _OBJECT_START = re.compile(rb"[\x00\xef\xbb\xbf\xfe\xff \t\r\n]*\{")
+# A prefix containing only whitespace, BOMs, or NUL bytes could still lead to a JSON object.
+_ONLY_OBJECT_PREFIX = re.compile(rb"[\x00\xef\xbb\xbf\xfe\xff \t\r\n]+")
 _ZEROS = re.compile(rb"\x00*")
 
 
@@ -99,6 +101,11 @@ class _Reading(NamedTuple):
     # Whether other decoders may read only the start of it: they stop at the end of
     # the first member, or where the data is damaged.
     partial: bool
+    # Whether the compressed stream was truncated or errored before completing.
+    damaged: bool = False
+    # Whether the stream came from a recognized gzip/zlib header format (as opposed
+    # to speculative headerless raw deflate on possibly plain UTF-8 text).
+    has_header: bool = False
 
 
 def _max_document_size() -> int:
@@ -150,10 +157,10 @@ def _decompress(outer: _Reading, limit: int) -> List[_Reading]:
     """
     body = outer.content
     readings: List[_Reading] = []
-    known_header = False
+    known_zlib_header = False
     for skipped, wbits in _ZLIB_FORMATS:
-        if skipped and known_header:
-            break  # so skipping it changes nothing
+        if skipped and known_zlib_header:
+            break  # so skipping a verified zlib header changes nothing
         has_header = wbits > 0
         content = bytearray()
         members = 0
@@ -165,9 +172,9 @@ def _decompress(outer: _Reading, limit: int) -> List[_Reading]:
                 )
             start = end
             more, end, error = _inflate(body, start, wbits, limit - len(content))
-            if error and has_header and body.startswith(_GZIP_MAGIC, start):
+            if error and has_header and (body.startswith(_GZIP_MAGIC, start) or more):
                 raise _UncheckedBody(
-                    400, f"the gzip body is damaged: {error}"
+                    400, f"the compressed body is damaged: {error}"
                 ) from error
             if end is None and not more:
                 break
@@ -179,8 +186,9 @@ def _decompress(outer: _Reading, limit: int) -> List[_Reading]:
                 end = zeros.end() if zeros else end
         if members:
             partial = outer.partial or members > 1 or end is None
-            readings.append(_Reading(bytes(content), partial))
-            known_header |= has_header
+            damaged = end is None and len(content) <= limit
+            readings.append(_Reading(bytes(content), partial, damaged, has_header))
+            known_zlib_header |= has_header and not body.startswith(_GZIP_MAGIC)
     return readings
 
 
@@ -221,10 +229,15 @@ def _signed_documents(body: bytes, content_encoding: str) -> List[str]:
     plain = read_json(readings[0])
     codings = [coding.strip() for coding in content_encoding.lower().split(",")]
     codings = [coding for coding in codings if coding not in _NO_CODINGS]
+    plain_object = plain and bool(_OBJECT_START.match(body))
+    has_zlib_coding = any(coding in _ZLIB_CODINGS for coding in codings)
     for coding in codings:
-        # A server that has decoded the body may leave the header as it was. Other
-        # JSON than an object can be compressed data at the same time.
-        if coding not in _ZLIB_CODINGS and not (plain and body.startswith(b"{")):
+        # A server that has decoded the body may leave a single unsupported
+        # header behind. Only tolerate it for a plain JSON object when no
+        # compressed zlib coding is also present (avoiding multi-coding polyglots).
+        if coding not in _ZLIB_CODINGS and not (
+            plain_object and not has_zlib_coding and len(codings) == 1
+        ):
             raise _UncheckedBody(
                 415,
                 f"cannot decode 'Content-Encoding: {coding[:40]}'. Add the middleware "
@@ -240,22 +253,50 @@ def _signed_documents(body: bytes, content_encoding: str) -> List[str]:
         total += len(readings)
         if total > _MAX_READINGS:
             raise _UncheckedBody(400, "the body can be decompressed in too many ways")
+        any_complete = False
+        any_header_damaged = False
+        any_raw_damaged = False
+        any_readable_json = False
         for reading in readings:
+            if reading.damaged:
+                if reading.has_header:
+                    any_header_damaged = True
+                else:
+                    any_raw_damaged = True
+            else:
+                any_complete = True
             if len(reading.content) <= limit:
-                read_json(reading)
+                if read_json(reading):
+                    any_readable_json = True
             # Other content than a JSON object holds no signature, however long.
-            elif remaining or _OBJECT_START.match(reading.content):
+            # Leading whitespace/BOM/NUL filling the entire inspected prefix may
+            # still precede a JSON object, so reject it with 413 as well.
+            elif (
+                remaining
+                or _OBJECT_START.match(reading.content)
+                or _ONLY_OBJECT_PREFIX.fullmatch(reading.content)
+            ):
                 raise _UncheckedBody(
                     413,
                     f"the decompressed body is larger than {limit} bytes. "
                     "JACS_MAX_DOCUMENT_SIZE sets this limit",
                 )
+        if not any_complete and not any_readable_json:
+            if any_header_damaged:
+                raise _UncheckedBody(400, "the compressed body is truncated or damaged")
+            if any_raw_damaged:
+                try:
+                    body.decode()
+                except UnicodeDecodeError as exc:
+                    raise _UncheckedBody(
+                        400, "the compressed body is truncated or damaged"
+                    ) from exc
     if codings and not total and not plain:
         try:
             body.decode()  # Text that is not compressed. The header is left over.
         except UnicodeDecodeError as exc:
             raise _UncheckedBody(
-                400, f"the body is not in the format of 'Content-Encoding: {coding}'"
+                400, f"the body is not in the format of 'Content-Encoding: {codings[-1]}'"
             ) from exc
     return documents
 

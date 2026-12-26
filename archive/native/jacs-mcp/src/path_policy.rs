@@ -44,9 +44,11 @@
 
 use jacs::error::JacsError;
 use jacs::storage::MultiStorage;
-use std::cell::OnceCell;
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf, Prefix};
+#[cfg(feature = "mcp")]
+use std::sync::Arc;
+use std::sync::OnceLock;
 
 /// Operation kind. Today only `Input` is wired through every call site;
 /// `Output` is reserved for the in-place sign tools and is enforced by
@@ -124,13 +126,14 @@ impl AgentStorage {
         ];
         if !self.data_directory.as_os_str().is_empty() {
             paths.push(self.data_directory.join("public_keys"));
-            // JACS reads every file in `agent` as an agent, and moves programs
-            // that it finds beside its files to `quarantine`. Only a data
-            // directory that is the project folder may have a user's folders of
-            // those names; then the names of the stored agents protect them.
+            // JACS reads every file in `agent` as a stored agent, and moves
+            // quarantined payloads into `quarantine`. Only a data directory
+            // that is the project folder may allow reading user files in
+            // `agent/` (while writes to `agent/` remain unconditionally blocked).
             if !self.data_is_project()? {
-                paths.extend(["agent", "quarantine"].map(|name| self.data_directory.join(name)));
+                paths.push(self.data_directory.join("agent"));
             }
+            paths.push(self.data_directory.join("quarantine"));
             // SQLite keeps recent writes in files beside the database.
             paths.extend(["", "-journal", "-wal", "-shm"].map(|suffix| {
                 let mut database =
@@ -213,6 +216,7 @@ impl AgentStorage {
 /// A file can have more than one real path: a hard link, a folder that is mounted
 /// twice, or `/System/Volumes/Data/<path>` on macOS. So this compares the files
 /// themselves, and names for what does not exist yet.
+#[derive(Debug)]
 struct OwnFiles {
     /// Protected with everything below them.
     closed: Tree,
@@ -221,7 +225,7 @@ struct OwnFiles {
     records: Tree,
     /// Every file of both. There can be very many, so it is only filled for a
     /// path that may be another name of one.
-    files: OnceCell<HashSet<Identity>>,
+    files: OnceLock<HashSet<Identity>>,
 }
 
 impl OwnFiles {
@@ -230,7 +234,7 @@ impl OwnFiles {
         Self {
             closed: Tree::new(closed.clone(), closed),
             records: Tree::new(vec![], vec![]),
-            files: OnceCell::new(),
+            files: OnceLock::new(),
         }
     }
 
@@ -293,30 +297,40 @@ impl OwnFiles {
 }
 
 /// Files and folders with everything below them.
+#[derive(Debug)]
 struct Tree {
     places: Vec<Place>,
-    /// The parts of them to search, and the folders found in there.
+    /// The parts of them to search, and the folders found in there (lazily populated
+    /// only when a path does not already match `places`).
     searched: Vec<PathBuf>,
-    folders: HashSet<Identity>,
+    folders: OnceLock<HashSet<Identity>>,
 }
 
 impl Tree {
     fn new(paths: Vec<PathBuf>, searched: Vec<PathBuf>) -> Self {
-        let folders = visit_files(&searched, &mut |_| ());
         Self {
             places: paths.into_iter().map(Place::new).collect(),
             searched,
-            folders,
+            folders: OnceLock::new(),
         }
     }
 
     fn contains(&self, place: &Place) -> bool {
-        let is_known = |(part, _): &(Identity, PathBuf)| self.folders.contains(part);
-        self.places.iter().any(|tree| tree.contains(place)) || place.existing.iter().any(is_known)
+        if self.places.iter().any(|tree| tree.contains(place)) {
+            return true;
+        }
+        let folders = self
+            .folders
+            .get_or_init(|| visit_files(&self.searched, &mut |_| ()));
+        place
+            .existing
+            .iter()
+            .any(|(part, _)| folders.contains(part))
     }
 }
 
 /// A path that may not exist yet, and the file or folder itself.
+#[derive(Debug)]
 struct Place {
     path: PathBuf,
     /// Every part of the path that exists, the longest first, with the rest.
@@ -439,6 +453,21 @@ pub fn resolve_for_agent(
         touched.push(backup.into());
     }
     refuse_agent_files(&touched, agent)?;
+    // Even when `data_is_project()` allows reading user files under `agent/`,
+    // never allow writing or overwriting files inside `data_directory/agent/`
+    // because JACS loads every file there as a stored agent.
+    if kind != PathKind::Input && !agent.data_directory.as_os_str().is_empty() {
+        let agent_dir =
+            absolute_paths(vec![agent.data_directory.join("agent")]).map_err(policy_failure)?;
+        let write_guard = OwnFiles::new(agent_dir);
+        for candidate in &touched {
+            let resolved =
+                absolute_with_existing_parent(candidate.clone()).map_err(policy_failure)?;
+            if write_guard.contains(&resolved) {
+                return Err(protected_storage_error());
+            }
+        }
+    }
     Ok(path)
 }
 
@@ -472,6 +501,7 @@ pub fn resolve_file_to_sign(
     let position = if base_first { 0 } else { starts.len() };
     let folders = base.as_deref().into_iter().chain([allowed.as_path()]);
     starts.splice(position..position, folders);
+    let mut candidates: Vec<(&Path, PathBuf)> = Vec::new();
     for start in starts {
         // Without the slash that may follow the name of a file.
         let named: PathBuf = start.join(raw).components().collect();
@@ -486,6 +516,24 @@ pub fn resolve_file_to_sign(
         {
             continue;
         }
+        candidates.push((start, path));
+    }
+    if !candidates.is_empty() {
+        // When `/` precedes the project folder, do not let a top-level directory
+        // at `/` shadow an existing regular file in a later root or trigger traversal of `/`.
+        let selected_index = if !is_absolute
+            && candidates.len() > 1
+            && candidates[0].0.parent().is_none()
+            && candidates[0].1.is_dir()
+        {
+            candidates
+                .iter()
+                .position(|(_, candidate)| candidate.is_file())
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        let (start, path) = candidates.swap_remove(selected_index);
         let count = check_files_to_sign(&path, &allowed, agent)?;
         // The agent looks in its storage first, but not for an empty folder,
         // and not for a folder if the storage starts at `/`.
@@ -642,6 +690,11 @@ pub fn resolve_key_dir_for_agent(
     let Some(raw) = raw else {
         return Ok(None);
     };
+    if raw.trim().is_empty() || raw.contains('\0') {
+        return Err(JacsError::ValidationError(
+            "MCP path policy rejected key_dir: path must not be empty or contain NUL bytes".into(),
+        ));
+    }
     let base = || canonical_base("JACS_MCP_BASE_DIR", &mcp_base_dir()?);
     let allowed = match operator_folder(SETTING) {
         _ if is_allowed(SETTING) => base()?,
@@ -658,18 +711,51 @@ pub fn resolve_key_dir_for_agent(
     if base_first {
         starts.reverse();
     }
-    let found: Vec<PathBuf> = starts
-        .into_iter()
-        .flatten()
-        .chain([allowed.clone()])
-        .filter_map(|start| absolute_with_existing_parent(start.join(raw)).ok())
-        // A folder that does not exist has no keys, and `..` in it leads nowhere.
-        .filter(|path| {
-            let is_plain = |part| part != Component::ParentDir;
-            path.starts_with(&allowed) && path.components().all(is_plain)
-        })
-        .collect();
-    let path = found.iter().find(|path| path.exists()).or(found.first());
+    let mut found: Vec<PathBuf> = Vec::new();
+    let mut saw_dangling_symlink = false;
+    for start in starts.into_iter().flatten().chain([allowed.clone()]) {
+        let joined = start.join(raw);
+        // Reject dangling symlinks rather than letting `absolute_with_existing_parent`
+        // walk past the link to its parent directory.
+        let mut has_dangling = false;
+        let mut cursor = start.clone();
+        if Path::new(raw).is_absolute() {
+            if !joined.exists() && std::fs::symlink_metadata(&joined).is_ok() {
+                has_dangling = true;
+            }
+        } else {
+            for part in Path::new(raw).components() {
+                cursor.push(part);
+                if !cursor.exists() && std::fs::symlink_metadata(&cursor).is_ok() {
+                    has_dangling = true;
+                    break;
+                }
+            }
+        }
+        if has_dangling {
+            saw_dangling_symlink = true;
+            continue;
+        }
+        let Ok(path) = absolute_with_existing_parent(joined) else {
+            continue;
+        };
+        let is_plain = |part| part != Component::ParentDir;
+        if !path.starts_with(&allowed) || !path.components().all(is_plain) {
+            continue;
+        }
+        // An ordinary file is never a valid key directory and must not shadow a
+        // matching directory in a subsequent search root.
+        if path.exists() && !path.is_dir() {
+            continue;
+        }
+        found.push(path);
+    }
+    if found.is_empty() && saw_dangling_symlink {
+        return Err(JacsError::ValidationError(format!(
+            "MCP path policy rejected key_dir '{raw}': refusing to follow dangling symlink"
+        )));
+    }
+    let path = found.iter().find(|path| path.is_dir()).or(found.first());
     let path = path.ok_or_else(|| {
         JacsError::ValidationError(format!(
             "MCP path policy rejected key_dir '{raw}': it does not lie inside the folder that the \
@@ -786,7 +872,7 @@ pub(crate) struct LocalFilePolicy {
     root: PathBuf,
     overwrite: bool,
     allow_key_dir: bool,
-    excluded: Vec<PathBuf>,
+    excluded: Arc<OwnFiles>,
     trust_directory: PathBuf,
 }
 
@@ -826,17 +912,15 @@ impl LocalFilePolicy {
             agent.data_directory,
             config_dir.join("documents"),
         ])?);
+        let excluded = Arc::new(OwnFiles::new(excluded));
         ensure!(
-            !OwnFiles::new(excluded.clone()).contains(&root),
+            !excluded.contains(&root),
             "MCP content root overlaps protected config/key/trust/document storage"
         );
         let policy = Self {
             root,
             overwrite: overwrite_ok(),
-            allow_key_dir: matches!(
-                std::env::var("JACS_MCP_ALLOW_KEY_DIR").as_deref(),
-                Ok("1") | Ok("true")
-            ),
+            allow_key_dir: is_allowed("JACS_MCP_ALLOW_KEY_DIR"),
             excluded,
             trust_directory,
         };
@@ -859,7 +943,7 @@ impl LocalFilePolicy {
         let canonical = absolute_with_existing_parent(path.clone()).map_err(|e| {
             JacsError::ValidationError(format!("MCP path policy could not resolve target: {e}"))
         })?;
-        if OwnFiles::new(self.excluded.clone()).contains(&canonical) {
+        if self.excluded.contains(&canonical) {
             return Err(protected_storage_error());
         }
         // Unlike legacy standalone helpers, an active grant never permits
@@ -1038,11 +1122,18 @@ fn default_base_dir(current: PathBuf) -> Result<PathBuf, JacsError> {
 }
 
 fn canonical_base(setting: &str, folder: &Path) -> Result<PathBuf, JacsError> {
-    std::fs::canonicalize(folder).map_err(|e| {
+    let canon = std::fs::canonicalize(folder).map_err(|e| {
         JacsError::ValidationError(format!(
             "MCP path policy base directory unreadable: {e}. {setting} must name an existing directory"
         ))
-    })
+    })?;
+    if !canon.is_dir() {
+        return Err(JacsError::ValidationError(format!(
+            "MCP path policy rejected {setting}: '{}' is not a directory",
+            canon.display()
+        )));
+    }
+    Ok(canon)
 }
 
 fn follow_symlinks_allowed() -> bool {
@@ -1086,7 +1177,7 @@ mod tests {
             root: root.canonicalize().unwrap(),
             overwrite: false,
             allow_key_dir: false,
-            excluded: vec![],
+            excluded: Arc::new(OwnFiles::new(vec![])),
             trust_directory: root.join("trusted"),
         }
     }
@@ -1134,7 +1225,7 @@ mod tests {
         let protected = root.path().join("ProtectedKeys");
         fs::create_dir(&protected).unwrap();
         let mut policy = captured_policy(root.path());
-        policy.excluded.push(protected.canonicalize().unwrap());
+        policy.excluded = Arc::new(OwnFiles::new(vec![protected.canonicalize().unwrap()]));
         assert!(
             policy
                 .resolve("ProtectedKeys/new.pem", PathKind::Output)
@@ -1160,10 +1251,10 @@ mod tests {
     fn absent_protected_backup_and_document_names_reserve_case_equivalents() {
         let root = TempDir::new().unwrap();
         let mut policy = captured_policy(root.path());
-        policy.excluded = vec![
+        policy.excluded = Arc::new(OwnFiles::new(vec![
             policy.root.join("jacs.config.json.bak"),
             policy.root.join("documents"),
-        ];
+        ]));
         assert!(!policy.root.join("jacs.config.json.bak").exists());
         for spelling in [
             "jacs.config.json.bak",
@@ -1736,11 +1827,11 @@ mod tests {
         }
         let mut policy = captured_policy(Path::new("/"));
         policy.overwrite = true;
-        policy.excluded = vec![
+        policy.excluded = Arc::new(OwnFiles::new(vec![
             root.join("jacs.config.json"),
             root.join("report.md.bak"),
             root.join("jacs_data"),
-        ];
+        ]));
         for name in [
             "jacs.config.json",
             "jacs_data/user.txt",
@@ -2321,6 +2412,81 @@ mod tests {
                 resolve_output_path("nested/dir/out.png").expect("valid missing nested output");
             assert!(nested.starts_with(dir.path().canonicalize().unwrap()));
             assert!(nested.ends_with("nested/dir/out.png"));
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[serial_test::serial(mcp_path_policy_env)]
+    fn key_dir_rejects_empty_nul_dangling_symlink_and_regular_file() {
+        use std::os::unix::fs::symlink;
+        struct RestoreCwd(PathBuf);
+        impl Drop for RestoreCwd {
+            fn drop(&mut self) {
+                let _ = std::env::set_current_dir(&self.0);
+            }
+        }
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let base = root.join("base");
+        let work = root.join("work");
+        write(&base, "keys/a.pem");
+        write(&work, "keys"); // regular file in CWD must not mask valid dir in base
+        write(&base, "not_a_dir.txt");
+        symlink(root.join("nonexistent-target"), base.join("dangling_keys")).unwrap();
+        let agent = agent_storage(&base, "jacs_data");
+
+        let _restore = RestoreCwd(std::env::current_dir().unwrap());
+        std::env::set_current_dir(&work).unwrap();
+        with_agent_folder(&base, || {
+            with_env("JACS_MCP_ALLOW_KEY_DIR", Path::new("true"), || {
+                assert!(resolve_key_dir_for_agent(Some(""), &agent, true).is_err());
+                assert!(resolve_key_dir_for_agent(Some("   "), &agent, true).is_err());
+                assert!(resolve_key_dir_for_agent(Some("keys\0bad"), &agent, true).is_err());
+                assert!(resolve_key_dir_for_agent(Some("dangling_keys"), &agent, true).is_err());
+                assert!(resolve_key_dir_for_agent(Some("not_a_dir.txt"), &agent, true).is_err());
+                // With base_first=false, CWD (`work`) is searched before `base`, so the
+                // regular file `work/keys` must be skipped in favor of directory `base/keys`.
+                assert_eq!(
+                    resolve_key_dir_for_agent(Some("keys"), &agent, false).unwrap(),
+                    Some(base.join("keys"))
+                );
+                assert_eq!(
+                    resolve_key_dir_for_agent(Some("keys"), &agent, true).unwrap(),
+                    Some(base.join("keys"))
+                );
+                // canonical_base rejects a regular file as JACS_MCP_ALLOW_KEY_DIR
+                with_env(
+                    "JACS_MCP_ALLOW_KEY_DIR",
+                    &base.join("not_a_dir.txt"),
+                    || {
+                        assert!(resolve_key_dir_for_agent(Some("keys"), &agent, true).is_err());
+                    },
+                );
+            });
+        });
+    }
+
+    #[test]
+    #[serial_test::serial(mcp_path_policy_env)]
+    fn data_is_project_still_blocks_agent_writes_and_quarantine_under_allow_data_dir() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        write(&root, "agent/prompt.md");
+        write(&root, "quarantine/suspect.bin");
+        let agent = agent_storage(&root, "");
+        with_agent_folder(&root, || {
+            with_env("JACS_MCP_ALLOW_DATA_DIR", Path::new("true"), || {
+                assert!(resolve_for_agent("agent/prompt.md", PathKind::Input, &agent).is_ok());
+                assert!(
+                    resolve_for_agent("agent/new_agent.json", PathKind::Output, &agent).is_err()
+                );
+                assert!(resolve_for_agent("agent/prompt.md", PathKind::InPlace, &agent).is_err());
+                assert!(
+                    resolve_for_agent("quarantine/suspect.bin", PathKind::Input, &agent).is_err()
+                );
+                assert!(resolve_for_agent("quarantine/new.bin", PathKind::Output, &agent).is_err());
+            });
         });
     }
 }

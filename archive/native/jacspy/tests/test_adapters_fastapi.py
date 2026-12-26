@@ -294,6 +294,17 @@ class TestMiddlewareVerifiesRequests:
             ),
             pytest.param(
                 ["gzip"],
+                lambda body: (
+                    bytes([0x1F, 0x8B, 0x08, 0x05, 0x00, 0xFA, 0xFF, 0x20, 0x20, 0x20])
+                    + (0x2020).to_bytes(2, "little")
+                    + _raw_deflate(body).ljust(0x2020, b"\x00")
+                    + gzip.compress(b"{}")[10:]
+                ),
+                lambda body: _raw_inflate(body[2:]),
+                id="gzip FEXTRA polyglot",
+            ),
+            pytest.param(
+                ["gzip"],
                 lambda body: gzip.compress(b"") + bytes(9) + gzip.compress(body),
                 gzip.decompress,
                 id="zeros between members",
@@ -411,6 +422,7 @@ class TestMiddlewareVerifiesRequests:
             ("gzip", table),
             ("gzip", signed.encode()),
             ("br", signed.encode()),
+            ("br", b"\xef\xbb\xbf " + signed.encode()),
             ("deflate", signed.encode()),
             ("deflate", table),
             # Not a coding, but some clients send it.
@@ -447,11 +459,27 @@ class TestMiddlewareVerifiesRequests:
             ("deflate", b"\xff\xfe\xfd", 400, "'Content-Encoding: deflate'"),
             ("gzip," * 9, _gzip_times(9), 400, "too many ways"),
             ("gzip", gzip.compress(large), 413, "JACS_MAX_DOCUMENT_SIZE"),
+            ("gzip", gzip.compress(b" " * 50_005 + b'{"jacsSignature":{"signature":"X"}}'), 413, "JACS_MAX"),
+            ("gzip", gzip.compress(b"\xef\xbb\xbf" + b" " * 50_005 + b"{}"), 413, "JACS_MAX"),
             ("gzip", gzip.compress(large.decode().encode("utf-16")), 413, "JACS_MAX"),
             ("gzip, gzip", gzip.compress(b"\0" * 50_001), 413, "JACS_MAX"),
+            ("br, deflate", b'{"action": "unsigned"}', 415, "after JacsMiddleware"),
             ("gzip", gzip.compress(b"{}")[:10] + b"\xff" * 9, 400, "damaged"),
-            # Some decoders ignore a wrong checksum.
+            # Some decoders ignore a wrong checksum or truncated compressed stream.
             ("gzip", gzip.compress(b"{}")[:-8] + b"\0" * 8, 400, "damaged"),
+            (
+                "gzip",
+                gzip.compress(b'{"a":1,"long":"' + b"x" * 64 + b'"}')[:20],
+                400,
+                "truncated",
+            ),
+            ("deflate", zlib.compress(b'{"a":1}')[:-1] + b"\xff", 400, "damaged"),
+            (
+                "deflate",
+                zlib.compress(b'{"a":1,"long":"' + b"x" * 64 + b'"}')[:10],
+                400,
+                "truncated",
+            ),
         ]:
             headers = {"Content-Encoding": content_encoding} if content_encoding else {}
             answer = client.post("/size", content=body, headers=headers)

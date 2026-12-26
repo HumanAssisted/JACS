@@ -656,12 +656,16 @@ def _make_verify_image(mcp, cl, *, strict=False):
         file_path: str,
         strict: bool = False,
         key_dir: Optional[str] = None,
+        robust: bool = False,
     ) -> str:
         try:
             resolved_path = _validate_mcp_file_path(file_path, client=cl)
             resolved_key_dir = _validate_mcp_key_dir(key_dir, cl)
             result = cl.verify_image(
-                resolved_path, strict=strict, key_dir=resolved_key_dir
+                resolved_path,
+                strict=strict,
+                key_dir=resolved_key_dir,
+                robust=robust,
             )
             status = getattr(result, "status", str(result))
             answer = {

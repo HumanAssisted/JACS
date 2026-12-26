@@ -58,6 +58,10 @@ export interface VerifyImageResult {
   algorithm: string | null
   format: string | null
   embedding_channels: string | null
+  /** Names of display data present in the image that are not covered by the signature. */
+  unsigned_display_data?: string[]
+  /** Names of display data stated in the signature that are missing from the image. */
+  missing_display_data?: string[]
 }
 
 /** Options for `verifyText` / `verifyTextFile`. */

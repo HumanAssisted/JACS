@@ -336,8 +336,9 @@ pub fn update(
         message: format!("Failed to acquire agent lock: {}", e),
     })?;
 
-    let current = inner.take_in_document(document)?;
+    let current = inner.read_document(document)?;
     assert_conflict(&current.value)?;
+    inner.keep_taken_document(&current)?;
 
     let mut next = current.value.clone();
     apply_mutation(&mut next, mutation)?;

@@ -363,23 +363,33 @@ impl Agreement for Agent {
         };
 
         let document = self.get_document(document_key)?;
-        let error_message = format!("{} missing", DOCUMENT_AGREEMENT_HASH_FIELDNAME);
-        let original_agreement_hash_value = document.value[DOCUMENT_AGREEMENT_HASH_FIELDNAME]
-            .as_str()
-            .expect(&error_message);
+        let original_agreement_hash_value = document
+            .value
+            .get(DOCUMENT_AGREEMENT_HASH_FIELDNAME)
+            .and_then(Value::as_str)
+            .ok_or_else(|| JacsError::DocumentMalformed {
+                field: DOCUMENT_AGREEMENT_HASH_FIELDNAME.to_string(),
+                reason: format!("{} missing", DOCUMENT_AGREEMENT_HASH_FIELDNAME),
+            })?;
         let calculated_agreement_hash_value =
             self.agreement_hash(document.value.clone(), &agreement_fieldname_key)?;
         if original_agreement_hash_value != calculated_agreement_hash_value {
             return Err("Agreement verification failed: agreement hashes do not match".into());
         }
 
-        if let Some(jacs_agreement) = document.value.get(agreement_fieldname_key) {
+        if let Some(jacs_agreement) = document
+            .value
+            .get(&agreement_fieldname_key)
+            .and_then(Value::as_object)
+        {
             let question = jacs_agreement
-                .get_str("question")
-                .expect("agreement_get_question_and_context question field");
+                .get("question")
+                .and_then(Value::as_str)
+                .unwrap_or("");
             let context = jacs_agreement
-                .get_str("context")
-                .expect("agreement_get_question_and_context question field");
+                .get("context")
+                .and_then(Value::as_str)
+                .unwrap_or("");
 
             return Ok((question.to_string(), context.to_string()));
         }
@@ -589,12 +599,35 @@ impl Agent {
                 }
             }
         }
-        let binding = value[DOCUMENT_AGREEMENT_HASH_FIELDNAME].clone();
-        let original_agreement_hash_value = binding.as_str();
-        // todo use this
-        let _calculated_agreement_hash_value =
+        let original_agreement_hash_value = value
+            .get(DOCUMENT_AGREEMENT_HASH_FIELDNAME)
+            .and_then(Value::as_str)
+            .ok_or_else(|| JacsError::DocumentMalformed {
+                field: DOCUMENT_AGREEMENT_HASH_FIELDNAME.to_string(),
+                reason: format!("{} missing", DOCUMENT_AGREEMENT_HASH_FIELDNAME),
+            })?
+            .to_string();
+        let calculated_agreement_hash_value =
             self.agreement_hash(value.clone(), &agreement_fieldname_key)?;
-        let signing_agent_id = self.get_id().expect("agent id");
+        if original_agreement_hash_value != calculated_agreement_hash_value {
+            return Err(JacsError::DocumentError(format!(
+                "Agreement verification failed: agreement hashes do not match for document_key {}",
+                document_key
+            )));
+        }
+        if value
+            .get(&agreement_fieldname_key)
+            .is_some_and(|field| !field.is_object())
+        {
+            return Err(JacsError::DocumentMalformed {
+                field: agreement_fieldname_key.clone(),
+                reason: format!(
+                    "agreement field '{}' must be a JSON object",
+                    agreement_fieldname_key
+                ),
+            });
+        }
+        let signing_agent_id = self.get_id()?;
         //  generate signature object
         let (_values_as_string, fields) =
             self.trim_fields_for_hashing_and_signing(value.clone(), &agreement_fieldname_key)?;
@@ -624,7 +657,10 @@ impl Agent {
 
         // Keep agent list normalized without requiring an ownership-changing update.
         if !agent_already_in_agreement {
-            if let Some(jacs_agreement) = value.get_mut(&agreement_fieldname_key) {
+            if let Some(jacs_agreement) = value
+                .get_mut(&agreement_fieldname_key)
+                .and_then(Value::as_object_mut)
+            {
                 if let Some(agent_ids) = jacs_agreement.get_mut("agentIDs") {
                     if let Some(agent_ids_array) = agent_ids.as_array_mut() {
                         agent_ids_array.push(json!(normalized_agent_id.clone()));
@@ -632,7 +668,8 @@ impl Agent {
                         *agent_ids = json!([normalized_agent_id.clone()]);
                     }
                 } else {
-                    jacs_agreement["agentIDs"] = json!([normalized_agent_id.clone()]);
+                    jacs_agreement
+                        .insert("agentIDs".to_string(), json!([normalized_agent_id.clone()]));
                 }
             } else {
                 value[agreement_fieldname_key.clone()] = json!({
@@ -679,27 +716,25 @@ impl Agent {
         let document_hash = self.hash_doc(&value)?;
         value[SHA256_FIELDNAME] = json!(document_hash);
 
-        let updated_document = self.store_jacs_document(&value)?;
-
         let agreement_hash_value_after =
-            self.agreement_hash(updated_document.value.clone(), &agreement_fieldname_key)?;
+            self.agreement_hash(value.clone(), &agreement_fieldname_key)?;
 
-        // could be unit test, but want this in for safety
-        if original_agreement_hash_value != Some(&agreement_hash_value_after) {
+        // Validate agreement hash and document hash BEFORE persisting the successor.
+        if original_agreement_hash_value != agreement_hash_value_after {
             return Err(JacsError::DocumentError(format!(
                 "aborting signature on agreement. field hashes don't match for document_key {} \n {} {}",
-                document_key,
-                original_agreement_hash_value.expect("original_agreement_hash_value"),
-                agreement_hash_value_after
+                document_key, original_agreement_hash_value, agreement_hash_value_after
             )));
         }
 
-        if pre_update_hash == updated_document.value[SHA256_FIELDNAME] {
+        if pre_update_hash == value[SHA256_FIELDNAME] {
             return Err(JacsError::DocumentError(format!(
                 "document hashes should have changed {}",
                 document_key
             )));
-        };
+        }
+
+        let updated_document = self.store_jacs_document(&value)?;
 
         // Compute signature counts for structured logging
         let sig_count = updated_document
@@ -770,10 +805,14 @@ impl Agent {
         };
 
         let local_doc_value = document.value.clone();
-        let error_message = format!("{} missing", DOCUMENT_AGREEMENT_HASH_FIELDNAME);
-        let original_agreement_hash_value = document.value[DOCUMENT_AGREEMENT_HASH_FIELDNAME]
-            .as_str()
-            .expect(&error_message);
+        let original_agreement_hash_value = document
+            .value
+            .get(DOCUMENT_AGREEMENT_HASH_FIELDNAME)
+            .and_then(Value::as_str)
+            .ok_or_else(|| JacsError::DocumentMalformed {
+                field: DOCUMENT_AGREEMENT_HASH_FIELDNAME.to_string(),
+                reason: format!("{} missing", DOCUMENT_AGREEMENT_HASH_FIELDNAME),
+            })?;
         let calculated_agreement_hash_value =
             self.agreement_hash(document.value.clone(), &agreement_fieldname_key)?;
         if original_agreement_hash_value != calculated_agreement_hash_value {
@@ -848,25 +887,35 @@ impl Agent {
             && let Some(signatures_array) = signatures.as_array()
         {
             for signature in signatures_array {
-                let agent_id_and_version = format!(
-                    "{}:{}",
+                let sig_agent_id =
                     signature
                         .get_str("agentID")
-                        .expect("REASON agreement signature agentID"),
-                    signature
-                        .get_str("agentVersion")
-                        .expect("REASON agreement signature agentVersion")
-                )
-                .to_string();
+                        .ok_or_else(|| JacsError::DocumentMalformed {
+                            field: format!("{}.signatures[].agentID", agreement_fieldname_key),
+                            reason: "agreement signature missing 'agentID'".to_string(),
+                        })?;
+                let sig_agent_version = signature.get_str("agentVersion").ok_or_else(|| {
+                    JacsError::DocumentMalformed {
+                        field: format!("{}.signatures[].agentVersion", agreement_fieldname_key),
+                        reason: "agreement signature missing 'agentVersion'".to_string(),
+                    }
+                })?;
+                let agent_id_and_version = format!("{}:{}", sig_agent_id, sig_agent_version);
 
                 let noted_hash = signature
                     .get_str("publicKeyHash")
-                    .expect("REASON noted_hash")
+                    .ok_or_else(|| JacsError::DocumentMalformed {
+                        field: format!("{}.signatures[].publicKeyHash", agreement_fieldname_key),
+                        reason: "agreement signature missing 'publicKeyHash'".to_string(),
+                    })?
                     .to_string();
 
                 let public_key_enc_type = signature
                     .get_str("signingAlgorithm")
-                    .expect("REASON public_key_enc_type")
+                    .ok_or_else(|| JacsError::DocumentMalformed {
+                        field: format!("{}.signatures[].signingAlgorithm", agreement_fieldname_key),
+                        reason: "agreement signature missing 'signingAlgorithm'".to_string(),
+                    })?
                     .to_string();
 
                 // --- Algorithm constraint enforcement ---

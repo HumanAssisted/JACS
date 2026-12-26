@@ -87,7 +87,9 @@ pub fn document_check_agreement(
         _ => AGENT_AGREEMENT_FIELDNAME.to_string(),
     };
 
-    let document = agent.take_in_document(document_string)?;
+    let document = agent.read_document(document_string)?;
+    agent.validate_agreement_v1_input(&document, Some(&agreement_fieldname_key))?;
+    agent.keep_taken_document(&document)?;
     // Forward the closed native v1 inspection report unchanged. Rebuilding a
     // status from the unauthenticated `agentIDs`/quorum sidecar used to let the
     // CLI and FFI surfaces turn successful signature mathematics back into an
@@ -117,7 +119,9 @@ pub fn document_sign_agreement(
         let schemas = [schema_file.clone()];
         agent.load_custom_schemas(&schemas)?;
     }
-    let document = agent.take_in_document(document_string)?;
+    let document = agent.read_document(document_string)?;
+    agent.validate_agreement_v1_input(&document, Some(&agreement_fieldname_key))?;
+    agent.keep_taken_document(&document)?;
 
     let signed_document =
         agent.sign_agreement_document(&document, Some(agreement_fieldname_key))?;
