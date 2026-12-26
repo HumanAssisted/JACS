@@ -64,7 +64,6 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
-	"strings"
 	"sync"
 	"unsafe"
 )
@@ -594,9 +593,6 @@ func (a *JacsAgent) GetSetupInstructions(domain string, ttl uint32) (string, err
 	defer a.mu.RUnlock()
 	if a.handle == nil {
 		return "", errAgentClosed
-	}
-	if strings.ContainsRune(domain, '\x00') {
-		return "", fmt.Errorf("failed to get setup instructions: domain must not contain NUL bytes")
 	}
 
 	cDomain, freeDomain, err := cString(domain)
