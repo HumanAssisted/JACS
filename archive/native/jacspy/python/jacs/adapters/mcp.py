@@ -65,8 +65,8 @@ def _validate_mcp_file_path(
             (``"in_place_no_backup"`` without the backup).
         client: the client that will use the file. Its configuration and keys,
             its stored agents and documents and the trust store are refused, and
-            so is writing into its data directory, unless ``JACS_MCP_BASE_DIR``
-            lies in there.
+            so is writing into its data directory without
+            ``JACS_MCP_ALLOW_DATA_DIR=true``.
 
     Returns:
         The authorized, base-directory-resolved filesystem path returned by Rust.

@@ -945,16 +945,19 @@ class TestFileToolsAndTheAgentsOwnFiles:
         assert "MCP path policy" not in tools["jacs_verify_text"](report[1:])
         assert self.signed_files(tools, report)
 
-    def test_the_data_directory_is_written_only_from_inside(
+    def test_the_data_directory_is_written_only_with_a_permission(
         self, folder, tools, monkeypatch
     ):
         monkeypatch.setenv("JACS_MCP_OVERWRITE_OK", "1")
-        for no_backup in (True, False):
-            refused = json.loads(tools["jacs_sign_text"]("jacs_data/notes.txt", no_backup))
-            assert "protected config/key/trust" in refused["error"]
-            assert "JACS_MCP_BASE_DIR" in refused["error"]
+        for base in (folder, folder / "jacs_data"):
+            monkeypatch.setenv("JACS_MCP_BASE_DIR", str(base))
+            name = os.path.relpath(folder / "jacs_data/notes.txt", base)
+            for no_backup in (True, False):
+                refused = json.loads(tools["jacs_sign_text"](name, no_backup))
+                assert "protected config/key/trust" in refused["error"]
+                assert "JACS_MCP_ALLOW_DATA_DIR=true" in refused["error"]
         assert (folder / "jacs_data/notes.txt").read_text() == "jacs_data/notes.txt"
-        monkeypatch.setenv("JACS_MCP_BASE_DIR", str(folder / "jacs_data"))
+        monkeypatch.setenv("JACS_MCP_ALLOW_DATA_DIR", "true")
         assert "protected" not in tools["jacs_sign_text"]("notes.txt")
         for name in ("agent/new.png", "public_keys/new.png"):
             refused = json.loads(tools["jacs_sign_image"]("notes.txt", name))

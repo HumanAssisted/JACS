@@ -156,35 +156,44 @@ impl AgentStorage {
     /// user may keep files there too: a file in the data directory is the one
     /// that a signed document can refer to without embedding it.
     fn record_folders(&self) -> anyhow::Result<Vec<PathBuf>> {
-        let mut folders = vec![self.data_directory.clone()];
-        if !self.config_path.as_os_str().is_empty() {
-            let roots = self.storage_roots();
-            folders.extend(roots.iter().map(|root| root.join("documents")));
-        }
-        absolute_paths(folders)
+        let mut folders = absolute_paths(vec![self.data_directory.clone()])?;
+        folders.extend(self.document_folders()?);
+        Ok(folders)
     }
 
-    /// True if `path` lies in the data directory and the base directory does
-    /// not. A base directory in the data directory means that the operator
-    /// lets callers work with the user's files there.
-    fn is_closed_data(&self, path: &Path) -> anyhow::Result<bool> {
+    /// Those outside the data directory.
+    fn document_folders(&self) -> anyhow::Result<Vec<PathBuf>> {
+        if self.config_path.as_os_str().is_empty() {
+            return Ok(vec![]);
+        }
+        let roots = self.storage_roots();
+        absolute_paths(roots.iter().map(|root| root.join("documents")).collect())
+    }
+
+    /// The parts of the data directory where JACS writes: a project can hold very
+    /// many other files.
+    fn data_stores(&self) -> anyhow::Result<Vec<PathBuf>> {
+        let data = &self.data_directory;
+        absolute_paths(if self.data_is_project()? {
+            ["agent", "documents"].map(|name| data.join(name)).into()
+        } else {
+            vec![data.clone()]
+        })
+    }
+
+    fn is_in_data_directory(&self, path: &Path) -> anyhow::Result<bool> {
         if self.data_directory.as_os_str().is_empty() {
             return Ok(false);
         }
-        let place = |path: &Path| absolute_with_existing_parent(path.into()).map(Place::new);
-        let data = place(&self.data_directory)?;
-        Ok(data.contains(&place(path)?) && !data.contains(&place(&mcp_base_dir()?)?))
+        let data = absolute_with_existing_parent(self.data_directory.clone())?;
+        let path = absolute_with_existing_parent(path.to_path_buf())?;
+        Ok(Tree::new(vec![data], self.data_stores()?).contains(&Place::new(path)))
     }
 
     fn own_files(&self) -> anyhow::Result<OwnFiles> {
-        let folders = self.record_folders()?;
-        let mut stores = folders.clone();
-        if self.data_is_project()? {
-            // A project can hold very many files, and JACS writes to these two.
-            let data = stores.remove(0);
-            stores.extend(["agent", "documents"].map(|name| data.join(name)));
-        }
-        Ok(OwnFiles::new(self.protected_paths()?).with_records(folders, stores))
+        let mut stores = self.data_stores()?;
+        stores.extend(self.document_folders()?);
+        Ok(OwnFiles::new(self.protected_paths()?).with_records(self.record_folders()?, stores))
     }
 
     /// Position of the first of `paths` that no file tool may touch.
@@ -412,8 +421,8 @@ fn mount_points(table: &str) -> impl Iterator<Item = PathBuf> + '_ {
 /// trust store, also as the backup of a file that is written over. Another
 /// spelling, a link or another real path of such a file makes no difference.
 ///
-/// Files are written into the data directory only if the base directory lies in
-/// it. The user's files there can be read from any base directory.
+/// The user's files in the data directory can be read. Writing there needs
+/// `JACS_MCP_ALLOW_DATA_DIR=true`.
 pub fn resolve_for_agent(
     raw: &str,
     kind: PathKind,
@@ -580,15 +589,26 @@ fn refuse_agent_files(paths: &[PathBuf], agent: &AgentStorage) -> Result<(), Jac
 }
 
 fn refuse_data_directory(raw: &str, path: &Path, agent: &AgentStorage) -> Result<(), JacsError> {
-    match agent.is_closed_data(path) {
+    if is_allowed("JACS_MCP_ALLOW_DATA_DIR") {
+        return Ok(());
+    }
+    match agent.is_in_data_directory(path) {
         Ok(false) => Ok(()),
         Ok(true) => Err(JacsError::ValidationError(format!(
             "{PROTECTED_STORAGE}: '{raw}' lies in the agent's data directory. To allow this for the \
-             files that JACS did not store there, the operator sets JACS_MCP_BASE_DIR to the data \
-             directory or a folder in it"
+             files that JACS did not store there, the operator of the server sets \
+             JACS_MCP_ALLOW_DATA_DIR=true"
         ))),
         Err(e) => Err(policy_failure(e)),
     }
+}
+
+/// Whether the operator has set the permission `name` in the environment.
+fn is_allowed(name: &str) -> bool {
+    std::env::var(name).is_ok_and(|value| {
+        let value = value.trim();
+        value.eq_ignore_ascii_case("true") || value == "1"
+    })
 }
 
 fn policy_failure(error: anyhow::Error) -> JacsError {
@@ -607,10 +627,7 @@ pub fn resolve_key_dir(raw: Option<&str>) -> Result<Option<PathBuf>, JacsError> 
     let Some(raw) = raw else {
         return Ok(None);
     };
-    let allow_key_dir = std::env::var("JACS_MCP_ALLOW_KEY_DIR")
-        .ok()
-        .is_some_and(|v| v.eq_ignore_ascii_case("true") || v == "1");
-    if !allow_key_dir {
+    if !is_allowed("JACS_MCP_ALLOW_KEY_DIR") {
         return Err(JacsError::ValidationError(
             "key_dir override is disabled; the operator must set JACS_MCP_ALLOW_KEY_DIR=true in the environment of the server"
                 .into(),
@@ -1369,7 +1386,7 @@ mod tests {
                     let error = resolve_for_agent(name, kind, &agent).unwrap_err();
                     let error = error.to_string();
                     assert!(error.contains("protected"), "{name}: {error}");
-                    assert!(error.contains("JACS_MCP_BASE_DIR"), "{name}: {error}");
+                    assert!(error.contains("JACS_MCP_ALLOW_DATA_DIR=true"), "{error}");
                 }
             }
             // The containment rules are those of `resolve`.
@@ -1744,7 +1761,7 @@ mod tests {
 
     #[test]
     #[serial_test::serial(mcp_path_policy_env)]
-    fn a_base_directory_in_the_data_directory_opens_only_the_users_files() {
+    fn permission_for_the_data_directory_opens_only_the_users_files() {
         let dir = TempDir::new().unwrap();
         let root = dir.path().canonicalize().unwrap();
         let agent = agent_storage(&root, "jacs_data");
@@ -1791,6 +1808,12 @@ mod tests {
             with_agent_folder(&root, || {
                 with_base_dir(&root.join(base), || {
                     unsafe { std::env::set_var("JACS_MCP_OVERWRITE_OK", "1") };
+                    // No base directory stands for the permission.
+                    for name in &usable {
+                        let error = resolve_for_agent(name, PathKind::InPlace, &agent).unwrap_err();
+                        assert!(error.to_string().contains("JACS_MCP_ALLOW_DATA_DIR=true"));
+                    }
+                    unsafe { std::env::set_var("JACS_MCP_ALLOW_DATA_DIR", "true") };
                     for kind in kinds {
                         for name in &usable {
                             resolve_for_agent(name, kind, &agent).unwrap();
@@ -1800,6 +1823,7 @@ mod tests {
                             assert!(error.to_string().contains("protected"), "{base}/{name}");
                         }
                     }
+                    unsafe { std::env::remove_var("JACS_MCP_ALLOW_DATA_DIR") };
                     unsafe { std::env::remove_var("JACS_MCP_OVERWRITE_OK") };
                 })
             });

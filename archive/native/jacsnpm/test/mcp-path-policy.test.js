@@ -360,19 +360,23 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
     for (const name of ['.', root, 'docs/..', 'jacs_keys', 'jacs_data']) await refusedFile(name, own);
   });
 
-  it('writes into the data directory only if the base directory lies there', async function () {
+  it('writes into the data directory only with JACS_MCP_ALLOW_DATA_DIR', async function () {
     const text = path.join(root, 'jacs_data/notes.md');
     fs.writeFileSync(text, 'text\n');
     fs.writeFileSync(path.join(root, 'picture.png'), PNG);
     fs.writeFileSync(path.join(root, 'jacs_data/picture.png'), PNG);
-    for (const [tool, args] of [
+    const writing = [
       ['jacs_sign_text', { file_path: 'jacs_data/notes.md' }],
       ['jacs_sign_text', { file_path: 'jacs_data/notes.md', no_backup: true }],
       ['jacs_sign_image', { input_path: 'picture.png', output_path: 'jacs_data/new.png' }],
-    ]) {
-      const result = await call(tool, args);
-      expect(result, tool).to.have.property('success', false);
-      expect(result.error, tool).to.include('protected').and.include('JACS_MCP_BASE_DIR');
+    ];
+    for (const value of [undefined, 'false']) {
+      setEnv('JACS_MCP_ALLOW_DATA_DIR', value);
+      for (const [tool, args] of writing) {
+        const result = await call(tool, args);
+        expect(result, tool).to.have.property('success', false);
+        expect(result.error, tool).to.include('protected').and.include('JACS_MCP_ALLOW_DATA_DIR=true');
+      }
     }
     expect(fs.readFileSync(text, 'utf8')).to.equal('text\n');
     expect(fs.existsSync(path.join(root, 'jacs_data/new.png'))).to.equal(false);
@@ -381,18 +385,20 @@ describe('MCP file tools and the agent\'s own files (Node)', function () {
     expect(image, image.error).to.have.property('success', true);
     expect(await call('jacs_verify_text', { file_path: 'jacs_data/notes.md' })).to.not.have.property('error');
 
-    setEnv('JACS_MCP_BASE_DIR', path.join(root, 'jacs_data'));
-    const signed = await call('jacs_sign_text', { file_path: 'notes.md' });
-    expect(signed, signed.error).to.have.property('success', true);
-    expect(await call('jacs_verify_text', { file_path: 'notes.md' })).to.have.property('valid', true);
+    setEnv('JACS_MCP_ALLOW_DATA_DIR', 'true');
+    for (const [tool, args] of writing) {
+      const result = await call(tool, args);
+      expect(result, result.error).to.have.property('success', true);
+    }
+    expect(await call('jacs_verify_text', { file_path: 'jacs_data/notes.md' })).to.have.property('valid', true);
+    // The files of JACS in there stay closed.
     for (const folder of ['agent', 'public_keys', 'quarantine']) {
-      const refused = await call('jacs_sign_image', { input_path: 'picture.png', output_path: `${folder}/new.png` });
+      const refused = await call('jacs_sign_image', { input_path: 'picture.png', output_path: `jacs_data/${folder}/new.png` });
       expect(refused.error, folder).to.include('protected');
     }
-    setEnv('JACS_MCP_BASE_DIR', path.join(root, 'jacs_data/agent'));
     fs.writeFileSync(path.join(root, 'jacs_data/agent/own.md'), 'text\n');
     for (const no_backup of [true, false]) {
-      const refused = await call('jacs_sign_text', { file_path: 'own.md', no_backup });
+      const refused = await call('jacs_sign_text', { file_path: 'jacs_data/agent/own.md', no_backup });
       expect(refused.error).to.include('protected');
     }
     fs.rmSync(path.join(root, 'jacs_data/agent/own.md'));
