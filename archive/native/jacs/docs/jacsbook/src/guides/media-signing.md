@@ -58,7 +58,7 @@ The default mode embeds in metadata chunks, which survives most pipelines but do
 
 JPEG compression changes the lowest bits of the pixels, so a signature hidden there cannot be read back. Version 0.17.0 wrote such signatures and reported success, but none of them could be verified. A standard signature covers every byte of the JPEG, also its EXIF data, colour profile and thumbnail, and leaves the photo as it is. If the signature of a photo has to survive a metadata strip, convert the photo to PNG and sign that.
 
-Robust claims use `embeddingChannels: ["lsb"]`, canonicalization `jacs-media-v1-robust` and a `pixelHash` with the `sha256-b64url:` prefix. Each pixel holds one bit of the signature, so a very small picture has no room for one. The smallest picture has about 15,600 pixels (125 x 125) for `ed25519` and 80,400 pixels (284 x 284) for `pq2025`.
+Robust claims use `embeddingChannels: ["lsb"]`, canonicalization `jacs-media-v1-robust` and a `pixelHash` with the `sha256-b64url:` prefix. Each pixel holds one bit of the signature, so a very small picture has no room for one. The smallest picture has about 15,700 pixels (126 x 126) for `ed25519` and 80,500 pixels (284 x 284) for `pq2025`.
 
 ### What a robust signature covers
 

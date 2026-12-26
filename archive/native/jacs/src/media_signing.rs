@@ -882,6 +882,8 @@ mod tests {
     fn prepared_robust_media_fits_into_the_picture() {
         let (signer, scope, authority_selection) = media_signer();
         let public_key = signer.public_key();
+        // Always the same time stamps: their length is not always the same.
+        let (header, metadata) = (NativeMessageHeaderV1::now(), SignatureMetadataV2::now());
         // With the length of the final document as the embedded payload.
         let prepare = |pixels: usize| {
             let bytes = picture(pixels.try_into().unwrap(), 1);
@@ -891,8 +893,8 @@ mod tests {
                 &bytes,
                 None,
                 true,
-                NativeMessageHeaderV1::now(),
-                SignatureMetadataV2::now(),
+                header.clone(),
+                metadata.clone(),
                 authority_selection.clone(),
             )
             .unwrap();

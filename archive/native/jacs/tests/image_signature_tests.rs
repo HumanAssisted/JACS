@@ -1803,7 +1803,8 @@ fn sign_image_robust_signs_the_smallest_pictures() {
         // the document is not always the same.
         let usual = |attempt: &dyn Fn() -> bool| (0..5).any(|_| attempt());
 
-        let with_size = sign(200_000).unwrap();
+        let samples = (0..3).map(|_| sign(200_000).unwrap());
+        let with_size = samples.max_by_key(pixels_for).unwrap();
         assert_eq!(
             with_size["jacsMediaSignature"],
             serde_json::json!({"width": 1})
@@ -1850,7 +1851,9 @@ fn sign_image_robust_names_what_a_small_picture_has_no_room_for() {
         );
         (signed.unwrap(), fs::read(out_path).unwrap())
     };
-    let (signed, image) = sign(125);
+    // Time stamps have six digits after the second on macOS and nine on Linux. A
+    // signature needs up to 8 * 1958 pixels, and at least 8 * 2079 with these data.
+    let (signed, image) = sign(126);
     assert_eq!(
         signed.unsigned_display_data,
         ["color", "orientation", "size"]
