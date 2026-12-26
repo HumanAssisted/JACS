@@ -7,6 +7,7 @@
  */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.unsignedPathMatcher = unsignedPathMatcher;
+exports.carriesBody = carriesBody;
 exports.isMissingBody = isMissingBody;
 exports.unverifiableBodyDetails = unverifiableBodyDetails;
 const HINT = 'To accept requests without a signature, set unsignedPaths for some paths, '
@@ -73,6 +74,14 @@ function unsignedPathMatcher(unsignedPaths, pathOf) {
             && prefixes.some((prefix) => path === prefix || path.startsWith(`${prefix}/`))
             && !hasDotSegments(path);
     };
+}
+const BODY_METHODS = new Set(['POST', 'PUT', 'PATCH']);
+/**
+ * True for a method whose body the middleware verifies. HTTP/2 passes on a name
+ * in lower case, and some routers match that as well.
+ */
+function carriesBody(method) {
+    return BODY_METHODS.has(method.toUpperCase());
 }
 /** True if a body parser found nothing. Some leave `{}` then. */
 function isMissingBody(body) {

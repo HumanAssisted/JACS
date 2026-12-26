@@ -33,8 +33,6 @@ const unsigned_paths_js_1 = require("./unsigned-paths.js");
 // =============================================================================
 // Internal helpers
 // =============================================================================
-/** Methods that carry a request body. */
-const BODY_METHODS = new Set(['POST', 'PUT', 'PATCH']);
 async function resolveClient(options) {
     if (options.client) {
         return options.client;
@@ -147,7 +145,7 @@ function jacsMiddleware(options = {}) {
             }
         }
         // ----- Verify incoming body -----
-        if (shouldVerify && BODY_METHODS.has(req.method) && !(await needsNoSignature(req))) {
+        if (shouldVerify && (0, unsigned_paths_js_1.carriesBody)(req.method) && !(await needsNoSignature(req))) {
             const rawBody = typeof req.body === 'string'
                 ? req.body
                 : Buffer.isBuffer(req.body)

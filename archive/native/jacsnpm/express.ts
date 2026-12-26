@@ -34,6 +34,7 @@ import {
 } from './auth-replay.js';
 import { allowUnsignedOutput, requireSignedRaw } from './output-policy.js';
 import {
+  carriesBody,
   isMissingBody,
   unsignedPathMatcher,
   unverifiableBodyDetails,
@@ -124,9 +125,6 @@ export interface JacsRequest extends ExpressRequest {
 // =============================================================================
 // Internal helpers
 // =============================================================================
-
-/** Methods that carry a request body. */
-const BODY_METHODS = new Set(['POST', 'PUT', 'PATCH']);
 
 async function resolveClient(options: JacsMiddlewareOptions): Promise<JacsClient> {
   if (options.client) {
@@ -266,7 +264,7 @@ export function jacsMiddleware(options: JacsMiddlewareOptions = {}) {
     }
 
     // ----- Verify incoming body -----
-    if (shouldVerify && BODY_METHODS.has(req.method) && !(await needsNoSignature(req))) {
+    if (shouldVerify && carriesBody(req.method) && !(await needsNoSignature(req))) {
       const rawBody =
         typeof req.body === 'string'
           ? req.body

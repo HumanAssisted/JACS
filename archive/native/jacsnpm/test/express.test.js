@@ -829,6 +829,23 @@ describe('JACS Express Middleware', function () {
       expect(client.verify.called).to.be.false;
     });
 
+    // HTTP/2 passes on the name of the method as the client wrote it.
+    (available ? it : it.skip)('should verify a method in lower case', async () => {
+      for (const method of ['post', 'Put', 'patch']) {
+        const client = createMockClient();
+        const mw = expressModule.jacsMiddleware({ client });
+        const res = mockRes();
+        const next = mockNext();
+        await mw(mockReq({ method }), res, next);
+        expect(res.statusCode, method).to.equal(401);
+        expect(next.called, method).to.be.false;
+
+        await mw(mockReq({ method, body: '{"jacsId":"x"}' }), mockRes(), next);
+        expect(client.verify.calledOnce, method).to.be.true;
+        expect(next.calledOnce, method).to.be.true;
+      }
+    });
+
     (available ? it : it.skip)('should call next without a parsed body when verification is optional or off', async () => {
       const client = createMockClient();
       for (const options of [{ optional: true }, { verify: false }]) {

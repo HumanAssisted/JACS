@@ -792,6 +792,23 @@ describe('JACS Koa Middleware', function () {
       expect(client.verify.called).to.be.false;
     });
 
+    // HTTP/2 passes on the name of the method as the client wrote it.
+    (available ? it : it.skip)('should verify a method in lower case', async () => {
+      for (const method of ['post', 'Put', 'patch']) {
+        const client = createMockClient();
+        const mw = koaModule.jacsKoaMiddleware({ client });
+        const unsigned = mockCtx({ method });
+        const next = mockNext();
+        await mw(unsigned, next);
+        expect(unsigned.status, method).to.equal(401);
+        expect(next.called, method).to.be.false;
+
+        await mw(mockCtx({ method, request: { body: '{"jacsId":"x"}' } }), next);
+        expect(client.verify.calledOnce, method).to.be.true;
+        expect(next.calledOnce, method).to.be.true;
+      }
+    });
+
     (available ? it : it.skip)('should call next without a parsed body when verification is optional or off', async () => {
       const client = createMockClient();
       for (const options of [{ optional: true }, { verify: false }]) {

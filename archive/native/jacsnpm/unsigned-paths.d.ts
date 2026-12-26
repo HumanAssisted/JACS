@@ -25,6 +25,11 @@ interface UnsignedTest<Request> {
  * `/Webhooks`.
  */
 export declare function unsignedPathMatcher<Request>(unsignedPaths: UnsignedPaths<Request> | undefined | null, pathOf: (request: Request) => unknown): (request: Request) => Promise<boolean>;
+/**
+ * True for a method whose body the middleware verifies. HTTP/2 passes on a name
+ * in lower case, and some routers match that as well.
+ */
+export declare function carriesBody(method: string): boolean;
 /** True if a body parser found nothing. Some leave `{}` then. */
 export declare function isMissingBody(body: unknown): boolean;
 /** Why a request without a verifiable body is refused, and what allows it. */

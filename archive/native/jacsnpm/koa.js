@@ -34,7 +34,6 @@ const unsigned_paths_js_1 = require("./unsigned-paths.js");
 // =============================================================================
 // Internal helpers
 // =============================================================================
-const BODY_METHODS = new Set(['POST', 'PUT', 'PATCH']);
 async function resolveClient(options) {
     if (options.client) {
         return options.client;
@@ -148,7 +147,7 @@ function jacsKoaMiddleware(options = {}) {
             }
         }
         // ----- Verify incoming body -----
-        if (shouldVerify && BODY_METHODS.has(ctx.method) && !(await needsNoSignature(ctx))) {
+        if (shouldVerify && (0, unsigned_paths_js_1.carriesBody)(ctx.method) && !(await needsNoSignature(ctx))) {
             // koa-bodyparser puts parsed body on ctx.request.body
             const verificationInput = ctx.request.body !== undefined
                 ? ctx.request.body

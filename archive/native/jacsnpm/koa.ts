@@ -35,6 +35,7 @@ import {
 } from './auth-replay.js';
 import { allowUnsignedOutput, requireSignedRaw } from './output-policy.js';
 import {
+  carriesBody,
   isMissingBody,
   unsignedPathMatcher,
   unverifiableBodyDetails,
@@ -106,8 +107,6 @@ export interface KoaContext {
 // =============================================================================
 // Internal helpers
 // =============================================================================
-
-const BODY_METHODS = new Set(['POST', 'PUT', 'PATCH']);
 
 async function resolveClient(options: JacsKoaMiddlewareOptions): Promise<JacsClient> {
   if (options.client) {
@@ -244,7 +243,7 @@ export function jacsKoaMiddleware(options: JacsKoaMiddlewareOptions = {}) {
     }
 
     // ----- Verify incoming body -----
-    if (shouldVerify && BODY_METHODS.has(ctx.method) && !(await needsNoSignature(ctx))) {
+    if (shouldVerify && carriesBody(ctx.method) && !(await needsNoSignature(ctx))) {
       // koa-bodyparser puts parsed body on ctx.request.body
       const verificationInput =
         ctx.request.body !== undefined

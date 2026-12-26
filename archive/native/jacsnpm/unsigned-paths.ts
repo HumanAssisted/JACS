@@ -91,6 +91,16 @@ export function unsignedPathMatcher<Request>(
   };
 }
 
+const BODY_METHODS = new Set(['POST', 'PUT', 'PATCH']);
+
+/**
+ * True for a method whose body the middleware verifies. HTTP/2 passes on a name
+ * in lower case, and some routers match that as well.
+ */
+export function carriesBody(method: string): boolean {
+  return BODY_METHODS.has(method.toUpperCase());
+}
+
 /** True if a body parser found nothing. Some leave `{}` then. */
 export function isMissingBody(body: unknown): boolean {
   if (body === undefined || body === null || body === '') return true;
