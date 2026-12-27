@@ -1064,6 +1064,36 @@ class TestFileToolsAndTheAgentsOwnFiles:
             refused = json.loads(tools["jacs_sign_file"](name))
             assert "protected config/key/trust" in refused["error"]
 
+    def test_disk_jacs_client_mcp_text_and_image_tools_work_directly(
+        self, folder, tools
+    ):
+        """A persistent JacsClient registered directly with MCP executes text
+        and image tools without manually replacing _agent with SimpleAgent."""
+        png = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAC"
+            "hwGA60e6kgAAAABJRU5ErkJggg=="
+        )
+        (folder / "in.png").write_bytes(png)
+
+        signed_text = json.loads(tools["jacs_sign_text"]("docs/report.txt", no_backup=True))
+        assert signed_text["success"] is True, signed_text
+
+        verified_text = json.loads(tools["jacs_verify_text"]("docs/report.txt"))
+        assert verified_text["success"] is True, verified_text
+        assert verified_text["valid"] is True, verified_text
+
+        signed_img = json.loads(tools["jacs_sign_image"]("in.png", "out.png"))
+        assert signed_img["success"] is True, signed_img
+
+        verified_img = json.loads(tools["jacs_verify_image"]("out.png"))
+        assert verified_img["success"] is True, verified_img
+        assert verified_img["status"] == "valid", verified_img
+
+        extracted = json.loads(tools["jacs_extract_media_signature"]("out.png"))
+        assert extracted["success"] is True, extracted
+        assert extracted["payload"] is not None, extracted
+        assert "jacsSignature" in extracted["payload"], extracted
+
     def test_the_example_server_checks_the_same(self, folder):
         """The FastMCP example passes on the information of the loaded agent."""
         info = SimpleNamespace(

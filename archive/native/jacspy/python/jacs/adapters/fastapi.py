@@ -531,8 +531,31 @@ class JacsMiddleware(BaseHTTPMiddleware):
                     signed_bytes = (
                         signed.encode() if isinstance(signed, str) else signed
                     )
-                    # Build new headers, updating content-length
-                    headers = dict(response.headers)
+                    # Preserve repeated headers (such as multiple Set-Cookie headers),
+                    # replacing content-length for the signed payload.
+                    raw_headers = getattr(response, "raw_headers", None)
+                    if raw_headers is not None:
+                        signed_response = Response(
+                            content=signed_bytes,
+                            status_code=response.status_code,
+                            media_type=response.media_type,
+                        )
+                        updated_raw_headers = [
+                            (name, value)
+                            for name, value in raw_headers
+                            if name.lower() not in (b"content-length", b"transfer-encoding")
+                        ]
+                        updated_raw_headers.append(
+                            (b"content-length", str(len(signed_bytes)).encode("latin-1"))
+                        )
+                        signed_response.raw_headers = updated_raw_headers
+                        return signed_response
+
+                    headers = {
+                        name: value
+                        for name, value in response.headers.items()
+                        if name.lower() not in ("content-length", "transfer-encoding")
+                    }
                     headers["content-length"] = str(len(signed_bytes))
                     return Response(
                         content=signed_bytes,

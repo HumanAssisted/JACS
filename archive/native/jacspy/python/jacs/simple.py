@@ -266,14 +266,14 @@ def _adopt_client_state(client, expected_generation: Optional[int] = None) -> Ag
         _global_agent = client._agent
         _agent_info = client._agent_info
         _strict = client._strict
-        # Cache the underlying SimpleAgent so sign_text/verify_text/etc can work.
-        # For ephemeral clients, the wrapped agent *is* a native SimpleAgent
-        # (via _EphemeralAgentAdapter._native). For persistent clients, we lazily
-        # load a SimpleAgent from the same config when a text/image method is
-        # called (see _get_simple_agent below).
+        # Cache the underlying SimpleAgent so sign_text/verify_text/agreement_v2
+        # share the live native Agent identity, password state, and key policy.
         inner_native = getattr(_global_agent, "_native", None)
         if inner_native is not None and hasattr(inner_native, "sign_text_file"):
             _simple_agent = inner_native
+        elif _global_agent is not None and hasattr(_global_agent, "_shared_simple_agent"):
+            cfg = _agent_info.config_path if _agent_info is not None and _agent_info.config_path else None
+            _simple_agent = _global_agent._shared_simple_agent(cfg, _strict)
         else:
             _simple_agent = None
         if _keep_key_unlocked is not None and _global_agent is not None:
@@ -285,18 +285,24 @@ def _adopt_client_state(client, expected_generation: Optional[int] = None) -> Ag
 
 def _get_simple_agent():
     """Return a cached native SimpleAgent capable of sign_text / verify_text /
-    sign_image / verify_image / extract_media_signature (Task 10).
+    sign_image / verify_image / extract_media_signature / agreement_v2.
 
-    For ephemeral agents this is populated at adoption time. For persistent
-    agents this lazily loads a ``SimpleAgent`` from the configured config
-    path the first time an inline/media method is called.
+    Shares the live native Agent state with ``_global_agent`` so identity,
+    generated quickstart passwords, updates, key rotations, and unlocked-key
+    retention stay unified.
     """
     global _simple_agent
     with _state_lock:
         if _simple_agent is not None:
             return _simple_agent
+        global_agent = _global_agent
         info = _agent_info
+        strict = _strict
         generation = _state_generation
+        if global_agent is not None and hasattr(global_agent, "_shared_simple_agent"):
+            cfg = info.config_path if info is not None and info.config_path else None
+            _simple_agent = global_agent._shared_simple_agent(cfg, strict)
+            return _simple_agent
     if info is None:
         raise AgentNotLoadedError(
             "No agent loaded. Call jacs.create() / jacs.load() / jacs.quickstart() first."
@@ -489,14 +495,19 @@ def create(
             domain=domain or "",
             default_storage=default_storage,
         )
+        _discard_keys(agent_instance)
 
-        # Other threads go on with the agent they have until both are loaded.
+        # Other threads go on with the agent they have until loaded.
         agent = JacsAgent()
         agent.set_private_key_password(resolved_password)
         agent.load(config_path)
-        # Also cache a SimpleAgent for sign_text / verify_text / sign_image etc.
-        # (Task 10). These methods live only on SimpleAgent, not JacsAgent.
-        simple_agent = _SimpleAgent.load(config_path)
+        # Share the live native Agent state so sign_text / verify_text / sign_image
+        # / agreement_v2 use the same identity, password, and unlocked-key policy.
+        simple_agent = (
+            agent._shared_simple_agent(config_path, next_strict)
+            if hasattr(agent, "_shared_simple_agent")
+            else _SimpleAgent.load(config_path)
+        )
         new_info = AgentInfo(
             agent_id=info_dict.get("agent_id", ""),
             version=info_dict.get("version", ""),
@@ -1396,8 +1407,9 @@ def reencrypt_key(old_password: str, new_password: str) -> None:
         agent.reencrypt_key(old_password, new_password)
         with _state_lock:
             _state_generation += 1
-            _discard_keys(_simple_agent)
-            _simple_agent = None
+            if not hasattr(agent, "_shared_simple_agent"):
+                _discard_keys(_simple_agent)
+                _simple_agent = None
         logger.info("Private key re-encrypted successfully")
     except Exception as e:
         raise JacsError(f"Failed to re-encrypt key: {e}")

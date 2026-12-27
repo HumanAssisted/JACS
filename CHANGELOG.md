@@ -1,5 +1,14 @@
 ## 0.18.0 (proposed, unreleased)
 
+- Python `JacsClient` (`sign_text`, `verify_text`, `sign_image`, `verify_image`,
+  `extract_media_signature`) and the Python MCP tools built on top of it now
+  work for persistent agents loaded from disk by sharing the live native
+  `Agent` state (identity, generated quickstart passwords, updates, key
+  rotations, and unlocked-key policy) via `SimpleAgent::from_shared_agent`,
+  instead of failing with `AttributeError` or diverging via a second config load.
+- FastAPI `JacsMiddleware` response signing now preserves repeated response
+  headers (such as multiple `Set-Cookie` headers) instead of collapsing them
+  through `dict(response.headers)`.
 - `wasm-pack build --profiling` now keeps function names for readable browser
   stack traces. The browser release build is unchanged.
 - `cargo build --profile fast-release` gives contributors an optimized,

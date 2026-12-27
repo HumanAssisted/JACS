@@ -544,6 +544,139 @@ impl JacsAgent {
         Ok(py.native(|| self.inner.diagnostics()))
     }
 
+    /// Build a `SimpleAgent` view sharing this agent's live identity, lock,
+    /// password state, and unlocked-key retention policy.
+    #[pyo3(signature = (config_path=None, strict=false))]
+    fn _shared_simple_agent(
+        &self,
+        py: Python,
+        config_path: Option<String>,
+        strict: bool,
+    ) -> SimpleAgent {
+        SimpleAgent {
+            inner: py.native(|| self.inner.shared_simple_agent(config_path, strict)),
+        }
+    }
+
+    /// Sign a text/markdown file in place by appending an inline JACS
+    /// signature block using this agent's live identity and credentials.
+    #[pyo3(signature = (file_path, *, no_backup=false))]
+    fn sign_text_file(&self, py: Python, file_path: &str, no_backup: bool) -> PyResult<Py<PyAny>> {
+        let opts = serde_json::json!({"backup": !no_backup}).to_string();
+        let json_str = py
+            .native_alone(|| self.inner.sign_text_file_json(file_path, &opts))
+            .to_py()?;
+        let value = parse_json_value(&json_str, "sign_text_file outcome")?;
+        json_value_to_py(py, &value)
+    }
+
+    /// Short alias for [`sign_text_file`].
+    #[pyo3(signature = (file_path, *, no_backup=false))]
+    fn sign_text(&self, py: Python, file_path: &str, no_backup: bool) -> PyResult<Py<PyAny>> {
+        self.sign_text_file(py, file_path, no_backup)
+    }
+
+    /// Verify inline JACS signatures embedded in a text/markdown file.
+    #[pyo3(signature = (file_path, *, strict=false, key_dir=None))]
+    fn verify_text_file(
+        &self,
+        py: Python,
+        file_path: &str,
+        strict: bool,
+        key_dir: Option<&str>,
+    ) -> PyResult<Py<PyAny>> {
+        let opts = build_verify_text_opts(strict, key_dir);
+        let json_str = py
+            .native(|| self.inner.verify_text_file_json(file_path, &opts))
+            .to_py()?;
+        let value = parse_json_value(&json_str, "verify_text_file result")?;
+        json_value_to_py(py, &value)
+    }
+
+    /// Short alias for [`verify_text_file`].
+    #[pyo3(signature = (file_path, *, strict=false, key_dir=None))]
+    fn verify_text(
+        &self,
+        py: Python,
+        file_path: &str,
+        strict: bool,
+        key_dir: Option<&str>,
+    ) -> PyResult<Py<PyAny>> {
+        self.verify_text_file(py, file_path, strict, key_dir)
+    }
+
+    /// Sign a PNG / JPEG / WebP image by embedding a JACS signature using this
+    /// agent's live identity and credentials.
+    #[pyo3(signature = (input_path, output_path, *, robust=false, format=None, refuse_overwrite=false))]
+    fn sign_image(
+        &self,
+        py: Python,
+        input_path: &str,
+        output_path: &str,
+        robust: bool,
+        format: Option<&str>,
+        refuse_overwrite: bool,
+    ) -> PyResult<Py<PyAny>> {
+        let mut obj = serde_json::Map::new();
+        obj.insert("robust".to_string(), serde_json::Value::Bool(robust));
+        if let Some(f) = format {
+            obj.insert(
+                "formatHint".to_string(),
+                serde_json::Value::String(f.to_string()),
+            );
+        }
+        obj.insert(
+            "refuseOverwrite".to_string(),
+            serde_json::Value::Bool(refuse_overwrite),
+        );
+        let opts = serde_json::Value::Object(obj).to_string();
+        let json_str = py
+            .native_alone(|| self.inner.sign_image_json(input_path, output_path, &opts))
+            .to_py()?;
+        let value = parse_json_value(&json_str, "sign_image outcome")?;
+        json_value_to_py(py, &value)
+    }
+
+    /// Verify an embedded JACS signature in a PNG / JPEG / WebP image.
+    #[pyo3(signature = (file_path, *, strict=false, key_dir=None, robust=false))]
+    fn verify_image(
+        &self,
+        py: Python,
+        file_path: &str,
+        strict: bool,
+        key_dir: Option<&str>,
+        robust: bool,
+    ) -> PyResult<Py<PyAny>> {
+        let opts = build_verify_image_opts(strict, key_dir, robust);
+        let json_str = py
+            .native(|| self.inner.verify_image_json(file_path, &opts))
+            .to_py()?;
+        let value = parse_json_value(&json_str, "verify_image result")?;
+        json_value_to_py(py, &value)
+    }
+
+    /// Extract the JACS signature payload embedded in a signed image.
+    #[pyo3(signature = (file_path, *, raw_payload=false))]
+    fn extract_media_signature(
+        &self,
+        py: Python,
+        file_path: &str,
+        raw_payload: bool,
+    ) -> PyResult<Option<String>> {
+        let opts = serde_json::json!({"rawPayload": raw_payload}).to_string();
+        let envelope_json = py
+            .native(|| self.inner.extract_media_signature_json(file_path, &opts))
+            .to_py()?;
+        let value = parse_json_value(&envelope_json, "extract_media_signature envelope")?;
+        if value.get("present").and_then(|v| v.as_bool()) == Some(true) {
+            Ok(value
+                .get("payload")
+                .and_then(|v| v.as_str().map(String::from)))
+        } else {
+            Ok(None)
+        }
+    }
+
     /// Hash a string using the JACS hash function.
     #[staticmethod]
     fn hash_string(data: &str) -> PyResult<String> {

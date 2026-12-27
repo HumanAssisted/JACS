@@ -1104,6 +1104,64 @@ impl AgentWrapper {
         self.lock_even_if_poisoned().set_keep_key_unlocked(keep);
     }
 
+    /// Build a [`SimpleAgentWrapper`] sharing this wrapper's live `Agent` lock,
+    /// identity, per-instance password state, and unlocked-key retention policy.
+    pub fn shared_simple_agent(
+        &self,
+        config_path: Option<String>,
+        strict: bool,
+    ) -> SimpleAgentWrapper {
+        let simple = jacs::simple::SimpleAgent::from_shared_agent(
+            Arc::clone(&self.inner),
+            config_path,
+            strict,
+        );
+        SimpleAgentWrapper::from_agent(simple)
+    }
+
+    /// Sign a text/markdown file in place using this wrapper's live shared agent.
+    pub fn sign_text_file_json(&self, path: &str, opts_json: &str) -> BindingResult<String> {
+        self.with_private_key_password(|| {
+            self.shared_simple_agent(None, false)
+                .sign_text_file_json(path, opts_json)
+        })
+    }
+
+    /// Verify inline JACS signatures in a text/markdown file using this wrapper's live shared agent.
+    pub fn verify_text_file_json(&self, path: &str, opts_json: &str) -> BindingResult<String> {
+        self.shared_simple_agent(None, false)
+            .verify_text_file_json(path, opts_json)
+    }
+
+    /// Sign a PNG / JPEG / WebP image using this wrapper's live shared agent.
+    pub fn sign_image_json(
+        &self,
+        in_path: &str,
+        out_path: &str,
+        opts_json: &str,
+    ) -> BindingResult<String> {
+        self.with_private_key_password(|| {
+            self.shared_simple_agent(None, false)
+                .sign_image_json(in_path, out_path, opts_json)
+        })
+    }
+
+    /// Verify an embedded JACS signature in an image using this wrapper's live shared agent.
+    pub fn verify_image_json(&self, path: &str, opts_json: &str) -> BindingResult<String> {
+        self.shared_simple_agent(None, false)
+            .verify_image_json(path, opts_json)
+    }
+
+    /// Extract the JACS signature payload embedded in a signed image.
+    pub fn extract_media_signature_json(
+        &self,
+        path: &str,
+        opts_json: &str,
+    ) -> BindingResult<String> {
+        self.shared_simple_agent(None, false)
+            .extract_media_signature_json(path, opts_json)
+    }
+
     /// To wipe a secret must also work after a panic in another thread.
     fn lock_even_if_poisoned(&self) -> MutexGuard<'_, Agent> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)

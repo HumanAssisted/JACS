@@ -138,6 +138,16 @@ def _is_config_not_found_error(error: Exception) -> bool:
     return "config file not found" in str(error).lower()
 
 
+def _discard_simple_agent(agent: Any) -> None:
+    """Wipe any unlocked key on an auxiliary SimpleAgent before dropping it."""
+    if agent is None:
+        return
+    try:
+        agent.set_keep_key_unlocked(False)
+    except Exception:
+        pass
+
+
 def _parse_signed_document(json_str: str) -> SignedDocument:
     """Parse a raw JSON string returned by Rust into a SignedDocument."""
     try:
@@ -234,6 +244,7 @@ class JacsClient:
         instance._strict = _resolve_strict(strict)
         instance._agent = _JacsAgent()
         instance._agent_info = None
+        instance._private_key_password = None
 
         with _quickstart_lock:
             try:
@@ -248,7 +259,7 @@ class JacsClient:
             password = _quickstart_private_key_password(cfg_path, key_dir)
 
             algo = algorithm or "pq2025"
-            created = _SimpleAgent.create_agent(
+            created_simple, created = _SimpleAgent.create_agent(
                 name=name,
                 password=password,
                 algorithm=algo,
@@ -258,7 +269,8 @@ class JacsClient:
                 description=description or "",
                 domain=domain,
                 default_storage="fs",
-            )[1]
+            )
+            _discard_simple_agent(created_simple)
 
             instance._private_key_password = password
             instance._load_from_config(cfg_path, password=password)
@@ -471,12 +483,14 @@ class JacsClient:
         from .types import SignTextResult
 
         agent = self._require_agent()
+        info = self._agent_info
+        fallback_agent_id = info.agent_id if info is not None else ""
         try:
             outcome = agent.sign_text(file_path, no_backup=no_backup)
         except Exception as e:
             raise SigningError(f"Failed to sign text file {file_path}: {e}")
         path = outcome.get("path", file_path)
-        signer_id = outcome.get("signer_id") or self.agent_id
+        signer_id = outcome.get("signer_id") or fallback_agent_id
         return SignTextResult(
             file_path=path,
             signer_id=signer_id,
@@ -549,6 +563,8 @@ class JacsClient:
         from .types import SignImageResult
 
         agent = self._require_agent()
+        info = self._agent_info
+        fallback_agent_id = info.agent_id if info is not None else ""
         try:
             outcome = agent.sign_image(
                 input_path,
@@ -561,7 +577,7 @@ class JacsClient:
             raise SigningError(f"Failed to sign image {input_path}: {e}")
         return SignImageResult(
             out_path=outcome.get("out_path", output_path),
-            signer_id=outcome.get("signer_id", self.agent_id),
+            signer_id=outcome.get("signer_id", fallback_agent_id),
             format=outcome.get("format", ""),
             robust=outcome.get("robust", robust),
             unsigned_display_data=outcome.get("unsigned_display_data") or [],
