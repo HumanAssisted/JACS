@@ -3621,6 +3621,23 @@ pub fn handle_config_create() -> BindingResult<()> {
         .map_err(|e| BindingCoreError::generic(e.to_string()))
 }
 
+/// Build a [`SimpleAgentWrapper`] sharing `wrapper`'s live `Agent` lock,
+/// identity, per-instance password state, and unlocked-key retention policy.
+pub fn shared_simple_agent_from_wrapper(
+    wrapper: &AgentWrapper,
+    config_path: Option<String>,
+    strict: bool,
+) -> BindingResult<SimpleAgentWrapper> {
+    wrapper.with_private_key_password(|| {
+        let simple = jacs::simple::SimpleAgent::from_shared_agent(
+            Arc::clone(&wrapper.inner),
+            config_path,
+            strict,
+        );
+        Ok(SimpleAgentWrapper::from_agent(simple))
+    })
+}
+
 // =============================================================================
 // DNS Publication
 // =============================================================================

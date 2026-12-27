@@ -1,5 +1,6 @@
 """Tests for jacs.client.JacsClient instance-based API."""
 
+import base64
 import builtins
 import json
 import os
@@ -609,3 +610,227 @@ class TestPasswordConfiguration:
                 os.environ.pop("JACS_PRIVATE_KEY_PASSWORD", None)
             else:
                 os.environ["JACS_PRIVATE_KEY_PASSWORD"] = previous_password
+
+
+class TestPersistentClientInlineAndMedia:
+    """Persistent JacsClient loaded from disk supports text and image tools."""
+
+    PNG_1X1 = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAC"
+        "hwGA60e6kgAAAABJRU5ErkJggg=="
+    )
+
+    def test_loaded_client_signs_and_verifies_text_and_images(
+        self, tmp_path, monkeypatch
+    ):
+        root = tmp_path.resolve()
+        monkeypatch.setenv("JACS_PRIVATE_KEY_PASSWORD", "TestP@ss123!#")
+        monkeypatch.setenv("JACS_KEYCHAIN_BACKEND", "disabled")
+        config_path = str(root / "jacs.config.json")
+
+        created = JacsClient.quickstart(
+            name="disk-media-agent",
+            domain="disk-media.example.com",
+            algorithm=TEST_ALGORITHM_INTERNAL,
+            config_path=config_path,
+        )
+        loaded = JacsClient(config_path=config_path)
+
+        try:
+            note = root / "note.txt"
+            note.write_text("hello persistent client\n")
+            sign_text = loaded.sign_text(str(note), no_backup=True)
+            assert sign_text.file_path == str(note)
+            verify_text = loaded.verify_text(str(note))
+            assert verify_text.valid is True
+            assert verify_text.status == "signed"
+            assert verify_text.signatures[0].signer_id == loaded.agent_id
+
+            src_png = root / "in.png"
+            out_png = root / "out.png"
+            src_png.write_bytes(self.PNG_1X1)
+            sign_img = loaded.sign_image(str(src_png), str(out_png))
+            assert sign_img.out_path == str(out_png)
+            verify_img = loaded.verify_image(str(out_png))
+            assert verify_img.status == "valid"
+            assert verify_img.signer_id == loaded.agent_id
+
+            extracted = loaded.extract_media_signature(str(out_png))
+            assert extracted is not None
+            assert "jacsSignature" in extracted
+        finally:
+            loaded.reset()
+            created.reset()
+
+    def test_quickstart_generated_password_works_for_text_and_image_without_env_password(
+        self, tmp_path, monkeypatch
+    ):
+        """Quickstart with an auto-generated password (no env var, no keychain,
+        no password file) must sign text and images via both JacsClient and jacs.simple."""
+        root = tmp_path.resolve()
+        for var in (
+            "JACS_PRIVATE_KEY_PASSWORD",
+            "JACS_PASSWORD_FILE",
+            "JACS_SAVE_PASSWORD_FILE",
+        ):
+            monkeypatch.delenv(var, raising=False)
+        monkeypatch.setenv("JACS_KEYCHAIN_BACKEND", "disabled")
+
+        # 1. JacsClient.quickstart()
+        client_dir = root / "client_qs"
+        client_dir.mkdir()
+        client = JacsClient.quickstart(
+            name="qs-client-agent",
+            domain="qs-client.example.com",
+            algorithm=TEST_ALGORITHM_INTERNAL,
+            config_path=str(client_dir / "jacs.config.json"),
+        )
+        try:
+            note = client_dir / "note.txt"
+            note.write_text("quickstart generated password text\n")
+            client.sign_text(str(note), no_backup=True)
+            tv = client.verify_text(str(note))
+            assert tv.valid is True
+            assert tv.signatures[0].signer_id == client.agent_id
+
+            src_png = client_dir / "in.png"
+            out_png = client_dir / "out.png"
+            src_png.write_bytes(self.PNG_1X1)
+            client.sign_image(str(src_png), str(out_png))
+            iv = client.verify_image(str(out_png))
+            assert iv.status == "valid"
+            assert iv.signer_id == client.agent_id
+        finally:
+            client.reset()
+
+        # 2. jacs.simple.quickstart()
+        simple_dir = root / "simple_qs"
+        simple_dir.mkdir()
+        jacs_simple.reset()
+        try:
+            info = jacs_simple.quickstart(
+                name="qs-simple-agent",
+                domain="qs-simple.example.com",
+                algorithm=TEST_ALGORITHM_INTERNAL,
+                config_path=str(simple_dir / "jacs.config.json"),
+            )
+            note = simple_dir / "note.txt"
+            note.write_text("simple quickstart generated password text\n")
+            jacs_simple.sign_text(str(note), no_backup=True)
+            tv = jacs_simple.verify_text(str(note))
+            assert tv.valid is True
+            assert tv.signatures[0].signer_id == info.agent_id
+
+            src_png = simple_dir / "in.png"
+            out_png = simple_dir / "out.png"
+            src_png.write_bytes(self.PNG_1X1)
+            jacs_simple.sign_image(str(src_png), str(out_png))
+            iv = jacs_simple.verify_image(str(out_png))
+            assert iv.status == "valid"
+            assert iv.signer_id == info.agent_id
+        finally:
+            jacs_simple.reset()
+
+    def test_config_overwrite_on_disk_does_not_divert_loaded_client_identity(
+        self, tmp_path, monkeypatch
+    ):
+        """Overwriting jacs.config.json on disk after load must not cause
+        sign_text or sign_image on the loaded client to sign as another agent."""
+        root = tmp_path.resolve()
+        monkeypatch.setenv("JACS_PRIVATE_KEY_PASSWORD", "TestP@ss123!#")
+        monkeypatch.setenv("JACS_KEYCHAIN_BACKEND", "disabled")
+
+        dir_a = root / "agent_a"
+        dir_b = root / "agent_b"
+        dir_a.mkdir()
+        dir_b.mkdir()
+        cfg_a = dir_a / "jacs.config.json"
+        cfg_b = dir_b / "jacs.config.json"
+
+        creator_a = JacsClient.quickstart(
+            name="agent-a",
+            domain="a.example.com",
+            algorithm=TEST_ALGORITHM_INTERNAL,
+            config_path=str(cfg_a),
+        )
+        creator_b = JacsClient.quickstart(
+            name="agent-b",
+            domain="b.example.com",
+            algorithm=TEST_ALGORITHM_INTERNAL,
+            config_path=str(cfg_b),
+        )
+        client_a = JacsClient(config_path=str(cfg_a))
+        try:
+            assert client_a.agent_id != creator_b.agent_id
+            # Replace agent A's config file on disk with agent B's config before
+            # calling sign_text / sign_image on client_a.
+            cfg_a.write_text(cfg_b.read_text())
+
+            note = root / "isolated.txt"
+            note.write_text("must be signed by agent A\n")
+            client_a.sign_text(str(note), no_backup=True)
+            tv = client_a.verify_text(str(note))
+            assert tv.valid is True
+            assert tv.signatures[0].signer_id == client_a.agent_id
+
+            src_png = root / "in_isolated.png"
+            out_png = root / "out_isolated.png"
+            src_png.write_bytes(self.PNG_1X1)
+            client_a.sign_image(str(src_png), str(out_png))
+            iv = client_a.verify_image(str(out_png))
+            assert iv.status == "valid"
+            assert iv.signer_id == client_a.agent_id
+        finally:
+            client_a.reset()
+            creator_a.reset()
+            creator_b.reset()
+
+    def test_update_agent_and_rotate_keys_reflect_immediately_in_media_signing(
+        self, tmp_path, monkeypatch
+    ):
+        """update_agent() and rotate_keys() on JacsClient must immediately affect
+        subsequent sign_image() and sign_text() signatures."""
+        root = tmp_path.resolve()
+        monkeypatch.setenv("JACS_PRIVATE_KEY_PASSWORD", "TestP@ss123!#")
+        monkeypatch.setenv("JACS_KEYCHAIN_BACKEND", "disabled")
+        config_path = str(root / "jacs.config.json")
+
+        client = JacsClient.quickstart(
+            name="live-update-agent",
+            domain="live-update.example.com",
+            algorithm="pq2025",
+            config_path=config_path,
+        )
+        try:
+            agent_doc = json.loads(client.export_agent())
+            old_version = agent_doc["jacsVersion"]
+            agent_doc["description"] = "updated live description"
+            updated_doc = json.loads(client.update_agent(agent_doc))
+            new_version = updated_doc["jacsVersion"]
+            assert new_version != old_version
+
+            src_png = root / "in_upd.png"
+            out_png = root / "out_upd.png"
+            src_png.write_bytes(self.PNG_1X1)
+            client.sign_image(str(src_png), str(out_png))
+            extracted = json.loads(client.extract_media_signature(str(out_png)))
+            assert extracted["jacsSignature"]["agentVersion"] == new_version
+
+            rotated = client.rotate_keys("pq2025")
+            rotated_version = rotated["new_version"]
+            assert rotated_version != new_version
+
+            out_rot_png = root / "out_rot.png"
+            client.sign_image(str(src_png), str(out_rot_png))
+            extracted_rot = json.loads(client.extract_media_signature(str(out_rot_png)))
+            assert extracted_rot["jacsSignature"]["agentVersion"] == rotated_version
+            assert client.verify_image(str(out_rot_png)).status == "valid"
+
+            note = root / "rotated.txt"
+            note.write_text("signed after key rotation\n")
+            client.sign_text(str(note), no_backup=True)
+            tv = client.verify_text(str(note))
+            assert tv.valid is True
+            assert tv.signatures[0].signer_id == client.agent_id
+        finally:
+            client.reset()

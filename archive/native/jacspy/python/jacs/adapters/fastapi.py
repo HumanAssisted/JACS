@@ -312,6 +312,18 @@ def _refusal(details: Optional[List[Any]], status_code: int = 401) -> Response:
     )
 
 
+def _get_header_ci(headers: Any, name: str) -> str:
+    """Read a header value case-insensitively from Starlette Headers or plain dicts."""
+    value = headers.get(name)
+    if value is not None:
+        return value
+    target = name.lower()
+    for key, val in headers.items():
+        if key.lower() == target:
+            return val
+    return ""
+
+
 class JacsMiddleware(BaseHTTPMiddleware):
     """FastAPI/Starlette middleware that signs responses and verifies requests.
 
@@ -520,7 +532,7 @@ class JacsMiddleware(BaseHTTPMiddleware):
 
         # --- Sign outgoing JSON responses ---
         if self.sign_responses:
-            content_type = response.headers.get("content-type", "")
+            content_type = _get_header_ci(response.headers, "content-type")
             if "application/json" in content_type:
                 body = b""
                 async for chunk in response.body_iterator:
@@ -531,8 +543,31 @@ class JacsMiddleware(BaseHTTPMiddleware):
                     signed_bytes = (
                         signed.encode() if isinstance(signed, str) else signed
                     )
-                    # Build new headers, updating content-length
-                    headers = dict(response.headers)
+                    # Preserve repeated headers (such as multiple Set-Cookie headers),
+                    # replacing content-length for the signed payload.
+                    raw_headers = getattr(response, "raw_headers", None)
+                    if raw_headers is not None:
+                        signed_response = Response(
+                            content=signed_bytes,
+                            status_code=response.status_code,
+                            media_type=response.media_type,
+                        )
+                        updated_raw_headers = [
+                            (name, value)
+                            for name, value in raw_headers
+                            if name.lower() not in (b"content-length", b"transfer-encoding")
+                        ]
+                        updated_raw_headers.append(
+                            (b"content-length", str(len(signed_bytes)).encode("latin-1"))
+                        )
+                        signed_response.raw_headers = updated_raw_headers
+                        return signed_response
+
+                    headers = {
+                        name: value
+                        for name, value in response.headers.items()
+                        if name.lower() not in ("content-length", "transfer-encoding")
+                    }
                     headers["content-length"] = str(len(signed_bytes))
                     return Response(
                         content=signed_bytes,

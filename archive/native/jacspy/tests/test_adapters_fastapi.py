@@ -747,3 +747,75 @@ class TestMiddlewareWithDependencyInjection:
         data = resp.json()
         # Response should be signed AND contain our data
         assert "jacsSignature" in data or "jacsHash" in data
+
+    def test_signed_json_response_preserves_multiple_set_cookie_headers(
+        self, ephemeral_client
+    ):
+        app = fastapi.FastAPI()
+        app.add_middleware(
+            JacsMiddleware, client=ephemeral_client, sign_responses=True
+        )
+
+        @app.get("/cookies")
+        def cookies_endpoint(response: fastapi.Response):
+            response.set_cookie("session_id", "abc123")
+            response.set_cookie("theme", "dark")
+            response.headers.append("x-multi", "first")
+            response.headers.append("x-multi", "second")
+            return {"ok": True}
+
+        client = TestClient(app)
+        resp = client.get("/cookies")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert "jacsSignature" in data or "jacsHash" in data
+        assert int(resp.headers["content-length"]) == len(resp.content)
+
+        set_cookies = resp.headers.get_list("set-cookie")
+        assert len(set_cookies) == 2
+        assert any(c.startswith("session_id=abc123") for c in set_cookies)
+        assert any(c.startswith("theme=dark") for c in set_cookies)
+        assert resp.headers.get_list("x-multi") == ["first", "second"]
+
+    def test_signed_json_response_fallback_strips_mixed_case_framing_headers(
+        self, ephemeral_client
+    ):
+        import asyncio
+        from types import SimpleNamespace
+
+        mw = JacsMiddleware(
+            app=fastapi.FastAPI(),
+            client=ephemeral_client,
+            verify_requests=False,
+            sign_responses=True,
+        )
+
+        async def body_iter():
+            yield b'{"ok": true}'
+
+        fake_response = SimpleNamespace(
+            status_code=200,
+            media_type="application/json",
+            headers={
+                "Content-Type": "application/json",
+                "Content-Length": "12",
+                "Transfer-Encoding": "chunked",
+                "X-Custom": "kept",
+            },
+            body_iterator=body_iter(),
+        )
+        fake_request = SimpleNamespace(
+            url=SimpleNamespace(path="/fallback"),
+            method="GET",
+        )
+
+        async def call_next(_req):
+            return fake_response
+
+        signed_resp = asyncio.run(mw.dispatch(fake_request, call_next))
+        assert signed_resp.status_code == 200
+        raw_names = [k.lower() for k, _ in signed_resp.raw_headers]
+        assert raw_names.count(b"content-length") == 1
+        assert b"transfer-encoding" not in raw_names
+        assert int(signed_resp.headers["content-length"]) == len(signed_resp.body)
+        assert signed_resp.headers["x-custom"] == "kept"

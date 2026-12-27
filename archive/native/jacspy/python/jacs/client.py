@@ -78,16 +78,18 @@ except ImportError:
 
 # Only one quickstart() at a time looks for a config and creates the agent.
 _quickstart_lock = threading.Lock()
+_client_lifecycle_lock = threading.Lock()
 
 
-def _renew_quickstart_lock() -> None:
-    """A forked child does not have the thread that held the lock."""
-    global _quickstart_lock
+def _renew_client_locks() -> None:
+    """A forked child does not have the thread that held these locks."""
+    global _quickstart_lock, _client_lifecycle_lock
     _quickstart_lock = threading.Lock()
+    _client_lifecycle_lock = threading.Lock()
 
 
 if hasattr(os, "register_at_fork"):
-    os.register_at_fork(after_in_child=_renew_quickstart_lock)
+    os.register_at_fork(after_in_child=_renew_client_locks)
 
 
 def _resolve_strict(explicit: Optional[bool]) -> bool:
@@ -136,6 +138,16 @@ def _quickstart_private_key_password(
 
 def _is_config_not_found_error(error: Exception) -> bool:
     return "config file not found" in str(error).lower()
+
+
+def _discard_simple_agent(agent: Any) -> None:
+    """Wipe any unlocked key on an auxiliary SimpleAgent before dropping it."""
+    if agent is None:
+        return
+    try:
+        agent.set_keep_key_unlocked(False)
+    except Exception:
+        pass
 
 
 def _parse_signed_document(json_str: str) -> SignedDocument:
@@ -234,6 +246,7 @@ class JacsClient:
         instance._strict = _resolve_strict(strict)
         instance._agent = _JacsAgent()
         instance._agent_info = None
+        instance._private_key_password = None
 
         with _quickstart_lock:
             try:
@@ -248,7 +261,7 @@ class JacsClient:
             password = _quickstart_private_key_password(cfg_path, key_dir)
 
             algo = algorithm or "pq2025"
-            created = _SimpleAgent.create_agent(
+            created_simple, created = _SimpleAgent.create_agent(
                 name=name,
                 password=password,
                 algorithm=algo,
@@ -258,7 +271,8 @@ class JacsClient:
                 description=description or "",
                 domain=domain,
                 default_storage="fs",
-            )[1]
+            )
+            _discard_simple_agent(created_simple)
 
             instance._private_key_password = password
             instance._load_from_config(cfg_path, password=password)
@@ -376,16 +390,18 @@ class JacsClient:
     def reset(self) -> None:
         """Clear internal state. After calling reset() the client is
         no longer usable until re-initialised."""
-        if self._agent is not None:
-            # Something else may still refer to the agent.
-            self._agent.set_keep_key_unlocked(False)
-            try:
-                self._agent.set_private_key_password(None)
-            except Exception:
-                pass
-        self._agent = None  # type: ignore[assignment]
-        self._agent_info = None
-        self._private_key_password = None
+        with _client_lifecycle_lock:
+            agent = self._agent
+            self._agent = None  # type: ignore[assignment]
+            self._agent_info = None
+            self._private_key_password = None
+            if agent is not None:
+                # Something else may still refer to the agent.
+                agent.set_keep_key_unlocked(False)
+                try:
+                    agent.set_private_key_password(None)
+                except Exception:
+                    pass
 
     def forget_unlocked_key(self) -> None:
         """Wipe the unlocked private key from memory at once.
@@ -394,7 +410,8 @@ class JacsClient:
         ``JACS_KEEP_KEY_UNLOCKED=true``. The next signature unlocks the key from
         the password again.
         """
-        self._require_agent().forget_unlocked_key()
+        with _client_lifecycle_lock:
+            self._require_agent().forget_unlocked_key()
 
     def set_keep_key_unlocked(self, keep: bool) -> None:
         """Keep the unlocked private key in memory between signatures, or not.
@@ -407,7 +424,8 @@ class JacsClient:
         ``JACS_KEEP_KEY_UNLOCKED=true`` switches it on for all agents of the
         process; any other value of that variable forbids it for all of them.
         """
-        self._require_agent().set_keep_key_unlocked(keep)
+        with _client_lifecycle_lock:
+            self._require_agent().set_keep_key_unlocked(keep)
 
     # ------------------------------------------------------------------
     # Signing
@@ -471,12 +489,14 @@ class JacsClient:
         from .types import SignTextResult
 
         agent = self._require_agent()
+        info = self._agent_info
+        fallback_agent_id = info.agent_id if info is not None else ""
         try:
             outcome = agent.sign_text(file_path, no_backup=no_backup)
         except Exception as e:
             raise SigningError(f"Failed to sign text file {file_path}: {e}")
         path = outcome.get("path", file_path)
-        signer_id = outcome.get("signer_id") or self.agent_id
+        signer_id = outcome.get("signer_id") or fallback_agent_id
         return SignTextResult(
             file_path=path,
             signer_id=signer_id,
@@ -549,6 +569,8 @@ class JacsClient:
         from .types import SignImageResult
 
         agent = self._require_agent()
+        info = self._agent_info
+        fallback_agent_id = info.agent_id if info is not None else ""
         try:
             outcome = agent.sign_image(
                 input_path,
@@ -561,7 +583,7 @@ class JacsClient:
             raise SigningError(f"Failed to sign image {input_path}: {e}")
         return SignImageResult(
             out_path=outcome.get("out_path", output_path),
-            signer_id=outcome.get("signer_id", self.agent_id),
+            signer_id=outcome.get("signer_id", fallback_agent_id),
             format=outcome.get("format", ""),
             robust=outcome.get("robust", robust),
             unsigned_display_data=outcome.get("unsigned_display_data") or [],

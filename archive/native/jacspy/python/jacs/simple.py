@@ -252,77 +252,109 @@ def _get_agent() -> JacsAgent:
 def _adopt_client_state(client, expected_generation: Optional[int] = None) -> AgentInfo:
     """Copy the loaded state from JacsClient into simple.py module globals."""
     global _global_agent, _agent_info, _strict, _simple_agent, _state_generation
+    if client._agent_info is None:
+        raise AgentNotLoadedError("No agent loaded on this JACS module instance.")
+
+    # Prepare the shared SimpleAgent view outside _state_lock so native calls
+    # never release the GIL while _state_lock is held and partial adoption
+    # cannot leave two different signing identities published.
+    next_agent = client._agent
+    next_info = client._agent_info
+    next_strict = client._strict
+    inner_native = getattr(next_agent, "_native", None)
+    if inner_native is not None and hasattr(inner_native, "sign_text_file"):
+        next_simple = inner_native
+    elif next_agent is not None and hasattr(next_agent, "_shared_simple_agent"):
+        cfg = next_info.config_path if next_info.config_path else None
+        next_simple = next_agent._shared_simple_agent(cfg, next_strict)
+    else:
+        next_simple = None
+
     with _state_lock:
         if expected_generation is not None and _state_generation != expected_generation:
-            _discard_keys(client._agent, getattr(client._agent, "_native", None))
+            _discard_keys(next_agent, inner_native, next_simple)
             try:
-                client._agent.set_private_key_password(None)
+                next_agent.set_private_key_password(None)
             except Exception:
                 pass
             raise JacsError("Operation cancelled: superseded by a newer lifecycle operation")
         if expected_generation is None:
             _state_generation += 1
-        _discard_keys(_global_agent, _simple_agent)
-        _global_agent = client._agent
-        _agent_info = client._agent_info
-        _strict = client._strict
-        # Cache the underlying SimpleAgent so sign_text/verify_text/etc can work.
-        # For ephemeral clients, the wrapped agent *is* a native SimpleAgent
-        # (via _EphemeralAgentAdapter._native). For persistent clients, we lazily
-        # load a SimpleAgent from the same config when a text/image method is
-        # called (see _get_simple_agent below).
-        inner_native = getattr(_global_agent, "_native", None)
-        if inner_native is not None and hasattr(inner_native, "sign_text_file"):
-            _simple_agent = inner_native
-        else:
-            _simple_agent = None
-        if _keep_key_unlocked is not None and _global_agent is not None:
-            _global_agent.set_keep_key_unlocked(_keep_key_unlocked)
-        if _agent_info is None:
-            raise AgentNotLoadedError("No agent loaded on this JACS module instance.")
-        return _agent_info
+        if _keep_key_unlocked is not None and next_agent is not None:
+            next_agent.set_keep_key_unlocked(_keep_key_unlocked)
+        old_agent, old_simple = _global_agent, _simple_agent
+        _global_agent = next_agent
+        _agent_info = next_info
+        _strict = next_strict
+        _simple_agent = next_simple
+    _discard_keys(old_agent, old_simple)
+    return next_info
 
 
-def _get_simple_agent():
-    """Return a cached native SimpleAgent capable of sign_text / verify_text /
-    sign_image / verify_image / extract_media_signature (Task 10).
+def _get_simple_agent_with_id() -> tuple[Any, str]:
+    """Return ``(simple_agent, fallback_agent_id)`` captured atomically from the
+    same module state generation.
 
-    For ephemeral agents this is populated at adoption time. For persistent
-    agents this lazily loads a ``SimpleAgent`` from the configured config
-    path the first time an inline/media method is called.
+    Shares the live native Agent state with ``_global_agent`` so identity,
+    generated quickstart passwords, updates, key rotations, and unlocked-key
+    retention stay unified.
     """
     global _simple_agent
     with _state_lock:
-        if _simple_agent is not None:
-            return _simple_agent
         info = _agent_info
+        fallback_id = info.agent_id if info is not None else ""
+        if _simple_agent is not None:
+            return _simple_agent, fallback_id
+        global_agent = _global_agent
+        strict = _strict
         generation = _state_generation
-    if info is None:
+
+    if info is None or global_agent is None:
         raise AgentNotLoadedError(
             "No agent loaded. Call jacs.create() / jacs.load() / jacs.quickstart() first."
         )
-    cfg = info.config_path
-    if not cfg:
-        raise AgentNotLoadedError(
-            "Cannot access inline text / media methods: no config_path on loaded agent."
-        )
-    from . import SimpleAgent as _SimpleAgent  # local import to avoid cycles
 
-    agent = _SimpleAgent.load(cfg)
+    is_shared = hasattr(global_agent, "_shared_simple_agent")
+    if is_shared:
+        cfg = info.config_path if info.config_path else None
+        agent = global_agent._shared_simple_agent(cfg, strict)
+    else:
+        cfg = info.config_path
+        if not cfg:
+            raise AgentNotLoadedError(
+                "Cannot access inline text / media methods: no config_path on loaded agent."
+            )
+        from . import SimpleAgent as _SimpleAgent  # local import to avoid cycles
+
+        agent = _SimpleAgent.load(cfg)
+
     # Another thread may have called load(), create(), reencrypt_key(), or reset() meanwhile.
     with _state_lock:
-        if _state_generation != generation or _agent_info is not info:
-            _discard_keys(agent)
+        if (
+            _state_generation != generation
+            or _global_agent is not global_agent
+            or _agent_info is not info
+        ):
+            if not is_shared:
+                _discard_keys(agent)
             raise AgentNotLoadedError(
                 "Agent state changed while loading inline text / media helper."
             )
         if _simple_agent is not None:
-            _discard_keys(agent)
-            return _simple_agent
+            if not is_shared:
+                _discard_keys(agent)
+            return _simple_agent, fallback_id
         _simple_agent = agent
-        if _keep_key_unlocked is not None:
+        if not is_shared and _keep_key_unlocked is not None:
             agent.set_keep_key_unlocked(_keep_key_unlocked)
-        return agent
+        return agent, fallback_id
+
+
+def _get_simple_agent():
+    """Return a cached native SimpleAgent capable of sign_text / verify_text /
+    sign_image / verify_image / extract_media_signature / agreement_v2.
+    """
+    return _get_simple_agent_with_id()[0]
 
 
 def _resolve_create_directories(
@@ -489,14 +521,19 @@ def create(
             domain=domain or "",
             default_storage=default_storage,
         )
+        _discard_keys(agent_instance)
 
-        # Other threads go on with the agent they have until both are loaded.
+        # Other threads go on with the agent they have until loaded.
         agent = JacsAgent()
         agent.set_private_key_password(resolved_password)
         agent.load(config_path)
-        # Also cache a SimpleAgent for sign_text / verify_text / sign_image etc.
-        # (Task 10). These methods live only on SimpleAgent, not JacsAgent.
-        simple_agent = _SimpleAgent.load(config_path)
+        # Share the live native Agent state so sign_text / verify_text / sign_image
+        # / agreement_v2 use the same identity, password, and unlocked-key policy.
+        simple_agent = (
+            agent._shared_simple_agent(config_path, next_strict)
+            if hasattr(agent, "_shared_simple_agent")
+            else _SimpleAgent.load(config_path)
+        )
         new_info = AgentInfo(
             agent_id=info_dict.get("agent_id", ""),
             version=info_dict.get("version", ""),
@@ -1396,8 +1433,9 @@ def reencrypt_key(old_password: str, new_password: str) -> None:
         agent.reencrypt_key(old_password, new_password)
         with _state_lock:
             _state_generation += 1
-            _discard_keys(_simple_agent)
-            _simple_agent = None
+            if not hasattr(agent, "_shared_simple_agent"):
+                _discard_keys(_simple_agent)
+                _simple_agent = None
         logger.info("Private key re-encrypted successfully")
     except Exception as e:
         raise JacsError(f"Failed to re-encrypt key: {e}")
@@ -1848,11 +1886,11 @@ def sign_text(file_path: str, *, no_backup: bool = False):
     """
     from .types import SignTextResult
 
-    sa = _get_simple_agent()
+    sa, fallback_agent_id = _get_simple_agent_with_id()
     outcome = sa.sign_text(file_path, no_backup=no_backup)
     return SignTextResult(
         file_path=outcome.get("path", file_path),
-        signer_id=outcome.get("signer_id") or (_agent_info.agent_id if _agent_info else ""),
+        signer_id=outcome.get("signer_id") or fallback_agent_id,
         backup_path=outcome.get("backup_path"),
     )
 
@@ -1893,7 +1931,7 @@ def sign_image(
     """Sign a PNG / JPEG / WebP image by embedding a JACS signature (PRD §4.2)."""
     from .types import SignImageResult
 
-    sa = _get_simple_agent()
+    sa, fallback_agent_id = _get_simple_agent_with_id()
     outcome = sa.sign_image(
         input_path,
         output_path,
@@ -1903,7 +1941,7 @@ def sign_image(
     )
     return SignImageResult(
         out_path=outcome.get("out_path", output_path),
-        signer_id=outcome.get("signer_id") or (_agent_info.agent_id if _agent_info else ""),
+        signer_id=outcome.get("signer_id") or fallback_agent_id,
         format=outcome.get("format", ""),
         robust=outcome.get("robust", robust),
         unsigned_display_data=outcome.get("unsigned_display_data") or [],
