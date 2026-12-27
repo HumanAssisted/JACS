@@ -797,7 +797,7 @@ class TestMiddlewareWithDependencyInjection:
             status_code=200,
             media_type="application/json",
             headers={
-                "content-type": "application/json",
+                "Content-Type": "application/json",
                 "Content-Length": "12",
                 "Transfer-Encoding": "chunked",
                 "X-Custom": "kept",

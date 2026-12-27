@@ -552,10 +552,17 @@ impl JacsAgent {
         py: Python,
         config_path: Option<String>,
         strict: bool,
-    ) -> SimpleAgent {
-        SimpleAgent {
-            inner: py.native(|| self.inner.shared_simple_agent(config_path, strict)),
-        }
+    ) -> PyResult<SimpleAgent> {
+        let inner = py
+            .native(|| {
+                jacs_binding_core::shared_simple_agent_from_wrapper(
+                    &self.inner,
+                    config_path,
+                    strict,
+                )
+            })
+            .to_py()?;
+        Ok(SimpleAgent { inner })
     }
 
     /// Sign a text/markdown file in place by appending an inline JACS
@@ -564,7 +571,10 @@ impl JacsAgent {
     fn sign_text_file(&self, py: Python, file_path: &str, no_backup: bool) -> PyResult<Py<PyAny>> {
         let opts = serde_json::json!({"backup": !no_backup}).to_string();
         let json_str = py
-            .native_alone(|| self.inner.sign_text_file_json(file_path, &opts))
+            .native_alone(|| {
+                jacs_binding_core::shared_simple_agent_from_wrapper(&self.inner, None, false)?
+                    .sign_text_file_json(file_path, &opts)
+            })
             .to_py()?;
         let value = parse_json_value(&json_str, "sign_text_file outcome")?;
         json_value_to_py(py, &value)
@@ -587,7 +597,10 @@ impl JacsAgent {
     ) -> PyResult<Py<PyAny>> {
         let opts = build_verify_text_opts(strict, key_dir);
         let json_str = py
-            .native(|| self.inner.verify_text_file_json(file_path, &opts))
+            .native(|| {
+                jacs_binding_core::shared_simple_agent_from_wrapper(&self.inner, None, false)?
+                    .verify_text_file_json(file_path, &opts)
+            })
             .to_py()?;
         let value = parse_json_value(&json_str, "verify_text_file result")?;
         json_value_to_py(py, &value)
@@ -631,7 +644,10 @@ impl JacsAgent {
         );
         let opts = serde_json::Value::Object(obj).to_string();
         let json_str = py
-            .native_alone(|| self.inner.sign_image_json(input_path, output_path, &opts))
+            .native_alone(|| {
+                jacs_binding_core::shared_simple_agent_from_wrapper(&self.inner, None, false)?
+                    .sign_image_json(input_path, output_path, &opts)
+            })
             .to_py()?;
         let value = parse_json_value(&json_str, "sign_image outcome")?;
         json_value_to_py(py, &value)
@@ -649,7 +665,10 @@ impl JacsAgent {
     ) -> PyResult<Py<PyAny>> {
         let opts = build_verify_image_opts(strict, key_dir, robust);
         let json_str = py
-            .native(|| self.inner.verify_image_json(file_path, &opts))
+            .native(|| {
+                jacs_binding_core::shared_simple_agent_from_wrapper(&self.inner, None, false)?
+                    .verify_image_json(file_path, &opts)
+            })
             .to_py()?;
         let value = parse_json_value(&json_str, "verify_image result")?;
         json_value_to_py(py, &value)
@@ -665,7 +684,10 @@ impl JacsAgent {
     ) -> PyResult<Option<String>> {
         let opts = serde_json::json!({"rawPayload": raw_payload}).to_string();
         let envelope_json = py
-            .native(|| self.inner.extract_media_signature_json(file_path, &opts))
+            .native(|| {
+                jacs_binding_core::shared_simple_agent_from_wrapper(&self.inner, None, false)?
+                    .extract_media_signature_json(file_path, &opts)
+            })
             .to_py()?;
         let value = parse_json_value(&envelope_json, "extract_media_signature envelope")?;
         if value.get("present").and_then(|v| v.as_bool()) == Some(true) {

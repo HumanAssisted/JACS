@@ -312,6 +312,18 @@ def _refusal(details: Optional[List[Any]], status_code: int = 401) -> Response:
     )
 
 
+def _get_header_ci(headers: Any, name: str) -> str:
+    """Read a header value case-insensitively from Starlette Headers or plain dicts."""
+    value = headers.get(name)
+    if value is not None:
+        return value
+    target = name.lower()
+    for key, val in headers.items():
+        if key.lower() == target:
+            return val
+    return ""
+
+
 class JacsMiddleware(BaseHTTPMiddleware):
     """FastAPI/Starlette middleware that signs responses and verifies requests.
 
@@ -520,7 +532,7 @@ class JacsMiddleware(BaseHTTPMiddleware):
 
         # --- Sign outgoing JSON responses ---
         if self.sign_responses:
-            content_type = response.headers.get("content-type", "")
+            content_type = _get_header_ci(response.headers, "content-type")
             if "application/json" in content_type:
                 body = b""
                 async for chunk in response.body_iterator:
