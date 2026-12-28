@@ -2449,7 +2449,7 @@ dependencies = [
  "html5ever",
  "jacs-core",
  "jacs-media",
- "jsonschema",
+ "jsonschema 0.67.0",
  "lazy_static",
  "libc",
  "log",
@@ -2504,7 +2504,7 @@ dependencies = [
  "getrandom 0.2.17",
  "getrandom 0.4.3",
  "hex",
- "jsonschema",
+ "jsonschema 0.66.1",
  "p256",
  "p384",
  "pbkdf2 0.13.0",
@@ -2626,16 +2626,44 @@ dependencies = [
  "data-encoding",
  "email_address",
  "fancy-regex",
- "idna",
  "itoa",
- "jsonschema-graph",
- "jsonschema-regex",
- "jsonschema-value",
+ "jsonschema-graph 0.66.1",
+ "jsonschema-regex 0.66.1",
+ "jsonschema-value 0.66.1",
  "num-bigint",
  "num-integer",
  "num-traits",
  "percent-encoding",
- "referencing",
+ "referencing 0.66.1",
+ "regex",
+ "serde",
+ "serde_json",
+ "strum",
+ "unicode-general-category",
+ "uuid-simd",
+]
+
+[[package]]
+name = "jsonschema"
+version = "0.67.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "061b5844292e0a0d04dd380535a212efb4bf30a8fc1bb08bbef2a91f2dd880fd"
+dependencies = [
+ "ahash",
+ "bytecount",
+ "data-encoding",
+ "email_address",
+ "fancy-regex",
+ "idna",
+ "itoa",
+ "jsonschema-graph 0.67.0",
+ "jsonschema-regex 0.67.0",
+ "jsonschema-value 0.67.0",
+ "num-bigint",
+ "num-integer",
+ "num-traits",
+ "percent-encoding",
+ "referencing 0.67.0",
  "regex",
  "serde",
  "serde_json",
@@ -2651,8 +2679,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ad5e5b98294f58c524d65562fed8c6d50c6326f4d85bccebe2407e96a004a393"
 dependencies = [
  "ahash",
- "jsonschema-value",
- "referencing",
+ "jsonschema-value 0.66.1",
+ "referencing 0.66.1",
+ "serde_json",
+]
+
+[[package]]
+name = "jsonschema-graph"
+version = "0.67.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "562c65aecec1eaa9953d8e7bda8d1c45a62f99a25604bd40d7fb25013c9f185d"
+dependencies = [
+ "ahash",
+ "jsonschema-value 0.67.0",
+ "referencing 0.67.0",
  "serde_json",
 ]
 
@@ -2666,10 +2706,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "jsonschema-regex"
+version = "0.67.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5b5be83ca0dc377cc2faa38cfe82265c72a27fb84f520c86f0c3840624320b45"
+dependencies = [
+ "regex-syntax",
+]
+
+[[package]]
 name = "jsonschema-value"
 version = "0.66.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2a339befdd8d68a7f4c4d0a68cd31daf31808a292395a9a48d193c7cd02fa066"
+dependencies = [
+ "ahash",
+ "bytecount",
+ "memchr",
+ "num-traits",
+ "serde_json",
+ "zmij",
+]
+
+[[package]]
+name = "jsonschema-value"
+version = "0.67.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "19679c4dfd7c10a27432b8159b09c5ab068b16e3f4d345553923cf52b5faaec2"
 dependencies = [
  "ahash",
  "bytecount",
@@ -4102,6 +4165,22 @@ name = "referencing"
 version = "0.66.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cfcf808dd79a497cf7fac45f1035de324b0a5e2b1da251f63bc7aef1590e6fd5"
+dependencies = [
+ "ahash",
+ "fluent-uri",
+ "hashbrown 0.17.1",
+ "itoa",
+ "micromap",
+ "parking_lot 0.12.5",
+ "percent-encoding",
+ "serde_json",
+]
+
+[[package]]
+name = "referencing"
+version = "0.67.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "99d1575e5d3d1e095cf0ef4921d921074813f9599aa22ce3b2b9ed70a07d7c2d"
 dependencies = [
  "ahash",
  "fluent-uri",
