@@ -135,7 +135,7 @@ version = "4"
 optional = true
 
 [dependencies.rand]
-version = "0.8.5"
+version = "0.10.3"
 features = ["std"]
 optional = true
 default-features = false
@@ -179,7 +179,7 @@ features = [
 ]
 
 [dev-dependencies.rand]
-version = "0.8.5"
+version = "0.10.3"
 features = ["std"]
 default-features = false
 
