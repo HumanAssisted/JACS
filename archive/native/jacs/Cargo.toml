@@ -73,7 +73,7 @@ mime_guess = "2.0.5"
 flate2 = "1.1.1"
 encoding_rs = "0.8.35"
 similar = "3.2"
-rpassword = "7.3.1"
+rpassword = "8.0.0"
 uuid = { version = "1.16.0", features = ["v4", "v7", "js"] }
 lazy_static = "1.5"
 mail-parser = "0.11"
